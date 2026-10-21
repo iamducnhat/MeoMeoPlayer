@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -274,6 +275,26 @@ class ComposeManagedGuestSystemTests(unittest.TestCase):
                 self.compose(output)
         self.assertFalse(output.exists())
         self.assertEqual(list(self.root.glob(".atomic-output.compose-*")), [])
+
+    def test_large_image_copy_preserves_metadata_and_isolates_guest_writes(self) -> None:
+        source = self.root / "source-userdata.img"
+        original = (b"immutable-android-userdata\x00" * 100_000)
+        source.write_bytes(original)
+        source.chmod(0o640)
+        os.utime(source, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+        destination = self.root / "composed" / "userdata.img"
+
+        self.composer._copy_entry(source, destination, self.root)
+
+        self.assertEqual(destination.read_bytes(), original)
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(destination.stat().st_mtime_ns, source.stat().st_mtime_ns)
+        self.assertNotEqual(destination.stat().st_ino, source.stat().st_ino)
+        with destination.open("r+b") as stream:
+            stream.seek(1_048_576)
+            stream.write(b"guest-modified")
+        self.assertEqual(source.read_bytes(), original)
+        self.assertNotEqual(destination.read_bytes(), original)
 
     def test_source_change_during_copy_is_rejected_and_not_published(self) -> None:
         output = self.root / "source-change-output"

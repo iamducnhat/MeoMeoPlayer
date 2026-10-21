@@ -213,6 +213,21 @@ def _copy_entry(source: Path, destination: Path, source_root: Path) -> None:
             _copy_entry(child, destination / child.name, source_root)
         return
     if source.is_file():
+        # Large Android images are immutable package inputs. Request an APFS
+        # copy-on-write copy on macOS so composing a second guest does not
+        # require another full allocation of every disk image. cp may fall
+        # back to a regular copy on a filesystem without clone support; byte
+        # inventories and the source-before/after checks still apply.
+        if sys.platform == "darwin" and source.stat().st_size >= 1024 * 1024:
+            result = subprocess.run(
+                ["/bin/cp", "-c", "-p", str(source), str(destination)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if result.returncode != 0:
+                fail(f"guest image copy failed: {result.stderr.strip()[-2000:]}")
+            return
         shutil.copy2(source, destination, follow_symlinks=False)
         return
     fail(f"unsupported source entry: {source}")
