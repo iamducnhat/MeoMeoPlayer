@@ -231,7 +231,8 @@ private struct ControlsSettingsContent: View {
                 deviceID: id,
                 deviceName: original.name,
                 store: profileStore,
-                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: original.configuration.displayWidth, height: original.configuration.displayHeight)
+                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: original.configuration.displayWidth, height: original.configuration.displayHeight),
+                frameStore: model.bridges[id]?.frameStore
             ) { profile in
                 draft.configuration.keyMappings = profile.legacyKeyMappings
                 draft.configuration.keyMappingEnabled = profile.mappingEnabled

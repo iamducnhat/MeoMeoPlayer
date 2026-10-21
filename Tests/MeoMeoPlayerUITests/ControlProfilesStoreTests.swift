@@ -53,17 +53,18 @@ final class ControlProfilesStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let source = root.appendingPathComponent("invalid-controls.json")
-        let bindings = Array("abcdefghijk").enumerated().map { index, character in
-            HostControlBinding(
-                label: "Control \(index + 1)",
-                trigger: .keyboard,
-                triggerValue: String(character),
-                action: .hold,
-                x: Double(index % 5) / 4,
-                y: Double(index / 5) / 2
-            )
-        }
-        let invalid = HostControlProfile(name: "Too many contacts", bindings: bindings)
+        let invalid = HostControlProfile(
+            name: "Missing Android output",
+            bindings: [
+                HostControlBinding(
+                    label: "Physical W to Android key",
+                    trigger: .keyboard,
+                    triggerValue: "w",
+                    action: .key,
+                    targetKey: ""
+                )
+            ]
+        )
         try JSONEncoder.meoMeo.encode(invalid).write(to: source, options: .atomic)
 
         let store = ControlProfilesStore(deviceID: UUID(), baseURL: root.appendingPathComponent("library"))
@@ -75,7 +76,7 @@ final class ControlProfilesStoreTests: XCTestCase {
         XCTAssertNil(store.error, "a rejected import must remain a caller-visible throw, not corrupt the store status")
     }
 
-    func testCoreProjectionReportsContactOverflowInsteadOfDroppingBinding() {
+    func testCoreProjectionKeepsManyBindingsAndLeavesCapacityToThePlanner() {
         let bindings = Array("abcdefghijk").enumerated().map { index, character in
             HostControlBinding(
                 label: "Control \(index + 1)",
@@ -87,8 +88,101 @@ final class ControlProfilesStoreTests: XCTestCase {
         let profile = HostControlProfile(name: "Overflow", bindings: bindings)
 
         XCTAssertEqual(profile.coreProfile.bindings.count, 11)
-        XCTAssertNotNil(profile.coreValidationMessage)
-        XCTAssertTrue(profile.coreValidationMessage?.contains("mapping contacts") == true)
+        XCTAssertNil(profile.coreValidationMessage)
+        XCTAssertEqual(
+            profile.coreProfile.bindings.compactMap(\.contactID).count,
+            ControlContactID.mappingRange.count
+        )
+    }
+
+    func testDirectionalAndNamedKeyFieldsRoundTripAndProjectSeparately() throws {
+        let directionalID = UUID()
+        let keyID = UUID()
+        let profile = HostControlProfile(
+            name: "Liên Quân controls",
+            bindings: [
+                HostControlBinding(
+                    id: directionalID,
+                    label: "Move",
+                    trigger: .keyboard,
+                    triggerValue: "w",
+                    action: .analogStick,
+                    x: 0.2,
+                    y: 0.8,
+                    x2: 0.3,
+                    y2: 0.8,
+                    directionalKeys: .init(up: "w", down: "s", left: "a", right: "d")
+                ),
+                HostControlBinding(
+                    id: keyID,
+                    label: "Cast",
+                    trigger: .keyboard,
+                    triggerValue: "return",
+                    action: .key,
+                    targetKey: "dpad_up"
+                )
+            ]
+        )
+
+        XCTAssertTrue(profile.bindings.allSatisfy(\.isValid))
+        XCTAssertNil(profile.coreValidationMessage)
+        let projected = profile.coreProfile
+        XCTAssertEqual(projected.bindings.count, 2)
+
+        guard let movement = projected.bindings.first(where: { $0.id == directionalID }),
+              let cast = projected.bindings.first(where: { $0.id == keyID }) else {
+            return XCTFail("host bindings did not project into the core profile")
+        }
+        guard case .directionalKeys(let group) = movement.trigger else {
+            return XCTFail("movement trigger lost its directional key group")
+        }
+        XCTAssertEqual(group, ControlDirectionalKeyGroup(up: "w", down: "s", left: "a", right: "d"))
+        guard case .directionalJoystick = movement.action else {
+            return XCTFail("movement action was not projected as a continuous joystick")
+        }
+        guard case .guestKey(let output) = cast.action else {
+            return XCTFail("Android key output was not projected")
+        }
+        XCTAssertEqual(output, "dpad_up")
+
+        let data = try JSONEncoder.meoMeo.encode(profile)
+        let decoded = try JSONDecoder.meoMeo.decode(HostControlProfile.self, from: data)
+        XCTAssertEqual(decoded, profile)
+    }
+
+    func testLegacyKeyProfileUsesTriggerAsAndroidOutputWhenFieldIsAbsent() throws {
+        let id = UUID()
+        let legacy = """
+        {
+          "id": "\(id.uuidString)",
+          "name": "Legacy",
+          "packageIdentifier": null,
+          "bindings": [{
+            "id": "\(UUID().uuidString)",
+            "label": "Jump",
+            "trigger": "keyboard",
+            "triggerValue": "space",
+            "action": "key",
+            "x": 0.5, "y": 0.5, "x2": 0.7, "y2": 0.5,
+            "radius": 0.12, "duration": 0.25, "repeatCount": 1, "value": 1
+          }],
+          "overlay": {"isVisible": true, "showLabels": true, "showGuides": true, "opacity": 0.84},
+          "updatedAt": "1970-01-01T00:00:00Z"
+        }
+        """
+        let decoded = try JSONDecoder.meoMeo.decode(HostControlProfile.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decoded.bindings.first?.targetKey, "space")
+        XCTAssertNil(decoded.bindings.first?.directionalKeys)
+    }
+
+    func testSemanticKeyCodecAcceptsNamedPhysicalKeysAndRejectsHostShortcuts() {
+        XCTAssertEqual(MeoControlKeyCodec.normalized("↩"), "return")
+        XCTAssertEqual(MeoControlKeyCodec.normalized("⇥"), "tab")
+        XCTAssertTrue(MeoControlKeyCodec.isValid("return"))
+        XCTAssertTrue(MeoControlKeyCodec.isValid("f12"))
+        XCTAssertTrue(MeoControlKeyCodec.isValid("dpad_up"))
+        XCTAssertFalse(MeoControlKeyCodec.isValid("⌘K"))
+        XCTAssertFalse(MeoControlKeyCodec.isValid(""))
     }
 
     private func makeTemporaryStore() throws -> URL {

@@ -174,7 +174,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.mappingEnabled = mappingEnabled
         self.controlProfile = controlProfile
         self.contactCoordinator = contactCoordinator
-        self.planner = controlProfile.flatMap { try? ControlPlanner(profile: $0) }
+        self.planner = controlProfile.flatMap { Self.makePlanner(profile: $0, frameSize: bridge.frameSize) }
         contactCoordinator?.sync(profile: controlProfile)
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
@@ -202,7 +202,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         invertScroll: Bool,
         keyboardCapture: Bool
     ) {
-        if self.bridge.frameSize != bridge.frameSize {
+        let frameSizeChanged = self.bridge.frameSize != bridge.frameSize
+        if frameSizeChanged {
             cancelAllInput()
         }
         if self.keyboardCapture != keyboardCapture {
@@ -224,8 +225,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.mappingEnabled = mappingEnabled
         self.controlProfile = controlProfile
         self.contactCoordinator = contactCoordinator
-        if profileChanged {
-            self.planner = controlProfile.flatMap { try? ControlPlanner(profile: $0) }
+        if profileChanged || frameSizeChanged {
+            self.planner = controlProfile.flatMap { Self.makePlanner(profile: $0, frameSize: bridge.frameSize) }
             contactCoordinator?.sync(profile: controlProfile)
         }
         self.clipboardEnabled = clipboardEnabled
@@ -235,6 +236,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if !wasKeyboardCapture, keyboardCapture {
             window?.makeFirstResponder(self)
         }
+    }
+
+    private static func makePlanner(profile: ControlProfile, frameSize: CGSize) -> ControlPlanner? {
+        let width = Double(max(1, frameSize.width.rounded(.down)))
+        let height = Double(max(1, frameSize.height.rounded(.down)))
+        let metrics = (try? ControlDisplayMetrics(width: width, height: height)) ?? .normalized
+        return try? ControlPlanner(profile: profile, guestDisplaySize: metrics)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -386,10 +394,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         let eventKey = profileKey(for: event)
         if let profile = controlProfile,
-           profile.bindings.contains(where: { binding in
-               guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return false }
-               return trigger.lowercased() == eventKey
-           }),
+           profileAcceptsKey(profile, key: eventKey),
            let plan = stepPlanner(.keyDown(eventKey)) {
             execute(plan)
             return
@@ -435,10 +440,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
         let eventKey = profileKey(for: event)
         if let profile = controlProfile,
-           profile.bindings.contains(where: { binding in
-               guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return false }
-               return trigger.lowercased() == eventKey
-           }),
+           profileAcceptsKey(profile, key: eventKey),
            let plan = stepPlanner(.keyUp(eventKey)) {
             execute(plan)
             return
@@ -670,47 +672,53 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func sendGuestKey(_ key: String, type: KeyEventType) {
-        if let code = Int(key.trimmingCharacters(in: .whitespacesAndNewlines)), (0...255).contains(code) {
+        let normalized = MeoControlKeyCodec.normalized(key)
+        if let code = Int(normalized), (0...255).contains(code) {
             bridge.key(code: code, type: type, codeType: .evdev)
             return
         }
-        if let code = Self.guestKeyCodes[key.lowercased()] {
+        if let code = Self.guestKeyCodes[normalized] {
             bridge.key(code: code, type: type, codeType: .mac)
             return
         }
-        if type == .keydown, key.count == 1 {
-            bridge.text(key)
+        if type == .keydown, normalized.count == 1 {
+            bridge.text(normalized)
         }
     }
 
     private static let guestKeyCodes: [String: Int] = [
         "space": 49, "return": 36, "enter": 36, "tab": 48, "escape": 53, "backspace": 51,
-        "left": 123, "right": 124, "down": 125, "up": 126
+        "deleteforward": 117, "left": 123, "right": 124, "down": 125, "up": 126,
+        "home": 115, "pageup": 116, "end": 119, "pagedown": 121, "clear": 71, "help": 114,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+        "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "f13": 105, "f14": 107, "f15": 113, "f16": 106, "f17": 64, "f18": 79,
+        "f19": 80, "f20": 90
     ]
 
     private func profileKey(for event: NSEvent) -> String {
-        let raw = (event.charactersIgnoringModifiers ?? event.characters ?? "").lowercased()
-        guard let profile = controlProfile else { return raw }
-        let semantic = Self.semanticKeyName(for: event)
-        let candidates = [raw, semantic].filter { !$0.isEmpty }
+        let eventKey = MeoControlKeyCodec.eventKey(for: event)
+        guard let profile = controlProfile else { return eventKey }
+        let normalized = MeoControlKeyCodec.normalized(eventKey)
         return profile.bindings.compactMap { binding -> String? in
             guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return nil }
-            return candidates.contains(where: { $0 == trigger.lowercased() }) ? trigger : nil
-        }.first ?? raw
+            return MeoControlKeyCodec.normalized(trigger) == normalized ? MeoControlKeyCodec.normalized(trigger) : nil
+        }.first ?? normalized
     }
 
-    private static func semanticKeyName(for event: NSEvent) -> String {
-        switch event.keyCode {
-        case 36: return "return"
-        case 48: return "tab"
-        case 49: return "space"
-        case 51: return "backspace"
-        case 53: return "escape"
-        case 123: return "left"
-        case 124: return "right"
-        case 125: return "down"
-        case 126: return "up"
-        default: return ""
+    private func profileAcceptsKey(_ profile: ControlProfile, key: String) -> Bool {
+        let normalized = MeoControlKeyCodec.normalized(key)
+        guard !normalized.isEmpty else { return false }
+        return profile.bindings.contains { binding in
+            guard binding.isEnabled else { return false }
+            switch binding.trigger {
+            case .key(let trigger):
+                return MeoControlKeyCodec.normalized(trigger) == normalized
+            case .directionalKeys(let group):
+                return group.keys.contains(normalized)
+            case .mouseButton:
+                return false
+            }
         }
     }
 

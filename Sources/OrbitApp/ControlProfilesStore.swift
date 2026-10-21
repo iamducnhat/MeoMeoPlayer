@@ -115,6 +115,37 @@ enum HostControlAction: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Four physical keys that share one continuous joystick contact. Keeping the
+/// group together is what lets W+A become a normalized diagonal and lets a
+/// released key fall back to the other held direction without lifting the
+/// guest pointer.
+struct HostDirectionalKeys: Codable, Equatable, Sendable {
+    var up: String
+    var down: String
+    var left: String
+    var right: String
+
+    init(up: String = "w", down: String = "s", left: String = "a", right: String = "d") {
+        self.up = up
+        self.down = down
+        self.left = left
+        self.right = right
+    }
+
+    static let wasd = HostDirectionalKeys()
+
+    var coreGroup: ControlDirectionalKeyGroup {
+        ControlDirectionalKeyGroup(up: up, down: down, left: left, right: right)
+    }
+
+    var values: [String] { [up, down, left, right] }
+
+    var isValid: Bool {
+        values.allSatisfy { MeoControlKeyCodec.isValid($0) }
+            && Set(values.map(MeoControlKeyCodec.normalized)).count == values.count
+    }
+}
+
 /// One mapping marker and its input trigger.  The model intentionally keeps
 /// the geometry as normalized scalars so the editor and runtime share one
 /// coordinate contract.  `x2/y2` are used by swipes and `radius` by analog
@@ -133,6 +164,15 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
     var duration: Double
     var repeatCount: Int
     var value: Double
+    /// Android key emitted by an `.key` or `.systemKey` action.  This is
+    /// intentionally separate from `triggerValue`: a physical `W` trigger
+    /// may cast an Android DPAD event, and conflating the two made that
+    /// mapping impossible to express safely.
+    var targetKey: String
+    /// Present for directional joystick and d-pad actions.  Older profiles
+    /// leave it nil and continue to use their saved endpoint vector until the
+    /// user edits the control.
+    var directionalKeys: HostDirectionalKeys?
 
     init(
         id: UUID = UUID(),
@@ -147,7 +187,9 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         radius: Double = 0.12,
         duration: Double = 0.25,
         repeatCount: Int = 1,
-        value: Double = 1
+        value: Double = 1,
+        targetKey: String = "",
+        directionalKeys: HostDirectionalKeys? = nil
     ) {
         self.id = id
         self.label = label
@@ -162,6 +204,55 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         self.duration = duration
         self.repeatCount = repeatCount
         self.value = value
+        self.targetKey = targetKey
+        self.directionalKeys = directionalKeys
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, trigger, triggerValue, action, x, y, x2, y2, radius,
+             duration, repeatCount, value, targetKey, directionalKeys
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        trigger = try container.decode(HostControlTrigger.self, forKey: .trigger)
+        triggerValue = try container.decode(String.self, forKey: .triggerValue)
+        action = try container.decode(HostControlAction.self, forKey: .action)
+        x = try container.decode(Double.self, forKey: .x)
+        y = try container.decode(Double.self, forKey: .y)
+        x2 = try container.decode(Double.self, forKey: .x2)
+        y2 = try container.decode(Double.self, forKey: .y2)
+        radius = try container.decode(Double.self, forKey: .radius)
+        duration = try container.decode(Double.self, forKey: .duration)
+        repeatCount = try container.decode(Int.self, forKey: .repeatCount)
+        value = try container.decode(Double.self, forKey: .value)
+        // Older profile documents used triggerValue for both halves of a
+        // key mapping. Keep loading them while making the new field explicit
+        // in every subsequently written document.
+        targetKey = try container.decodeIfPresent(String.self, forKey: .targetKey)
+            ?? ([.key, .systemKey].contains(action) ? triggerValue : "")
+        directionalKeys = try container.decodeIfPresent(HostDirectionalKeys.self, forKey: .directionalKeys)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(label, forKey: .label)
+        try container.encode(trigger, forKey: .trigger)
+        try container.encode(triggerValue, forKey: .triggerValue)
+        try container.encode(action, forKey: .action)
+        try container.encode(x, forKey: .x)
+        try container.encode(y, forKey: .y)
+        try container.encode(x2, forKey: .x2)
+        try container.encode(y2, forKey: .y2)
+        try container.encode(radius, forKey: .radius)
+        try container.encode(duration, forKey: .duration)
+        try container.encode(repeatCount, forKey: .repeatCount)
+        try container.encode(value, forKey: .value)
+        try container.encode(targetKey, forKey: .targetKey)
+        try container.encodeIfPresent(directionalKeys, forKey: .directionalKeys)
     }
 
     var isValid: Bool {
@@ -180,25 +271,19 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         }
         switch trigger {
         case .keyboard:
-            let allowsNamedKey = [.key, .systemKey].contains(action)
-            if allowsNamedKey {
-                guard !triggerValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      triggerValue.count <= 64 else { return false }
-            } else {
-                guard triggerValue.count == 1 else { return false }
-            }
+            guard MeoControlKeyCodec.isValid(triggerValue) else { return false }
         default:
             break
         }
-        if [.key, .systemKey].contains(action) {
-            let key = triggerValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !key.isEmpty, !key.contains("command"), !key.contains("cmd"), !key.contains("⌘") else {
-                return false
-            }
+        if [.key, .systemKey].contains(action), !MeoControlKeyCodec.isValid(targetKey) {
+            return false
+        }
+        if [.analogStick, .dpad].contains(action), let directionalKeys {
+            guard directionalKeys.isValid, trigger == .keyboard else { return false }
         }
         if action == .pinch && !(0.1...4).contains(value) { return false }
         if [.analogStick, .dpad].contains(action) && abs(x2 - x) + abs(y2 - y) <= 0.0001 { return false }
-        if action == .aim && !(0.01...8).contains(value) { return false }
+        if [.aim, .skill].contains(action) && !(0.01...8).contains(value) { return false }
         return true
     }
 
@@ -207,19 +292,21 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
             return "Place the control inside the Android display (0 to 100%)."
         }
         if trigger == .keyboard {
-            let allowsNamedKey = [.key, .systemKey].contains(action)
-            if allowsNamedKey {
-                let key = triggerValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if key.isEmpty || triggerValue.count > 64 {
-                    return "Choose one Android key."
-                }
-            } else if triggerValue.count != 1 {
-                return "Press one key for this control."
+            if !MeoControlKeyCodec.isValid(triggerValue) {
+                return "Press one physical key for this control."
             }
         }
         if [.swipe, .analogStick, .dpad].contains(action),
            (!(0...1).contains(x2) || !(0...1).contains(y2)) {
             return "The end point must stay inside the Android display."
+        }
+        if [.analogStick, .dpad].contains(action), let directionalKeys {
+            if trigger != .keyboard {
+                return "Directional movement uses a keyboard key group."
+            }
+            if !directionalKeys.isValid {
+                return "Use four different keys for up, down, left, and right."
+            }
         }
         if action == .scroll, abs(x2) > 2_048 || abs(y2) > 2_048 {
             return "Scroll deltas must stay within 2048 units."
@@ -234,9 +321,8 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
             return "Repeat count must be between 1 and 32."
         }
         if [.key, .systemKey].contains(action) {
-            let key = triggerValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if key.isEmpty || key.contains("command") || key.contains("cmd") || key.contains("⌘") {
-                return "Choose an Android key. Command shortcuts stay with macOS."
+            if !MeoControlKeyCodec.isValid(targetKey) {
+                return "Choose the Android key to send. Command shortcuts stay with macOS."
             }
         }
         if action == .pinch && !(0.1...4).contains(value) {
@@ -245,8 +331,8 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         if [.analogStick, .dpad].contains(action) && abs(x2 - x) + abs(y2 - y) <= 0.0001 {
             return "Move the stick endpoint away from its center."
         }
-        if action == .aim && !(0.01...8).contains(value) {
-            return "Aim sensitivity must be between 0.01 and 8."
+        if [.aim, .skill].contains(action) && !(0.01...8).contains(value) {
+            return "Sensitivity must be between 0.01 and 8."
         }
         return nil
     }
@@ -276,9 +362,14 @@ extension HostControlProfile {
         let coreBindings = bindings.compactMap { binding -> ControlBinding? in
             guard let action = binding.coreAction else { return nil }
             let trigger: ControlTrigger
+            let directionalGroup = binding.directionalKeys?.coreGroup
             switch binding.trigger {
             case .keyboard:
-                trigger = .key(binding.triggerValue)
+                if [.analogStick, .dpad].contains(binding.action), let directionalGroup {
+                    trigger = .directionalKeys(directionalGroup)
+                } else {
+                    trigger = .key(MeoControlKeyCodec.normalized(binding.triggerValue))
+                }
             case .primaryClick:
                 trigger = .mouseButton(.left)
             case .secondaryClick:
@@ -291,7 +382,7 @@ extension HostControlProfile {
                 // keyboard trigger when one is supplied for repeatable game
                 // controls; an empty trigger is omitted by validation.
                 guard !binding.triggerValue.isEmpty else { return nil }
-                trigger = .key(binding.triggerValue)
+                trigger = .key(MeoControlKeyCodec.normalized(binding.triggerValue))
             }
             let contactID: Int?
             if action.requiresMappingContact {
@@ -347,9 +438,15 @@ private extension HostControlBinding {
         case .hold:
             return .hold(at: point)
         case .analogStick:
+            if directionalKeys != nil {
+                return .directionalJoystick(center: point, radius: min(0.25, max(0.01, radius)))
+            }
             guard let vector = try? ControlVector(x: min(1, max(-1, x2 - x)), y: min(1, max(-1, y2 - y))) else { return nil }
             return .joystick(center: point, radius: min(0.25, max(0.01, radius)), vector: vector)
         case .dpad:
+            if directionalKeys != nil {
+                return .directionalDpad(center: point, radius: min(0.25, max(0.01, radius)))
+            }
             guard let vector = try? ControlVector(x: min(1, max(-1, x2 - x)), y: min(1, max(-1, y2 - y))) else { return nil }
             return .dpad(center: point, radius: min(0.25, max(0.01, radius)), direction: vector)
         case .aim:
@@ -362,9 +459,14 @@ private extension HostControlBinding {
         case .pinch:
             return .pinch(center: point, radius: min(0.25, max(0.01, radius)), scale: min(4, max(0.1, value)))
         case .skill:
-            return .skill(at: point)
+            return .aimedSkill(
+                at: point,
+                radius: min(0.25, max(0.01, radius)),
+                sensitivity: min(8, max(0.01, value))
+            )
         case .key, .systemKey:
-            return .guestKey(triggerValue)
+            let key = MeoControlKeyCodec.normalized(targetKey)
+            return key.isEmpty ? nil : .guestKey(key)
         }
     }
 }

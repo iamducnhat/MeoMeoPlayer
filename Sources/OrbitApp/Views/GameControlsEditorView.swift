@@ -2,15 +2,17 @@ import AppKit
 import Foundation
 import SwiftUI
 import EmulatorCore
+import EmulatorPlatform
 
-/// Native profile editor for game controls.  The display preview is an
-/// annotation canvas: it never pretends to be a second Android renderer and
-/// it never reads frames or polls ADB.  Marker positions are saved in the
-/// same normalized coordinate space consumed by the input bridge.
+/// Native profile editor for game controls. The preview annotates the latest
+/// bounded compatibility image supplied by the display bridge while keeping
+/// marker positions in the normalized coordinate space consumed by input.
+/// It does not create a second renderer or poll ADB.
 struct GameControlsEditorView: View {
     let deviceID: UUID
     let deviceName: String
     @ObservedObject var store: ControlProfilesStore
+    @ObservedObject private var frameStore: DisplayFrameStore
     let frameSize: CGSize
     var onApply: (HostControlProfile) -> Void
 
@@ -21,6 +23,7 @@ struct GameControlsEditorView: View {
     @State private var exportDocument = ControlProfileDocument()
     @State private var status = ""
     @State private var isReady = false
+    @State private var previewDemand: DisplayFrameStore.FullRateImageDemand?
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -28,11 +31,13 @@ struct GameControlsEditorView: View {
         deviceName: String = "Android device",
         store: ControlProfilesStore,
         frameSize: CGSize = CGSize(width: 1600, height: 900),
+        frameStore: DisplayFrameStore? = nil,
         onApply: @escaping (HostControlProfile) -> Void = { _ in }
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
         self.store = store
+        _frameStore = ObservedObject(wrappedValue: frameStore ?? DisplayFrameStore())
         self.frameSize = frameSize
         self.onApply = onApply
     }
@@ -76,7 +81,18 @@ struct GameControlsEditorView: View {
         }
         .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 300)
         .frame(minWidth: 940, idealWidth: 1_180, minHeight: 640, idealHeight: 760)
-        .onAppear { reloadDraft() }
+        .onAppear {
+            reloadDraft()
+            // The editor is the explicit, low-rate compatibility consumer.
+            // The player itself remains on the IOSurface/Metal path; retaining
+            // this token only asks the bridge for a bounded image preview while
+            // the editor is visible.
+            previewDemand = frameStore.retainFullRateImageDemand()
+        }
+        .onDisappear {
+            previewDemand?.release()
+            previewDemand = nil
+        }
         .onChange(of: store.selectedID) { _, _ in
             guard isReady else { return }
             saveDraftIfNeeded()
@@ -166,7 +182,8 @@ struct GameControlsEditorView: View {
             ControlAnnotationCanvas(
                 profile: $draft,
                 selectedBindingID: $selectedBindingID,
-                frameSize: frameSize
+                frameSize: frameSize,
+                guestImage: frameStore.image
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 8) {
@@ -213,11 +230,11 @@ struct GameControlsEditorView: View {
                     if draft.bindings[bindingIndex].trigger == .keyboard {
                         KeyCaptureField(
                             value: binding(for: bindingIndex).triggerValue,
-                            allowNamedKeys: [.key, .systemKey].contains(draft.bindings[bindingIndex].action)
+                            allowNamedKeys: true
                         )
                             .frame(height: 28)
-                            .accessibilityLabel("Keyboard trigger")
-                        Text("Press one key while this field is focused.")
+                            .accessibilityLabel("Physical keyboard trigger")
+                        Text("Press a key while this field is focused. Named keys such as Return, arrows, and F1 are saved semantically.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -227,6 +244,37 @@ struct GameControlsEditorView: View {
                         ForEach(HostControlAction.allCases) { action in
                             Text(action.title).tag(action)
                         }
+                    }
+                    .onChange(of: draft.bindings[bindingIndex].action) { _, action in
+                        if [.analogStick, .dpad].contains(action), draft.bindings[bindingIndex].directionalKeys == nil {
+                            draft.bindings[bindingIndex].directionalKeys = .wasd
+                            draft.bindings[bindingIndex].trigger = .keyboard
+                        }
+                    }
+                    if [.analogStick, .dpad].contains(draft.bindings[bindingIndex].action),
+                       draft.bindings[bindingIndex].directionalKeys != nil {
+                        GroupBox("Directional keys") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                directionalKeyField("Up", keyPath: \.up, index: bindingIndex)
+                                directionalKeyField("Down", keyPath: \.down, index: bindingIndex)
+                                directionalKeyField("Left", keyPath: \.left, index: bindingIndex)
+                                directionalKeyField("Right", keyPath: \.right, index: bindingIndex)
+                                Text("All four keys drive one continuous contact. Diagonal movement is normalized and keeps the joystick down while another direction remains pressed.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if [.key, .systemKey].contains(draft.bindings[bindingIndex].action) {
+                        KeyCaptureField(
+                            value: binding(for: bindingIndex).targetKey,
+                            allowNamedKeys: true
+                        )
+                            .frame(height: 28)
+                            .accessibilityLabel("Android key output")
+                        Text("This key is sent to Android when the physical trigger is pressed. It can be different from the trigger.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -241,13 +289,13 @@ struct GameControlsEditorView: View {
                         decimalField("Delta X", value: binding(for: bindingIndex).x2, rangeText: "-2048 to 2048")
                         decimalField("Delta Y", value: binding(for: bindingIndex).y2, rangeText: "-2048 to 2048")
                     }
-                    if [HostControlAction.analogStick, .dpad, .aim, .pinch].contains(draft.bindings[bindingIndex].action) {
+                    if [HostControlAction.analogStick, .dpad, .aim, .pinch, .skill].contains(draft.bindings[bindingIndex].action) {
                         coordinateField("Radius", value: binding(for: bindingIndex).radius)
                     }
                     if draft.bindings[bindingIndex].action == .pinch {
                         decimalField("Scale", value: binding(for: bindingIndex).value, rangeText: "0.1 to 4")
                     }
-                    if draft.bindings[bindingIndex].action == .aim {
+                    if [HostControlAction.aim, .skill].contains(draft.bindings[bindingIndex].action) {
                         decimalField("Sensitivity", value: binding(for: bindingIndex).value, rangeText: "0.01 to 8")
                     }
                     if [HostControlAction.swipe, .pinch].contains(draft.bindings[bindingIndex].action) {
@@ -322,6 +370,39 @@ struct GameControlsEditorView: View {
                 .font(.caption.monospacedDigit())
                 .frame(width: 44, alignment: .trailing)
         }
+    }
+
+    private func directionalKeyField(
+        _ title: String,
+        keyPath: WritableKeyPath<HostDirectionalKeys, String>,
+        index: Int
+    ) -> some View {
+        LabeledContent(title) {
+            KeyCaptureField(
+                value: directionalKeyBinding(index: index, keyPath: keyPath),
+                allowNamedKeys: true
+            )
+            .frame(height: 28)
+        }
+    }
+
+    private func directionalKeyBinding(
+        index: Int,
+        keyPath: WritableKeyPath<HostDirectionalKeys, String>
+    ) -> Binding<String> {
+        Binding(
+            get: {
+                guard draft.bindings.indices.contains(index) else { return "" }
+                return draft.bindings[index].directionalKeys?[keyPath: keyPath] ?? ""
+            },
+            set: { newValue in
+                guard draft.bindings.indices.contains(index) else { return }
+                if draft.bindings[index].directionalKeys == nil {
+                    draft.bindings[index].directionalKeys = .wasd
+                }
+                draft.bindings[index].directionalKeys?[keyPath: keyPath] = MeoControlKeyCodec.normalized(newValue)
+            }
+        )
     }
 
     private var sanitizedExportName: String {
@@ -406,6 +487,7 @@ private struct ControlAnnotationCanvas: View {
     @Binding var profile: HostControlProfile
     @Binding var selectedBindingID: UUID?
     let frameSize: CGSize
+    let guestImage: CGImage?
 
     var body: some View {
         GeometryReader { proxy in
@@ -423,10 +505,36 @@ private struct ControlAnnotationCanvas: View {
                         }
                     }
 
-                Text("Android display")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.38))
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                if let guestImage {
+                    Image(decorative: guestImage, scale: 1, orientation: .up)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: displaySize.width, height: displaySize.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            if profile.overlay.showGuides {
+                                GridGuide()
+                                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                        }
+                        .overlay(alignment: .topLeading) {
+                            Text("Latest Android frame")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.78))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(.black.opacity(0.46), in: Capsule())
+                                .padding(10)
+                        }
+                } else {
+                    Text("Android display\nStart the device to preview its frame")
+                        .multilineTextAlignment(.center)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                }
 
                 ForEach($profile.bindings) { $binding in
                     ControlMarker(
@@ -579,27 +687,10 @@ private final class KeyCaptureTextField: NSTextField {
             NSSound.beep()
             return
         }
-        let raw = event.charactersIgnoringModifiers ?? event.characters ?? ""
-        if let first = raw.first, !CharacterSet.controlCharacters.contains(first.unicodeScalars.first!) {
-            onKey?(String(first))
-        } else if let special = Self.specialKeyName(event.keyCode, named: allowNamedKeys) {
-            onKey?(special)
+        let key = MeoControlKeyCodec.eventKey(for: event)
+        if !key.isEmpty, allowNamedKeys || key.count == 1 {
+            onKey?(key)
         }
         selectText(nil)
-    }
-
-    private static func specialKeyName(_ keyCode: UInt16, named: Bool) -> String? {
-        switch keyCode {
-        case 36: return named ? "return" : "↩"
-        case 48: return named ? "tab" : "⇥"
-        case 49: return named ? "space" : " "
-        case 51: return named ? "backspace" : "⌫"
-        case 53: return named ? "escape" : "⎋"
-        case 123: return named ? "left" : "←"
-        case 124: return named ? "right" : "→"
-        case 125: return named ? "down" : "↓"
-        case 126: return named ? "up" : "↑"
-        default: return nil
-        }
     }
 }
