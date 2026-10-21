@@ -84,6 +84,61 @@ PID. For a completed run, the JSON record should contain the requested nonce,
 the RootProbe UID, `command_timeout_ms:60000`, and either `status:"root"` or
 `status:"denied"`.
 
+## Manager-route rejection diagnostic (opt-in)
+
+The ordinary app can also verify that it cannot reach the root manager's
+decision or control routes. This is a separate diagnostic selected only by the
+explicit `root_probe_protocol=manager-routes` extra; it does not replace the
+normal `su` consent probe.
+
+The diagnostic opens the daemon's real filesystem LocalSocket from the
+RootProbe process, whose UID and SELinux peer are untrusted by design. It sends
+one request for each of the manager-only routes: consent poll, consent wait,
+consent decision, and control/status. The decision payload contains a synthetic
+nonzero request ID and `AllowAlways` value solely to exercise the authorization
+boundary. It does not target a real pending request. The diagnostic never sends
+`RequestType::kRun`, never opens a consent dialog, never calls `rootctl`, and
+never changes grant state.
+
+Run it with a bounded per-route socket timeout:
+
+```bash
+NONCE="manager-routes-$(date +%s)"
+$ADB shell am force-stop "$PKG"
+$ADB shell am start -W -n "$COMP" \
+  --es root_probe_nonce "$NONCE" \
+  --es root_probe_protocol manager-routes \
+  --el root_probe_protocol_timeout_ms 2000
+$ADB logcat -d -s RootProbe:V '*:S' | grep 'ROOT_PROBE_PROTOCOL_RESULT'
+```
+
+The expected JSON record has `status:"manager_routes_rejected"` and four
+route entries with `status:"rejected"`. Each response is the daemon's
+manager-only error (`root consent polling requires the MeoMeoRoot manager`,
+`root consent waiting requires the MeoMeoRoot manager`, `root consent decisions
+require the MeoMeoRoot manager`, or `root control requires the MeoMeoRoot
+manager`). `caller_uid` records the actual ordinary app UID; it is not taken
+from the launch extras.
+
+Interpret a non-success result as follows:
+
+- `transport_error`: the socket was unavailable, unreadable, timed out, or
+  returned an invalid frame. This is not evidence that the authorization policy
+  rejected the caller.
+- `policy_or_protocol_error`: the daemon returned an error that did not match
+  the manager-only contract. Inspect the daemon/image protocol revision.
+- `unexpected_response`: a status, exit, output, or consent response arrived
+  where manager rejection was required. Treat this as an authorization-gate
+  failure until investigated.
+- `manager_route_probe_failed`: at least one route was not rejected. This is a
+  gate failure, not a root grant result; the diagnostic still never runs a
+  root command.
+
+The timeout extra accepts 250 through 5,000 ms and defaults to 2,000 ms. The
+result is logged with the separate `ROOT_PROBE_PROTOCOL_RESULT` marker so the
+normal `ROOT_PROBE_RESULT` consent acceptance parser cannot mistake this
+diagnostic for a successful or denied `su` run.
+
 ## Consent cases
 
 For each case, clear any previous UID grant first. The dialog is shown by the

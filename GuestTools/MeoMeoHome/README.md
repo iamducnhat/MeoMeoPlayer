@@ -1,0 +1,53 @@
+# MeoMeoHome
+
+MeoMeoHome is the native Android 16 HOME surface used by the managed
+MeoMeoPlayer guest. It uses the platform View toolkit and PackageManager; the
+launcher does not add a second Android taskbar or a software navigation bar.
+
+## Runtime surface updates
+
+The Home activity keeps the bounded wallpaper material honest while it is
+visible:
+
+- `WindowManager.addCrossWindowBlurEnabledListener` tracks platform blur
+  capability on Android 12/API 31 and later.
+- A lifecycle-scoped receiver tracks `PowerManager.ACTION_POWER_SAVE_MODE_CHANGED`
+  and `Intent.ACTION_WALLPAPER_CHANGED`.
+- `WallpaperManager.getWallpaperId(FLAG_SYSTEM)` is sampled at creation,
+  `onStart()`, and `onResume()`, so a wallpaper changed while Home was in the
+  background is detected even though the broadcast receiver was stopped.
+- Visual callbacks are gated by the started/active lifecycle state; a queued
+  callback cannot rebuild an inactive activity after `onStop()`.
+- A lifecycle-scoped `ContentObserver` watches the read-only
+  `Settings.Global.disable_window_blurs` switch.
+- Android 16's high-contrast text listener updates the tonal fallback without
+  rebuilding the launcher. `onResume()` remains the compatibility resample.
+- A wallpaper change rebuilds the small Home tree while preserving the query,
+  drawer visibility, and Home scroll position. It does not reload wallpaper or
+  allocate a frame bitmap on every draw.
+
+The search pill and favorites dock use a cached `RenderNode` display list for
+their matching wallpaper rectangles. The path is hardware-only, bounded by a
+2,000,000-pixel padded node budget, and never reads a frame back through the
+CPU. Software canvas, power-save, disabled platform blur, high contrast, or an
+oversized node uses the opaque tonal fallback.
+
+If a RenderNode recording throws, the view records a transient failure and
+retries only after a lifecycle/effect/layout refresh. A node that exceeds the
+pixel budget remains on the fallback until its dimensions change. This avoids
+both a permanent fallback caused by one startup race and a per-frame retry
+loop.
+
+## Layout and accessibility
+
+The frosting layer is bound to the physical bounds of its real control with
+absolute `Gravity.LEFT`/`leftMargin` coordinates. It intentionally carries no
+relative margins, so RTL layout direction cannot reinterpret the blur layer's
+position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
+and a 48dp minimum where the surrounding control has a bounded height. Grid
+labels remain multiline and scrollable at large accessibility font scales.
+
+The current development package is MeoMeoHome 0.9.2, version code
+2026102201. Production installation still requires the platform certificate
+belonging to the managed Android image; the local build script defaults to a
+developer signature when no platform key is supplied.

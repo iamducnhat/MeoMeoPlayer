@@ -52,23 +52,39 @@ python3 Scripts/validate-managed-guest-upgrade-clone.py \
 source and clone receipts content-complete, including sparse disk files; the
 metadata-only mode remains available only for `--preflight-only`.
 
-The external fresh-guest receipt must be the full helper report with schema
-`meomeoplayer.host-gpu-validation.v1`, emitted by
-`Scripts/full-guest-shutdown-regression.py` through the shared HardwareSoak
-reporter. The validator does not infer success from a top-level `status`
-field. It requires an empty `errors` list, `guest_assertions.boot_completed`,
-`soak.completed=true`, `duration_requested_seconds >= 900`,
-`soak.target_seconds >= 900`, `soak.elapsed_seconds >= 900` and at least the
-requested and target durations, positive `soak.frames` and
-`soak.nonzero_rgb_frames`, matching positive frame counters, and zero RPC
-errors. It also requires `shutdown.clean_exit_zero=true` with
-`shutdown.engine_exit_code=0`, plus the full helper cleanup receipt:
-non-empty `cleanup.completed_at`, `cleanup.engine_exit_code=0`,
-`cleanup.canonical_mutated=false`, and `cleanup.owned_avd_mutated=false`.
-The candidate manifest/path, `managed_package.installed=false`, and canonical
-manifest/QEMU immutability checks remain separately mandatory. A boot-only or
-interrupted report is therefore rejected even when it has `errors: []` and a
-clean process exit.
+The external fresh-guest receipt must use exactly one of the two schemas
+accepted by the validator. They are alternate proof producers with separate
+required shapes; a partial report from either producer is rejected.
+
+* `meomeoplayer.host-gpu-validation.v1` is the full-guest report emitted by
+  `Scripts/full-guest-shutdown-regression.py` through the shared HardwareSoak
+  reporter. The validator does not infer success from a top-level `status`
+  field. It requires an empty `errors` list, `guest_assertions.boot_completed`,
+  `soak.completed=true`, `duration_requested_seconds >= 900`,
+  `soak.target_seconds >= 900`, `soak.elapsed_seconds >= 900` and at least the
+  requested and target durations, positive `soak.frames` and
+  `soak.nonzero_rgb_frames`, matching positive frame counters, and zero RPC
+  errors. It also requires `shutdown.clean_exit_zero=true` with
+  `shutdown.engine_exit_code=0`, plus the full helper cleanup receipt:
+  non-empty `cleanup.completed_at`, `cleanup.engine_exit_code=0`,
+  `cleanup.canonical_mutated=false`, and `cleanup.owned_avd_mutated=false`.
+  The candidate manifest/path, `managed_package.installed=false`, and
+  canonical manifest/QEMU immutability checks remain mandatory.
+* `meomeoplayer.managed-android-long-lifecycle.v1` is the final native Swift
+  `AndroidRuntime`/`DisplayBridge` lifecycle report. It must be
+  `status=passed`, `stage=complete`, error-free, bound to the exact candidate
+  package and its manifest, engine, ADB, image and inventory fingerprints, and
+  have equal `canonical_before`/`canonical_after` snapshots. Its claims must
+  confirm boot fencing, UID 0, frame progress, ANGLE/Metal hardware rendering,
+  no software renderer, zero runtime exit status, and clean netsim/runtime
+  cleanup. The Home/Settings offline workload and its frame-arrival progress
+  must each satisfy the native 900-second minimum, and post-stop diagnostics
+  must contain no new engine or runtime artifacts.
+
+For both schemas, a boot-only, interrupted, stale, candidate-mismatched, or
+canonical-mutating report fails closed. The native report may also be paired
+with the optional raw full-guest companion receipt; the CLI accepts that
+companion only when the primary fresh-boot proof uses the native schema.
 
 The offline gate proves the package family (`product`, product ID, variant,
 ABI, and API level), matching Android source tag/manifest/goldfish commits,
@@ -128,6 +144,28 @@ and hashed. The helper validates the file itself and records its SHA-256 in
 offline capture. `--preflight-only` may validate package inputs without this
 file because it does not boot a guest; every booting clone run requires it.
 
+The prepared external capture helper is
+`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/capture-primary-gms-baseline.py`.
+It requires an explicit private ADB port, serial, and output JSON path. For
+example, after confirming the live D53 endpoint and before shutting it down:
+
+```sh
+python3 /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/capture-primary-gms-baseline.py \
+  --adb "$PRIVATE_ADB" \
+  --apksigner "$APKSIGNER" \
+  --port 5040 \
+  --serial emulator-5554 \
+  --out "$E/primary-gms-baseline.json"
+```
+
+The helper uses only read-only ADB operations against that explicit endpoint,
+fences the boot ID and serial before and after the package capture, pulls the
+active APK paths into a host-side evidence directory, and verifies the guest
+and pulled SHA-256 values plus v3 signatures and certificate digests. It never
+launches a VM, starts or restarts an ADB server, changes guest state, or writes
+to guest userdata. It has not been run against the primary guest as part of
+preparation; the resulting JSON must be reviewed before the later clone run.
+
 Before cloning, the harness requires the source instance to be stopped and
 reads `qemu-img info --backing-chain --output=json` for every
 `userdata*.qcow2` in the D53 AVD, and separately checks any `cache*.qcow2`
@@ -152,12 +190,12 @@ chain position, format, and normalized backing binding. The report also keeps
 `source_userdata_only_receipt_before` field for the historical primary
 userdata-only view.
 
-The fresh-boot prerequisite accepts both the harness's explicit candidate
-receipt and the existing full-guest regression report shape. For the latter,
-an empty top-level `errors` list, nested `managed_package.manifest_sha256` and
-`package`, `guest_assertions.boot_completed`, `installed: false`, and the
-canonical immutability fields are still required; the candidate manifest and
-path must match exactly.
+The fresh-boot prerequisite is schema-dispatched. The full-guest shape uses
+the `meomeoplayer.host-gpu-validation.v1` gates above, while the native shape
+uses the complete `meomeoplayer.managed-android-long-lifecycle.v1` gates above;
+the validator does not silently reinterpret one as the other. In either path,
+the proof must bind to the exact candidate supplied on the command line and
+must prove that the canonical package remained unchanged.
 
 The report distinguishes what this gate can establish from what it cannot:
 

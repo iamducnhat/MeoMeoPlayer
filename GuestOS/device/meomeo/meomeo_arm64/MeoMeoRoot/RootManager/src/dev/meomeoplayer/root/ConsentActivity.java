@@ -5,6 +5,7 @@ package dev.meomeoplayer.root;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -58,6 +59,7 @@ public final class ConsentActivity extends Activity {
     private Button denyButton;
     private Button allowOnceButton;
     private Button alwaysAllowButton;
+    private ConsentScrollView consentScroll;
     private boolean decisionSubmitted;
     private boolean destroyed;
 
@@ -217,6 +219,12 @@ public final class ConsentActivity extends Activity {
             int width = Math.min(maxWidth, availableWidth - sideMargin * 2);
             int availableHeight = metrics.getBounds().height() - insets.top - insets.bottom;
             boolean shortWindow = availableHeight < dp(560);
+            // Leave room for the native AlertDialog title and its window
+            // insets. The custom scroll view then grows naturally below this
+            // bound and scrolls the full caller identity/actions at any font
+            // scale instead of clipping them.
+            int contentHeight = Math.max(dp(1), availableHeight - dp(96));
+            if (consentScroll != null) consentScroll.setMaxHeight(contentHeight);
             if (width > 0) {
                 if (shortWindow) {
                     // Keep a small edge margin while respecting a genuinely
@@ -265,7 +273,8 @@ public final class ConsentActivity extends Activity {
      * request and never trusts activity extras for identity.
      */
     private View buildConsentContent(RootConsentProtocol.Pending pending, Caller caller) {
-        ScrollView scroll = new ScrollView(this);
+        ConsentScrollView scroll = new ConsentScrollView(this);
+        consentScroll = scroll;
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setFocusable(true);
@@ -273,7 +282,7 @@ public final class ConsentActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24), 0, dp(24), dp(8));
+        content.setPaddingRelative(dp(24), 0, dp(24), dp(8));
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -286,7 +295,7 @@ public final class ConsentActivity extends Activity {
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             icon.setContentDescription("Icon for " + caller.label);
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(56), dp(56));
-            iconParams.rightMargin = dp(16);
+            iconParams.setMarginEnd(dp(16));
             identity.addView(icon, iconParams);
         }
 
@@ -297,32 +306,38 @@ public final class ConsentActivity extends Activity {
         TextView callerName = text(caller.label, 20, color(android.R.attr.textColorPrimary,
                 Color.WHITE));
         callerName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        callerName.setMaxLines(4);
+        callerName.setSingleLine(false);
+        callerName.setHorizontallyScrolling(false);
+        callerName.setMaxLines(Integer.MAX_VALUE);
+        callerName.setEllipsize(null);
+        callerName.setContentDescription("Requesting app: " + caller.label);
         callerCopy.addView(callerName);
         TextView request = text("is requesting elevated access", 15,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        request.setPadding(0, dp(4), 0, 0);
+        request.setPaddingRelative(0, dp(4), 0, 0);
         callerCopy.addView(request);
         identity.addView(callerCopy);
         content.addView(identity);
 
         TextView packages = text(caller.packageNames, 13,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        packages.setPadding(0, dp(14), 0, 0);
-        packages.setMaxLines(5);
-        packages.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        packages.setPaddingRelative(0, dp(14), 0, 0);
+        packages.setSingleLine(false);
+        packages.setHorizontallyScrolling(false);
+        packages.setMaxLines(Integer.MAX_VALUE);
+        packages.setEllipsize(null);
         packages.setContentDescription("Requesting packages: " + caller.packageNames);
         content.addView(packages);
 
         TextView uid = text("Android UID " + pending.uid, 13,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        uid.setPadding(0, dp(4), 0, 0);
+        uid.setPaddingRelative(0, dp(4), 0, 0);
         content.addView(uid);
 
         TextView explanation = text(
                 "Allow once approves only this waiting command. Always allow stores a grant for this UID until you revoke it.",
                 14, color(android.R.attr.textColorPrimary, Color.WHITE));
-        explanation.setPadding(0, dp(18), 0, 0);
+        explanation.setPaddingRelative(0, dp(18), 0, 0);
         explanation.setLineSpacing(0f, 1.12f);
         content.addView(explanation);
 
@@ -334,7 +349,7 @@ public final class ConsentActivity extends Activity {
         actions.setOrientation(shouldStackButtons()
                 ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END);
-        actions.setPadding(0, dp(20), 0, dp(8));
+        actions.setPaddingRelative(0, dp(20), 0, dp(8));
         content.addView(actions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -377,8 +392,8 @@ public final class ConsentActivity extends Activity {
     private void addInlineAction(LinearLayout actions, Button button) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        params.leftMargin = dp(2);
-        params.rightMargin = dp(2);
+        params.setMarginStart(dp(2));
+        params.setMarginEnd(dp(2));
         actions.addView(button, params);
     }
 
@@ -413,9 +428,11 @@ public final class ConsentActivity extends Activity {
         button.setTextSize(14);
         button.setMinHeight(dp(48));
         button.setMinWidth(dp(48));
-        button.setPadding(dp(12), dp(6), dp(12), dp(6));
+        button.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
         button.setGravity(Gravity.CENTER);
-        button.setMaxLines(2);
+        button.setSingleLine(false);
+        button.setMaxLines(Integer.MAX_VALUE);
+        button.setEllipsize(null);
         button.setHorizontallyScrolling(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         int primary = systemColor(isDark() ? "system_accent1_200" : "system_accent1_600",
@@ -550,6 +567,38 @@ public final class ConsentActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** A native ScrollView with an explicit viewport cap for short displays. */
+    private static final class ConsentScrollView extends ScrollView {
+        private int maxHeight = Integer.MAX_VALUE;
+
+        ConsentScrollView(Context context) {
+            super(context);
+        }
+
+        void setMaxHeight(int value) {
+            int bounded = Math.max(1, value);
+            if (maxHeight == bounded) return;
+            maxHeight = bounded;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (maxHeight == Integer.MAX_VALUE) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            int mode = MeasureSpec.getMode(heightMeasureSpec);
+            int size = MeasureSpec.getSize(heightMeasureSpec);
+            int cap = maxHeight;
+            if (mode == MeasureSpec.EXACTLY || mode == MeasureSpec.AT_MOST) {
+                cap = Math.min(cap, size);
+            }
+            super.onMeasure(widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(Math.max(1, cap), MeasureSpec.AT_MOST));
+        }
     }
 
     private static final class Caller {

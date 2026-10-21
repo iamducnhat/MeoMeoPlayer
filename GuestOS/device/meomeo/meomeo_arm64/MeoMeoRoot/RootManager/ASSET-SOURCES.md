@@ -42,5 +42,10 @@ does not redraw or fetch them at runtime.
 | Search | [`magnifying-glass-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/magnifying-glass-bold.svg) | `@drawable/phosphor_magnifying_glass_bold` | `e3a0e04a382593151944bf238229f4818b0df929f3bdd2604982e8f497cff0d3` |
 | Clear | [`x-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg) | `@drawable/phosphor_x_bold` | `9ed3a23b3d73b421769413b4c68a09985df1f8e68036591683c9577cdec79e79` |
 
+The root-consent foreground notification uses the same pinned Phosphor Bold
+`shield-check` source as the adaptive app icon. The notification copy resolves
+the authenticated caller UID to installed application labels before it is
+posted; it falls back to the UID when package metadata is unavailable.
+
 The upstream SVG source hashes are recorded in the MeoMeoHome table above;
 the pinned MIT notice is `assets-source/LICENSE-Phosphor.txt`.

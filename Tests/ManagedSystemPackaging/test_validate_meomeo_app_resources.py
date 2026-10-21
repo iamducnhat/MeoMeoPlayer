@@ -37,22 +37,27 @@ import sys
 apk = pathlib.Path(sys.argv[-1])
 name = apk.name
 if 'badging' in sys.argv:
-    if name.startswith('root') or name.startswith('missing-root'):
+    if name.startswith('old-root'):
         print("package: name='dev.meomeoplayer.root' versionCode='2026102102' versionName='0.5.1'")
+        print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
+    elif name.startswith('root') or name.startswith('missing-root'):
+        print("package: name='dev.meomeoplayer.root' versionCode='2026102201' versionName='0.5.2'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('old'):
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
     else:
-        print("package: name='dev.meomeoplayer.home' versionCode='2026102102' versionName='0.9.1'")
+        print("package: name='dev.meomeoplayer.home' versionCode='2026102201' versionName='0.9.2'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
 elif 'resources' in sys.argv:
-    if name.startswith('root') or name.startswith('missing-root'):
-        print('  type drawable id=02 entryCount=3')
+    if name.startswith('old-root') or name.startswith('root') or name.startswith('missing-root'):
+        print('  type drawable id=02 entryCount=4')
         if not name.startswith('missing-root-drawable'):
             print('    resource 0x7f020000 drawable/ic_root_foreground')
             print('    resource 0x7f020001 drawable/phosphor_magnifying_glass_bold')
-            print('    resource 0x7f020002 drawable/phosphor_x_bold')
+            if not name.startswith('missing-root-shield-id'):
+                print('    resource 0x7f020002 drawable/phosphor_shield_check_bold')
+            print('    resource 0x7f020003 drawable/phosphor_x_bold')
         print('  type mipmap id=03 entryCount=1')
         if not name.startswith('missing-root-adaptive'):
             print('    resource 0x7f030000 mipmap/ic_launcher')
@@ -109,10 +114,11 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
             archive.writestr("AndroidManifest.xml", b"compiled manifest")
             archive.writestr("resources.arsc", b"compiled resource table")
             if include_payloads:
-                if name.startswith("root") or name.startswith("missing-root"):
+                if name.startswith("old-root") or name.startswith("root") or name.startswith("missing-root"):
                     entries = (
                         "res/drawable/ic_root_foreground.xml",
                         "res/drawable/phosphor_magnifying_glass_bold.xml",
+                        "res/drawable/phosphor_shield_check_bold.xml",
                         "res/drawable/phosphor_x_bold.xml",
                         "res/mipmap-anydpi-v26/ic_launcher.xml",
                     )
@@ -140,6 +146,12 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                         entry
                         for entry in entries
                         if entry != "res/mipmap-anydpi-v26/ic_launcher.xml"
+                    )
+                if name == "missing-root-shield-payload.apk":
+                    entries = tuple(
+                        entry
+                        for entry in entries
+                        if entry != "res/drawable/phosphor_shield_check_bold.xml"
                     )
                 for entry in entries:
                     archive.writestr(entry, b"" if entry == empty_payload else b"payload")
@@ -178,6 +190,7 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
             [
                 "drawable/ic_root_foreground",
                 "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_shield_check_bold",
                 "drawable/phosphor_x_bold",
                 "mipmap/ic_launcher",
             ],
@@ -208,6 +221,13 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 self.apk("missing-root-adaptive-id.apk"),
             )
 
+    def test_rejects_root_apk_without_compiled_notification_icon_resource_id(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "phosphor_shield_check_bold"):
+            self.validate(
+                self.apk("home.apk"),
+                self.apk("missing-root-shield-id.apk"),
+            )
+
     def test_rejects_root_apk_without_adaptive_icon_payload_even_when_id_is_compiled(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "mipmap/ic_launcher"):
             self.validate(
@@ -215,9 +235,20 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 self.apk("missing-root-adaptive-payload.apk"),
             )
 
+    def test_rejects_root_apk_without_notification_icon_payload_even_when_id_is_compiled(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "phosphor_shield_check_bold"):
+            self.validate(
+                self.apk("home.apk"),
+                self.apk("missing-root-shield-payload.apk"),
+            )
+
     def test_rejects_stale_home_version_even_when_resources_are_present(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version"):
             self.validate(self.apk("old-home.apk"), self.apk("root.apk"))
+
+    def test_rejects_stale_root_version_even_when_resources_are_present(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version"):
+            self.validate(self.apk("home.apk"), self.apk("old-root.apk"))
 
     def test_rejects_different_platform_signer(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "different certificates"):

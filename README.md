@@ -36,6 +36,16 @@ vẫn mô tả immutable build receipt với `runtime_launch=false`; đó là me
 của candidate build, tách khỏi lượt live GUI `0018r1` đã launch. Formal native
 900-second proof và candidate promotion vẫn đang chờ.
 
+RootManager 0.5.2 đã cập nhật giao diện quản lý quyền theo hướng native Android
+16: trạng thái tìm kiếm được giữ qua cấu hình, danh sách nhóm theo UID vẫn
+được sắp xếp theo tên ứng dụng, cửa sổ consent cuộn theo viewport và font
+scale, xử lý IME/inset có tính đến cả bàn phím lẫn navigation bar, còn
+notification fallback dùng glyph Phosphor và nhãn caller đã resolve. APK
+0.5.2 hiện là candidate build kiểm tra source/package; chưa được cài vào
+guest và chưa được xem là runtime acceptance. Khóa ký platform của image không
+nằm trong workspace này, nên artifact local chỉ dùng khóa kiểm tra riêng cho
+đến khi pipeline image cung cấp cặp key/certificate đúng.
+
 Xem thêm [chuẩn bị công khai mã nguồn](Documentation/OpenSource.md).
 
 MeoMeoPlayer là ứng dụng SwiftUI native trên macOS Apple Silicon. Đường chạy

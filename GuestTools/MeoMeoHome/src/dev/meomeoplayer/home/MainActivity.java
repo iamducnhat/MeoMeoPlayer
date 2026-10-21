@@ -15,6 +15,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.ContentObserver;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -36,6 +37,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.net.Uri;
 import android.content.res.Configuration;
 import android.provider.Settings;
 import android.text.Editable;
@@ -50,6 +52,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -75,6 +78,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /**
  * A wallpaper-first native HOME activity for a MeoMeoPlayer guest.
@@ -95,6 +100,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_DRAWER_OPEN = "meomeo.home.drawer_open";
     private static final String STATE_HOME_POSITION = "meomeo.home.position";
     private static final String STATE_HOME_TOP = "meomeo.home.top";
+    private static final int UNKNOWN_WALLPAPER_ID = Integer.MIN_VALUE;
 
     private static final int ICON_NONE = 0;
     private static final int ICON_SETTINGS = 1;
@@ -214,6 +220,79 @@ public final class MainActivity extends Activity {
         }
     };
     private boolean packageReceiverRegistered;
+    private int observedSystemWallpaperId = UNKNOWN_WALLPAPER_ID;
+    private boolean activityStarted;
+
+    /**
+     * HOME owns only bounded wallpaper frosting. The platform can turn blur
+     * off while this activity remains visible, so these observers update the
+     * two chrome views without rebuilding the launcher or touching the guest
+     * renderer.
+     */
+    private final BroadcastReceiver visualStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent == null ? null : intent.getAction();
+            if (Intent.ACTION_WALLPAPER_CHANGED.equals(action)) {
+                mainHandler.post(() -> {
+                    if (!activityStarted || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    int currentId = readSystemWallpaperId();
+                    if (currentId != UNKNOWN_WALLPAPER_ID) {
+                        if (currentId == observedSystemWallpaperId) {
+                            return;
+                        }
+                        observedSystemWallpaperId = currentId;
+                    }
+                    rebuildHomePreservingState(true);
+                });
+            } else {
+                mainHandler.post(() -> {
+                    if (activityStarted && !isFinishing() && !isDestroyed()) {
+                        refreshFrostedChrome();
+                    }
+                });
+            }
+        }
+    };
+    private boolean visualStateReceiverRegistered;
+
+    private final ContentObserver blurSettingObserver = new ContentObserver(mainHandler) {
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
+            super.onChange(selfChange, uri);
+            if (activityStarted && !isFinishing() && !isDestroyed()) {
+                refreshFrostedChrome();
+            }
+        }
+    };
+    private boolean blurSettingObserverRegistered;
+
+    private final Executor mainExecutor = command -> mainHandler.post(command);
+    private final AccessibilityManager.HighContrastTextStateChangeListener
+            highContrastListener = enabled -> mainHandler.post(() -> {
+                if (!activityStarted || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (enabled != opaqueSurfaces) {
+                    opaqueSurfaces = enabled;
+                    refreshSurfaceAppearance();
+                } else {
+                    refreshFrostedChrome();
+                }
+            });
+    private boolean highContrastListenerRegistered;
+
+    private boolean crossWindowBlurEnabled = true;
+    private final Consumer<Boolean> crossWindowBlurListener = enabled -> mainHandler.post(() -> {
+        if (!activityStarted || isFinishing() || isDestroyed()) {
+            return;
+        }
+        crossWindowBlurEnabled = Boolean.TRUE.equals(enabled);
+        refreshFrostedChrome();
+    });
+    private boolean crossWindowBlurListenerRegistered;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -221,6 +300,7 @@ public final class MainActivity extends Activity {
         packageManager = getPackageManager();
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         showAllApps = preferences.getBoolean(PREF_SHOW_ALL_APPS, false);
+        observedSystemWallpaperId = readSystemWallpaperId();
         resolvePalette();
         opaqueSurfaces = highContrastTextEnabled();
         configureWindow();
@@ -250,13 +330,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        refreshWallpaperIfChanged();
         if (packageManager != null && appsGrid != null) {
             hideSystemBars();
-            boolean highContrast = highContrastTextEnabled();
-            if (highContrast != opaqueSurfaces) {
-                opaqueSurfaces = highContrast;
-                refreshSurfaceAppearance();
-            }
+            refreshHighContrastState(highContrastTextEnabled());
             // Re-evaluate the bounded wallpaper frosting on resume. Power
             // saver, the platform blur switch, and accessibility settings can
             // change while HOME is backgrounded; the view falls back to an
@@ -272,13 +349,27 @@ public final class MainActivity extends Activity {
         // so the guest HOME does not lose its task. Rebuild the lightweight
         // view tree with the new density/font/night palette and restore the
         // user's current query and scroll position.
+        super.onConfigurationChanged(newConfig);
+        rebuildHomePreservingState(true);
+    }
+
+    /**
+     * Rebuilds the small launcher tree after a configuration or wallpaper
+     * change while retaining the user's query, drawer state, and HOME scroll
+     * position. WallpaperManager returns a drawable snapshot, so reusing the
+     * old frosting view would leave the old wallpaper behind the controls.
+     */
+    private void rebuildHomePreservingState(boolean restoreDrawer) {
         String query = searchField == null ? "" : searchField.getText().toString();
-        boolean drawerWasOpen = searchOverlay != null
+        boolean drawerWasOpen = restoreDrawer && searchOverlay != null
                 && searchOverlay.getVisibility() == View.VISIBLE;
         int homeFirstPosition = appsGrid == null ? 0 : appsGrid.getFirstVisiblePosition();
         View homeFirstChild = appsGrid == null ? null : appsGrid.getChildAt(0);
         int homeFirstTop = homeFirstChild == null ? 0 : homeFirstChild.getTop();
-        super.onConfigurationChanged(newConfig);
+        int drawerFirstPosition = drawerGrid == null ? 0 : drawerGrid.getFirstVisiblePosition();
+        View drawerFirstChild = drawerGrid == null ? null : drawerGrid.getChildAt(0);
+        int drawerFirstTop = drawerFirstChild == null ? 0 : drawerFirstChild.getTop();
+
         resolvePalette();
         opaqueSurfaces = highContrastTextEnabled();
         configureWindow();
@@ -297,6 +388,54 @@ public final class MainActivity extends Activity {
         final int restoreTop = homeFirstTop;
         if (appsGrid != null && restorePosition > 0) {
             appsGrid.post(() -> appsGrid.setSelectionFromTop(restorePosition, restoreTop));
+        }
+        final int restoreDrawerPosition = drawerFirstPosition;
+        final int restoreDrawerTop = drawerFirstTop;
+        if (drawerWasOpen && drawerGrid != null && restoreDrawerPosition > 0) {
+            drawerGrid.post(() -> drawerGrid.setSelectionFromTop(
+                    restoreDrawerPosition, restoreDrawerTop));
+        }
+    }
+
+    private void refreshHighContrastState(boolean enabled) {
+        if (enabled != opaqueSurfaces) {
+            opaqueSurfaces = enabled;
+            refreshSurfaceAppearance();
+        } else {
+            refreshFrostedChrome();
+        }
+    }
+
+    private int readSystemWallpaperId() {
+        if (Build.VERSION.SDK_INT < 24) {
+            return UNKNOWN_WALLPAPER_ID;
+        }
+        try {
+            return WallpaperManager.getInstance(this).getWallpaperId(
+                    WallpaperManager.FLAG_SYSTEM);
+        } catch (RuntimeException ignored) {
+            // A restricted/headless guest may deny wallpaper metadata. The
+            // foreground broadcast path still reloads when it can observe the
+            // change, and the next successful sample establishes a baseline.
+            return UNKNOWN_WALLPAPER_ID;
+        }
+    }
+
+    private void refreshWallpaperIfChanged() {
+        if (!activityStarted || isFinishing() || isDestroyed()) {
+            return;
+        }
+        int currentId = readSystemWallpaperId();
+        if (currentId == UNKNOWN_WALLPAPER_ID) {
+            return;
+        }
+        if (observedSystemWallpaperId == UNKNOWN_WALLPAPER_ID) {
+            observedSystemWallpaperId = currentId;
+            return;
+        }
+        if (currentId != observedSystemWallpaperId) {
+            observedSystemWallpaperId = currentId;
+            rebuildHomePreservingState(true);
         }
     }
 
@@ -325,30 +464,135 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (packageReceiverRegistered) {
-            return;
+        activityStarted = true;
+        if (!packageReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+            filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            filter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(packageReceiver, filter);
+            }
+            packageReceiverRegistered = true;
         }
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
-        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
-        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
-        filter.addDataScheme("package");
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(packageReceiver, filter);
-        }
-        packageReceiverRegistered = true;
+        registerVisualStateObservers();
+        refreshWallpaperIfChanged();
     }
 
     @Override
     protected void onStop() {
+        activityStarted = false;
         mainHandler.removeCallbacks(refreshRunnable);
         if (packageReceiverRegistered) {
             unregisterReceiver(packageReceiver);
             packageReceiverRegistered = false;
         }
+        unregisterVisualStateObservers();
         super.onStop();
+    }
+
+    private void registerVisualStateObservers() {
+        if (!visualStateReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            filter.addAction(Intent.ACTION_WALLPAPER_CHANGED);
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(visualStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(visualStateReceiver, filter);
+                }
+                visualStateReceiverRegistered = true;
+            } catch (RuntimeException ignored) {
+                // A restricted guest may reject one protected broadcast. The
+                // content observer and onResume sample still keep frosting
+                // state correct when the activity can be resumed.
+            }
+        }
+
+        if (!blurSettingObserverRegistered) {
+            try {
+                getContentResolver().registerContentObserver(
+                        Settings.Global.getUriFor("disable_window_blurs"),
+                        false, blurSettingObserver);
+                blurSettingObserverRegistered = true;
+            } catch (RuntimeException ignored) {
+                // A restricted guest may deny observation. onResume still
+                // performs a fresh read before drawing the next surface.
+            }
+        }
+
+        if (!highContrastListenerRegistered && Build.VERSION.SDK_INT >= 36) {
+            try {
+                AccessibilityManager manager = (AccessibilityManager) getSystemService(
+                        Context.ACCESSIBILITY_SERVICE);
+                if (manager != null) {
+                    manager.addHighContrastTextStateChangeListener(
+                            mainExecutor, highContrastListener);
+                    highContrastListenerRegistered = true;
+                }
+            } catch (RuntimeException ignored) {
+                // The state is still sampled from onResume on builds where
+                // this flagged listener is unavailable.
+            }
+        }
+
+        if (!crossWindowBlurListenerRegistered && Build.VERSION.SDK_INT >= 31) {
+            try {
+                WindowManager manager = getWindowManager();
+                crossWindowBlurEnabled = manager.isCrossWindowBlurEnabled();
+                manager.addCrossWindowBlurEnabledListener(crossWindowBlurListener);
+                crossWindowBlurListenerRegistered = true;
+            } catch (RuntimeException ignored) {
+                // RenderEffect remains guarded by the hardware canvas and the
+                // explicit power/global blur checks below.
+            }
+        }
+        refreshHighContrastState(highContrastTextEnabled());
+        refreshFrostedChrome();
+    }
+
+    private void unregisterVisualStateObservers() {
+        if (visualStateReceiverRegistered) {
+            try {
+                unregisterReceiver(visualStateReceiver);
+            } catch (RuntimeException ignored) {
+                // The system may have removed a protected receiver already.
+            }
+            visualStateReceiverRegistered = false;
+        }
+        if (blurSettingObserverRegistered) {
+            try {
+                getContentResolver().unregisterContentObserver(blurSettingObserver);
+            } catch (RuntimeException ignored) {
+                // The observer may already have been removed by the guest.
+            }
+            blurSettingObserverRegistered = false;
+        }
+        if (highContrastListenerRegistered && Build.VERSION.SDK_INT >= 36) {
+            try {
+                AccessibilityManager manager = (AccessibilityManager) getSystemService(
+                        Context.ACCESSIBILITY_SERVICE);
+                if (manager != null) {
+                    manager.removeHighContrastTextStateChangeListener(highContrastListener);
+                }
+            } catch (RuntimeException ignored) {
+                // Nothing else is retained by HOME when the activity stops.
+            }
+            highContrastListenerRegistered = false;
+        }
+        if (crossWindowBlurListenerRegistered && Build.VERSION.SDK_INT >= 31) {
+            try {
+                getWindowManager().removeCrossWindowBlurEnabledListener(
+                        crossWindowBlurListener);
+            } catch (RuntimeException ignored) {
+                // The platform may remove the listener during window teardown.
+            }
+            crossWindowBlurListenerRegistered = false;
+        }
     }
 
     @Override
@@ -621,38 +865,47 @@ public final class MainActivity extends Activity {
 
     private void syncFrostedBounds(View control,
             WallpaperFrostedChromeView frostedView) {
-        if (control == null || frostedView == null
-                || control.getWidth() <= 0 || control.getHeight() <= 0) {
+        if (control == null || frostedView == null) {
+            return;
+        }
+        if (control.getVisibility() != View.VISIBLE) {
+            // A GONE control has no meaningful physical bounds. Mirror its
+            // state immediately instead of leaving the previous frosting
+            // rectangle visible for one layout pass.
+            frostedView.setVisibility(control.getVisibility());
+            return;
+        }
+        if (control.getWidth() <= 0 || control.getHeight() <= 0) {
             return;
         }
         ViewGroup.LayoutParams rawParams = frostedView.getLayoutParams();
-        FrameLayout.LayoutParams params = rawParams instanceof FrameLayout.LayoutParams
-                ? (FrameLayout.LayoutParams) rawParams
-                : frostedPlaceholderLayout();
         int left = control.getLeft();
         int top = control.getTop();
-        boolean changed = params.width != control.getWidth()
-                || params.height != control.getHeight()
-                || params.gravity != (Gravity.TOP | Gravity.LEFT)
-                || params.leftMargin != left
-                || params.topMargin != top
-                || params.rightMargin != 0
-                || params.bottomMargin != 0;
-        params.width = control.getWidth();
-        params.height = control.getHeight();
-        params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.leftMargin = left;
-        params.topMargin = top;
-        params.rightMargin = 0;
-        params.bottomMargin = 0;
-        if (Build.VERSION.SDK_INT >= 17) {
-            params.setMarginStart(left);
-            params.setMarginEnd(0);
-        }
-        if (changed) {
+        FrameLayout.LayoutParams params = rawParams instanceof FrameLayout.LayoutParams
+                ? (FrameLayout.LayoutParams) rawParams : null;
+        // This layer is positioned in physical parent coordinates. Relative
+        // margins are deliberately excluded: FrameLayout resolves start/end
+        // differently in RTL and would otherwise overwrite the physical
+        // leftMargin used by Gravity.LEFT. Create a clean params object when
+        // an older/reused one still carries relative-margin state.
+        boolean correct = params != null
+                && !params.isMarginRelative()
+                && params.width == control.getWidth()
+                && params.height == control.getHeight()
+                && params.gravity == (Gravity.TOP | Gravity.LEFT)
+                && params.leftMargin == left
+                && params.topMargin == top
+                && params.rightMargin == 0
+                && params.bottomMargin == 0;
+        if (!correct) {
+            params = new FrameLayout.LayoutParams(
+                    control.getWidth(), control.getHeight(),
+                    Gravity.TOP | Gravity.LEFT);
+            params.leftMargin = left;
+            params.topMargin = top;
             frostedView.setLayoutParams(params);
         }
-        frostedView.setVisibility(control.getVisibility());
+        frostedView.setVisibility(View.VISIBLE);
     }
 
     private View buildContent() {
@@ -1062,8 +1315,13 @@ public final class MainActivity extends Activity {
         TextView title = label("Search apps", 14, onSurfaceColor);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setIncludeFontPadding(false);
+        // Keep the native SP line metrics intact at accessibility font scale
+        // 2. The surrounding pill remains a 50dp placement surface, but the
+        // label itself must not be clipped by a 24dp child height.
+        title.setMinHeight(dp(48));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(24));
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         titleParams.setMarginStart(dp(8));
         pill.addView(title, titleParams);
         pill.setOnClickListener(view -> openSearchOverlay());
@@ -1100,7 +1358,9 @@ public final class MainActivity extends Activity {
         drawerTitle = label("All apps", 22, onSurfaceColor);
         drawerTitle.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         drawerTitle.setIncludeFontPadding(false);
-        drawerHeader.addView(drawerTitle, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        drawerTitle.setMinHeight(dp(48));
+        drawerHeader.addView(drawerTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         drawerHeaderClose = buildDrawerCloseButton();
         drawerHeader.addView(drawerHeaderClose, new LinearLayout.LayoutParams(dp(48), dp(48)));
         drawerContent.addView(drawerHeader);
@@ -1139,8 +1399,10 @@ public final class MainActivity extends Activity {
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         searchField.setBackgroundColor(Color.TRANSPARENT);
         searchField.setPaddingRelative(dp(10), 0, 0, 0);
+        searchField.setMinHeight(dp(48));
         searchField.setContentDescription("Search apps");
-        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(50), 1f));
+        searchRow.addView(searchField, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         clearSearchButton = new ImageButton(this);
         Drawable clearIcon = phosphorBoldIcon("x", onSurfaceVariantColor);
@@ -2211,6 +2473,7 @@ public final class MainActivity extends Activity {
         private boolean opaqueFallback;
         private boolean recordingDirty = true;
         private boolean recordingFailed;
+        private boolean recordingBudgetExceeded;
         private int recordedRootWidth = -1;
         private int recordedRootHeight = -1;
         private int recordedLeft = Integer.MIN_VALUE;
@@ -2267,6 +2530,7 @@ public final class MainActivity extends Activity {
             effectEnabled = false;
             recordingDirty = true;
             recordingFailed = false;
+            recordingBudgetExceeded = false;
             recordedRootWidth = -1;
             recordedRootHeight = -1;
             recordedLeft = Integer.MIN_VALUE;
@@ -2291,12 +2555,13 @@ public final class MainActivity extends Activity {
             boolean newEffectEnabled = !newOpaqueFallback && canUseWallpaperEffect();
             boolean changed = opaqueFallback != newOpaqueFallback
                     || effectEnabled != newEffectEnabled;
+            boolean retryTransientRecording = recordingFailed && !recordingBudgetExceeded;
             opaqueFallback = newOpaqueFallback;
             effectEnabled = newEffectEnabled;
             if (Build.VERSION.SDK_INT >= 31 && wallpaperNode != null && !effectEnabled) {
                 wallpaperNode.setRenderEffect(null);
             }
-            if (changed) {
+            if (changed || retryTransientRecording) {
                 markRecordingDirty();
             } else {
                 invalidate();
@@ -2305,6 +2570,9 @@ public final class MainActivity extends Activity {
 
         private boolean canUseWallpaperEffect() {
             if (Build.VERSION.SDK_INT < 31) {
+                return false;
+            }
+            if (!crossWindowBlurEnabled) {
                 return false;
             }
             try {
@@ -2334,6 +2602,7 @@ public final class MainActivity extends Activity {
         private void markRecordingDirty() {
             recordingDirty = true;
             recordingFailed = false;
+            recordingBudgetExceeded = false;
             recordedRootWidth = -1;
             recordedRootHeight = -1;
             recordedLeft = Integer.MIN_VALUE;
@@ -2364,7 +2633,8 @@ public final class MainActivity extends Activity {
         }
 
         private boolean recordWallpaperBackdrop() {
-            if (!effectEnabled || wallpaperNode == null || recordingFailed
+            if (!effectEnabled || wallpaperNode == null
+                    || recordingFailed || recordingBudgetExceeded
                     || getWidth() <= 0 || getHeight() <= 0) {
                 return false;
             }
@@ -2388,7 +2658,7 @@ public final class MainActivity extends Activity {
                     || nodeWidthLong > MAX_FROSTED_NODE_PIXELS
                     || nodeHeightLong > MAX_FROSTED_NODE_PIXELS
                     || nodeWidthLong * nodeHeightLong > MAX_FROSTED_NODE_PIXELS) {
-                recordingFailed = true;
+                recordingBudgetExceeded = true;
                 return false;
             }
             int nodeWidth = (int) nodeWidthLong;

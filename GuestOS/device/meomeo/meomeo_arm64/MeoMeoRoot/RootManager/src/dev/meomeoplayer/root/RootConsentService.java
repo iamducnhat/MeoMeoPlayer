@@ -10,6 +10,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.IBinder;
@@ -17,6 +19,9 @@ import android.os.Looper;
 import android.os.Build;
 import android.util.Log;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -142,7 +147,7 @@ public final class RootConsentService extends Service {
         // product loses its privilege allowlist. Keep a real notification
         // fallback visible even in that case; ConsentActivity cancels it as
         // soon as the native dialog is actually created.
-        showFallbackNotification();
+        showFallbackNotification(pending);
         Intent intent = new Intent(this, ConsentActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -171,8 +176,9 @@ public final class RootConsentService extends Service {
     }
 
     private boolean promoteToForeground() {
+        int icon = notificationIcon();
         Notification notification = new Notification.Builder(this, SERVICE_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setSmallIcon(icon)
                 .setContentTitle("MeoMeo Root is active")
                 .setContentText("Waiting for root access requests")
                 .setCategory(Notification.CATEGORY_SERVICE)
@@ -189,22 +195,74 @@ public final class RootConsentService extends Service {
         return true;
     }
 
-    private void showFallbackNotification() {
+    private void showFallbackNotification(RootConsentProtocol.Pending pending) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null) return;
         Intent intent = new Intent(this, ConsentActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String callerLabel = resolveCallerLabel(pending == null ? -1 : pending.uid);
         Notification notification = new Notification.Builder(this, REQUEST_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setSmallIcon(notificationIcon())
                 .setContentTitle("Root access request")
-                .setContentText("Open MeoMeo Root to review the waiting request")
+                .setContentText(callerLabel + " is waiting for root approval")
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_SYSTEM)
                 .build();
         manager.notify(REQUEST_NOTIFICATION_ID, notification);
+    }
+
+    private int notificationIcon() {
+        int icon = getResources().getIdentifier(
+                "phosphor_shield_check_bold", "drawable", getPackageName());
+        if (icon != 0) return icon;
+        // Keep a package-owned fallback for a damaged resource table; the
+        // normal packaged path above is always the Phosphor notification glyph.
+        int foreground = getResources().getIdentifier(
+                "ic_root_foreground", "drawable", getPackageName());
+        return foreground != 0 ? foreground : android.R.drawable.sym_def_app_icon;
+    }
+
+    /**
+     * Resolve the authenticated UID to the installed app labels at the point
+     * the request notification is created. If package metadata is unavailable,
+     * retain the UID so the notification never presents an invented identity.
+     */
+    private String resolveCallerLabel(int uid) {
+        if (uid < 0) return "An app";
+        PackageManager packageManager = getPackageManager();
+        String[] packages;
+        try {
+            packages = packageManager.getPackagesForUid(uid);
+        } catch (RuntimeException error) {
+            return "UID " + uid;
+        }
+        List<String> labels = new ArrayList<>();
+        if (packages != null) {
+            for (String packageName : packages) {
+                if (packageName == null || packageName.isEmpty()) continue;
+                try {
+                    ApplicationInfo info = packageManager.getApplicationInfo(packageName, 0);
+                    CharSequence label = packageManager.getApplicationLabel(info);
+                    labels.add(label == null || label.length() == 0
+                            ? packageName : label.toString());
+                } catch (PackageManager.NameNotFoundException ignored) {
+                    labels.add(packageName);
+                } catch (RuntimeException error) {
+                    labels.add(packageName);
+                }
+            }
+        }
+        if (labels.isEmpty()) return "UID " + uid;
+        Collections.sort(labels, String.CASE_INSENSITIVE_ORDER);
+        StringBuilder value = new StringBuilder();
+        for (String label : labels) {
+            if (value.length() > 0) value.append(", ");
+            value.append(label);
+        }
+        return value.toString();
     }
 
     static void cancelRequestNotification(Context context) {

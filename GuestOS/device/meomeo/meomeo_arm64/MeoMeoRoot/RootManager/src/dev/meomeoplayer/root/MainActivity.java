@@ -3,6 +3,7 @@
 
 package dev.meomeoplayer.root;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -17,11 +18,13 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
-import android.text.TextUtils;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -85,6 +88,8 @@ public final class MainActivity extends Activity {
     private TextView statusEyebrow;
     private SearchView appSearch;
     private Button appMenu;
+    private Button rootTestButton;
+    private View notificationRecovery;
     private Palette palette;
     private boolean updating;
     private boolean busy;
@@ -100,12 +105,29 @@ public final class MainActivity extends Activity {
         palette = Palette.from(this);
         configureSystemBars();
         setContentView(buildContent());
+        if (savedInstanceState != null) {
+            appQuery = savedInstanceState.getString(STATE_QUERY, "");
+            showSystemApps = savedInstanceState.getBoolean(STATE_SHOW_SYSTEM, false);
+            if (appSearch != null) appSearch.setQuery(appQuery, false);
+        }
+        updateNotificationRecoveryVisibility();
         refreshStatus();
+    }
+
+    private static final String STATE_QUERY = "dev.meomeoplayer.root.state.QUERY";
+    private static final String STATE_SHOW_SYSTEM = "dev.meomeoplayer.root.state.SHOW_SYSTEM";
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putString(STATE_QUERY, appQuery);
+        outState.putBoolean(STATE_SHOW_SYSTEM, showSystemApps);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        updateNotificationRecoveryVisibility();
         if (rootSwitch != null) refreshStatus();
     }
 
@@ -128,7 +150,7 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(16), dp(20), dp(24));
+        root.setPaddingRelative(dp(20), dp(16), dp(20), dp(24));
         scroll.addView(root);
 
         // Android 16 may place an application edge-to-edge when the device
@@ -136,15 +158,17 @@ public final class MainActivity extends Activity {
         // retaining the compact Pixel-like margins inside the app.
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
             int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            int bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            root.setPadding(dp(20), top + dp(16), dp(20), bottom + dp(24));
+            int navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            int imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            int bottom = Math.max(navigationBottom, imeBottom);
+            root.setPaddingRelative(dp(20), top + dp(16), dp(20), bottom + dp(24));
             return insets;
         });
 
         root.addView(buildTopBar());
 
         LinearLayout statusCard = surfaceCard();
-        statusCard.setPadding(dp(16), dp(16), dp(14), dp(14));
+        statusCard.setPaddingRelative(dp(16), dp(16), dp(14), dp(14));
         LinearLayout statusHeader = horizontalRow();
         statusIndicator = new View(this);
         statusIndicator.setBackground(round(palette.neutralIndicator, dp(99)));
@@ -153,19 +177,19 @@ public final class MainActivity extends Activity {
         indicatorParams.topMargin = dp(4);
         statusHeader.addView(statusIndicator, indicatorParams);
         LinearLayout statusCopy = verticalColumn();
-        statusCopy.setPadding(dp(10), 0, 0, 0);
+        statusCopy.setPaddingRelative(dp(10), 0, 0, 0);
         statusEyebrow = text("ROOT SERVICE", 11, palette.secondaryText);
         statusEyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         statusEyebrow.setLetterSpacing(0.08f);
         statusCopy.addView(statusEyebrow);
         state = text("Checking root service…", 17, palette.primaryText);
         state.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        state.setPadding(0, dp(3), 0, 0);
+        state.setPaddingRelative(0, dp(3), 0, 0);
         statusCopy.addView(state);
         TextView statusDetail = text(
                 "Choose which apps can use root commands below.",
                 13, palette.secondaryText);
-        statusDetail.setPadding(0, dp(4), 0, 0);
+        statusDetail.setPaddingRelative(0, dp(4), 0, 0);
         statusCopy.addView(statusDetail);
         statusHeader.addView(statusCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -173,7 +197,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout switchRow = horizontalRow();
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
-        switchRow.setPadding(0, dp(14), 0, 0);
+        switchRow.setPaddingRelative(0, dp(14), 0, 0);
         LinearLayout switchCopy = verticalColumn();
         TextView switchTitle = text("Root access for apps", 15, palette.primaryText);
         switchTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -196,14 +220,14 @@ public final class MainActivity extends Activity {
         root.addView(statusCard, sectionParams(0));
 
         LinearLayout policyCard = surfaceCard();
-        policyCard.setPadding(dp(16), dp(13), dp(16), dp(13));
+        policyCard.setPaddingRelative(dp(16), dp(13), dp(16), dp(13));
         TextView policyTitle = text("Access is granted per Android UID", 14, palette.primaryText);
         policyTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         policyCard.addView(policyTitle);
         TextView explanation = text(
                 "Apps sharing a UID receive the same access. Apps that are not listed stay denied.",
                 13, palette.secondaryText);
-        explanation.setPadding(0, dp(4), 0, 0);
+        explanation.setPaddingRelative(0, dp(4), 0, 0);
         policyCard.addView(explanation);
         root.addView(policyCard, sectionParams(dp(12)));
 
@@ -214,7 +238,7 @@ public final class MainActivity extends Activity {
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         appHeaderCopy.addView(appTitle);
         appsSummary = text("Loading apps…", 13, palette.secondaryText);
-        appsSummary.setPadding(0, dp(4), 0, 0);
+        appsSummary.setPaddingRelative(0, dp(4), 0, 0);
         appHeaderCopy.addView(appsSummary);
         appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -226,7 +250,7 @@ public final class MainActivity extends Activity {
         appMenu.setMinWidth(dp(72));
         appMenu.setOnClickListener(view -> showAppMenu());
         LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         menuParams.gravity = Gravity.CENTER_VERTICAL;
         appHeader.addView(appMenu, menuParams);
         root.addView(appHeader, sectionParams(dp(24)));
@@ -236,7 +260,7 @@ public final class MainActivity extends Activity {
         appSearch.setQueryHint("Search apps, packages, or UIDs");
         appSearch.setSubmitButtonEnabled(false);
         appSearch.setContentDescription("Search installed apps");
-        appSearch.setPadding(dp(4), 0, dp(4), 0);
+        appSearch.setPaddingRelative(dp(4), 0, dp(4), 0);
         appSearch.setBackground(round(palette.surfaceVariant, dp(28), palette.outlineSubtle));
         styleSearchField();
         appSearch.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
@@ -263,7 +287,7 @@ public final class MainActivity extends Activity {
         root.addView(appsContainer, sectionParams(dp(10)));
 
         LinearLayout testCard = surfaceCard();
-        testCard.setPadding(dp(16), dp(13), dp(16), dp(13));
+        testCard.setPaddingRelative(dp(16), dp(13), dp(16), dp(13));
         LinearLayout testHeader = horizontalRow();
         LinearLayout testCopy = verticalColumn();
         TextView testTitle = text("Test root access", 15, palette.primaryText);
@@ -273,15 +297,34 @@ public final class MainActivity extends Activity {
                 12, palette.secondaryText));
         testHeader.addView(testCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Button test = actionButton("Test", false);
-        test.setOnClickListener(view -> runRootTest());
-        test.setContentDescription("Test root access");
-        testHeader.addView(test, buttonParams());
+        rootTestButton = actionButton("Test", false);
+        rootTestButton.setOnClickListener(view -> runRootTest());
+        rootTestButton.setContentDescription("Test root access");
+        testHeader.addView(rootTestButton, buttonParams());
         testCard.addView(testHeader);
         testOutput = text("", 13, palette.secondaryText);
-        testOutput.setPadding(0, dp(12), 0, 0);
+        testOutput.setPaddingRelative(0, dp(12), 0, 0);
         testCard.addView(testOutput);
         root.addView(testCard, sectionParams(dp(20)));
+
+        LinearLayout notificationCard = surfaceCard();
+        notificationCard.setPaddingRelative(dp(16), dp(14), dp(16), dp(14));
+        TextView notificationTitle = text("Notifications are off", 15, palette.primaryText);
+        notificationTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        notificationCard.addView(notificationTitle);
+        TextView notificationDetail = text(
+                "MeoMeo Root uses notifications when Android cannot open an approval dialog directly.",
+                13, palette.secondaryText);
+        notificationDetail.setPaddingRelative(0, dp(4), 0, 0);
+        notificationCard.addView(notificationDetail);
+        Button notificationSettings = actionButton("Open notification settings", true);
+        notificationSettings.setContentDescription("Open MeoMeo Root notification settings");
+        notificationSettings.setOnClickListener(view -> openNotificationSettings());
+        LinearLayout.LayoutParams notificationButtonParams = buttonParams();
+        notificationButtonParams.topMargin = dp(10);
+        notificationCard.addView(notificationSettings, notificationButtonParams);
+        notificationRecovery = notificationCard;
+        root.addView(notificationCard, sectionParams(dp(12)));
         scroll.requestApplyInsets();
         return scroll;
     }
@@ -302,7 +345,7 @@ public final class MainActivity extends Activity {
                 searchText.setHintTextColor(palette.secondaryText);
                 searchText.setSingleLine(true);
                 searchText.setBackgroundColor(Color.TRANSPARENT);
-                searchText.setPadding(0, 0, 0, 0);
+                searchText.setPaddingRelative(0, 0, 0, 0);
             }
         }
         styleSearchIcon("search_mag_icon", "phosphor_magnifying_glass_bold");
@@ -349,14 +392,14 @@ public final class MainActivity extends Activity {
     private View buildTopBar() {
         LinearLayout bar = horizontalRow();
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(0, 0, 0, dp(14));
+        bar.setPaddingRelative(0, 0, 0, dp(14));
         ImageView mark = new ImageView(this);
         mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         mark.setContentDescription("MeoMeo Root");
         mark.setFocusable(false);
         LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        markParams.rightMargin = dp(12);
+        markParams.setMarginEnd(dp(12));
         bar.addView(mark, markParams);
         LinearLayout copy = verticalColumn();
         TextView title = text("MeoMeo Root", 22, palette.primaryText);
@@ -398,10 +441,37 @@ public final class MainActivity extends Activity {
         // Let the native Button measure its label. A fixed 88dp width clips
         // text when the user increases the system font scale.
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.gravity = Gravity.CENTER_VERTICAL;
-        params.leftMargin = dp(10);
+        params.setMarginStart(dp(10));
         return params;
+    }
+
+    private boolean notificationsDisabled() {
+        if (Build.VERSION.SDK_INT < 33) return false;
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void updateNotificationRecoveryVisibility() {
+        if (notificationRecovery == null) return;
+        notificationRecovery.setVisibility(notificationsDisabled() ? View.VISIBLE : View.GONE);
+    }
+
+    private void openNotificationSettings() {
+        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        try {
+            startActivity(intent);
+        } catch (RuntimeException error) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException fallbackError) {
+                Toast.makeText(this, "Open Android Settings to allow MeoMeo Root notifications.",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void refreshStatus() {
@@ -476,7 +546,7 @@ public final class MainActivity extends Activity {
             appsSummaryFailure = "Couldn't list installed apps: " + error;
         }
         Collections.sort(apps, Comparator
-                .comparing((InstalledApp app) -> app.name.toLowerCase())
+                .comparing((InstalledApp app) -> app.name.toLowerCase(java.util.Locale.ROOT))
                 .thenComparing(app -> app.packageName));
         return apps;
     }
@@ -524,13 +594,13 @@ public final class MainActivity extends Activity {
             group.add(app);
         }
         Set<Integer> includedUids = new HashSet<>();
-        String query = appQuery.toLowerCase();
+        String query = appQuery.toLowerCase(java.util.Locale.ROOT);
         for (InstalledApp app : apps) {
             boolean granted = status.grantedUids.contains(app.uid);
             boolean visibleByDefault = showSystemApps || app.launchable || granted;
             if (!visibleByDefault) continue;
-            if (query.isEmpty() || app.name.toLowerCase().contains(query)
-                    || app.packageName.toLowerCase().contains(query)
+            if (query.isEmpty() || app.name.toLowerCase(java.util.Locale.ROOT).contains(query)
+                    || app.packageName.toLowerCase(java.util.Locale.ROOT).contains(query)
                     || Integer.toString(app.uid).contains(query)) {
                 includedUids.add(app.uid);
             }
@@ -542,7 +612,17 @@ public final class MainActivity extends Activity {
             if (group != null) grouped.put(uid, group);
         }
         List<Integer> uids = new ArrayList<>(grouped.keySet());
-        Collections.sort(uids);
+        // Keep one row per UID, but order rows by the same human-facing app
+        // name used by the package list. Shared-UID semantics remain intact.
+        Collections.sort(uids, (left, right) -> {
+            InstalledApp leftApp = grouped.get(left).get(0);
+            InstalledApp rightApp = grouped.get(right).get(0);
+            int byName = leftApp.name.compareToIgnoreCase(rightApp.name);
+            if (byName != 0) return byName;
+            int byPackage = leftApp.packageName.compareToIgnoreCase(rightApp.packageName);
+            if (byPackage != 0) return byPackage;
+            return Integer.compare(left, right);
+        });
         int visibleCount = 0;
         for (Integer uid : uids) visibleCount += grouped.get(uid).size();
         String summary = visibleCount + " apps  ·  " + uids.size() + " UIDs  ·  "
@@ -582,18 +662,18 @@ public final class MainActivity extends Activity {
 
     private void renderEmptyState(String title, String detail, final Runnable action) {
         LinearLayout empty = surfaceCard();
-        empty.setPadding(dp(16), dp(16), dp(16), dp(16));
+        empty.setPaddingRelative(dp(16), dp(16), dp(16), dp(16));
         TextView titleView = text(title, 15, palette.primaryText);
         titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         empty.addView(titleView);
         TextView detailView = text(detail, 13, palette.secondaryText);
-        detailView.setPadding(0, dp(4), 0, 0);
+        detailView.setPaddingRelative(0, dp(4), 0, 0);
         empty.addView(detailView);
         if (action != null) {
             Button clear = actionButton("Clear search", true);
             clear.setOnClickListener(view -> action.run());
             LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             button.topMargin = dp(10);
             empty.addView(clear, button);
         }
@@ -603,7 +683,7 @@ public final class MainActivity extends Activity {
     private void renderAppGroup(RootStatus status, int uid, List<InstalledApp> group) {
         LinearLayout row = horizontalRow();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(8), dp(9));
+        row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
         row.setBackground(makeRowBackground());
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
@@ -614,7 +694,7 @@ public final class MainActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         icon.setContentDescription(first.name + " icon");
         LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-        iconParams.rightMargin = dp(10);
+        iconParams.setMarginEnd(dp(10));
         row.addView(icon, iconParams);
 
         LinearLayout details = verticalColumn();
@@ -634,15 +714,19 @@ public final class MainActivity extends Activity {
         }
         TextView name = text(labels.toString(), 15, palette.primaryText);
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setSingleLine(false);
+        name.setHorizontallyScrolling(false);
+        name.setMaxLines(Integer.MAX_VALUE);
+        name.setEllipsize(null);
         details.addView(name);
         details.addView(text("UID " + uid + (group.size() > 1 ? "  ·  shared by multiple apps" : ""),
                 12, palette.secondaryText));
         TextView packageText = text(packages.toString(), 12, palette.tertiaryText);
-        packageText.setMaxLines(2);
-        packageText.setEllipsize(TextUtils.TruncateAt.END);
-        packageText.setPadding(0, dp(3), 0, 0);
+        packageText.setSingleLine(false);
+        packageText.setHorizontallyScrolling(false);
+        packageText.setMaxLines(Integer.MAX_VALUE);
+        packageText.setEllipsize(null);
+        packageText.setPaddingRelative(0, dp(3), 0, 0);
         details.addView(packageText);
         row.addView(details);
 
@@ -663,7 +747,7 @@ public final class MainActivity extends Activity {
     private void renderOrphanGrant(RootStatus status, int uid) {
         LinearLayout row = horizontalRow();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(8), dp(9));
+        row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
         row.setBackground(round(palette.warningContainer, dp(18)));
 
         View warningIndicator = new View(this);
@@ -672,7 +756,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(dp(12), dp(12));
         indicatorParams.gravity = Gravity.TOP;
         indicatorParams.topMargin = dp(5);
-        indicatorParams.rightMargin = dp(14);
+        indicatorParams.setMarginEnd(dp(14));
         row.addView(warningIndicator, indicatorParams);
 
         LinearLayout details = verticalColumn();
@@ -700,6 +784,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showAppMenu() {
+        if (busy || appMenu == null || !appMenu.isEnabled()) return;
         PopupMenu menu = new PopupMenu(this, appMenu);
         android.view.MenuItem systemApps = menu.getMenu().add("Show system apps");
         systemApps.setCheckable(true);
@@ -793,6 +878,8 @@ public final class MainActivity extends Activity {
     private void setBusy(boolean value) {
         busy = value;
         if (rootSwitch != null) rootSwitch.setEnabled(!value);
+        if (appMenu != null) appMenu.setEnabled(!value);
+        if (rootTestButton != null) rootTestButton.setEnabled(!value);
         if (appsContainer != null) {
             for (int index = 0; index < appsContainer.getChildCount(); index++) {
                 setActionsEnabled(appsContainer.getChildAt(index), !value);
@@ -906,7 +993,11 @@ public final class MainActivity extends Activity {
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(48));
         button.setMinWidth(dp(80));
-        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setSingleLine(false);
+        button.setMaxLines(Integer.MAX_VALUE);
+        button.setEllipsize(null);
+        button.setHorizontallyScrolling(false);
+        button.setPaddingRelative(dp(10), dp(6), dp(10), dp(6));
         button.setBackground(buttonBackground(tonal));
         button.setFocusable(true);
         button.setContentDescription(label);

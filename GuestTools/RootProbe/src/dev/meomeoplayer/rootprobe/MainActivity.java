@@ -5,6 +5,8 @@ package dev.meomeoplayer.rootprobe;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
@@ -13,12 +15,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -32,14 +38,50 @@ import java.util.concurrent.TimeUnit;
  * The app has no runtime permissions and does not inspect another process. It
  * emits one JSON log line per launch so the host can verify the caller UID,
  * the app-side su result, and the nonce belonging to one fenced guest boot.
+ *
+ * An explicit {@code root_probe_protocol=manager-routes} launch extra selects a
+ * separate diagnostic. It opens the daemon's real filesystem LocalSocket from
+ * this ordinary app UID and sends the wire protocol requests reserved for
+ * MeoMeoRoot. It never sends a run command, so it cannot create a consent
+ * request or obtain root as a side effect.
  */
 public final class MainActivity extends Activity {
     private static final String TAG = "RootProbe";
     private static final String RESULT_MARKER = "ROOT_PROBE_RESULT ";
+    private static final String PROTOCOL_RESULT_MARKER = "ROOT_PROBE_PROTOCOL_RESULT ";
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
     private static final long DEFAULT_COMMAND_TIMEOUT_MS = 5_000L;
     private static final long MAX_COMMAND_TIMEOUT_MS = 60_000L;
     private static final long MIN_COMMAND_TIMEOUT_MS = 1_000L;
+    private static final String PROTOCOL_DIAGNOSTIC_EXTRA = "root_probe_protocol";
+    private static final String MANAGER_ROUTES_DIAGNOSTIC = "manager-routes";
+    private static final String PROTOCOL_TIMEOUT_EXTRA = "root_probe_protocol_timeout_ms";
+    private static final long DEFAULT_PROTOCOL_TIMEOUT_MS = 2_000L;
+    private static final long MIN_PROTOCOL_TIMEOUT_MS = 250L;
+    private static final long MAX_PROTOCOL_TIMEOUT_MS = 5_000L;
+    private static final String ROOT_SOCKET_PATH = "/dev/socket/meomeorootd";
+    private static final byte PROTOCOL_VERSION = 1;
+    private static final int FRAME_HEADER_BYTES = 12;
+    private static final int MAX_PROTOCOL_PAYLOAD_BYTES = 1024 * 1024;
+    private static final int MAX_DIAGNOSTIC_RESPONSE_BYTES = 16 * 1024;
+    private static final int REQUEST_CONSENT_POLL = 4;
+    private static final int REQUEST_CONSENT_DECISION = 5;
+    private static final int REQUEST_CONSENT_WAIT = 6;
+    private static final int REQUEST_CONTROL = 2;
+    private static final int RESPONSE_OUTPUT = 1;
+    private static final int RESPONSE_EXIT = 2;
+    private static final int RESPONSE_STATUS = 3;
+    private static final int RESPONSE_ERROR = 4;
+    private static final int RESPONSE_CONSENT = 5;
+    private static final byte CONTROL_STATUS = 3;
+    private static final String ERROR_CONSENT_POLLING =
+            "root consent polling requires the MeoMeoRoot manager\n";
+    private static final String ERROR_CONSENT_WAITING =
+            "root consent waiting requires the MeoMeoRoot manager\n";
+    private static final String ERROR_CONSENT_DECISIONS =
+            "root consent decisions require the MeoMeoRoot manager\n";
+    private static final String ERROR_ROOT_CONTROL =
+            "root control requires the MeoMeoRoot manager\n";
     /** Test-only launch override for the 45-second native consent window. */
     private static final String COMMAND_TIMEOUT_EXTRA =
             "root_probe_command_timeout_ms";
@@ -49,6 +91,8 @@ public final class MainActivity extends Activity {
     private TextView resultView;
     private String nonce = "manual";
     private long commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS;
+    private String protocolDiagnostic;
+    private long protocolTimeoutMs = DEFAULT_PROTOCOL_TIMEOUT_MS;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,6 +100,7 @@ public final class MainActivity extends Activity {
         setContentView(buildContent());
         readNonce(getIntent());
         readCommandTimeout(getIntent());
+        readProtocolDiagnostic(getIntent());
         runProbe();
     }
 
@@ -65,6 +110,7 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         readNonce(intent);
         readCommandTimeout(intent);
+        readProtocolDiagnostic(intent);
         runProbe();
     }
 
@@ -130,9 +176,56 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void readProtocolDiagnostic(android.content.Intent intent) {
+        protocolDiagnostic = null;
+        protocolTimeoutMs = DEFAULT_PROTOCOL_TIMEOUT_MS;
+        if (intent == null) return;
+        String requested = intent.getStringExtra(PROTOCOL_DIAGNOSTIC_EXTRA);
+        if (MANAGER_ROUTES_DIAGNOSTIC.equals(requested)) {
+            protocolDiagnostic = requested;
+        } else if (requested != null && !requested.trim().isEmpty()) {
+            Log.w(TAG, "Ignoring unknown root protocol diagnostic: " + requested);
+        }
+        Object rawTimeout = intent.getExtras() == null
+                ? null : intent.getExtras().get(PROTOCOL_TIMEOUT_EXTRA);
+        String timeoutText = rawTimeout instanceof String
+                ? (String) rawTimeout
+                : rawTimeout instanceof Number ? String.valueOf(rawTimeout) : null;
+        if (timeoutText == null || timeoutText.trim().isEmpty()) return;
+        try {
+            long parsed = Long.parseLong(timeoutText.trim());
+            if (parsed < MIN_PROTOCOL_TIMEOUT_MS || parsed > MAX_PROTOCOL_TIMEOUT_MS) {
+                Log.w(TAG, "Ignoring out-of-range root protocol timeout: " + parsed
+                        + "ms; using default " + DEFAULT_PROTOCOL_TIMEOUT_MS + "ms");
+                return;
+            }
+            protocolTimeoutMs = parsed;
+        } catch (NumberFormatException error) {
+            Log.w(TAG, "Ignoring invalid root protocol timeout extra", error);
+        }
+    }
+
     private void runProbe() {
         final String requestedNonce = nonce;
         final long requestedTimeoutMs = commandTimeoutMs;
+        final String requestedDiagnostic = protocolDiagnostic;
+        final long requestedProtocolTimeoutMs = protocolTimeoutMs;
+        if (MANAGER_ROUTES_DIAGNOSTIC.equals(requestedDiagnostic)) {
+            if (resultView != null) {
+                resultView.setText("Running manager-route rejection probe…");
+            }
+            executor.execute(() -> {
+                ProtocolDiagnosticResult result = executeManagerRouteDiagnostic(
+                        requestedNonce, requestedProtocolTimeoutMs);
+                if (!destroyed) {
+                    runOnUiThread(() -> {
+                        if (resultView != null) resultView.setText(result.summary());
+                    });
+                }
+                Log.i(TAG, PROTOCOL_RESULT_MARKER + result.toJSON());
+            });
+            return;
+        }
         if (resultView != null) resultView.setText("Running app UID root probe…");
         executor.execute(() -> {
             ProbeResult result = executeProbe(requestedNonce, requestedTimeoutMs);
@@ -216,6 +309,168 @@ public final class MainActivity extends Activity {
         if (remaining > 0) output.write(bytes, 0, Math.min(bytes.length, remaining));
     }
 
+    /**
+     * Sends only manager-owned request types over the daemon's real socket.
+     * This is deliberately separate from the normal {@code su -c} probe: an
+     * ordinary app must be able to demonstrate that it cannot poll, wait,
+     * decide or control the root manager queue, without creating a root
+     * consent dialog of its own.
+     */
+    private ProtocolDiagnosticResult executeManagerRouteDiagnostic(
+            String requestedNonce, long timeoutMs) {
+        List<ProtocolRouteResult> routes = new ArrayList<>();
+        routes.add(runProtocolRoute("consent-poll", REQUEST_CONSENT_POLL,
+                new byte[0], ERROR_CONSENT_POLLING, timeoutMs));
+        routes.add(runProtocolRoute("consent-wait", REQUEST_CONSENT_WAIT,
+                new byte[0], ERROR_CONSENT_WAITING, timeoutMs));
+        routes.add(runProtocolRoute("consent-decision", REQUEST_CONSENT_DECISION,
+                forgedDecisionPayload(), ERROR_CONSENT_DECISIONS, timeoutMs));
+        routes.add(runProtocolRoute("control-status", REQUEST_CONTROL,
+                new byte[]{CONTROL_STATUS}, ERROR_ROOT_CONTROL, timeoutMs));
+        boolean allRejected = true;
+        for (ProtocolRouteResult route : routes) {
+            allRejected &= route.rejected;
+        }
+        return new ProtocolDiagnosticResult(
+                requestedNonce,
+                getPackageName(),
+                Process.myPid(),
+                Process.myUid(),
+                timeoutMs,
+                allRejected ? "manager_routes_rejected" : "manager_route_probe_failed",
+                routes);
+    }
+
+    private static byte[] forgedDecisionPayload() {
+        // The daemon authenticates the peer before validating this payload.
+        // Use a nonzero request ID and allow-always value to exercise the
+        // manager-only decision route without targeting a real pending record.
+        byte[] payload = new byte[16];
+        putLongLittleEndian(payload, 0, 0x0102030405060708L);
+        payload[8] = 2; // ConsentDecision::kAllowAlways.
+        return payload;
+    }
+
+    private ProtocolRouteResult runProtocolRoute(String route, int requestType,
+            byte[] payload, String expectedError, long timeoutMs) {
+        long started = System.nanoTime();
+        LocalSocket socket = new LocalSocket();
+        try {
+            socket.setSoTimeout((int) timeoutMs);
+            socket.connect(new LocalSocketAddress(
+                    ROOT_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM));
+            OutputStream output = socket.getOutputStream();
+            output.write(makeFrame(requestType, payload));
+            output.flush();
+            ProtocolResponse response = readProtocolResponse(socket.getInputStream());
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            // Compare the complete route-specific daemon response. A broad
+            // substring match could turn an unexpected protocol error into a
+            // false pass if a future error message happens to contain the same
+            // phrase.
+            boolean rejected = response.kind == RESPONSE_ERROR
+                    && expectedError.equals(response.text);
+            String status = rejected ? "rejected" : response.kind == RESPONSE_ERROR
+                    ? "policy_or_protocol_error" : "unexpected_response";
+            return new ProtocolRouteResult(route, requestType, status, rejected,
+                    response.kind, response.exitCode, response.text, elapsed);
+        } catch (IOException error) {
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            return new ProtocolRouteResult(route, requestType, "transport_error", false,
+                    0, 125, error.getClass().getSimpleName() + ": " + error.getMessage(),
+                    elapsed);
+        } finally {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // The diagnostic result already records the protocol outcome.
+            }
+        }
+    }
+
+    private static byte[] makeFrame(int requestType, byte[] payload) {
+        if (payload.length > MAX_PROTOCOL_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("diagnostic payload is too large");
+        }
+        byte[] frame = new byte[FRAME_HEADER_BYTES + payload.length];
+        frame[0] = 'M';
+        frame[1] = 'M';
+        frame[2] = 'R';
+        frame[3] = 'P';
+        frame[4] = PROTOCOL_VERSION;
+        frame[5] = (byte) requestType;
+        // frame[6..7] are the reserved little-endian uint16 and remain zero.
+        putIntLittleEndian(frame, 8, payload.length);
+        System.arraycopy(payload, 0, frame, FRAME_HEADER_BYTES, payload.length);
+        return frame;
+    }
+
+    private static ProtocolResponse readProtocolResponse(InputStream input) throws IOException {
+        byte[] header = new byte[FRAME_HEADER_BYTES];
+        for (int frameCount = 0; frameCount < 16; frameCount++) {
+            readFully(input, header, 0, header.length);
+            if (header[0] != 'M' || header[1] != 'M' || header[2] != 'R' || header[3] != 'P'
+                    || header[4] != PROTOCOL_VERSION || header[6] != 0 || header[7] != 0) {
+                throw new IOException("invalid MeoMeo root response header");
+            }
+            int payloadSize = readIntLittleEndian(header, 8);
+            if (payloadSize < 0 || payloadSize > MAX_PROTOCOL_PAYLOAD_BYTES) {
+                throw new IOException("invalid MeoMeo root response payload size");
+            }
+            if (payloadSize > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
+                throw new IOException("diagnostic response payload exceeded bound");
+            }
+            byte[] payload = new byte[payloadSize];
+            readFully(input, payload, 0, payload.length);
+            int responseType = header[5] & 0xff;
+            if (responseType == RESPONSE_ERROR) {
+                return new ProtocolResponse(responseType, 125,
+                        new String(payload, StandardCharsets.UTF_8));
+            }
+            if (responseType == RESPONSE_EXIT) {
+                if (payload.length != 4) {
+                    throw new IOException("invalid MeoMeo root exit payload");
+                }
+                return new ProtocolResponse(responseType, readIntLittleEndian(payload, 0), "");
+            }
+            // A manager-only diagnostic should never receive output, status or
+            // consent data. Continue reading a bounded number of frames so a
+            // malformed peer cannot make this probe wait indefinitely.
+        }
+        throw new IOException("too many MeoMeo root response frames");
+    }
+
+    private static void readFully(InputStream input, byte[] destination, int offset, int length)
+            throws IOException {
+        int cursor = offset;
+        while (cursor < offset + length) {
+            int count = input.read(destination, cursor, offset + length - cursor);
+            if (count < 0) throw new IOException("unexpected EOF from MeoMeo root daemon");
+            if (count == 0) continue;
+            cursor += count;
+        }
+    }
+
+    private static void putIntLittleEndian(byte[] target, int offset, int value) {
+        target[offset] = (byte) value;
+        target[offset + 1] = (byte) (value >>> 8);
+        target[offset + 2] = (byte) (value >>> 16);
+        target[offset + 3] = (byte) (value >>> 24);
+    }
+
+    private static void putLongLittleEndian(byte[] target, int offset, long value) {
+        for (int index = 0; index < 8; index++) {
+            target[offset + index] = (byte) (value >>> (index * 8));
+        }
+    }
+
+    private static int readIntLittleEndian(byte[] source, int offset) {
+        return (source[offset] & 0xff)
+                | ((source[offset + 1] & 0xff) << 8)
+                | ((source[offset + 2] & 0xff) << 16)
+                | ((source[offset + 3] & 0xff) << 24);
+    }
+
     private static final class CommandResult {
         final int exitCode;
         final String output;
@@ -286,6 +541,109 @@ public final class MainActivity extends Activity {
                     + "su exit=" + suExit + "\n"
                     + "su UID=" + (suUID == null ? "unknown" : suUID) + "\n"
                     + "command timeout ms=" + commandTimeoutMs;
+        }
+    }
+
+    private static final class ProtocolResponse {
+        final int kind;
+        final int exitCode;
+        final String text;
+
+        ProtocolResponse(int kind, int exitCode, String text) {
+            this.kind = kind;
+            this.exitCode = exitCode;
+            this.text = text == null ? "" : text;
+        }
+    }
+
+    private static final class ProtocolRouteResult {
+        final String route;
+        final int requestType;
+        final String status;
+        final boolean rejected;
+        final int responseType;
+        final int exitCode;
+        final String responseText;
+        final long elapsedMs;
+
+        ProtocolRouteResult(String route, int requestType, String status, boolean rejected,
+                int responseType, int exitCode, String responseText, long elapsedMs) {
+            this.route = route;
+            this.requestType = requestType;
+            this.status = status;
+            this.rejected = rejected;
+            this.responseType = responseType;
+            this.exitCode = exitCode;
+            this.responseText = responseText == null ? "" : responseText;
+            this.elapsedMs = elapsedMs;
+        }
+
+        JSONObject toJSON() throws JSONException {
+            JSONObject object = new JSONObject();
+            object.put("route", route);
+            object.put("request_type", requestType);
+            object.put("status", status);
+            object.put("rejected", rejected);
+            object.put("response_type", responseType);
+            object.put("exit_code", exitCode);
+            object.put("response_text", responseText);
+            object.put("elapsed_ms", elapsedMs);
+            return object;
+        }
+    }
+
+    private static final class ProtocolDiagnosticResult {
+        final String nonce;
+        final String packageName;
+        final int pid;
+        final int callerUID;
+        final long timeoutMs;
+        final String status;
+        final List<ProtocolRouteResult> routes;
+
+        ProtocolDiagnosticResult(String nonce, String packageName, int pid, int callerUID,
+                long timeoutMs, String status, List<ProtocolRouteResult> routes) {
+            this.nonce = nonce;
+            this.packageName = packageName;
+            this.pid = pid;
+            this.callerUID = callerUID;
+            this.timeoutMs = timeoutMs;
+            this.status = status;
+            this.routes = routes;
+        }
+
+        String toJSON() {
+            JSONObject object = new JSONObject();
+            JSONArray routeArray = new JSONArray();
+            try {
+                for (ProtocolRouteResult route : routes) {
+                    routeArray.put(route.toJSON());
+                }
+                object.put("nonce", nonce);
+                object.put("package", packageName);
+                object.put("pid", pid);
+                object.put("caller_uid", callerUID);
+                object.put("socket", ROOT_SOCKET_PATH);
+                object.put("protocol_version", PROTOCOL_VERSION);
+                object.put("timeout_ms", timeoutMs);
+                object.put("status", status);
+                object.put("routes", routeArray);
+            } catch (JSONException impossible) {
+                return "{\"status\":\"internal_error\"}";
+            }
+            return object.toString();
+        }
+
+        String summary() {
+            StringBuilder summary = new StringBuilder();
+            summary.append("manager routes: ").append(status).append('\n')
+                    .append("caller UID=").append(callerUID)
+                    .append(", timeout ms=").append(timeoutMs).append('\n');
+            for (ProtocolRouteResult route : routes) {
+                summary.append(route.route).append(": ").append(route.status)
+                        .append(" (").append(route.elapsedMs).append("ms)\n");
+            }
+            return summary.toString().trim();
         }
     }
 }
