@@ -97,6 +97,7 @@ public final class MainActivity extends Activity {
     private boolean showSystemApps;
     private String appQuery = "";
     private boolean compactLayout;
+    private boolean largeTextLayout;
     private RootStatus currentStatus;
     private List<InstalledApp> installedApps = Collections.emptyList();
     private String appsSummaryFailure;
@@ -147,6 +148,7 @@ public final class MainActivity extends Activity {
 
     private View buildContent() {
         compactLayout = isCompactWindow();
+        largeTextLayout = isLargeTextLayout();
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(palette.background);
         scroll.setFillViewport(true);
@@ -181,15 +183,17 @@ public final class MainActivity extends Activity {
                 dp(compactLayout ? 11 : 16),
                 dp(compactLayout ? 12 : 14),
                 dp(compactLayout ? 11 : 14));
-        LinearLayout statusHeader = horizontalRow();
+        LinearLayout statusHeader = largeTextLayout ? verticalColumn() : horizontalRow();
+        statusHeader.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         statusIndicator = new View(this);
         statusIndicator.setBackground(round(palette.neutralIndicator, dp(99)));
         LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(dp(10), dp(10));
         indicatorParams.gravity = Gravity.TOP;
-        indicatorParams.topMargin = dp(4);
+        indicatorParams.topMargin = dp(largeTextLayout ? 2 : 4);
+        if (largeTextLayout) indicatorParams.bottomMargin = dp(8);
         statusHeader.addView(statusIndicator, indicatorParams);
         LinearLayout statusCopy = verticalColumn();
-        statusCopy.setPaddingRelative(dp(10), 0, 0, 0);
+        statusCopy.setPaddingRelative(dp(largeTextLayout ? 0 : 10), 0, 0, 0);
         statusEyebrow = text("ROOT SERVICE", 11, palette.secondaryText);
         statusEyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         statusEyebrow.setLetterSpacing(0.08f);
@@ -198,12 +202,14 @@ public final class MainActivity extends Activity {
         state.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         state.setPaddingRelative(0, dp(compactLayout ? 2 : 3), 0, 0);
         statusCopy.addView(state);
-        statusHeader.addView(statusCopy, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        statusHeader.addView(statusCopy, largeTextLayout
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(statusHeader);
 
-        LinearLayout switchRow = horizontalRow();
-        switchRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout switchRow = largeTextLayout ? verticalColumn() : horizontalRow();
+        switchRow.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         switchRow.setPaddingRelative(0, dp(compactLayout ? 5 : 14), 0, 0);
         LinearLayout switchCopy = verticalColumn();
         TextView switchTitle = text("Root access for apps", 15, palette.primaryText);
@@ -212,8 +218,10 @@ public final class MainActivity extends Activity {
         rootAccessDetail = text("Root access is off by default.", 12,
                 palette.secondaryText);
         switchCopy.addView(rootAccessDetail);
-        switchRow.addView(switchCopy, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        switchRow.addView(switchCopy, largeTextLayout
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         rootSwitch = new Switch(this);
         rootSwitch.setContentDescription("Root access for apps");
         rootSwitch.setMinWidth(dp(52));
@@ -223,12 +231,21 @@ public final class MainActivity extends Activity {
         rootSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (!updating && !busy) updateRoot(checked);
         });
-        switchRow.addView(rootSwitch, new LinearLayout.LayoutParams(dp(56), dp(48)));
+        LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(dp(56), dp(48));
+        if (largeTextLayout) {
+            switchParams.gravity = Gravity.START;
+            switchParams.topMargin = dp(8);
+        }
+        switchRow.addView(rootSwitch, switchParams);
         statusCard.addView(switchRow);
         root.addView(statusCard, sectionParams(0));
 
-        LinearLayout appHeader = horizontalRow();
-        appHeader.setGravity(Gravity.CENTER_VERTICAL);
+        // At large accessibility scales a horizontal title/action row can no
+        // longer reserve a readable width for both controls. Stack the
+        // overflow action below the heading so the title and its summary keep
+        // their start edge and never sit underneath the button in RTL.
+        LinearLayout appHeader = largeTextLayout ? verticalColumn() : horizontalRow();
+        appHeader.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout appHeaderCopy = verticalColumn();
         TextView appTitle = text("App access", compactLayout ? 20 : 22, palette.primaryText);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -241,8 +258,14 @@ public final class MainActivity extends Activity {
                 12, palette.tertiaryText);
         uidPolicySummary.setPaddingRelative(0, dp(compactLayout ? 3 : 5), 0, 0);
         appHeaderCopy.addView(uidPolicySummary);
-        appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (largeTextLayout) {
+            appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        } else {
+            appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
         // Keep the overflow action as a labelled native button. A text label
         // remains legible at large font scales and avoids a legacy platform
         // glyph whose optical weight does not match the guest's icon family.
@@ -252,7 +275,8 @@ public final class MainActivity extends Activity {
         appMenu.setOnClickListener(view -> showAppMenu());
         LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        menuParams.gravity = Gravity.CENTER_VERTICAL;
+        menuParams.gravity = largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL;
+        if (largeTextLayout) menuParams.topMargin = dp(8);
         appHeader.addView(appMenu, menuParams);
         root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
 
@@ -281,7 +305,10 @@ public final class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams searchParams = sectionParams(dp(compactLayout ? 8 : 12));
-        searchParams.height = dp(compactLayout ? 52 : 56);
+        // SearchView's text follows the user's font scale. Give the native
+        // control enough vertical room for a two-times scale without clipping
+        // the baseline or its clear/search affordances.
+        searchParams.height = dp(largeTextLayout ? 76 : (compactLayout ? 52 : 56));
         root.addView(appSearch, searchParams);
 
         appsContainer = new LinearLayout(this);
@@ -293,19 +320,28 @@ public final class MainActivity extends Activity {
                 dp(compactLayout ? 11 : 13),
                 dp(compactLayout ? 14 : 16),
                 dp(compactLayout ? 11 : 13));
-        LinearLayout testHeader = horizontalRow();
+        LinearLayout testHeader = largeTextLayout ? verticalColumn() : horizontalRow();
+        testHeader.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout testCopy = verticalColumn();
         TextView testTitle = text("Test root access", 15, palette.primaryText);
         testTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         testCopy.addView(testTitle);
         testCopy.addView(text("Checks that the root service can run a privileged command.",
                 12, palette.secondaryText));
-        testHeader.addView(testCopy, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        testHeader.addView(testCopy, largeTextLayout
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         rootTestButton = actionButton("Test", false);
         rootTestButton.setOnClickListener(view -> runRootTest());
         rootTestButton.setContentDescription("Test root access");
-        testHeader.addView(rootTestButton, buttonParams());
+        LinearLayout.LayoutParams testButtonParams = buttonParams();
+        if (largeTextLayout) {
+            testButtonParams.setMarginStart(0);
+            testButtonParams.topMargin = dp(10);
+            testButtonParams.gravity = Gravity.START;
+        }
+        testHeader.addView(rootTestButton, testButtonParams);
         testCard.addView(testHeader);
         testOutput = text("", 13, palette.secondaryText);
         testOutput.setPaddingRelative(0, dp(12), 0, 0);
@@ -451,6 +487,10 @@ public final class MainActivity extends Activity {
             return configuration.orientation == Configuration.ORIENTATION_LANDSCAPE;
         }
         return configuration.screenHeightDp <= 640;
+    }
+
+    private boolean isLargeTextLayout() {
+        return getResources().getConfiguration().fontScale >= 1.3f;
     }
 
     private LinearLayout.LayoutParams sectionParams(int topMargin) {
@@ -709,8 +749,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderAppGroup(RootStatus status, int uid, List<InstalledApp> group) {
-        LinearLayout row = horizontalRow();
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = largeTextLayout ? verticalColumn() : horizontalRow();
+        row.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
         row.setBackground(makeRowBackground());
         row.setFocusable(true);
@@ -722,12 +762,15 @@ public final class MainActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         icon.setContentDescription(first.name + " icon");
         LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-        iconParams.setMarginEnd(dp(10));
+        iconParams.setMarginEnd(dp(largeTextLayout ? 0 : 10));
+        if (largeTextLayout) iconParams.bottomMargin = dp(8);
         row.addView(icon, iconParams);
 
         LinearLayout details = verticalColumn();
-        details.setLayoutParams(new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        details.setLayoutParams(largeTextLayout
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         StringBuilder labels = new StringBuilder();
         StringBuilder packages = new StringBuilder();
@@ -764,7 +807,13 @@ public final class MainActivity extends Activity {
                 "Grant root to UID ") + uid);
         action.setEnabled(!busy && status.daemonAvailable);
         action.setOnClickListener(view -> updateUidGrant(uid, !granted));
-        row.addView(action, buttonParams());
+        LinearLayout.LayoutParams actionParams = buttonParams();
+        if (largeTextLayout) {
+            actionParams.setMarginStart(0);
+            actionParams.topMargin = dp(8);
+            actionParams.gravity = Gravity.START;
+        }
+        row.addView(action, actionParams);
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -773,8 +822,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderOrphanGrant(RootStatus status, int uid) {
-        LinearLayout row = horizontalRow();
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = largeTextLayout ? verticalColumn() : horizontalRow();
+        row.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
         row.setBackground(round(palette.warningContainer, dp(18)));
 
@@ -784,12 +833,15 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(dp(12), dp(12));
         indicatorParams.gravity = Gravity.TOP;
         indicatorParams.topMargin = dp(5);
-        indicatorParams.setMarginEnd(dp(14));
+        indicatorParams.setMarginEnd(dp(largeTextLayout ? 0 : 14));
+        if (largeTextLayout) indicatorParams.bottomMargin = dp(8);
         row.addView(warningIndicator, indicatorParams);
 
         LinearLayout details = verticalColumn();
-        details.setLayoutParams(new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        details.setLayoutParams(largeTextLayout
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView name = text("Root grant with no installed app", 15, palette.primaryText);
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         details.addView(name);
@@ -803,7 +855,13 @@ public final class MainActivity extends Activity {
         action.setContentDescription("Revoke root for uninstalled UID " + uid);
         action.setEnabled(!busy && status.daemonAvailable);
         action.setOnClickListener(view -> updateUidGrant(uid, false));
-        row.addView(action, buttonParams());
+        LinearLayout.LayoutParams actionParams = buttonParams();
+        if (largeTextLayout) {
+            actionParams.setMarginStart(0);
+            actionParams.topMargin = dp(8);
+            actionParams.gravity = Gravity.START;
+        }
+        row.addView(action, actionParams);
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1019,7 +1077,7 @@ public final class MainActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(48));
+        button.setMinHeight(dp(largeTextLayout ? 76 : 48));
         button.setMinWidth(dp(80));
         button.setSingleLine(false);
         button.setMaxLines(Integer.MAX_VALUE);
@@ -1099,6 +1157,11 @@ public final class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
+        // Text content follows the guest's locale direction. Explicit start
+        // alignment also keeps dynamically-created headings and empty states
+        // consistent with native Android RTL layout behavior.
+        view.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        view.setGravity(Gravity.START | Gravity.TOP);
         return view;
     }
 
