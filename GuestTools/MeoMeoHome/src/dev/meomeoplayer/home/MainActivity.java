@@ -950,11 +950,11 @@ public final class MainActivity extends Activity {
         appsGrid.setColumnWidth(dp(48));
         appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         appsGrid.setHorizontalSpacing(dp(8));
-        appsGrid.setVerticalSpacing(dp(16));
+        appsGrid.setVerticalSpacing(dp(ultraCompactLauncher() ? 8 : 16));
         // Insets are added from WindowInsets below. The 28dp rhythm keeps the
         // first row away from the transparent status-bar edge without adding a
         // fake title bar.
-        appsGrid.setPadding(dp(24), dp(18), dp(24), dp(24));
+        appsGrid.setPadding(dp(24), dp(homeGridTopPaddingDp()), dp(24), dp(24));
         // The grid has its own viewport above the fixed HOME controls. Clip
         // child drawing to that viewport so a scrolled tile can never paint
         // under the dock or the search affordance.
@@ -975,7 +975,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         appsGridLayout.gravity = Gravity.TOP | Gravity.START;
         root.addView(appsGrid, appsGridLayout);
-        gridBaseTopPadding = dp(18);
+        gridBaseTopPadding = dp(homeGridTopPaddingDp());
 
         homeGestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -1008,7 +1008,7 @@ public final class MainActivity extends Activity {
         favoriteDockLayout = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(dockHeightDp()),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        favoriteDockLayout.bottomMargin = dp(16);
+        favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp());
         frostedFavoriteDock = buildFrostedChrome(
                 wallpaper,
                 darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242),
@@ -1073,11 +1073,12 @@ public final class MainActivity extends Activity {
             int rightInset = safeInsets[2];
             int bottomInset = safeInsets[3];
             systemBottomInset = bottomInset;
-            gridBaseTopPadding = dp(18) + wallpaperInsetTop;
-            appsGrid.setPadding(dp(24) + leftInset, dp(18) + wallpaperInsetTop,
+            gridBaseTopPadding = dp(homeGridTopPaddingDp()) + wallpaperInsetTop;
+            appsGrid.setPadding(dp(24) + leftInset,
+                    dp(homeGridTopPaddingDp()) + wallpaperInsetTop,
                     dp(24) + rightInset, dp(24));
             if (favoriteDockLayout != null && favoriteDock != null) {
-                favoriteDockLayout.bottomMargin = dp(16) + bottomInset;
+                favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp()) + bottomInset;
                 favoriteDock.setLayoutParams(favoriteDockLayout);
             }
             if (searchPillLayout != null && searchPill != null) {
@@ -1130,7 +1131,7 @@ public final class MainActivity extends Activity {
             firstProtectedTop = Math.min(firstProtectedTop, Math.max(0, favoriteDock.getTop()));
             fixedHomeControlVisible = true;
         }
-        int safety = dp(compactLauncher() ? 10 : 14);
+        int safety = dp(ultraCompactLauncher() ? 6 : (compactLauncher() ? 10 : 14));
         int protectedBottom = fixedHomeControlVisible
                 ? Math.max(0, firstProtectedTop - safety)
                 : rootHeight;
@@ -1151,7 +1152,8 @@ public final class MainActivity extends Activity {
         // historical padding value made the effective content region vanish
         // at high font scales and did not protect against child drawing when
         // clipToPadding was disabled.
-        int desiredTail = Math.max(dp(compactLauncher() ? 20 : 28),
+        int desiredTail = Math.max(dp(ultraCompactLauncher() ? 12
+                        : (compactLauncher() ? 20 : 28)),
                 systemBottomInset + dp(8));
         int maximumTail = Math.max(0, gridHeight - topPadding - dp(48));
         int bottomPadding = Math.min(desiredTail, maximumTail);
@@ -1578,7 +1580,10 @@ public final class MainActivity extends Activity {
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setGravity(Gravity.CENTER);
-        dock.setPadding(dp(6), dp(5), dp(6), dp(5));
+        int horizontalPadding = ultraCompactLauncher() ? 4 : 6;
+        int verticalPadding = ultraCompactLauncher() ? 4 : 5;
+        dock.setPadding(dp(horizontalPadding), dp(verticalPadding),
+                dp(horizontalPadding), dp(verticalPadding));
         // Leave enough translucency for the bounded RenderNode wallpaper
         // frosting behind the dock. The frosted layer itself owns the opaque
         // fallback used when hardware effects are unavailable.
@@ -2256,6 +2261,24 @@ public final class MainActivity extends Activity {
         return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) < 420f;
     }
 
+    /**
+     * The 400 x 225dp accessibility case still keeps five columns and 48dp
+     * touch targets, but gives the first row a shorter visual rhythm. The
+     * icon is content inside the tile; the tile itself remains the focus and
+     * touch target. This is a geometry adaptation, never a font-scale clamp.
+     */
+    private boolean ultraCompactLauncher() {
+        return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) <= 240f;
+    }
+
+    private int homeGridTopPaddingDp() {
+        return ultraCompactLauncher() ? 12 : 18;
+    }
+
+    private int dockBottomMarginDp() {
+        return ultraCompactLauncher() ? 12 : 16;
+    }
+
     private boolean searchInDock() {
         // A 300dp-high guest is the observed 480px/480dpi class where a
         // separate Search pill cuts through the first icon/label row. Move
@@ -2269,10 +2292,15 @@ public final class MainActivity extends Activity {
         // At or below 240dp, even the compact dock leaves too little vertical
         // room for a second line. This rule is intentionally independent from
         // the 360dp Search placement threshold.
-        return currentWindowHeightDp() < 240f;
+        return currentWindowHeightDp() <= 240f;
     }
 
     private int launcherIconDp() {
+        if (ultraCompactLauncher()) {
+            // Keep the 48dp tile target while giving scaled labels enough
+            // vertical room before the Home-only dock begins.
+            return 40;
+        }
         if (compactLauncher()) {
             return currentWindowWidthDp() < 500f ? 50 : 56;
         }
@@ -2280,8 +2308,8 @@ public final class MainActivity extends Activity {
     }
 
     private int launcherTileHeightDp() {
-        return singleLineLabels() ? 84
-                : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108));
+        return ultraCompactLauncher() ? 76 : (singleLineLabels() ? 84
+                : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108)));
     }
 
     private float labelTextSizeSp() {
@@ -2306,7 +2334,8 @@ public final class MainActivity extends Activity {
     }
 
     private int dockHeightDp() {
-        return compactLauncher() ? (currentWindowWidthDp() < 480f ? 60 : 70) : 78;
+        return ultraCompactLauncher() ? 56
+                : (compactLauncher() ? (currentWindowWidthDp() < 480f ? 60 : 70) : 78);
     }
 
     private int dockButtonCapacity() {
@@ -2376,7 +2405,10 @@ public final class MainActivity extends Activity {
                 tile = new LinearLayout(context);
                 tile.setOrientation(LinearLayout.VERTICAL);
                 tile.setGravity(Gravity.CENTER_HORIZONTAL);
-                tile.setPadding(dp(4), dp(3), dp(4), dp(3));
+                int tileHorizontalPadding = ultraCompactLauncher() ? 2 : 4;
+                int tileVerticalPadding = ultraCompactLauncher() ? 1 : 3;
+                tile.setPadding(dp(tileHorizontalPadding), dp(tileVerticalPadding),
+                        dp(tileHorizontalPadding), dp(tileVerticalPadding));
                 tile.setMinimumHeight(dp(launcherTileHeightDp()));
                 tile.setBackground(tileBackground());
                 tile.setFocusable(true);
@@ -2404,11 +2436,36 @@ public final class MainActivity extends Activity {
                 // a label needs the extra line height.
                 LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                textParams.topMargin = dp(3);
+                textParams.topMargin = dp(ultraCompactLauncher() ? 1 : 3);
                 tile.addView(text, textParams);
 
                 holder = new AppTileHolder(image, text);
                 tile.setTag(holder);
+            }
+
+            // GridView can recycle a Home tile into the drawer (and vice
+            // versa), and configuration changes rebuild the bounds without
+            // necessarily discarding every child. Refresh the geometry on
+            // every bind so the compact accessibility policy is real rather
+            // than dependent on which recycled view happened to be first.
+            int tileHorizontalPadding = ultraCompactLauncher() ? 2 : 4;
+            int tileVerticalPadding = ultraCompactLauncher() ? 1 : 3;
+            tile.setPadding(dp(tileHorizontalPadding), dp(tileVerticalPadding),
+                    dp(tileHorizontalPadding), dp(tileVerticalPadding));
+            tile.setMinimumHeight(dp(launcherTileHeightDp()));
+            ViewGroup.LayoutParams imageParams = holder.image.getLayoutParams();
+            if (imageParams != null) {
+                imageParams.width = dp(launcherIconDp());
+                imageParams.height = dp(launcherIconDp());
+                holder.image.setLayoutParams(imageParams);
+            }
+            holder.text.setTextSize(labelTextSizeSp());
+            holder.text.setMaxLines(singleLineLabels() ? 1 : 2);
+            ViewGroup.LayoutParams textParams = holder.text.getLayoutParams();
+            if (textParams instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) textParams).topMargin =
+                        dp(ultraCompactLauncher() ? 1 : 3);
+                holder.text.setLayoutParams(textParams);
             }
 
             AppEntry app = visibleApps.get(position);
