@@ -262,9 +262,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func mouseDragged(with event: NSEvent) {
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let previous = lastGuestPoints[.left],
-           let current = normalizedGuestPoint(for: event.locationInWindow),
-           let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))), !plan.commands.isEmpty {
-            execute(plan)
+           let current = normalizedGuestPoint(for: event.locationInWindow) {
+            if let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))),
+               !plan.commands.isEmpty {
+                execute(plan)
+            } else {
+                sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
+            }
             lastGuestPoints[.left] = current
             return
         }
@@ -272,20 +276,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
-           let plan = stepPlanner(.pointerUp(button: .left, at: normalized)), !plan.commands.isEmpty {
+        let normalized = normalizedGuestPoint(for: event.locationInWindow)
+        if let plan = stepPlanner(.pointerUp(button: .left, at: normalized)) {
             execute(plan)
-            lastGuestPoints[.left] = nil
-            return
         }
-        if planner != nil {
-            execute(stepPlanner(.pointerUp(button: .left, at: nil)) ?? ControlPlan())
-            lastGuestPoints[.left] = nil
-            return
-        }
-        let point = guestPoint(for: event.locationInWindow) ?? activeTouches[0].map { ($0.x, $0.y) }
-        guard let point else { return }
-        sendTouch(id: 0, x: point.0, y: point.1, pressure: 0)
+        _ = releaseManualTouch(id: 0)
         lastGuestPoints[.left] = nil
     }
 
@@ -306,9 +301,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func rightMouseDragged(with event: NSEvent) {
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let previous = lastGuestPoints[.right],
-           let current = normalizedGuestPoint(for: event.locationInWindow),
-           let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))), !plan.commands.isEmpty {
-            execute(plan)
+           let current = normalizedGuestPoint(for: event.locationInWindow) {
+            if let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))),
+               !plan.commands.isEmpty {
+                execute(plan)
+            } else {
+                sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
+            }
             lastGuestPoints[.right] = current
             return
         }
@@ -316,20 +315,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
-           let plan = stepPlanner(.pointerUp(button: .right, at: normalized)), !plan.commands.isEmpty {
+        let normalized = normalizedGuestPoint(for: event.locationInWindow)
+        if let plan = stepPlanner(.pointerUp(button: .right, at: normalized)) {
             execute(plan)
-            lastGuestPoints[.right] = nil
-            return
         }
-        if planner != nil {
-            execute(stepPlanner(.pointerUp(button: .right, at: nil)) ?? ControlPlan())
-            lastGuestPoints[.right] = nil
-            return
-        }
-        let point = guestPoint(for: event.locationInWindow) ?? activeTouches[1].map { ($0.x, $0.y) }
-        guard let point else { return }
-        sendTouch(id: 1, x: point.0, y: point.1, pressure: 0)
+        _ = releaseManualTouch(id: 1)
         lastGuestPoints[.right] = nil
     }
 
@@ -594,6 +584,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     private func sendTouch(_ point: TouchPoint) {
         sendTouch(id: point.identifier, x: point.x, y: point.y, pressure: point.pressure)
+    }
+
+    /// Releases a manual mouse contact even when AppKit reports mouse-up
+    /// outside the display. A planner can coexist with this fallback contact
+    /// for a held skill/aim mapping, so returning early from the planner must
+    /// never strand the manual Android pointer.
+    @discardableResult
+    private func releaseManualTouch(id: Int) -> Bool {
+        guard let point = activeTouches[id] else { return false }
+        sendTouch(TouchPoint(identifier: id, x: point.x, y: point.y, pressure: 0))
+        return true
     }
 
     private func stepPlanner(_ event: ControlInputEvent) -> ControlPlan? {
