@@ -217,6 +217,38 @@ UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
 software rendering to satisfy this gate. Rebuild the affected GPU path and
 perform fresh native IOSurface, consent, Store and rendered UI checks first.
 
+The signed new0021 diagnostic libraries passed their bounded ANGLE Metal
+texture regression, but failed the real normal-blur QS visual gate. A fenced
+native capture at sequence 279 completed successfully and retained Home
+pixels, matching ADB. Forcing client composition still allowed Home and Root
+to render different pixels. With that composition mode held constant, normal
+blur retained Home, temporarily disabling blur rendered the real shade, and
+restoring blur returned to Home. The diagnostic toggles were restored.
+
+A second disposable instance used the same guest image and GPU libraries with
+only native IOSurface capture disabled. Its actual child environment and zero
+capture-blit counter confirmed that isolation. It also retained Home when QS
+was active. The native capture path is therefore not necessary to reproduce
+this failure. This was a bounded Host GPU diagnostic using the readback
+display path, not an accepted production fallback. Both instances were
+stopped through native controls after their respective comparisons. No clean
+runtime exit code or long-run acceptance is inferred from the Stop action.
+
+The next guest build includes AOSP's actual RenderEngine GL/Ganesh blur pixel
+tests to distinguish blur rendering from the later display handoff. Their
+fixed 50-pixel radius does not cover every live QS radius. Test counts,
+non-skipped pixel assertions, blur enablement and the actual hardware renderer
+must all be verified; a zero-error diagnostic counter alone is insufficient.
+
+Source repairs now include Home 0.9.3, Root 0.5.4 and status-bar geometry in dp
+instead of font-scaled sp. Home's grid capacity is based on touch targets,
+so large labels no longer reduce a sufficiently wide Home from five columns
+to three. Root uses compact and large-text layouts with RTL text alignment.
+Platform-signed rendered reruns remain required. The first combined AOSP
+attempt compiled successfully but failed post-build validation because its
+Home version contract still expected 0.9.2; that attempt is retained and the
+contract has been updated for the retry.
+
 ## INPUT-003 — Game controls and editable key maps
 
 - Status: **In implementation; requested 22 October 2026**.
@@ -256,6 +288,14 @@ are being repaired before host006 packaging. Macro playback now invalidates
 its generation before cancellation, so queued events from the previous run
 cannot reacquire contacts; live input verification is still required.
 
+Subsequent source review repaired the remaining transactional admission and
+assignment cases. The planner now consumes the coordinator's actual physical
+contact assignments, checks the combined ten-contact capacity, preserves a
+running timed action after failed admission, and defers an unrepresentable
+profile transition atomically. The focused planner/coordinator rerun passed
+32 tests. These repairs and the cached-preview pin change await the host006
+build and actual input-event checks; the earlier host005 binary lacks them.
+
 ## WINDOW-004 — Resize the player to its Android canvas
 
 - Status: **In implementation; requested 22 October 2026**.
@@ -286,3 +326,13 @@ the window frame around measured chrome. An isolated geometry calculation
 and the static policy check pass. Actual after-patch resize, native zoom,
 fullscreen, error-state and keyboard checks await host006; the earlier
 runtime gutter is not accepted as the requested result.
+
+A separate actual portrait check found another display boundary. Android's
+logical display and ADB PNG became 900×1600 at rotation 1, while an
+authenticated native capture at sequence 97 remained 1600×900 and showed
+the portrait Home sideways. The current transport metadata has no orientation
+field and the Metal presentation path applies no rotation. This is a real
+portrait presentation failure, not a reason to rotate only the window frame.
+Landscape rotation settings were restored. A Mac window capture obtained
+after the separate snapshot subscriber was black; that observation does not
+by itself establish that rotation caused the black host frame.
