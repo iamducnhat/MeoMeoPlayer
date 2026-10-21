@@ -302,6 +302,51 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
+        self.wallpaper_resources = self.product / "meomeoplayer-wallpaper-resources.json"
+        self.wallpaper_resources.write_text(
+            json.dumps(
+                {
+                    "schema": "meomeoplayer.android-default-wallpaper-proof.v1",
+                    "overlay": {
+                        "source": "overlay/frameworks/base/core/res/res/drawable-nodpi/meomeo_default_wallpaper.jpg",
+                        "source_sha256": "1d5afe1c57a9ccb75c59d6fa7dc5727c2cc8f0733a72735ffac9ea5d6518dad1",
+                        "aliases": [
+                            {
+                                "path": "overlay/frameworks/base/core/res/res/drawable-nodpi-v4/default_wallpaper.xml",
+                                "source": "@drawable/meomeo_default_wallpaper",
+                            },
+                            {
+                                "path": "overlay/frameworks/base/core/res/res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+                                "source": "@drawable/meomeo_default_wallpaper",
+                            },
+                            {
+                                "path": "overlay/frameworks/base/core/res/res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+                                "source": "@drawable/meomeo_default_wallpaper",
+                            },
+                        ],
+                    },
+                    "compiled": {
+                        "artifact_kind": "runtime-resource-overlay",
+                        "framework_res": "/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/system/framework/framework-res.apk",
+                        "framework_res_sha256": "2" * 64,
+                        "compiled_overlay": "/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/vendor/overlay/framework-res__meomeo_arm64__auto_generated_rro_vendor.apk",
+                        "compiled_overlay_sha256": "3" * 64,
+                        "overlay_target_package": "android",
+                        "overlay_is_static": True,
+                        "overlay_priority": 0,
+                        "compiled_resource_paths": [
+                            "res/drawable-nodpi-v4/default_wallpaper.xml",
+                            "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+                            "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+                        ],
+                        "runtime_idmap": "not generated during offline build; verify after boot",
+                    },
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         self.guest_provenance = self.product / "meomeoplayer-provenance.txt"
         self.guest_provenance.write_text(
             "status=BUILT_NOT_BOOT_VERIFIED\n"
@@ -322,6 +367,8 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         with self.guest_provenance.open("a", encoding="utf-8") as output:
             output.write(f"app_resources={self.app_resources}\n")
             output.write(f"app_resources_sha256={digest(self.app_resources)}\n")
+            output.write(f"wallpaper_resources={self.wallpaper_resources}\n")
+            output.write(f"wallpaper_resources_sha256={digest(self.wallpaper_resources)}\n")
             output.write(
                 "safety_center_patch_report_export="
                 f"/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/{self.safety_center_receipt.name}\n"
@@ -377,6 +424,21 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             lines.append(line)
         self.guest_provenance.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    def update_wallpaper_resource_proof(self, mutate) -> None:
+        """Rewrite the wallpaper proof and keep its provenance hash in sync."""
+        value = json.loads(self.wallpaper_resources.read_text(encoding="utf-8"))
+        mutate(value)
+        self.wallpaper_resources.write_text(
+            json.dumps(value, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        lines = []
+        for line in self.guest_provenance.read_text(encoding="utf-8").splitlines():
+            if line.startswith("wallpaper_resources_sha256="):
+                line = f"wallpaper_resources_sha256={digest(self.wallpaper_resources)}"
+            lines.append(line)
+        self.guest_provenance.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     def relocate_guest_inputs(self) -> tuple[Path, bytes, str]:
         """Move the five local inventories while leaving Linux paths in raw provenance."""
         remote_root = "/mnt/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64"
@@ -386,6 +448,7 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             "source_hashes": "meomeoplayer-source.sha256",
             "emulator_inputs": "meomeoplayer-emulator-inputs.sha256",
             "safety_center_patch_report_export": "meomeoplayer-safety-center-patch.json",
+            "wallpaper_resources": "meomeoplayer-wallpaper-resources.json",
         }
         lines = []
         for line in self.guest_provenance.read_text(encoding="utf-8").splitlines():
@@ -404,6 +467,7 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             self.guest_artifacts,
             self.guest_emulator_inputs,
             self.safety_center_receipt,
+            self.wallpaper_resources,
         ):
             (relocated / source.name).write_bytes(source.read_bytes())
         return relocated, raw_bytes, remote_root
@@ -418,8 +482,19 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertTrue(os.access(output / "platform-tools" / "adb", os.X_OK))
         safety_receipt = output / "provenance/guest/meomeoplayer-safety-center-patch.json"
         self.assertEqual(safety_receipt.read_bytes(), self.safety_center_receipt.read_bytes())
+        wallpaper_proof = output / "provenance/guest/meomeoplayer-wallpaper-resources.json"
+        self.assertEqual(wallpaper_proof.read_bytes(), self.wallpaper_resources.read_bytes())
         guest_wrapper = json.loads(
             (output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            guest_wrapper["wallpaper_resources_path"],
+            "provenance/guest/meomeoplayer-wallpaper-resources.json",
+        )
+        self.assertEqual(guest_wrapper["wallpaper_resources_sha256"], digest(wallpaper_proof))
+        self.assertEqual(
+            guest_wrapper["input_bindings"]["wallpaper_resources"]["effective_path"],
+            "provenance/guest/meomeoplayer-wallpaper-resources.json",
         )
         self.assertEqual(
             guest_wrapper["safety_center_patch"]["receipt_path"],
@@ -760,6 +835,51 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         result = self.run_packager(output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("guest APK resource proof", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_accepts_legacy_guest_lineage_without_wallpaper_proof(self) -> None:
+        provenance = self.guest_provenance.read_text(encoding="utf-8")
+        provenance = "\n".join(
+            line
+            for line in provenance.splitlines()
+            if not line.startswith("wallpaper_resources=")
+            and not line.startswith("wallpaper_resources_sha256=")
+        ) + "\n"
+        self.guest_provenance.write_text(provenance, encoding="utf-8")
+        output = self.root / "legacy-without-wallpaper-proof"
+        result = self.run_packager(output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(
+            (output / "provenance/guest/meomeoplayer-wallpaper-resources.json").exists()
+        )
+        wrapper = json.loads(
+            (output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8")
+        )
+        self.assertNotIn("wallpaper_resources_path", wrapper)
+        self.assertNotIn("wallpaper_resources", wrapper["input_bindings"])
+
+    def test_rejects_wallpaper_proof_when_provenance_digest_is_tampered(self) -> None:
+        provenance = self.guest_provenance.read_text(encoding="utf-8")
+        provenance = "\n".join(
+            f"wallpaper_resources_sha256={'f' * 64}" if line.startswith("wallpaper_resources_sha256=") else line
+            for line in provenance.splitlines()
+        ) + "\n"
+        self.guest_provenance.write_text(provenance, encoding="utf-8")
+        output = self.root / "tampered-wallpaper-proof"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("default-wallpaper resource proof SHA-256 mismatch", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_wallpaper_proof_without_static_android_rro_contract(self) -> None:
+        def remove_rro_contract(value) -> None:
+            value["compiled"]["overlay_target_package"] = "com.example.other"
+
+        self.update_wallpaper_resource_proof(remove_rro_contract)
+        output = self.root / "invalid-wallpaper-rro-contract"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("compiled framework RRO does not target android", result.stderr)
         self.assertFalse(output.exists())
 
     def test_rejects_guest_export_with_missing_root_adaptive_resource(self) -> None:

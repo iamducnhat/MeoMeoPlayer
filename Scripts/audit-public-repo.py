@@ -64,7 +64,7 @@ ALLOWED_BINARY_SUFFIXES = {".jpeg", ".jpg", ".pdf", ".png", ".webp"}
 # Exact user-supplied asset reviewed in Documentation/OpenSource.md. Keep this
 # narrow so an unrelated image/archive cannot inherit the staging exception.
 REVIEWED_BINARY_ASSETS = {
-    "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/res/drawable-nodpi/default_wallpaper.jpg":
+    "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/res/drawable-nodpi/meomeo_default_wallpaper.jpg":
         "1d5afe1c57a9ccb75c59d6fa7dc5727c2cc8f0733a72735ffac9ea5d6518dad1",
 }
 

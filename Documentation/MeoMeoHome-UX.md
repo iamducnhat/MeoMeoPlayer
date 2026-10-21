@@ -152,15 +152,26 @@ icon-to-task remote transition remains outside this unprivileged HOME APK.
 ## Wallpaper integration
 
 The default wallpaper source is the user-provided
-`jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The Android image builder/system
-wallpaper overlay owns installation as the device default. MeoMeoHome reads
-the active `WallpaperManager` result using the platform-signed
+`jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The framework overlay stores one
+reviewed `meomeo_default_wallpaper` payload and aliases it at
+`drawable-nodpi-v4`, `drawable-sw600dp-nodpi-v13`, and
+`drawable-sw720dp-nodpi-v13`, matching the AOSP resources selected by the
+guest's logical workspace. The image builder validates the final
+compiled vendor Runtime Resource Overlay
+`framework-res__meomeo_arm64__auto_generated_rro_vendor.apk` and retains the
+base `framework-res.apk` as separate evidence. The launcher is not allowed to
+repair a missing default by writing a wallpaper at runtime. Offline proof
+records the static `android` overlay contract; the boot-time `idmap` mapping
+still requires runtime QA.
+
+MeoMeoHome reads the active `WallpaperManager` result using the platform-signed
 `READ_WALLPAPER_INTERNAL` permission and intentionally does not duplicate or
 rewrite the image in its APK. If an older/restricted image still denies the
 current-wallpaper read, it falls back to `getBuiltInDrawable()` before using
 the neutral surface. The center-crop fallback guarantees that the same source
 is displayed correctly if the wallpaper provider reports a portrait intrinsic
-size on a landscape guest.
+size on a landscape guest. Existing user-selected wallpaper remains owned by
+WallpaperManager and is never replaced by a launcher or framework update.
 
 ## Build and verification
 

@@ -76,11 +76,32 @@ AOSP code. Product changes are under `GuestOS/systemui` and the device overlay.
 Do not invent resource values for a screenshot: confirm each resource and flag
 exists in the pinned source before building it.
 
-The supplied wallpaper is the framework's `default_wallpaper.jpg` resource.
-The exact source image is retained. The launcher reads WallpaperManager and
-does not bundle another large JPEG. Android applies its normal crop for the
-actual display. Existing users' wallpaper is not silently replaced merely by
-installing a launcher update.
+The supplied wallpaper is the user-provided
+`jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The product overlay keeps that JPEG
+as one reviewed `meomeo_default_wallpaper` payload and exposes it through XML
+aliases at the three AOSP framework qualifiers:
+`drawable-nodpi-v4`, `drawable-sw600dp-nodpi-v13`, and
+`drawable-sw720dp-nodpi-v13`. The qualifiers are required because Android's
+large-screen framework resource can otherwise win over an unqualified device
+overlay. This product enforces device overlays as a generated vendor Runtime
+Resource Overlay, so the base `framework-res.apk` remains separate evidence;
+the compiled owner is
+`vendor/overlay/framework-res__meomeo_arm64__auto_generated_rro_vendor.apk`.
+The guest build validates the RRO payload, its `android` static overlay
+contract, all three qualifier entries and the single JPEG source before
+export. Runtime `idmap` creation is a boot-time OverlayManager operation and
+is recorded as pending until boot QA observes the mapping.
+
+The managed-system packager also copies the resulting
+`meomeoplayer-wallpaper-resources.json` into
+`provenance/guest/` and binds its SHA-256 to the raw guest provenance. This
+proof is required when the newer build records the wallpaper fields; older
+managed guest lineages without those fields remain readable for migration.
+
+MeoMeoHome reads the active wallpaper through `WallpaperManager` and does not
+bundle another large JPEG. Android applies its normal crop for the actual
+display. Existing users' wallpaper is not silently replaced merely by
+installing a launcher or framework update.
 
 ## Verification status
 

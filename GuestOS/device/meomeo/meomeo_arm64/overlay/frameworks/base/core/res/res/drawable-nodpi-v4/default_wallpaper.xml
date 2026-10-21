@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Override AOSP's v4 default_wallpaper resource with the product source.
+     Keep the source image in one unqualified nodpi asset so the three
+     framework qualifiers do not carry duplicate JPEG payloads.
+-->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/meomeo_default_wallpaper" />

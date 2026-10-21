@@ -652,6 +652,10 @@ python3 "${REPO_ROOT}/GuestOS/systemui/phosphor/validate-phosphor.py" --aosp-roo
 python3 "${REPO_ROOT}/GuestOS/systemui/rectangular-profile/validate-rectangular-profile.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/statusbar/validate-statusbar-accessibility.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/stage-releaseflags.py" --aosp-root "$AOSP_ROOT"
+log "validating framework default wallpaper overlay qualifiers"
+python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
+    --overlay-root "$OVERLAY_SRC" \
+    >/dev/null
 
 STAGED_GMS_DIR="${STAGED_DEVICE_DIR}/gms"
 GMS_REPORT=""
@@ -811,6 +815,25 @@ if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_EXPORT" | awk '{print $1}')"
     [[ "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" == "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" ]] || die "gfxstream ColorBuffer patch export receipt does not match the checkout receipt"
 fi
+
+FRAMEWORK_RES_APK="${PRODUCT_OUT}/system/framework/framework-res.apk"
+# DEVICE_PACKAGE_OVERLAYS is enforced as a Runtime Resource Overlay on this
+# product.  The base framework-res.apk intentionally retains AOSP resources;
+# the generated vendor RRO is the compiled owner of the MeoMeo wallpaper.
+FRAMEWORK_RES_OVERLAY_APK="${PRODUCT_OUT}/vendor/overlay/framework-res__${TARGET_PRODUCT}__auto_generated_rro_vendor.apk"
+[[ -f "$FRAMEWORK_RES_OVERLAY_APK" && ! -L "$FRAMEWORK_RES_OVERLAY_APK" ]] || die "generated framework wallpaper RRO is missing: ${FRAMEWORK_RES_OVERLAY_APK}"
+WALLPAPER_RESOURCE_PROOF="${PRODUCT_OUT}/meomeoplayer-wallpaper-resources.json"
+log "validating compiled framework default wallpaper resources"
+python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
+    --overlay-root "$OVERLAY_SRC" \
+    --framework-res "$FRAMEWORK_RES_APK" \
+    --compiled-overlay "$FRAMEWORK_RES_OVERLAY_APK" \
+    --aapt2 "$AAPT2_PATH" \
+    --output "$WALLPAPER_RESOURCE_PROOF" \
+    >/dev/null
+[[ -s "$WALLPAPER_RESOURCE_PROOF" ]] || die "wallpaper resource validator returned without a proof: ${WALLPAPER_RESOURCE_PROOF}"
+WALLPAPER_RESOURCE_PROOF_SHA256="$(sha256sum "$WALLPAPER_RESOURCE_PROOF" | awk '{print $1}')"
+[[ "$WALLPAPER_RESOURCE_PROOF_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the wallpaper resource proof"
 
 # A product-specific android_app is allowed to compile successfully while its
 # resources are absent from the installed APK if the Soong module points at a
@@ -1014,6 +1037,8 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'play_integrity=not verified\n'
     printf 'app_resources=%s\n' "$APP_RESOURCE_PROOF"
     printf 'app_resources_sha256=%s\n' "$APP_RESOURCE_PROOF_SHA256"
+    printf 'wallpaper_resources=%s\n' "$WALLPAPER_RESOURCE_PROOF"
+    printf 'wallpaper_resources_sha256=%s\n' "$WALLPAPER_RESOURCE_PROOF_SHA256"
     printf 'artifact_hashes=%s\n' "$ARTIFACT_HASHES"
     printf 'source_hashes=%s\n' "$OVERLAY_HASHES"
     printf 'emulator_inputs=%s\n' "$EMULATOR_INPUT_HASHES"

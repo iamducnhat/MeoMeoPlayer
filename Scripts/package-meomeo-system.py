@@ -68,6 +68,7 @@ GUEST_MANIFEST_FILENAME = "meomeoplayer-manifest.lock.xml"
 GUEST_SOURCE_HASHES_FILENAME = "meomeoplayer-source.sha256"
 GUEST_ARTIFACT_HASHES_FILENAME = "meomeoplayer-artifacts.sha256"
 APP_RESOURCE_PROOF_FILENAME = "meomeoplayer-app-resources.json"
+WALLPAPER_RESOURCE_PROOF_FILENAME = "meomeoplayer-wallpaper-resources.json"
 SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
 SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
@@ -84,9 +85,18 @@ GUEST_RECORDED_PATHS = (
         SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
     ),
 )
+# The wallpaper proof was added after the first managed-package lineage was
+# published.  New builds record it, while older product exports remain
+# readable as long as neither wallpaper field is present.  Once either field
+# is present, both the path and its digest are required and the proof is
+# copied into the managed package.
+GUEST_OPTIONAL_RECORDED_PATHS = (
+    ("wallpaper_resources", "wallpaper_resources", WALLPAPER_RESOURCE_PROOF_FILENAME),
+)
 AOSP_TAG = "android-16.0.0_r4"
 AOSP_MANIFEST_COMMIT = "15128c9e27cfa599c48d294babd39286ee8f1426"
 AOSP_GOLDFISH_COMMIT = "f3487b53aafe47000f08501243f5924526f1809a"
+EXPECTED_WALLPAPER_SOURCE_SHA256 = "1d5afe1c57a9ccb75c59d6fa7dc5727c2cc8f0733a72735ffac9ea5d6518dad1"
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ANDROID_API_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$")
@@ -362,6 +372,109 @@ def validate_app_resource_proof(
                 fail(f"{label} {role} is missing payload for {resource}")
     if apps["home"]["signer_cert_sha256"].lower() != apps["root"]["signer_cert_sha256"].lower():
         fail(f"{label} Home and Root signer certificates differ")
+    return proof, actual_hash, value
+
+
+def validate_wallpaper_resource_proof(
+    path: Path,
+    recorded_sha256: Any,
+    label: str = "guest default-wallpaper resource proof",
+) -> tuple[Path, str, dict[str, Any]]:
+    """Validate the compiled framework wallpaper proof from a new guest build.
+
+    The build-side validator checks both the overlay source and the final
+    ``framework-res.apk``.  The managed package carries the compact JSON
+    proof instead of the framework APK, so this boundary rechecks the proof
+    schema and binds its bytes to the raw guest provenance digest.  This
+    function is intentionally only called when the guest provenance contains
+    the newer optional wallpaper fields; old package lineages remain valid.
+    """
+    proof = named_guest_input(
+        path,
+        WALLPAPER_RESOURCE_PROOF_FILENAME,
+        label,
+    )
+    expected_hash = required_hash(recorded_sha256, f"{label}.sha256")
+    actual_hash = sha256_file(proof)
+    if actual_hash != expected_hash:
+        fail(f"{label} SHA-256 mismatch: expected {expected_hash}, got {actual_hash}")
+    try:
+        if proof.stat().st_size > 128 * 1024:
+            fail(f"{label} exceeds 128 KiB: {proof}")
+        value = json.loads(proof.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read {label} {proof}: {exc}")
+    if not isinstance(value, dict):
+        fail(f"{label} must contain a JSON object")
+    if value.get("schema") != "meomeoplayer.android-default-wallpaper-proof.v1":
+        fail(f"{label} has an unsupported schema")
+
+    overlay = value.get("overlay")
+    if not isinstance(overlay, dict):
+        fail(f"{label} has no overlay proof")
+    source = overlay.get("source")
+    if source != "overlay/frameworks/base/core/res/res/drawable-nodpi/meomeo_default_wallpaper.jpg":
+        fail(f"{label} identifies an unexpected wallpaper source")
+    source_sha256 = required_hash(overlay.get("source_sha256"), f"{label} overlay.source_sha256")
+    aliases = overlay.get("aliases")
+    expected_aliases = {
+        "overlay/frameworks/base/core/res/res/drawable-nodpi-v4/default_wallpaper.xml",
+        "overlay/frameworks/base/core/res/res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+        "overlay/frameworks/base/core/res/res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+    }
+    if not isinstance(aliases, list) or len(aliases) != len(expected_aliases) or {
+        item.get("path") for item in aliases if isinstance(item, dict)
+    } != expected_aliases:
+        fail(f"{label} does not cover all reviewed wallpaper qualifiers")
+    if any(
+        not isinstance(item, dict)
+        or item.get("source") != "@drawable/meomeo_default_wallpaper"
+        for item in aliases
+    ):
+        fail(f"{label} contains an invalid wallpaper alias source")
+
+    compiled = value.get("compiled")
+    if not isinstance(compiled, dict):
+        fail(f"{label} is missing compiled framework-res evidence")
+    framework_res = compiled.get("framework_res")
+    if not isinstance(framework_res, str) or not framework_res.endswith("framework-res.apk"):
+        fail(f"{label} has no compiled framework-res APK path")
+    required_hash(compiled.get("framework_res_sha256"), f"{label} compiled.framework_res_sha256")
+    artifact_kind = compiled.get("artifact_kind", "merged-framework-res")
+    if artifact_kind not in {"merged-framework-res", "runtime-resource-overlay"}:
+        fail(f"{label} has an unsupported compiled artifact kind")
+    if artifact_kind == "runtime-resource-overlay":
+        compiled_overlay = compiled.get("compiled_overlay")
+        if (
+            not isinstance(compiled_overlay, str)
+            or not compiled_overlay.endswith(
+                "framework-res__meomeo_arm64__auto_generated_rro_vendor.apk"
+            )
+        ):
+            fail(f"{label} has no compiled framework RRO APK path")
+        required_hash(
+            compiled.get("compiled_overlay_sha256"),
+            f"{label} compiled.compiled_overlay_sha256",
+        )
+        if compiled.get("overlay_target_package") != "android":
+            fail(f"{label} compiled framework RRO does not target android")
+        if compiled.get("overlay_is_static") is not True or compiled.get("overlay_priority") != 0:
+            fail(f"{label} compiled framework RRO is not static with priority 0")
+        if compiled.get("runtime_idmap") != "not generated during offline build; verify after boot":
+            fail(f"{label} has an invalid runtime idmap status")
+    compiled_paths = compiled.get("compiled_resource_paths")
+    expected_compiled_paths = {
+        "res/drawable-nodpi-v4/default_wallpaper.xml",
+        "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+        "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+    }
+    if not isinstance(compiled_paths, list) or len(compiled_paths) != len(expected_compiled_paths) or set(compiled_paths) != expected_compiled_paths:
+        fail(f"{label} compiled qualifier evidence is incomplete")
+    if source_sha256 != EXPECTED_WALLPAPER_SOURCE_SHA256:
+        fail(
+            f"{label} source digest does not match the reviewed wallpaper: "
+            f"expected {EXPECTED_WALLPAPER_SOURCE_SHA256}, got {source_sha256}"
+        )
     return proof, actual_hash, value
 
 
@@ -900,6 +1013,23 @@ def require_guest_provenance(
             fail(f"guest provenance {key} must be {value!r}; got {fields.get(key)!r}")
     recorded_guest_path(fields.get("app_resources"), "app_resources", APP_RESOURCE_PROOF_FILENAME)
     required_hash(fields.get("app_resources_sha256"), "guest provenance app_resources_sha256")
+    wallpaper_path_present = fields.get("wallpaper_resources") is not None
+    wallpaper_hash_present = fields.get("wallpaper_resources_sha256") is not None
+    if wallpaper_path_present != wallpaper_hash_present:
+        fail(
+            "guest provenance wallpaper_resources and "
+            "wallpaper_resources_sha256 must be provided together"
+        )
+    if wallpaper_path_present:
+        recorded_guest_path(
+            fields.get("wallpaper_resources"),
+            "wallpaper_resources",
+            WALLPAPER_RESOURCE_PROOF_FILENAME,
+        )
+        required_hash(
+            fields.get("wallpaper_resources_sha256"),
+            "guest provenance wallpaper_resources_sha256",
+        )
     recorded_guest_path(
         fields.get("safety_center_patch_report_export"),
         "safety_center_patch_report_export",
@@ -932,7 +1062,11 @@ def require_guest_provenance(
     return path, fields, sha256_file(path)
 
 
-def require_guest_supporting_provenance(product_out: Path, args: argparse.Namespace) -> tuple[Path, Path, Path, dict[str, str], Path]:
+def require_guest_supporting_provenance(
+    product_out: Path,
+    args: argparse.Namespace,
+    wallpaper_required: bool = False,
+) -> tuple[Path, Path, Path, dict[str, str], Path, Path | None]:
     lock = named_guest_input(
         args.guest_manifest or (product_out / GUEST_MANIFEST_FILENAME),
         GUEST_MANIFEST_FILENAME,
@@ -953,6 +1087,18 @@ def require_guest_supporting_provenance(product_out: Path, args: argparse.Namesp
         APP_RESOURCE_PROOF_FILENAME,
         "guest APK resource proof",
     )
+    wallpaper_resources: Path | None = None
+    if wallpaper_required:
+        wallpaper_resources = named_guest_input(
+            args.guest_wallpaper_resources or (product_out / WALLPAPER_RESOURCE_PROOF_FILENAME),
+            WALLPAPER_RESOURCE_PROOF_FILENAME,
+            "guest default-wallpaper resource proof",
+        )
+    elif args.guest_wallpaper_resources is not None:
+        fail(
+            "--guest-wallpaper-resources requires guest provenance "
+            "wallpaper_resources and wallpaper_resources_sha256"
+        )
     if not lock.read_text(encoding="utf-8", errors="replace").lstrip().startswith("<?xml") and "<manifest" not in lock.read_text(encoding="utf-8", errors="replace"):
         fail("guest locked manifest is not a repo manifest XML file")
     lock_text = lock.read_text(encoding="utf-8", errors="replace")
@@ -960,7 +1106,7 @@ def require_guest_supporting_provenance(product_out: Path, args: argparse.Namesp
         fail("guest locked manifest does not contain the pinned goldfish revision")
     parse_guest_source_inventory(source)
     artifact_hashes = parse_hash_inventory(artifacts, "guest artifact hashes")
-    return lock, source, artifacts, artifact_hashes, app_resources
+    return lock, source, artifacts, artifact_hashes, app_resources, wallpaper_resources
 
 
 def reject_sdk_like_input(path: Path, label: str) -> None:
@@ -999,7 +1145,12 @@ def validate_guest_product(
         # authoritative identity; path spelling alone is not.
         pass
     bindings: dict[str, dict[str, str]] = {}
-    for role, field, expected_basename in GUEST_RECORDED_PATHS:
+    recorded_specs = list(GUEST_RECORDED_PATHS)
+    for optional_spec in GUEST_OPTIONAL_RECORDED_PATHS:
+        _role, field, _expected_basename = optional_spec
+        if fields.get(field) is not None:
+            recorded_specs.append(optional_spec)
+    for role, field, expected_basename in recorded_specs:
         recorded = recorded_guest_path(fields.get(field), field, expected_basename)
         effective = effective_inputs.get(role)
         if effective is None:
@@ -1511,6 +1662,8 @@ def write_guest_wrapper(
     emulator_inputs_sha256: str | None,
     app_resources_path: str,
     app_resources_sha256: str,
+    wallpaper_resources_path: str | None,
+    wallpaper_resources_sha256: str | None,
     safety_center_receipt_path: str,
     safety_center_receipt_sha256: str,
     safety_center_source_hashes: dict[str, str],
@@ -1585,6 +1738,11 @@ def write_guest_wrapper(
         "play_store": False,
         "play_integrity": False,
     }
+    if wallpaper_resources_path is not None:
+        if wallpaper_resources_sha256 is None:
+            fail("wallpaper resource proof path is present without its SHA-256")
+        wrapper["wallpaper_resources_path"] = wallpaper_resources_path
+        wrapper["wallpaper_resources_sha256"] = wallpaper_resources_sha256
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -1732,11 +1890,23 @@ def package(args: argparse.Namespace) -> Path:
             args.guest_provenance,
             google["source_sha256"] if google is not None else None,
         )
-        lock_path, source_hash_path, artifact_hash_path, artifact_hashes, app_resources_path = require_guest_supporting_provenance(guest_product, args)
+        wallpaper_proof_recorded = "wallpaper_resources" in guest_fields
+        lock_path, source_hash_path, artifact_hash_path, artifact_hashes, app_resources_path, wallpaper_resources_path = require_guest_supporting_provenance(
+            guest_product,
+            args,
+            wallpaper_required=wallpaper_proof_recorded,
+        )
         _app_resources_path, _app_resources_sha256, _app_resources = validate_app_resource_proof(
             app_resources_path,
             guest_fields.get("app_resources_sha256"),
         )
+        _wallpaper_resources_path = None
+        _wallpaper_resources_sha256 = None
+        if wallpaper_resources_path is not None:
+            _wallpaper_resources_path, _wallpaper_resources_sha256, _wallpaper_resources = validate_wallpaper_resource_proof(
+                wallpaper_resources_path,
+                guest_fields.get("wallpaper_resources_sha256"),
+            )
         guest_source_records = parse_guest_source_inventory(source_hash_path)
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -1773,6 +1943,8 @@ def package(args: argparse.Namespace) -> Path:
             "app_resources": app_resources_path,
             "safety_center_patch_report_export": safety_center_receipt_path,
         }
+        if wallpaper_resources_path is not None:
+            guest_input_paths["wallpaper_resources"] = wallpaper_resources_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -1837,6 +2009,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_artifact_dest = staging / "provenance" / "guest" / "aosp-artifacts.sha256"
         guest_emulator_inputs_dest = staging / "provenance" / "guest" / "aosp-emulator-inputs.sha256"
         guest_app_resources_dest = staging / "provenance" / "guest" / APP_RESOURCE_PROOF_FILENAME
+        guest_wallpaper_resources_dest = staging / "provenance" / "guest" / WALLPAPER_RESOURCE_PROOF_FILENAME
         guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
@@ -1845,7 +2018,7 @@ def package(args: argparse.Namespace) -> Path:
         host_receipt_dest = staging / "provenance" / "host" / "engine-receipt.json"
         host_wrapper_dest = staging / "provenance" / "host" / "managed-host-provenance.json"
         copied_hashes: dict[Path, str] = {}
-        for source, dest, label in (
+        provenance_copies = [
             (guest_path, guest_prov_dest, "guest provenance"),
             (lock_path, guest_lock_dest, "guest locked manifest"),
             (source_hash_path, guest_source_dest, "guest source hashes"),
@@ -1856,7 +2029,17 @@ def package(args: argparse.Namespace) -> Path:
             (Path(host_receipt["_pinned_path"]), host_pinned_dest, "host pinned manifest"),
             (Path(host_receipt["_build_path"]), host_build_dest, "host build provenance"),
             (engine_receipt_path, host_receipt_dest, "host engine receipt"),
-        ):
+        ]
+        if wallpaper_resources_path is not None:
+            provenance_copies.insert(
+                5,
+                (
+                    wallpaper_resources_path,
+                    guest_wallpaper_resources_dest,
+                    "guest default-wallpaper resource proof",
+                ),
+            )
+        for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(source, dest, label)
         if emulator_inputs_path is not None:
             copied_hashes[guest_emulator_inputs_dest] = add_provenance_file(
@@ -1873,20 +2056,22 @@ def package(args: argparse.Namespace) -> Path:
             "app_resources": f"provenance/guest/{APP_RESOURCE_PROOF_FILENAME}",
             "safety_center_patch_report_export": f"provenance/guest/{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}",
         }
+        package_input_destinations = {
+            "manifest_lock": guest_lock_dest,
+            "source_hashes": guest_source_dest,
+            "artifact_hashes": guest_artifact_dest,
+            "emulator_inputs": guest_emulator_inputs_dest,
+            "app_resources": guest_app_resources_dest,
+            "safety_center_patch_report_export": guest_safety_center_dest,
+        }
+        if wallpaper_resources_path is not None:
+            package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
+            package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
         packaged_input_bindings = {
             role: {
                 "recorded_path": binding["recorded_path"],
                 "effective_path": package_input_paths[role],
-                "sha256": copied_hashes[
-                    {
-                        "manifest_lock": guest_lock_dest,
-                        "source_hashes": guest_source_dest,
-                        "artifact_hashes": guest_artifact_dest,
-                        "emulator_inputs": guest_emulator_inputs_dest,
-                        "app_resources": guest_app_resources_dest,
-                        "safety_center_patch_report_export": guest_safety_center_dest,
-                    }[role]
-                ],
+                "sha256": copied_hashes[package_input_destinations[role]],
             }
             for role, binding in input_bindings.items()
         }
@@ -1907,6 +2092,12 @@ def package(args: argparse.Namespace) -> Path:
             copied_hashes.get(guest_emulator_inputs_dest),
             f"provenance/guest/{APP_RESOURCE_PROOF_FILENAME}",
             copied_hashes[guest_app_resources_dest],
+            (
+                f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
+                if wallpaper_resources_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_wallpaper_resources_dest),
             f"provenance/guest/{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}",
             copied_hashes[guest_safety_center_dest],
             {
@@ -1992,6 +2183,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--guest-artifact-hashes", type=Path, help="guest image hash inventory")
     parser.add_argument("--guest-emulator-inputs", type=Path, help="canonical emulator/arm64-v8a hash inventory (default: product-out/meomeoplayer-emulator-inputs.sha256)")
     parser.add_argument("--guest-app-resources", type=Path, help="compiled Home/Root APK resource proof (default: product-out/meomeoplayer-app-resources.json)")
+    parser.add_argument("--guest-wallpaper-resources", type=Path, help="compiled framework default-wallpaper resource proof (default: product-out/meomeoplayer-wallpaper-resources.json when recorded by the guest build)")
     parser.add_argument("--platform-tools", required=True, type=Path, help="one complete platform-tools directory containing adb")
     parser.add_argument("--emulator-format-root", type=Path, help="optional prevalidated emulator-format image root")
     parser.add_argument("--google-bundle", type=Path, help="Google build input; required for a normal package, must be prebaked by the same Linux guest build and is recorded by hash only")
