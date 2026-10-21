@@ -63,6 +63,20 @@ final class PlayerWindowGeometryTests: XCTestCase {
         XCTAssertEqual(expanded.canvasSize(forWindowFrameSize: expandedFrame), guest)
     }
 
+    func testFittingRestoredWideFrameRemovesHorizontalLetterboxSpace() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let oversizedContent = PlayerWindowSize(width: 2320, height: 1320)
+
+        let fitted = policy.frameSizeFittingCanvas(oversizedContent)
+        let canvas = policy.canvasSize(forWindowFrameSize: fitted)
+
+        XCTAssertEqual(canvas.width, 2133.3333333, accuracy: 0.0001)
+        XCTAssertEqual(canvas.height, 1200, accuracy: 0.0001)
+        XCTAssertEqual(fitted.width, canvas.width, accuracy: 0.0001)
+        XCTAssertEqual(fitted.height, 1320, accuracy: 0.0001)
+        XCTAssertEqual(canvas.width / canvas.height, policy.guestAspectRatio, accuracy: 0.0001)
+    }
+
     func testMinimumCanvasIsNormalizedToPortraitGuestAspect() {
         let portraitGuest = PlayerWindowSize(width: 1080, height: 2400)
         let policy = PlayerWindowGeometryPolicy(

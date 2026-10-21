@@ -243,7 +243,11 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             let policy = makePolicy(for: window)
             let currentContentRect = window.contentRect(forFrameRect: window.frame)
             guard currentContentRect.width > 0, currentContentRect.height > 0 else { return }
-            let desiredContent = policy.frameSizePreservingCanvasWidth(
+            // A restored window can be wider than the aspect-preserving guest
+            // canvas. Fit both axes before rebuilding the content rectangle;
+            // preserving the raw width here leaves the SwiftUI display view
+            // to center a narrower canvas and produces black side gutters.
+            let desiredContent = policy.frameSizeFittingCanvas(
                 PlayerWindowSize(width: currentContentRect.width, height: currentContentRect.height)
             )
             let desiredFrameSize = window.frameRect(

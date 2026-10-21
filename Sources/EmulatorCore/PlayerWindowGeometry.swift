@@ -173,6 +173,16 @@ public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
         ))
     }
 
+    /// Reconciles a complete window frame whose content may be wider than the
+    /// aspect-preserving Android canvas. This is different from
+    /// `frameSizePreservingCanvasWidth`: that operation is intentionally used
+    /// when only the surrounding chrome changes, while this operation fits
+    /// both axes first so an oversized restored frame cannot leave horizontal
+    /// letterbox space around the guest display.
+    public func frameSizeFittingCanvas(_ frameSize: PlayerWindowSize) -> PlayerWindowSize {
+        windowFrameSize(forCanvasSize: fittedCanvasSize(canvasSize(forWindowFrameSize: frameSize)))
+    }
+
     private func boundedCanvasSize(_ size: PlayerWindowSize) -> PlayerWindowSize {
         let minimumWidth = minimumCanvasSize.width
         var width = max(minimumWidth, size.width)
