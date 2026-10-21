@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Validate the high-density status-bar accessibility contract.
+"""Validate the high-density rectangular status-bar resource contract.
 
-This is a source-contract check.  It proves that the product changes the
-resource consumed by AOSP ``SystemBarUtils`` and leaves the icon dimensions
-and derived height aliases to the platform.  It does not build an image or
-claim that a booted guest rendered correctly.
+This is a source-contract check.  It proves that the product keeps the
+SystemBarUtils/status-bar chrome at a fixed dp geometry while application and
+notification body text remains governed by the platform font scale.  It does
+not build an image or claim that a booted guest rendered correctly.
 """
 
 from __future__ import annotations
@@ -16,7 +16,50 @@ from pathlib import Path
 
 
 RESOURCE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-OVERLAY_DEFAULT = {"status_bar_height_default": "24sp"}
+CORE_OVERLAY = {
+    "status_bar_height_default": "24dp",
+    "status_bar_icon_size_sp": "22dp",
+}
+SYSTEMUI_OVERLAY = {
+    "status_bar_system_icons_height": "22dp",
+    "status_bar_icon_size_sp": "22dp",
+    "status_bar_bindable_icon_size": "20dp",
+    "status_bar_bindable_icon_padding": "2dp",
+    "status_bar_horizontal_padding": "2.5dp",
+    "status_bar_battery_icon_height": "13dp",
+    "status_bar_battery_icon_width": "7.8dp",
+    "status_bar_battery_unified_icon_width": "20.6dp",
+    "status_bar_battery_unified_icon_height": "12dp",
+    "status_bar_battery_extra_vertical_spacing": "1dp",
+    "status_bar_clock_size": "14dp",
+    "status_bar_left_clock_end_padding": "2dp",
+    "status_bar_wifi_signal_horizontal_margin": "3dp",
+    "status_bar_wifi_signal_spacer_width": "2.5dp",
+    "status_bar_wifi_inout_container_size": "17dp",
+    "status_bar_wifi_signal_size": "15dp",
+    "status_bar_wifi_signal_height_updated": "12dp",
+    "status_bar_mobile_inout_container_size": "17dp",
+    "status_bar_mobile_signal_size": "15dp",
+    "status_bar_mobile_signal_size_updated": "12dp",
+    "status_bar_mobile_type_size": "16dp",
+    "status_bar_mobile_container_height": "18dp",
+    "status_bar_mobile_container_corner_radius": "9dp",
+    "status_bar_mobile_container_margin_start": "3dp",
+    "status_bar_mobile_container_margin_end": "3dp",
+    "status_bar_mobile_type_size_updated": "12dp",
+    "status_bar_mobile_container_height_updated": "12dp",
+    "status_bar_mobile_type_container_margin_end": "6dp",
+    "status_bar_end_side_roam_icon_margin_start": "2dp",
+    "status_bar_mobile_container_corner_radius_updated": "7dp",
+    "status_bar_mobile_roam_size": "8dp",
+    "status_bar_mobile_roam_size_updated": "10dp",
+    "status_bar_airplane_spacer_width": "4dp",
+    "status_bar_system_icon_spacing": "0dp",
+    "status_bar_icon_horizontal_margin": "0dp",
+    "overflow_dot_radius": "2dp",
+    "overflow_icon_dot_padding": "3dp",
+    "status_bar_user_chip_text_size": "12dp",
+}
 CORE_REQUIRED = {
     "status_bar_height_default",
     "status_bar_height_portrait",
@@ -33,14 +76,6 @@ CORE_FORBIDDEN_OVERLAY = {
     "status_bar_height_portrait",
     "status_bar_height_landscape",
 }
-SYSTEMUI_FORBIDDEN_OVERLAY = {
-    "status_bar_system_icons_height",
-    "status_bar_icon_size_sp",
-    "status_bar_icon_size",
-    "status_bar_clock_size",
-}
-
-
 def fail(message: str) -> None:
     raise SystemExit(f"validate-statusbar-accessibility: error: {message}")
 
@@ -98,17 +133,16 @@ def validate_product(repo_root: Path) -> None:
         fail(f"product SystemUI values directory is missing: {systemui_values}")
 
     core = values_dir(core_values)
-    if core.get("status_bar_height_default") != OVERLAY_DEFAULT[
-        "status_bar_height_default"
-    ]:
-        fail(
-            "product status_bar_height_default must be exactly 24sp; "
-            f"found {core.get('status_bar_height_default')!r}"
-        )
-
-    missing = sorted(set(OVERLAY_DEFAULT) - set(core))
+    missing = sorted(set(CORE_OVERLAY) - set(core))
     if missing:
-        fail("product core overlay is missing: " + ", ".join(missing))
+        fail("product core overlay is missing fixed status-bar resources: " + ", ".join(missing))
+
+    for name, expected in CORE_OVERLAY.items():
+        if core[name] != expected:
+            fail(
+                f"product core {name} must be exactly {expected}; "
+                f"found {core[name]!r}"
+            )
 
     forbidden_core = sorted(CORE_FORBIDDEN_OVERLAY & set(core))
     if forbidden_core:
@@ -118,12 +152,18 @@ def validate_product(repo_root: Path) -> None:
         )
 
     systemui = values_dir(systemui_values)
-    forbidden_systemui = sorted(SYSTEMUI_FORBIDDEN_OVERLAY & set(systemui))
-    if forbidden_systemui:
+    missing_systemui = sorted(set(SYSTEMUI_OVERLAY) - set(systemui))
+    if missing_systemui:
         fail(
-            "product SystemUI overlay must keep icon/clock dimensions AOSP-owned: "
-            + ", ".join(forbidden_systemui)
+            "product SystemUI overlay is missing fixed status-bar resources: "
+            + ", ".join(missing_systemui)
         )
+    for name, expected in SYSTEMUI_OVERLAY.items():
+        if systemui[name] != expected:
+            fail(
+                f"product SystemUI {name} must be exactly {expected}; "
+                f"found {systemui[name]!r}"
+            )
 
 
 def validate_aosp(aosp_root: Path) -> None:
@@ -201,7 +241,10 @@ def main() -> int:
 
     repo_root = Path(__file__).resolve().parents[3]
     validate_product(repo_root)
-    print("status-bar accessibility overlay: PASS (status_bar_height_default=24sp)")
+    print(
+        "status-bar accessibility overlay: PASS "
+        "(fixed 24dp window and status-bar chrome geometry)"
+    )
     if args.aosp_root is not None:
         validate_aosp(args.aosp_root)
         print("AOSP r4 status-bar resource contract: PASS")

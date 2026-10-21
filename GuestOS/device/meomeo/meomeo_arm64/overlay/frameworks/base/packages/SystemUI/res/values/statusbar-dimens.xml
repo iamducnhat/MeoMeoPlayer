@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Fixed geometry for the rectangular device's collapsed status bar.
+
+     Android 16 r4 declares several of these dimensions in sp so the stock
+     phone status bar can grow with an accessibility font scale.  At the
+     emulator's 1600x900 logical display, that makes fontScale=2 enlarge the
+     entire chrome surface and clips the clock, battery and connectivity
+     glyphs.  Keep this system chrome in dp; application and notification body
+     text remains native sp and continues to scale.
+
+     Values preserve the AOSP r4 proportions.  They are a product RRO for the
+     rectangular guest, not a global fontScale or density override.
+-->
+<resources>
+    <dimen name="status_bar_system_icons_height">22dp</dimen>
+    <dimen name="status_bar_icon_size_sp">22dp</dimen>
+    <dimen name="status_bar_bindable_icon_size">20dp</dimen>
+    <dimen name="status_bar_bindable_icon_padding">2dp</dimen>
+    <dimen name="status_bar_horizontal_padding">2.5dp</dimen>
+
+    <dimen name="status_bar_battery_icon_height">13dp</dimen>
+    <dimen name="status_bar_battery_icon_width">7.8dp</dimen>
+    <dimen name="status_bar_battery_unified_icon_width">20.6dp</dimen>
+    <dimen name="status_bar_battery_unified_icon_height">12dp</dimen>
+    <dimen name="status_bar_battery_extra_vertical_spacing">1dp</dimen>
+
+    <dimen name="status_bar_clock_size">14dp</dimen>
+    <dimen name="status_bar_left_clock_end_padding">2dp</dimen>
+
+    <dimen name="status_bar_wifi_signal_horizontal_margin">3dp</dimen>
+    <dimen name="status_bar_wifi_signal_spacer_width">2.5dp</dimen>
+    <dimen name="status_bar_wifi_inout_container_size">17dp</dimen>
+    <dimen name="status_bar_wifi_signal_size">15dp</dimen>
+    <dimen name="status_bar_wifi_signal_height_updated">12dp</dimen>
+
+    <dimen name="status_bar_mobile_inout_container_size">17dp</dimen>
+    <dimen name="status_bar_mobile_signal_size">15dp</dimen>
+    <dimen name="status_bar_mobile_signal_size_updated">12dp</dimen>
+    <dimen name="status_bar_mobile_type_size">16dp</dimen>
+    <dimen name="status_bar_mobile_container_height">18dp</dimen>
+    <dimen name="status_bar_mobile_container_corner_radius">9dp</dimen>
+    <dimen name="status_bar_mobile_container_margin_start">3dp</dimen>
+    <dimen name="status_bar_mobile_container_margin_end">3dp</dimen>
+    <dimen name="status_bar_mobile_type_size_updated">12dp</dimen>
+    <dimen name="status_bar_mobile_container_height_updated">12dp</dimen>
+    <dimen name="status_bar_mobile_type_container_margin_end">6dp</dimen>
+    <dimen name="status_bar_end_side_roam_icon_margin_start">2dp</dimen>
+    <dimen name="status_bar_mobile_container_corner_radius_updated">7dp</dimen>
+    <dimen name="status_bar_mobile_roam_size">8dp</dimen>
+    <dimen name="status_bar_mobile_roam_size_updated">10dp</dimen>
+    <dimen name="status_bar_airplane_spacer_width">4dp</dimen>
+    <dimen name="status_bar_system_icon_spacing">0dp</dimen>
+    <dimen name="status_bar_icon_horizontal_margin">0dp</dimen>
+
+    <dimen name="overflow_dot_radius">2dp</dimen>
+    <dimen name="overflow_icon_dot_padding">3dp</dimen>
+    <dimen name="status_bar_user_chip_text_size">12dp</dimen>
+</resources>
