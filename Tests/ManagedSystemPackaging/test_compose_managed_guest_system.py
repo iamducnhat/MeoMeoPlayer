@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Tests for the create-only host/guest managed-system composer."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "Scripts" / "compose-managed-guest-system.py"
+
+
+def load_composer():
+    spec = importlib.util.spec_from_file_location("compose_managed_guest_system_test", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ComposeManagedGuestSystemTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.composer = load_composer()
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="meomeo-compose-test-")
+        self.root = Path(self.temp.name)
+        self.host = self.make_package("host", "host", prefix="host")
+        self.guest = self.make_package("guest", "guest", prefix="guest")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def make_package(
+        self,
+        directory: str,
+        release_id: str,
+        *,
+        prefix: str,
+        source_tag: str = "android-16.0.0_r4",
+        accepted: bool = False,
+    ) -> Path:
+        package = self.root / directory
+        image_root = package / self.composer._validator.IMAGE_ROOT
+        image_root.mkdir(parents=True)
+        for role, relative in self.composer._validator.IMAGE_REL.items():
+            (package / relative).write_bytes(f"{prefix}-{role}".encode())
+        (package / "emulator/emulator").parent.mkdir(parents=True)
+        (package / "emulator/emulator").write_bytes(f"{prefix}-engine".encode())
+        (package / "platform-tools/adb").parent.mkdir(parents=True)
+        (package / "platform-tools/adb").write_bytes(f"{prefix}-adb".encode())
+
+        guest_path = package / self.composer.GUEST_PROVENANCE_REL
+        guest_path.parent.mkdir(parents=True, exist_ok=True)
+        guest = {
+            "schema": "meomeoplayer.managed-android-guest-provenance.v1",
+            "product": "MeoMeoPlayer",
+            "product_id": "meomeo_arm64",
+            "variant": "userdebug",
+            "abi": "arm64-v8a",
+            "api_level": 36,
+            "source_tag": source_tag,
+            "manifest_commit": "a" * 40,
+            "goldfish_commit": "b" * 40,
+            "root_service": "meomeorootd",
+            "root_client": "su",
+            "root_route": "meomeorootd broker with su client",
+            "google_bundle_status": "PREBAKED_IN_GUEST",
+            "google_bundle_sha256": "c" * 64,
+            "images": {},
+        }
+        for role, relative in self.composer._validator.IMAGE_REL.items():
+            path = package / relative
+            guest["images"][role] = {
+                "format": "aosp-emulator-export",
+                "package_path": relative,
+                "sha256": self.composer._validator.sha256(path),
+            }
+        guest_path.write_text(json.dumps(guest, sort_keys=True) + "\n", encoding="utf-8")
+
+        host_path = package / self.composer.HOST_PROVENANCE_REL
+        host_path.parent.mkdir(parents=True, exist_ok=True)
+        host = {
+            "schema": "meomeoplayer.managed-android-host-provenance.v1",
+            "product": "MeoMeoPlayer",
+            "engine_path": "emulator/emulator",
+            "target": "darwin_aarch64",
+            "derived_iosurface_transport_layer": {
+                "schema": "meomeoplayer.managed-android-host-iosurface-reference.v1",
+                "production_rollout_accepted": accepted,
+                "backend_sha256": "d" * 64,
+            },
+        }
+        host_path.write_text(json.dumps(host, sort_keys=True) + "\n", encoding="utf-8")
+        self.refresh_manifest(package, release_id)
+        return package
+
+    def refresh_manifest(self, package: Path, release_id: str | None = None) -> None:
+        path = package / "system.json"
+        if path.exists():
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            manifest = {
+                "schema": self.composer.MANAGED_SYSTEM_SCHEMA,
+                "product": "MeoMeoPlayer",
+                "product_id": "meomeo_arm64",
+                "variant": "userdebug",
+                "abi": "arm64-v8a",
+                "api_level": 36,
+                "release_id": release_id or package.name,
+                "guest_source_provenance": {"path": self.composer.GUEST_PROVENANCE_REL},
+                "host_source_provenance": {"path": self.composer.HOST_PROVENANCE_REL},
+            }
+        if release_id is not None:
+            manifest["release_id"] = release_id
+        guest = package / self.composer.GUEST_PROVENANCE_REL
+        host = package / self.composer.HOST_PROVENANCE_REL
+        manifest["guest_source_provenance"] = {
+            "path": self.composer.GUEST_PROVENANCE_REL,
+            "sha256": self.composer._validator.sha256(guest),
+        }
+        manifest["host_source_provenance"] = {
+            "path": self.composer.HOST_PROVENANCE_REL,
+            "sha256": self.composer._validator.sha256(host),
+        }
+        manifest["files"] = self.composer._validator.inventory(package)
+        path.write_text(json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8")
+
+    def compose(self, output: Path | None = None) -> dict:
+        output = output or (self.root / "output")
+        return self.composer.compose(self.host, self.guest, output, "composed-release")
+
+    def test_composes_fresh_guest_and_preserves_every_host_byte(self) -> None:
+        old_guest_only = self.host / "provenance/guest/old-host-receipt.txt"
+        old_guest_only.write_bytes(b"old host guest-only record")
+        self.refresh_manifest(self.host)
+        host_before = self.composer._validator.validate_package(self.host, "host")
+        guest_before = self.composer._validator.validate_package(self.guest, "guest")
+
+        result = self.compose()
+        output = Path(result["package"])
+        self.assertTrue(output.is_dir())
+        self.assertFalse((output / "provenance/guest/old-host-receipt.txt").exists())
+        for role, relative in self.composer._validator.IMAGE_REL.items():
+            self.assertEqual((output / relative).read_bytes(), (self.guest / relative).read_bytes(), role)
+        self.assertEqual(
+            (output / "system-images/android-36/meomeo/arm64-v8a/userdata.img").read_bytes(),
+            (self.guest / "system-images/android-36/meomeo/arm64-v8a/userdata.img").read_bytes(),
+        )
+
+        output_entries = {row["path"]: row for row in self.composer._validator.inventory(output)}
+        host_entries = {row["path"]: row for row in host_before["inventory"]}
+        for path, row in host_entries.items():
+            if not any(path.startswith(prefix) for prefix in self.composer.GUEST_PREFIXES):
+                self.assertEqual(output_entries[path], row, path)
+        self.assertEqual((output / "emulator/emulator").read_bytes(), b"host-engine")
+        self.assertEqual((output / "platform-tools/adb").read_bytes(), b"host-adb")
+        self.assertEqual(
+            (output / self.composer.HOST_PROVENANCE_REL).read_bytes(),
+            (self.host / self.composer.HOST_PROVENANCE_REL).read_bytes(),
+        )
+        self.assertEqual(
+            (output / self.composer.GUEST_PROVENANCE_REL).read_bytes(),
+            (self.guest / self.composer.GUEST_PROVENANCE_REL).read_bytes(),
+        )
+        composition = json.loads((output / self.composer.COMPOSITION_REL).read_text(encoding="utf-8"))
+        self.assertEqual(composition["replacement"]["userdata"]["source"], "guest_system")
+        self.assertFalse(composition["replacement"]["kernel_ramdisk_match_required"])
+        self.assertTrue(composition["sources_before_after_unchanged"])
+        self.assertIn("system.json", composition["changed_paths"])
+        self.assertEqual(composition["host_preservation"]["derived_iosurface_transport_layer_production_rollout_accepted"], False)
+        self.assertEqual(guest_before["image_hashes"]["userdata"], composition["replacement"]["userdata"]["sha256"])
+
+    def test_kernel_and_ramdisk_mismatch_is_recorded_and_allowed(self) -> None:
+        result = self.compose()
+        output = Path(result["package"])
+        composition = json.loads((output / self.composer.COMPOSITION_REL).read_text(encoding="utf-8"))
+        self.assertNotEqual(composition["replacement"]["new_guest_image_roles"]["kernel"], composition["replacement"]["previous_host_image_roles"]["kernel"])
+        self.assertNotEqual(composition["replacement"]["new_guest_image_roles"]["ramdisk"], composition["replacement"]["previous_host_image_roles"]["ramdisk"])
+
+    def test_unchanged_kernel_is_not_listed_as_changed(self) -> None:
+        kernel = self.composer._validator.IMAGE_REL["kernel"]
+        (self.guest / kernel).write_bytes((self.host / kernel).read_bytes())
+        provenance_path = self.guest / self.composer.GUEST_PROVENANCE_REL
+        provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+        provenance["images"]["kernel"]["sha256"] = self.composer._validator.sha256(self.guest / kernel)
+        provenance_path.write_text(json.dumps(provenance, sort_keys=True) + "\n", encoding="utf-8")
+        self.refresh_manifest(self.guest)
+        result = self.compose()
+        composition = json.loads((Path(result["package"]) / self.composer.COMPOSITION_REL).read_text(encoding="utf-8"))
+        self.assertNotIn(kernel, composition["changed_paths"])
+        self.assertIn(kernel, composition["replacement"]["copied_guest_paths"])
+
+    def test_family_mismatch_is_rejected_before_publish(self) -> None:
+        provenance = self.guest / self.composer.GUEST_PROVENANCE_REL
+        value = json.loads(provenance.read_text(encoding="utf-8"))
+        value["source_tag"] = "android-16.0.0_r5"
+        provenance.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+        self.refresh_manifest(self.guest)
+        output = self.root / "family-mismatch-output"
+        with self.assertRaisesRegex(self.composer.CompositionError, "source_tag"):
+            self.compose(output)
+        self.assertFalse(output.exists())
+
+    def test_tampered_guest_is_rejected_by_inventory(self) -> None:
+        path = self.guest / self.composer._validator.IMAGE_REL["system"]
+        with path.open("ab") as stream:
+            stream.write(b"tampered")
+        output = self.root / "tampered-output"
+        with self.assertRaises(self.composer.CompositionError):
+            self.compose(output)
+        self.assertFalse(output.exists())
+
+    def test_symlink_escape_is_rejected(self) -> None:
+        link = self.guest / "system-images/android-36/meomeo/arm64-v8a/escape"
+        link.symlink_to("/etc/passwd")
+        output = self.root / "symlink-output"
+        with self.assertRaisesRegex(self.composer.CompositionError, "symlink"):
+            self.compose(output)
+        self.assertFalse(output.exists())
+
+    def test_host_accepted_iosurface_layer_is_rejected_without_rewrite(self) -> None:
+        provenance = self.host / self.composer.HOST_PROVENANCE_REL
+        value = json.loads(provenance.read_text(encoding="utf-8"))
+        value["derived_iosurface_transport_layer"]["production_rollout_accepted"] = True
+        provenance.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+        self.refresh_manifest(self.host)
+        output = self.root / "accepted-host-output"
+        with self.assertRaisesRegex(self.composer.CompositionError, "production_rollout_accepted"):
+            self.compose(output)
+        self.assertFalse(output.exists())
+        self.assertTrue(json.loads(provenance.read_text(encoding="utf-8"))["derived_iosurface_transport_layer"]["production_rollout_accepted"])
+
+    def test_output_overlap_is_rejected(self) -> None:
+        output = self.host / "nested-output"
+        with self.assertRaisesRegex(self.composer.CompositionError, "host system"):
+            self.compose(output)
+        self.assertFalse(output.exists())
+
+    def test_output_symlink_alias_to_documents_is_rejected(self) -> None:
+        documents = self.root / "Documents"
+        documents.mkdir()
+        alias = self.root / "documents-alias"
+        alias.symlink_to(documents, target_is_directory=True)
+        with self.assertRaisesRegex(self.composer.CompositionError, "Documents"):
+            self.compose(alias / "output")
+
+    def test_output_symlink_alias_to_input_is_rejected(self) -> None:
+        alias = self.root / "host-alias"
+        alias.symlink_to(self.host, target_is_directory=True)
+        with self.assertRaisesRegex(self.composer.CompositionError, "host system"):
+            self.compose(alias / "output")
+
+    def test_existing_output_is_rejected(self) -> None:
+        output = self.root / "existing-output"
+        output.mkdir()
+        (output / "marker").write_bytes(b"protected")
+        with self.assertRaisesRegex(self.composer.CompositionError, "already exists"):
+            self.compose(output)
+        self.assertEqual((output / "marker").read_bytes(), b"protected")
+
+    def test_atomic_failure_removes_private_staging(self) -> None:
+        output = self.root / "atomic-output"
+        with mock.patch.object(self.composer, "_clone_host_tree", side_effect=RuntimeError("injected copy failure")):
+            with self.assertRaises(RuntimeError):
+                self.compose(output)
+        self.assertFalse(output.exists())
+        self.assertEqual(list(self.root.glob(".atomic-output.compose-*")), [])
+
+    def test_source_change_during_copy_is_rejected_and_not_published(self) -> None:
+        output = self.root / "source-change-output"
+        original = self.composer._replace_guest_prefixes
+
+        def mutate_after_copy(staging: Path, guest: Path) -> None:
+            original(staging, guest)
+            with (guest / self.composer._validator.IMAGE_REL["vendor"]).open("ab") as stream:
+                stream.write(b"changed while composing")
+
+        with mock.patch.object(self.composer, "_replace_guest_prefixes", side_effect=mutate_after_copy):
+            with self.assertRaisesRegex(self.composer.CompositionError, "source changed"):
+                self.compose(output)
+        self.assertFalse(output.exists())
+        self.assertEqual(list(self.root.glob(".source-change-output.compose-*")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

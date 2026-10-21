@@ -595,6 +595,23 @@ public final class AndroidRuntime: ObservableObject {
         try verifiedProcessExecutablePaths(sdk: sdk, image: image, distribution: distribution)
     }
 
+    internal func testManagedLaunchEnvironment(
+        sdk: SDKInstallation,
+        instance: DeviceInstance,
+        adbServerPort: Int
+    ) throws -> [String: String] {
+        guard let prepared = preparedDevices[instance.id] else {
+            throw OrbitError.message("No prepared Android runtime exists for the test instance")
+        }
+        guard (1...65_535).contains(adbServerPort) else {
+            throw OrbitError.message("The test ADB server port is invalid")
+        }
+        let previousPort = prepared.adbServerPort
+        prepared.adbServerPort = adbServerPort
+        defer { prepared.adbServerPort = previousPort }
+        return try launchEnvironment(for: prepared, sdk: sdk)
+    }
+
     internal static func testManagedExecutableTransitionRequired(
         distribution: AndroidRuntimeDistributionIdentity?,
         launcher: URL,
@@ -4260,6 +4277,12 @@ public final class AndroidRuntime: ObservableObject {
         // not append inherited NETSIM_ARGS to the app-owned launch.
         values["NETSIM_INSTANCE"] = "1"
         values["NETSIM_ARGS"] = ""
+        // The emulator launches its own adb maintenance helpers with
+        // ProcessRunner. Re-assert the selected private endpoint after the
+        // graphics environment is merged so a future helper cannot inherit a
+        // shell/default ADB server by accident. These values belong only to
+        // this child environment; the host process environment is untouched.
+        values.merge(Self.privateADBEnvironment(port: prepared.adbServerPort)) { _, selected in selected }
         // `1` and `0` remain explicit A/B and rollback controls. With no
         // override, only a freshly verified managed package whose host
         // provenance has been promoted for production may select native
@@ -4276,6 +4299,15 @@ public final class AndroidRuntime: ObservableObject {
             values["MEOMEOPLAYER_IOSURFACE_SERVICE"] = ""
         }
         return values
+    }
+
+    private static func privateADBEnvironment(port: Int) -> [String: String] {
+        guard port > 0 else { return [:] }
+        return [
+            "ANDROID_ADB_SERVER_PORT": String(port),
+            "ANDROID_ADB_SERVER_ADDRESS": "127.0.0.1",
+            "ADB_SERVER_SOCKET": "tcp:127.0.0.1:\(port)"
+        ]
     }
 
     /// Resolve the native display capability without conflating an explicit

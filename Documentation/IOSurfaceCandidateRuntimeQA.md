@@ -7,6 +7,13 @@ installed. It is not a production rollout approval.
 
 ## Current status
 
+There are two separate evidence tracks. The immutable build receipt describes
+what was compiled in the external candidate tree. A later GUI QA run exercised
+a separate `new0018r1` fixture. The GUI observations do not rewrite the
+build-time receipt and do not count as the formal fresh native proof.
+
+### Immutable build receipt (build-time only)
+
 The candidate stack is applied in a private copy of the gfxstream source while
 the shared checkout, canonical package, VM instances, and normal rendering
 path remain unchanged:
@@ -19,9 +26,9 @@ path remain unchanged:
 | Architecture | arm64 |
 | Full release graph | `false` |
 | Install | `false` |
-| Runtime launch | `false` |
+| Runtime launch recorded by this receipt | `false` |
 | Software or CPU rendering fallback | `false` |
-| Runtime/long-soak QA | **Pending** |
+| Formal runtime/long-soak proof | **Pending** |
 
 These values come from the [new0018r1 build receipt](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate-build-receipt-v2.json).
 The receipt is the authoritative status for this candidate; the receipt's
@@ -33,8 +40,9 @@ backend digest is recorded in the receipt as
 `37b22e3e5770e60faa1b98d8ba8d49e23e0d527d9472afb1a68de646367acd3c`.
 The applied candidate source post-image is
 `d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1`.
-Those facts establish a build artifact, not a booted Android runtime or a
-stable visible frame stream.
+Those facts establish a build artifact. They do not, by themselves, establish
+a booted Android runtime, a stable visible frame stream, or a successful
+shutdown.
 
 The reviewed patch identities bound into the receipt are:
 
@@ -47,7 +55,33 @@ The reviewed patch identities bound into the receipt are:
 The patch and its review record are [new0018r1 provenance](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.provenance.json).
 The stack is intentionally candidate-only: the provenance records
 `prepared_not_applied`, `installed=false`, `runtime_launched=false`, and no
-VM modification.
+VM modification. Those are immutable build-receipt fields; they describe this
+candidate build and must not be read as a claim that the separate GUI QA never
+launched a runtime.
+
+### Separate `new0018r1` GUI QA observation
+
+A separate `new0018r1` GUI fixture did launch with Host GPU and native
+IOSurface. The bounded observation reached at least **40,800 published
+frames**, with **0 fence failures**, **0 fence timeouts**,
+`cpu_readback_bytes=0`, and **0 Metal errors**. One early unstable context
+restore diagnostic (`12297`) was observed, but frame publication continued
+after it. These counters are useful runtime evidence; they are not a claim of
+240 FPS, visible scanout, or formal candidate acceptance.
+
+The eight-case Home check was partial. UIAutomator case `c09` timed out at 10
+seconds, and a later bounded ADB probe ended with `serial not found` after
+0.145 seconds. Neither observation proves an Android or GPU deadlock. The QA
+controller sent a graceful authenticated gRPC `SHUTDOWN`, accepted at
+`16:50:15 UTC`; process PID `67572` was gone by `16:51`. An exact durable
+process exit code was not captured, so clean exit remains unproven for the
+formal gate.
+
+The final guest Linux source run beginning `1c7b…` completed **246/246** in
+about **2:48**. Its download hash was still in progress and it had not been
+booted; that source-build result is separate from the GUI observation and is
+not runtime acceptance evidence. The formal fresh native 900-second proof is
+still pending.
 
 ## What `new0018r1` changes
 
@@ -247,16 +281,25 @@ soaks. The raw private run artifact is not duplicated here.
 
 ## Acceptance boundary and known limits
 
-The new0018r1 receipt is the current stopping point:
+The immutable `new0018r1` build receipt remains the build-time stopping point:
 
 * the arm64 external candidate was built and linked;
 * the three patch identities and source post-image are bound by the receipt
   and [new0018r1 provenance](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.provenance.json);
 * the shared source/build/install trees were not modified;
-* the candidate has not been installed, launched, or proven in a VM;
-* the full Darwin arm64 release graph, fresh boot, frame/pixel gate, root/Play
-  continuity, reconnect/resize, clean restart, and long Host-GPU soak remain
-  pending.
+* the receipt still records `installed=false` and `runtime_launch=false`;
+* those receipt fields are build-time metadata and are separate from the
+  `new0018r1` GUI QA fixture that did launch;
+* the full Darwin arm64 release graph, fresh disposable boot, frame/pixel
+  gate, root/Play continuity, reconnect/resize, clean restart, and formal
+  900-second Host-GPU soak remain pending.
+
+The GUI QA observation is therefore recorded as a bounded diagnostic result,
+not as a passed candidate receipt: frame publication continued after the
+`12297` context-restore diagnostic, but the Home/UIAutomator checks were
+partial and the exact process exit code was not durably captured. The formal
+native proof must still produce the schema-bound 900-second report described
+above before any managed-system adoption decision.
 
 The attach gate is defensive and bounded. If the producer cannot prove fence
 completion or slot identity, it stops the transport and retains the affected

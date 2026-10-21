@@ -166,6 +166,63 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedLaunchEnvironmentPinsPrivateADBEndpointForChildHelper() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        try await fixture.runtime.prepare(
+            instance: fixture.instance,
+            sdk: fixture.sdk,
+            image: fixture.image,
+            distribution: fixture.identity()
+        )
+
+        let selected = try fixture.runtime.testManagedLaunchEnvironment(
+            sdk: fixture.sdk,
+            instance: fixture.instance,
+            adbServerPort: 5040
+        )
+        let selectedPort = try XCTUnwrap(selected["ANDROID_ADB_SERVER_PORT"])
+        XCTAssertNotEqual(selectedPort, "5037")
+        XCTAssertEqual(selected["ANDROID_ADB_SERVER_ADDRESS"], "127.0.0.1")
+        XCTAssertEqual(
+            selected["ADB_SERVER_SOCKET"],
+            "tcp:127.0.0.1:\(selectedPort)"
+        )
+
+        // ProcessRunner.launch merges its per-child environment over the
+        // caller's environment. Model a shell that has a stale default ADB
+        // endpoint and verify that the managed launch contract wins without
+        // mutating the host process environment.
+        var inherited = ProcessInfo.processInfo.environment
+        inherited["ADB_SERVER_SOCKET"] = "tcp:127.0.0.1:5037"
+        inherited["ANDROID_ADB_SERVER_PORT"] = "5037"
+        inherited["ANDROID_ADB_SERVER_ADDRESS"] = "10.0.0.7"
+        let resolved = inherited.merging(selected) { _, managed in managed }
+
+        let result = try await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            environment: resolved,
+            timeout: 3
+        )
+        XCTAssertEqual(result.status, 0)
+        let childEnvironment = Dictionary(
+            uniqueKeysWithValues: result.stdoutText
+                .split(separator: "\n")
+                .compactMap { line -> (String, String)? in
+                    guard let separator = line.firstIndex(of: "=") else { return nil }
+                    return (
+                        String(line[..<separator]),
+                        String(line[line.index(after: separator)...])
+                    )
+                }
+        )
+        XCTAssertEqual(childEnvironment["ANDROID_ADB_SERVER_PORT"], selectedPort)
+        XCTAssertEqual(childEnvironment["ANDROID_ADB_SERVER_ADDRESS"], "127.0.0.1")
+        XCTAssertEqual(childEnvironment["ADB_SERVER_SOCKET"], "tcp:127.0.0.1:\(selectedPort)")
+    }
+
+    @MainActor
     func testVerifiedDistributionIdentityUsesInventoryDigestUntilRuntimeValidation() throws {
         let fixture = try ManagedPrepareFixture()
         defer { fixture.remove() }

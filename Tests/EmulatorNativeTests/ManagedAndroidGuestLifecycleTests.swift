@@ -340,6 +340,13 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             )
             try Self.writeReport(report, to: reportURL)
 
+            report["stage"] = "selecting_product_home"
+            try Self.writeReport(report, to: reportURL)
+            try await Self.assertFence(client: client, runtime: runtime, session: started, bootID: currentBootID)
+            report["home"] = try await Self.selectProductHome(client: client)
+            try await Self.assertFence(client: client, runtime: runtime, session: started, bootID: currentBootID)
+            try Self.writeReport(report, to: reportURL)
+
             report["stage"] = "play_store_verifying"
             try Self.writeReport(report, to: reportURL)
             let playStore = try await Self.playStoreEvidence(client: client)
@@ -964,6 +971,54 @@ private extension ManagedAndroidGuestLifecycleTests {
             evidence["runtime_log_evidence"] = []
         }
         return evidence
+    }
+
+    @MainActor
+    static func selectProductHome(client: ADBClient) async throws -> [String: Any] {
+        // The inherited goldfish image can contain another HOME provider.
+        // Exercise the actual product launcher in this disposable test guest,
+        // rather than accidentally soaking a resolver or the AOSP launcher.
+        let paths = try await client.shell(
+            ["pm", "path", GuestHomeUpdate.packageName], maxOutputBytes: 64 * 1024
+        ).split(whereSeparator: \.isNewline).map(String.init)
+            .filter { $0.hasPrefix("package:/") }
+        guard !paths.isEmpty else {
+            throw LifecycleError.message("The managed guest has no installed MeoMeoHome package.")
+        }
+        _ = try await client.shell([
+            "cmd", "package", "set-home-activity", "--user", "0", GuestHomeUpdate.activityName
+        ], maxOutputBytes: 64 * 1024)
+        let resolved = try await client.shell([
+            "cmd", "package", "resolve-activity", "--brief", "--user", "0",
+            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"
+        ], maxOutputBytes: 64 * 1024)
+        let components = resolved.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let expectedComponents: Set<String> = [
+            GuestHomeUpdate.activityName,
+            "\(GuestHomeUpdate.packageName)/\(GuestHomeUpdate.packageName).MainActivity"
+        ]
+        guard let component = components.first(where: { expectedComponents.contains($0) }) else {
+            throw LifecycleError.message("The disposable guest HOME did not resolve to MeoMeoHome: \(resolved)")
+        }
+        let metadata = try await client.shell(
+            ["dumpsys", "package", GuestHomeUpdate.packageName], maxOutputBytes: 256 * 1024
+        )
+        guard let version = metadata.split(whereSeparator: \.isNewline)
+            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { $0.hasPrefix("versionCode=") }) else {
+            throw LifecycleError.message("MeoMeoHome has no package version evidence.")
+        }
+        try await client.keyEvent(3)
+        return [
+            "package": GuestHomeUpdate.packageName,
+            "paths": paths,
+            "resolved_component": component,
+            "version_evidence": version,
+            "default_home_selected": true,
+            "physical_home_event_sent": true,
+            "scope": "Preinstalled product HOME selected in the disposable lifecycle guest; no APK installation."
+        ]
     }
 
     @MainActor

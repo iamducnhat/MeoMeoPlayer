@@ -13,21 +13,28 @@ Phosphor chính thức. Quyết định và giới hạn của hệ thống này
 [GuestVisualDesign.md](Documentation/GuestVisualDesign.md), còn phạm vi Android
 16 nằm trong [Android16-Expressive.md](Documentation/Android16-Expressive.md).
 
-Lượt full AOSP cũ `56520` đã build xong với exit code 0. Lượt source cuối có 245
-entry, mã chạy bắt đầu bằng `1c7b…`, hiện đang được launch và chưa tới boot; vì
-vậy chưa có claim runtime acceptance cho image cuối. Home APK `091` mới chỉ có
-QA thực tế một phần: tám case đã được chạy nhưng lượt portrait UIAutomator dừng
-ở mốc 10 giây; SystemUI mới và root-consent chưa được runtime-accepted.
+Lượt full AOSP cũ `56520` đã build xong với exit code 0. Lượt guest Linux source
+cuối bắt đầu bằng `1c7b…` đã hoàn tất **246/246** trong khoảng **2:48**; download
+hash còn đang chạy và image chưa được boot, nên chưa có runtime acceptance cho
+image cuối. Home APK `091` mới chỉ có QA thực tế một phần: tám case đã được
+chạy; UIAutomator case `c09` timeout ở 10 giây, còn lượt ADB bounded sau đó kết
+thúc bằng `serial not found` sau 0.145 giây. Hai hiện tượng này chưa chứng minh
+Android hoặc GPU bị deadlock; SystemUI mới và root-consent vẫn chưa được
+runtime-accepted.
 
-GUI native `0018r1` đã được launch trên Host GPU; log đã quan sát IOSurface frame
-và `cpu_readback_bytes=0`, nhưng chẩn đoán unstable context `12297` vẫn còn nên
-chưa coi đường GPU là ổn định để phát hành. Race khi input writer đóng file đã
-được sửa và bộ kiểm tra liên quan đã pass 33 test; kết quả đó không thay thế
-được long-soak GPU. [IOSurfaceCandidateRuntimeQA.md](Documentation/IOSurfaceCandidateRuntimeQA.md)
-vẫn mô tả receipt build immutable với `runtime_launch=false`: đó là trạng thái
-của candidate build receipt, tách khỏi lượt live GUI `0018r1` đã launch, không
-phải bằng chứng rằng chưa từng có runtime launch. Fresh native 900-second proof
-và candidate promotion vẫn đang chờ.
+GUI native `0018r1` đã được launch trên Host GPU với IOSurface. Lượt quan sát
+riêng đạt ít nhất **40.800 published frames**, **0 fence failures**, **0 fence
+timeouts**, `cpu_readback_bytes=0` và **0 Metal errors**. Có một chẩn đoán
+unstable context restore `12297` ở đầu lượt, nhưng frame vẫn tiếp tục được
+publish sau đó. Bộ kiểm tra không biến các counter này thành claim 240 FPS,
+visible scanout hoặc native acceptance. QA controller đã gửi graceful
+authenticated gRPC `SHUTDOWN`, được chấp nhận lúc `16:50:15 UTC`; PID `67572`
+đã biến mất trước `16:51`. Exact process exit code chưa được lưu bền vững.
+
+[IOSurfaceCandidateRuntimeQA.md](Documentation/IOSurfaceCandidateRuntimeQA.md)
+vẫn mô tả immutable build receipt với `runtime_launch=false`; đó là metadata
+của candidate build, tách khỏi lượt live GUI `0018r1` đã launch. Formal native
+900-second proof và candidate promotion vẫn đang chờ.
 
 Xem thêm [chuẩn bị công khai mã nguồn](Documentation/OpenSource.md).
 
