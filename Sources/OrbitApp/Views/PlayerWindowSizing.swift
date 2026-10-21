@@ -145,16 +145,24 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private func applyMinimumSize(on window: NSWindow) {
             guard guestSize.isFinite, guestSize.isPositive else { return }
             let policy = makePolicy(for: window)
-            let minimumCanvas = policy.minimumCanvasSize
-            let policyMinimum = NSSize(
-                width: minimumCanvas.width + chrome.horizontal,
-                height: minimumCanvas.height + chrome.vertical
-            )
+            let policyMinimum = policy.minimumContentSize
             let nativeMinimum = originalContentMinSize ?? window.contentMinSize
-            window.contentMinSize = NSSize(
+            var minimum = NSSize(
                 width: max(nativeMinimum.width, policyMinimum.width),
                 height: max(nativeMinimum.height, policyMinimum.height)
             )
+
+            // A restored/native minimum can be larger than the usable screen
+            // (the old player used a fixed 640pt minimum). Cap it against the
+            // same screen-aware maximum used by resize callbacks so portrait
+            // guests can shrink to their aspect-aware minimum instead of
+            // forcing the content below the visible frame.
+            if let maximumCanvas = policy.maximumCanvasSize {
+                let maximumContent = policy.windowFrameSize(forCanvasSize: maximumCanvas)
+                minimum.width = min(minimum.width, maximumContent.width)
+                minimum.height = min(minimum.height, maximumContent.height)
+            }
+            window.contentMinSize = minimum
         }
 
         private func makePolicy(for window: NSWindow? = nil) -> PlayerWindowGeometryPolicy {

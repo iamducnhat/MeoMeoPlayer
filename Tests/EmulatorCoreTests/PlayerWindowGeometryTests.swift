@@ -81,6 +81,41 @@ final class PlayerWindowGeometryTests: XCTestCase {
         XCTAssertEqual(canvas.width / canvas.height, policy.guestAspectRatio, accuracy: 0.0001)
     }
 
+    func testPortraitMinimumContentSizeUsesGuestAspectAndMeasuredChrome() {
+        let portraitGuest = PlayerWindowSize(width: 900, height: 1600)
+        let portraitPolicy = PlayerWindowGeometryPolicy(
+            guestSize: portraitGuest,
+            chrome: chrome
+        )
+
+        XCTAssertEqual(portraitPolicy.minimumContentSize.width, 320, accuracy: 0.0001)
+        XCTAssertEqual(portraitPolicy.minimumContentSize.height, 689, accuracy: 1)
+        XCTAssertEqual(
+            portraitPolicy.canvasSize(forWindowFrameSize: portraitPolicy.minimumContentSize).width
+                / portraitPolicy.canvasSize(forWindowFrameSize: portraitPolicy.minimumContentSize).height,
+            portraitPolicy.guestAspectRatio,
+            accuracy: 0.0001
+        )
+    }
+
+    func testScreenBoundCanCapMinimumWithoutBreakingPortraitAspect() {
+        let portraitGuest = PlayerWindowSize(width: 900, height: 1600)
+        let policy = PlayerWindowGeometryPolicy(
+            guestSize: portraitGuest,
+            chrome: chrome,
+            maximumCanvasSize: PlayerWindowSize(width: 280, height: 500)
+        )
+
+        XCTAssertEqual(policy.minimumCanvasSize, policy.maximumCanvasSize)
+        XCTAssertEqual(policy.minimumContentSize.width, 280, accuracy: 0.0001)
+        XCTAssertEqual(policy.minimumContentSize.height, 617.7777778, accuracy: 0.0001)
+        XCTAssertEqual(
+            policy.minimumContentSize.width / (policy.minimumContentSize.height - chrome.vertical),
+            policy.guestAspectRatio,
+            accuracy: 0.0001
+        )
+    }
+
     func testMaximumCanvasBoundsDoNotBreakAspect() {
         let policy = PlayerWindowGeometryPolicy(
             guestSize: guest,

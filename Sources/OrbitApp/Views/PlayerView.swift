@@ -322,7 +322,6 @@ struct PlayerView: View {
         .sheet(isPresented: $showControlsSettings) { ControlsSettingsView(id: id).environmentObject(model) }
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
         .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
-        .frame(minWidth: 640, minHeight: 420)
         .onAppear {
             syncControlHints()
             updateForegroundWatcher()

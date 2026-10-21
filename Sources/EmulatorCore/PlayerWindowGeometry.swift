@@ -74,17 +74,34 @@ public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
         self.guestSize = guestSize
         self.chrome = chrome
         let ratio = guestSize.width / guestSize.height
-        let minimumWidth = max(minimumCanvasSize.width, minimumCanvasSize.height * ratio)
-        self.minimumCanvasSize = Self.aspectSize(width: minimumWidth, ratio: ratio)
+        let requestedMinimumWidth = max(minimumCanvasSize.width, minimumCanvasSize.height * ratio)
         if let maximumCanvasSize {
             let maximumWidth = max(0, min(maximumCanvasSize.width, maximumCanvasSize.height * ratio))
             self.maximumCanvasSize = Self.aspectSize(width: maximumWidth, ratio: ratio)
+            // A very short or narrow usable screen may be smaller than the
+            // normal minimum. In that case the screen bound is authoritative:
+            // keep the window usable and preserve the guest aspect instead of
+            // creating an impossible min > max pair.
+            self.minimumCanvasSize = Self.aspectSize(
+                width: min(requestedMinimumWidth, maximumWidth),
+                ratio: ratio
+            )
         } else {
+            self.minimumCanvasSize = Self.aspectSize(width: requestedMinimumWidth, ratio: ratio)
             self.maximumCanvasSize = nil
         }
     }
 
     public var guestAspectRatio: Double { guestSize.width / guestSize.height }
+
+    /// The smallest complete SwiftUI content rectangle accepted by this
+    /// policy. The value includes the measured host chrome, but excludes the
+    /// native title bar and toolbar owned by AppKit. Keeping this value on the
+    /// same aspect-aware policy prevents a landscape fallback minimum from
+    /// forcing portrait guests off the usable screen.
+    public var minimumContentSize: PlayerWindowSize {
+        windowFrameSize(forCanvasSize: minimumCanvasSize)
+    }
 
     /// Returns the canvas rectangle available inside a complete window frame.
     /// A negative result is clamped to zero while a window is temporarily too
