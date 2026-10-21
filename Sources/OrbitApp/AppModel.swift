@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
     let catalog: SettingsCatalog?
     private var clients: [UUID: ADBClient] = [:]
     private var macroControllers: [UUID: MacroController] = [:]
+    private var inputCoordinators: [UUID: ControlContactCoordinator] = [:]
     private var screenRecorders: [UUID: ScreenRecordingController] = [:]
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var apkInstallJobs: [UUID: Task<Void, Never>] = [:]
@@ -1216,6 +1217,16 @@ final class AppModel: ObservableObject {
         return controller
     }
 
+    /// One contact allocator per instance is shared by the live display and
+    /// macro playback. Keeping it at the AppModel boundary prevents two host
+    /// input sources from assigning the same Android pointer ID.
+    func inputCoordinator(_ id: UUID) -> ControlContactCoordinator {
+        if let coordinator = inputCoordinators[id] { return coordinator }
+        let coordinator = ControlContactCoordinator()
+        inputCoordinators[id] = coordinator
+        return coordinator
+    }
+
     var managedSystemURL: URL {
         store.baseURL.appendingPathComponent("Systems/MeoMeoAndroid.meomeosystem", isDirectory: true)
     }
@@ -2071,6 +2082,8 @@ final class AppModel: ObservableObject {
         verifiedManagedBindingByDevice.remove(id)
         managedRootStatuses[id] = nil; adbRootStatuses[id] = nil; managedRootSuVerified[id] = nil; managedRootPackages[id] = nil; managedRootMessages[id] = nil
         monitors[id]?.cancel(); monitors[id] = nil
+        inputCoordinators[id]?.reset()
+        inputCoordinators[id] = nil
         if case .instance = role {
             instanceAutoStartRequested = false
             instanceAutoStartSuppressed = false

@@ -231,7 +231,8 @@ final class MacroController: ObservableObject {
             deviceID: deviceID,
             expectedEpoch: session.epoch,
             bridge: bridge,
-            client: client
+            client: client,
+            contactCoordinator: model.inputCoordinator(deviceID)
         )
         let clock = MacroSessionAwareClock(sink: sink, fence: fence)
         let playback = MacroPlaybackController(sink: sink, clock: clock)
@@ -606,15 +607,24 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     let expectedEpoch: UUID
     weak var bridge: DisplayBridge?
     let client: ADBClient
-    private var activeTouches: [Int: MacroPoint] = [:]
+    let contactCoordinator: ControlContactCoordinator
+    private var activeTouches: [Int: (physicalID: Int, point: MacroPoint)] = [:]
     private var activeKeys: Set<String> = []
 
-    init(model: AppModel, deviceID: UUID, expectedEpoch: UUID, bridge: DisplayBridge, client: ADBClient) {
+    init(
+        model: AppModel,
+        deviceID: UUID,
+        expectedEpoch: UUID,
+        bridge: DisplayBridge,
+        client: ADBClient,
+        contactCoordinator: ControlContactCoordinator
+    ) {
         self.model = model
         self.deviceID = deviceID
         self.expectedEpoch = expectedEpoch
         self.bridge = bridge
         self.client = client
+        self.contactCoordinator = contactCoordinator
     }
 
     func isSessionValid(_ fence: MacroSessionFence) async -> Bool {
@@ -634,8 +644,10 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
-        bridge.touch([TouchPoint(identifier: 0, x: pixel.x, y: pixel.y, pressure: 1)])
-        bridge.touch([TouchPoint(identifier: 0, x: pixel.x, y: pixel.y, pressure: 0)])
+        let physicalID = try acquireTouch(logicalID: 0, point: point)
+        bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)])
+        releaseTouch(logicalID: 0)
+        bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
     }
 
     func swipe(from: MacroPoint, to: MacroPoint, duration: TimeInterval) async throws {
@@ -643,19 +655,22 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         guard let bridge else { throw MacroScriptError.staleSession }
         let start = pixelPoint(from)
         let finish = pixelPoint(to)
-        activeTouches[0] = from
-        bridge.touch([TouchPoint(identifier: 0, x: start.x, y: start.y, pressure: 1)])
+        let physicalID = try acquireTouch(logicalID: 0, point: from)
+        activeTouches[0] = (physicalID, from)
+        bridge.touch([TouchPoint(identifier: physicalID, x: start.x, y: start.y, pressure: 1)])
         do {
             if duration > 0 { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
             try ensureSession()
-            bridge.touch([TouchPoint(identifier: 0, x: finish.x, y: finish.y, pressure: 1)])
-            bridge.touch([TouchPoint(identifier: 0, x: finish.x, y: finish.y, pressure: 0)])
+            bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 1)])
+            bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
             activeTouches[0] = nil
+            contactCoordinator.releaseMacro(logicalID: 0)
         } catch {
             if sessionIsValidNow() {
-                bridge.touch([TouchPoint(identifier: 0, x: finish.x, y: finish.y, pressure: 0)])
+                bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
             }
             activeTouches[0] = nil
+            contactCoordinator.releaseMacro(logicalID: 0)
             throw error
         }
     }
@@ -664,8 +679,22 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
-        bridge.touch([TouchPoint(identifier: id, x: pixel.x, y: pixel.y, pressure: pressure > 0 ? 1 : 0)])
-        if pressure > 0 { activeTouches[id] = point } else { activeTouches[id] = nil }
+        guard ControlContactID.physicalRange.contains(id) else {
+            throw MacroScriptError.invalidValue(
+                line: nil,
+                column: nil,
+                field: "touch id",
+                message: "must be a logical contact ID from 0 through 15"
+            )
+        }
+        if pressure > 0 {
+            let physicalID = try activeTouches[id]?.physicalID ?? acquireTouch(logicalID: id, point: point)
+            activeTouches[id] = (physicalID, point)
+            bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)])
+        } else if let active = activeTouches.removeValue(forKey: id) {
+            contactCoordinator.releaseMacro(logicalID: id)
+            bridge.touch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+        }
     }
 
     func scroll(at point: MacroPoint, deltaX: Double, deltaY: Double) async throws {
@@ -730,13 +759,15 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
 
     func releaseActiveInputsIfSessionValid() {
         guard sessionIsValidNow(), let bridge else {
+            for id in activeTouches.keys { contactCoordinator.releaseMacro(logicalID: id) }
             activeTouches.removeAll()
             activeKeys.removeAll()
             return
         }
-        for (id, point) in activeTouches {
-            let pixel = pixelPoint(point)
-            bridge.touch([TouchPoint(identifier: id, x: pixel.x, y: pixel.y, pressure: 0)])
+        for (logicalID, active) in activeTouches {
+            let pixel = pixelPoint(active.point)
+            bridge.touch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+            contactCoordinator.releaseMacro(logicalID: logicalID)
         }
         for key in activeKeys {
             if let code = try? Self.physicalKeyCode(key) {
@@ -745,6 +776,31 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
         activeTouches.removeAll()
         activeKeys.removeAll()
+    }
+
+    private func acquireTouch(logicalID: Int, point: MacroPoint) throws -> Int {
+        guard ControlContactID.physicalRange.contains(logicalID) else {
+            throw MacroScriptError.invalidValue(
+                line: nil,
+                column: nil,
+                field: "touch id",
+                message: "must be a logical contact ID from 0 through 15"
+            )
+        }
+        guard let physicalID = contactCoordinator.acquireMacro(logicalID: logicalID) else {
+            throw MacroScriptError.invalidValue(
+                line: nil,
+                column: nil,
+                field: "touch id",
+                message: "no physical Android contact slot is available"
+            )
+        }
+        return physicalID
+    }
+
+    private func releaseTouch(logicalID: Int) {
+        activeTouches.removeValue(forKey: logicalID)
+        contactCoordinator.releaseMacro(logicalID: logicalID)
     }
 
     func isSessionStillValid() -> Bool {

@@ -15,13 +15,39 @@ struct PlayerView: View {
     @State private var showControlsSettings = false
     @State private var showMacroManager = false
     @State private var showMedia = false
+    @StateObject private var controlProfileStore: ControlProfilesStore
+    @StateObject private var foregroundWatcher: ForegroundPackageWatcher
+    @State private var controlHintsVisible = true
+    @State private var controlHintLabelsVisible = true
+    @State private var controlHintGuidesVisible = true
+    @State private var controlHintsOpacity = 0.84
     @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
+
+    init(id: UUID) {
+        self.id = id
+        _controlProfileStore = StateObject(
+            wrappedValue: ControlProfilesStore(deviceID: id, baseURL: DeviceStore().baseURL)
+        )
+        _foregroundWatcher = StateObject(wrappedValue: ForegroundPackageWatcher())
+    }
 
     private var playerGuestSize: PlayerWindowSize {
         let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration
         let width = configuration.map { Double(max(1, $0.displayWidth)) } ?? 1600
         let height = configuration.map { Double(max(1, $0.displayHeight)) } ?? 900
         return PlayerWindowSize(width: width, height: height)
+    }
+
+    private var activeHostControlProfile: HostControlProfile? {
+        controlProfileStore.profile(forPackageIdentifier: foregroundWatcher.packageIdentifier)
+    }
+
+    private var activeCoreControlProfile: ControlProfile? {
+        activeHostControlProfile?.coreProfile
+    }
+
+    private var activeProfileIdentity: String {
+        "\(foregroundWatcher.packageIdentifier ?? ""):\(controlProfileStore.selectedID?.uuidString ?? "")"
     }
 
     var body: some View {
@@ -47,11 +73,22 @@ struct PlayerView: View {
                         bridge: bridge,
                         mappings: configuration.keyMappings,
                         mappingEnabled: configuration.keyMappingEnabled,
+                        controlProfile: activeCoreControlProfile,
+                        contactCoordinator: model.inputCoordinator(id),
                         clipboardEnabled: configuration.clipboardEnabled,
                         scrollSensitivity: MeoInputPreferences.scrollSensitivity(configuration.advanced),
                         invertScroll: MeoInputPreferences.scrollDirection(configuration.advanced) == .inverted,
                         keyboardCapture: MeoInputPreferences.keyboardCapture(configuration.advanced)
                     )
+                    if controlHintsVisible, let profile = activeHostControlProfile {
+                        PlayerControlHintsOverlay(
+                            profile: profile,
+                            guestSize: playerGuestSize,
+                            showLabels: controlHintLabelsVisible,
+                            showGuides: controlHintGuidesVisible
+                        )
+                        .opacity(controlHintsOpacity)
+                    }
                     DisplayConnectionOverlay(bridge: bridge, progress: model.progress[id], retry: { model.reconnectDisplay(id) }, showLog: { model.revealRuntimeLog(id) }, stop: { model.stop(id) })
                     if model.phase(id) == .paused {
                         VStack(spacing: 12) {
@@ -242,6 +279,21 @@ struct PlayerView: View {
                     }
                 } label: { MeoLabel("Controls", icon: "keyboard") }
                     .help("Input, keyboard, scroll, and gesture controls")
+                Menu {
+                    Toggle("Show control hints", isOn: $controlHintsVisible)
+                    Toggle("Show marker labels", isOn: $controlHintLabelsVisible)
+                    Toggle("Show placement guides", isOn: $controlHintGuidesVisible)
+                    Divider()
+                    Slider(value: $controlHintsOpacity, in: 0.25...1, step: 0.05) {
+                        Text("Hint opacity")
+                    }
+                    Text(controlHintsOpacity, format: .percent.precision(.fractionLength(0)))
+                        .foregroundStyle(.secondary)
+                } label: {
+                    MeoLabel("Control hints", icon: "game-controller")
+                }
+                    .disabled(activeHostControlProfile == nil)
+                    .help("Show or hide the saved game control hints")
                 MacroToolbarControl(
                     controller: model.macroController(id),
                     showManager: { showMacroManager = true }
@@ -271,6 +323,31 @@ struct PlayerView: View {
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
         .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
         .frame(minWidth: 640, minHeight: 420)
+        .onAppear {
+            syncControlHints()
+            updateForegroundWatcher()
+        }
+        .onDisappear {
+            foregroundWatcher.stop()
+        }
+        .onChange(of: model.phase(id)) { _, _ in
+            updateForegroundWatcher()
+        }
+        .onChange(of: model.sessions[id]?.epoch) { _, _ in
+            updateForegroundWatcher()
+        }
+        .onChange(of: foregroundWatcher.packageIdentifier) { _, _ in
+            syncControlHints()
+        }
+        .onChange(of: activeProfileIdentity) { _, _ in
+            syncControlHints()
+        }
+        .onChange(of: showControlsSettings) { _, isPresented in
+            if !isPresented {
+                controlProfileStore.load()
+                syncControlHints()
+            }
+        }
         .onPreferenceChange(PlayerWindowChromeMeasurementKey.self) { measurement in
             if measuredPlayerChrome != measurement {
                 measuredPlayerChrome = measurement
@@ -297,6 +374,39 @@ struct PlayerView: View {
             .accessibilityHidden(true)
         }
         .focusedSceneValue(\.orbitDeviceID, id)
+    }
+
+    private func syncControlHints() {
+        guard let overlay = activeHostControlProfile?.overlay else {
+            controlHintsVisible = false
+            controlHintLabelsVisible = true
+            controlHintGuidesVisible = true
+            controlHintsOpacity = 0.84
+            return
+        }
+        controlHintsVisible = overlay.isVisible
+        controlHintLabelsVisible = overlay.showLabels
+        controlHintGuidesVisible = overlay.showGuides
+        controlHintsOpacity = min(1, max(0.25, overlay.opacity))
+    }
+
+    private func updateForegroundWatcher() {
+        guard model.phase(id) == .running,
+              let client = model.client(id),
+              let session = model.sessions[id],
+              let bootID = model.observations[id]?.bootID,
+              !bootID.isEmpty else {
+            foregroundWatcher.stop()
+            return
+        }
+        foregroundWatcher.start(
+            client: client,
+            expectedEpoch: session.epoch,
+            expectedBootID: bootID,
+            sessionIsCurrent: { @MainActor in
+                model.phase(id) == .running && model.sessions[id]?.epoch == session.epoch
+            }
+        )
     }
 
     private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -338,6 +448,86 @@ struct PlayerView: View {
     private func setBattery(_ level: Int) {
         guard let client = model.client(id) else { return }
         Task { do { try await client.setBatteryLevel(level) } catch { model.report(error, id: id) } }
+    }
+}
+
+/// Lightweight, non-interactive annotations over the real Android frame.
+/// The input surface remains underneath and receives every click/gesture; the
+/// overlay only explains the saved profile while a game is being configured.
+private struct PlayerControlHintsOverlay: View {
+    let profile: HostControlProfile
+    let guestSize: PlayerWindowSize
+    let showLabels: Bool
+    let showGuides: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let guestWidth = max(1, guestSize.width)
+            let guestHeight = max(1, guestSize.height)
+            let scale = min(proxy.size.width / guestWidth, proxy.size.height / guestHeight)
+            let contentWidth = guestWidth * scale
+            let contentHeight = guestHeight * scale
+            let originX = (proxy.size.width - contentWidth) / 2
+            let originY = (proxy.size.height - contentHeight) / 2
+
+            ZStack(alignment: .topLeading) {
+                if showGuides {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                        .frame(width: contentWidth, height: contentHeight)
+                        .position(x: originX + contentWidth / 2, y: originY + contentHeight / 2)
+                }
+                ForEach(profile.bindings) { binding in
+                    PlayerControlHintMarker(
+                        binding: binding,
+                        showLabel: showLabels
+                    )
+                    .position(
+                        x: originX + min(1, max(0, binding.x)) * contentWidth,
+                        y: originY + min(1, max(0, binding.y)) * contentHeight
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PlayerControlHintMarker: View {
+    let binding: HostControlBinding
+    let showLabel: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            MeoIcon(iconName, size: 14)
+                .foregroundStyle(.white)
+            if showLabel {
+                Text(binding.label.isEmpty ? binding.action.title : binding.label)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        }
+    }
+
+    private var iconName: String {
+        switch binding.action {
+        case .touch, .hold, .skill: return "hand"
+        case .analogStick, .dpad: return "game-controller"
+        case .aim: return "crosshair"
+        case .swipe: return "arrows-out"
+        case .scroll: return "arrow-line-down"
+        case .pinch: return "arrows-in"
+        case .key, .systemKey: return "keyboard"
+        }
     }
 }
 

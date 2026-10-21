@@ -34,12 +34,15 @@ struct DeviceSettingsView: View {
     @SceneStorage("meomeo.device-settings.section") private var restoredSection = "Device"
     @State private var error: String?
     @State private var search = ""
+    @State private var showingControlsEditor = false
+    @StateObject private var profileStore: ControlProfilesStore
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     init(device: DeviceInstance, phase: DevicePhase, observation: RuntimeObservation?, catalog: SettingsCatalog?, save: @escaping (DeviceInstance) throws -> Void) {
         original = device; self.phase = phase; self.observation = observation; self.catalog = catalog; self.save = save
         _draft = State(initialValue: device)
+        _profileStore = StateObject(wrappedValue: ControlProfilesStore(deviceID: device.id, baseURL: DeviceStore().baseURL))
     }
 
     var body: some View {
@@ -83,6 +86,18 @@ struct DeviceSettingsView: View {
         }
         .onAppear { section = DeviceSettingsSection(rawValue: restoredSection) ?? .device }
         .onChange(of: section) { _, value in restoredSection = value?.rawValue ?? "Device" }
+        .sheet(isPresented: $showingControlsEditor) {
+            GameControlsEditorView(
+                deviceID: original.id,
+                deviceName: original.name,
+                store: profileStore,
+                frameSize: model.bridges[original.id]?.frameSize ?? CGSize(width: draft.configuration.displayWidth, height: draft.configuration.displayHeight)
+            ) { profile in
+                draft.configuration.keyMappings = profile.legacyKeyMappings
+                draft.configuration.keyMappingEnabled = profile.mappingEnabled
+            }
+            .environmentObject(model)
+        }
         .frame(minWidth: 780, idealWidth: 880, minHeight: 600, idealHeight: 700)
     }
 
@@ -237,6 +252,14 @@ struct DeviceSettingsView: View {
                     }
                 }
                 Button { draft.configuration.keyMappings.append(.init(key: "", x: 0.5, y: 0.5)) } label: { MeoLabel("Add Mapping", icon: "plus") }
+            }
+            Section("Game Control Profiles") {
+                Button {
+                    showingControlsEditor = true
+                } label: {
+                    MeoLabel("Open game controls editor…", icon: "game-controller")
+                }
+                SectionCaption(text: "Save a profile for each game with display markers, keyboard triggers, analog sticks, swipes, scroll, and pinch. Keyboard mappings update when you save.")
             }
             Section("Player Shortcuts") {
                 InfoRow(title: "Home", value: "Home button in the toolbar")

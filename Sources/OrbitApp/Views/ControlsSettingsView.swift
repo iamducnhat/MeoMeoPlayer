@@ -66,7 +66,7 @@ struct ControlsSettingsView: View {
     var body: some View {
         Group {
             if let device = model.device(id) {
-                ControlsSettingsContent(id: id, original: device)
+                ControlsSettingsContent(id: id, original: device, storeBaseURL: model.store.baseURL)
                     .environmentObject(model)
             } else {
                 EmptyState(
@@ -84,15 +84,17 @@ private struct ControlsSettingsContent: View {
     let id: UUID
     let original: DeviceInstance
     @State private var draft: DeviceInstance
+    @StateObject private var profileStore: ControlProfilesStore
     @State private var error: String?
+    @State private var showingEditor = false
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
 
-    init(id: UUID, original: DeviceInstance) {
+    init(id: UUID, original: DeviceInstance, storeBaseURL: URL? = nil) {
         self.id = id
         self.original = original
         _draft = State(initialValue: original)
+        _profileStore = StateObject(wrappedValue: ControlProfilesStore(deviceID: id, baseURL: storeBaseURL ?? DeviceStore().baseURL))
     }
 
     var body: some View {
@@ -192,14 +194,17 @@ private struct ControlsSettingsContent: View {
 
                     Section {
                         Button {
-                            openWindow(id: "device-settings", value: id)
-                            dismiss()
+                            showingEditor = true
                         } label: {
-                            MeoLabel("Edit key mapping coordinates…", icon: "cursor-click", iconSize: 14)
+                            MeoLabel("Open game controls editor…", icon: "cursor-click", iconSize: 14)
                         }
-                        SectionCaption(text: "Edit key mappings in Device Settings → Controls. Use this panel to enable or disable the mapping layer in the player.")
+                        if let selected = profileStore.selected {
+                            InfoRow(title: "Active profile", value: selected.name)
+                            InfoRow(title: "Markers", value: String(selected.bindings.count))
+                        }
+                        SectionCaption(text: "Place touch, analog, swipe, scroll, and pinch controls on the Android display. Keyboard mappings update when you save.")
                     } header: {
-                        Text("Mapping profile")
+                        Text("Game controls")
                     }
                 }
                 .formStyle(.grouped)
@@ -220,6 +225,21 @@ private struct ControlsSettingsContent: View {
                 .background(.bar)
             }
             .navigationTitle("Input Controls")
+        }
+        .sheet(isPresented: $showingEditor) {
+            GameControlsEditorView(
+                deviceID: id,
+                deviceName: original.name,
+                store: profileStore,
+                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: original.configuration.displayWidth, height: original.configuration.displayHeight)
+            ) { profile in
+                draft.configuration.keyMappings = profile.legacyKeyMappings
+                draft.configuration.keyMappingEnabled = profile.mappingEnabled
+            }
+            .environmentObject(model)
+        }
+        .onAppear {
+            profileStore.seedLegacyMappings(draft.configuration.keyMappings, enabled: draft.configuration.keyMappingEnabled)
         }
     }
 

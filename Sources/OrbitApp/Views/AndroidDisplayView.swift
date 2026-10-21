@@ -19,6 +19,8 @@ public struct AndroidDisplayView: View {
     private let frameStore: DisplayFrameStore
     private var mappings: [KeyMapping]
     private var mappingEnabled: Bool
+    private var controlProfile: ControlProfile?
+    private var contactCoordinator: ControlContactCoordinator?
     private var clipboardEnabled: Bool
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
@@ -28,6 +30,8 @@ public struct AndroidDisplayView: View {
         bridge: DisplayBridge,
         mappings: [KeyMapping] = [],
         mappingEnabled: Bool = false,
+        controlProfile: ControlProfile? = nil,
+        contactCoordinator: ControlContactCoordinator? = nil,
         clipboardEnabled: Bool = true,
         scrollSensitivity: CGFloat = 1,
         invertScroll: Bool = false,
@@ -35,8 +39,14 @@ public struct AndroidDisplayView: View {
     ) {
         self.bridge = bridge
         self.frameStore = bridge.frameStore
-        self.mappings = mappings
-        self.mappingEnabled = mappingEnabled
+        // A profile is projected once at view construction.  Runtime input
+        // still flows through DisplayBridge; this is not an ADB-per-frame
+        // path.  Callers that are not yet profile-aware keep the legacy
+        // DeviceConfiguration mapping arguments unchanged.
+        self.mappings = controlProfile.map(Self.legacyMappings(from:)) ?? mappings
+        self.mappingEnabled = controlProfile != nil ? true : mappingEnabled
+        self.controlProfile = controlProfile
+        self.contactCoordinator = contactCoordinator
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
@@ -53,6 +63,8 @@ public struct AndroidDisplayView: View {
                 bridge: bridge,
                 mappings: mappings,
                 mappingEnabled: mappingEnabled,
+                controlProfile: controlProfile,
+                contactCoordinator: contactCoordinator,
                 clipboardEnabled: clipboardEnabled,
                 scrollSensitivity: scrollSensitivity,
                 invertScroll: invertScroll,
@@ -67,12 +79,22 @@ public struct AndroidDisplayView: View {
         .clipped()
         .accessibilityLabel("Android emulator display")
     }
+
+    private static func legacyMappings(from profile: ControlProfile) -> [KeyMapping] {
+        profile.bindings.compactMap { binding in
+            guard case .key(let key) = binding.trigger,
+                  case .tap(let point) = binding.action else { return nil }
+            return KeyMapping(id: binding.id, key: key, x: point.x, y: point.y, label: binding.label)
+        }
+    }
 }
 
 private struct AndroidInputSurface: NSViewRepresentable {
     let bridge: DisplayBridge
     let mappings: [KeyMapping]
     let mappingEnabled: Bool
+    let controlProfile: ControlProfile?
+    let contactCoordinator: ControlContactCoordinator?
     let clipboardEnabled: Bool
     let scrollSensitivity: CGFloat
     let invertScroll: Bool
@@ -83,6 +105,8 @@ private struct AndroidInputSurface: NSViewRepresentable {
             bridge: bridge,
             mappings: mappings,
             mappingEnabled: mappingEnabled,
+            controlProfile: controlProfile,
+            contactCoordinator: contactCoordinator,
             clipboardEnabled: clipboardEnabled,
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
@@ -95,6 +119,8 @@ private struct AndroidInputSurface: NSViewRepresentable {
             bridge: bridge,
             mappings: mappings,
             mappingEnabled: mappingEnabled,
+            controlProfile: controlProfile,
+            contactCoordinator: contactCoordinator,
             clipboardEnabled: clipboardEnabled,
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
@@ -108,6 +134,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var bridge: DisplayBridge
     private var mappings: [KeyMapping]
     private var mappingEnabled: Bool
+    private var controlProfile: ControlProfile?
+    private var contactCoordinator: ControlContactCoordinator?
     private var clipboardEnabled: Bool
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
@@ -117,16 +145,25 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var marked = NSAttributedString(string: "")
     private var textKeys = Set<UInt16>()
     private var modifierKeys = Set<UInt16>()
+    private var rawKeys = Set<UInt16>()
     private var wheelRemainder = CGPoint.zero
     private var activeTouches: [Int: TouchPoint] = [:]
-    private var mappedKeys: [UInt16: (slot: Int, point: TouchPoint)] = [:]
+    private var mappedKeys: [UInt16: (slot: Int, point: TouchPoint, owner: ControlContactOwner)] = [:]
+    private var legacyContactAllocator = ControlContactAllocator()
     private var pinchActive = false
     private var pinchRadius: CGFloat = 80
+    private var planner: ControlPlanner?
+    private var plannerContacts: [Int: ControlContact] = [:]
+    private var lastGuestPoints: [ControlMouseButton: ControlPoint] = [:]
+    private var lastPlanFailureAt: TimeInterval = 0
+    private var plannerDeadlineTask: Task<Void, Never>?
 
     init(
         bridge: DisplayBridge,
         mappings: [KeyMapping],
         mappingEnabled: Bool,
+        controlProfile: ControlProfile?,
+        contactCoordinator: ControlContactCoordinator?,
         clipboardEnabled: Bool,
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
@@ -135,6 +172,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.bridge = bridge
         self.mappings = mappings
         self.mappingEnabled = mappingEnabled
+        self.controlProfile = controlProfile
+        self.contactCoordinator = contactCoordinator
+        self.planner = controlProfile.flatMap { try? ControlPlanner(profile: $0) }
+        contactCoordinator?.sync(profile: controlProfile)
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
@@ -154,6 +195,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         bridge: DisplayBridge,
         mappings: [KeyMapping],
         mappingEnabled: Bool,
+        controlProfile: ControlProfile?,
+        contactCoordinator: ControlContactCoordinator?,
         clipboardEnabled: Bool,
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
@@ -168,6 +211,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             // The next setting is applied only after these releases are sent.
             cancelAllInput()
         }
+        let profileChanged = self.controlProfile != controlProfile
+        if profileChanged {
+            cancelAllInput()
+        }
         if self.invertScroll != invertScroll {
             wheelRemainder = .zero
         }
@@ -175,6 +222,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.bridge = bridge
         self.mappings = mappings
         self.mappingEnabled = mappingEnabled
+        self.controlProfile = controlProfile
+        self.contactCoordinator = contactCoordinator
+        if profileChanged {
+            self.planner = controlProfile.flatMap { try? ControlPlanner(profile: $0) }
+            contactCoordinator?.sync(profile: controlProfile)
+        }
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
@@ -187,35 +240,89 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func mouseDown(with event: NSEvent) {
         if keyboardCapture { window?.makeFirstResponder(self) }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
+        if let point = normalizedGuestPoint(for: event.locationInWindow) {
+            lastGuestPoints[.left] = point
+        }
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerDown(button: .left, at: normalized)), !plan.commands.isEmpty {
+            execute(plan)
+            return
+        }
         sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard activeTouches[0] != nil, let point = guestPoint(for: event.locationInWindow) else { return }
+        guard let point = guestPoint(for: event.locationInWindow) else { return }
+        if let previous = lastGuestPoints[.left],
+           let current = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))), !plan.commands.isEmpty {
+            execute(plan)
+            lastGuestPoints[.left] = current
+            return
+        }
         sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerUp(button: .left, at: normalized)), !plan.commands.isEmpty {
+            execute(plan)
+            lastGuestPoints[.left] = nil
+            return
+        }
+        if planner != nil {
+            execute(stepPlanner(.pointerUp(button: .left, at: nil)) ?? ControlPlan())
+            lastGuestPoints[.left] = nil
+            return
+        }
         let point = guestPoint(for: event.locationInWindow) ?? activeTouches[0].map { ($0.x, $0.y) }
         guard let point else { return }
         sendTouch(id: 0, x: point.0, y: point.1, pressure: 0)
+        lastGuestPoints[.left] = nil
     }
 
     override func rightMouseDown(with event: NSEvent) {
         if keyboardCapture { window?.makeFirstResponder(self) }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
+        if let point = normalizedGuestPoint(for: event.locationInWindow) {
+            lastGuestPoints[.right] = point
+        }
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerDown(button: .right, at: normalized)), !plan.commands.isEmpty {
+            execute(plan)
+            return
+        }
         sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
     }
 
     override func rightMouseDragged(with event: NSEvent) {
-        guard activeTouches[1] != nil, let point = guestPoint(for: event.locationInWindow) else { return }
+        guard let point = guestPoint(for: event.locationInWindow) else { return }
+        if let previous = lastGuestPoints[.right],
+           let current = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))), !plan.commands.isEmpty {
+            execute(plan)
+            lastGuestPoints[.right] = current
+            return
+        }
         sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
     }
 
     override func rightMouseUp(with event: NSEvent) {
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.pointerUp(button: .right, at: normalized)), !plan.commands.isEmpty {
+            execute(plan)
+            lastGuestPoints[.right] = nil
+            return
+        }
+        if planner != nil {
+            execute(stepPlanner(.pointerUp(button: .right, at: nil)) ?? ControlPlan())
+            lastGuestPoints[.right] = nil
+            return
+        }
         let point = guestPoint(for: event.locationInWindow) ?? activeTouches[1].map { ($0.x, $0.y) }
         guard let point else { return }
         sendTouch(id: 1, x: point.0, y: point.1, pressure: 0)
+        lastGuestPoints[.right] = nil
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -229,12 +336,26 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let dx = Int(wheelRemainder.x.rounded(.towardZero)), dy = Int(wheelRemainder.y.rounded(.towardZero))
         guard dx != 0 || dy != 0 else { return }
         wheelRemainder.x -= CGFloat(dx); wheelRemainder.y -= CGFloat(dy)
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+           let plan = stepPlanner(.scroll(at: normalized, deltaX: Double(dx), deltaY: Double(dy))) {
+            execute(plan)
+            return
+        }
         bridge.scroll(x: point.x, y: point.y, dx: dx, dy: dy)
     }
 
     override func magnify(with event: NSEvent) {
         guard let center = guestPoint(for: event.locationInWindow) else { return }
         if keyboardCapture { window?.makeFirstResponder(self) }
+        if let normalized = normalizedGuestPoint(for: event.locationInWindow), planner != nil {
+            let phase: ControlGesturePhase = event.phase == .began ? .began : (event.phase == .ended || event.phase == .cancelled ? .ended : .changed)
+            let radius = min(0.2, max(0.02, abs(event.magnification) * 0.5 + 0.08))
+            if let plan = stepPlanner(.pinch(center: normalized, radius: radius, phase: phase)) {
+                execute(plan)
+                if phase == .ended { pinchActive = false }
+                return
+            }
+        }
         if !pinchActive {
             pinchActive = true
             pinchRadius = max(48, min(240, min(bounds.width, bounds.height) * 0.08))
@@ -246,13 +367,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         pinchRadius = max(32, min(320, pinchRadius * (1 + delta)))
         let scale = bridge.frameSize.width > 0 ? bounds.width / bridge.frameSize.width : 1
         let guestRadius = max(12, Int((pinchRadius / max(scale, 0.01)).rounded()))
-        let left = TouchPoint(identifier: 90, x: max(0, center.x - guestRadius), y: center.y, pressure: 1)
-        let right = TouchPoint(identifier: 91, x: min(Int(bridge.frameSize.width) - 1, center.x + guestRadius), y: center.y, pressure: 1)
+        let left = TouchPoint(identifier: ControlContactID.pinchFirst, x: max(0, center.x - guestRadius), y: center.y, pressure: 1)
+        let right = TouchPoint(identifier: ControlContactID.pinchSecond, x: min(Int(bridge.frameSize.width) - 1, center.x + guestRadius), y: center.y, pressure: 1)
         sendTouch(left)
         sendTouch(right)
         if event.phase == .ended || event.phase == .cancelled {
-            sendTouch(TouchPoint(identifier: 90, x: left.x, y: left.y, pressure: 0))
-            sendTouch(TouchPoint(identifier: 91, x: right.x, y: right.y, pressure: 0))
+            sendTouch(TouchPoint(identifier: ControlContactID.pinchFirst, x: left.x, y: left.y, pressure: 0))
+            sendTouch(TouchPoint(identifier: ControlContactID.pinchSecond, x: right.x, y: right.y, pressure: 0))
             pinchActive = false
         }
     }
@@ -263,11 +384,30 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
+        let eventKey = profileKey(for: event)
+        if let profile = controlProfile,
+           profile.bindings.contains(where: { binding in
+               guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return false }
+               return trigger.lowercased() == eventKey
+           }),
+           let plan = stepPlanner(.keyDown(eventKey)) {
+            execute(plan)
+            return
+        }
         if mappingEnabled, let mapping = mapping(for: event) {
             guard !event.isARepeat, let point = mappingPoint(mapping.mapping) else { return }
-            let slot = 100 + mapping.index
+            guard activeTouches.count + mappedKeys.count + plannerContacts.count
+                < ControlContactAllocator.defaultMaximumActiveContacts else {
+                NSSound.beep()
+                return
+            }
+            let owner = ControlContactOwner.mapping(mapping.mapping.id)
+            guard let slot = acquireMappingContact(owner: owner) else {
+                NSSound.beep()
+                return
+            }
             let touch = TouchPoint(identifier: slot, x: point.x, y: point.y, pressure: 1)
-            mappedKeys[event.keyCode] = (slot: slot, point: touch)
+            mappedKeys[event.keyCode] = (slot: slot, point: touch, owner: owner)
             sendTouch(touch)
             return
         }
@@ -284,6 +424,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
         bridge.key(code: Int(event.keyCode), type: .keydown, codeType: .mac)
+        rawKeys.insert(event.keyCode)
     }
 
     override func keyUp(with event: NSEvent) {
@@ -292,7 +433,18 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
         if textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
+        let eventKey = profileKey(for: event)
+        if let profile = controlProfile,
+           profile.bindings.contains(where: { binding in
+               guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return false }
+               return trigger.lowercased() == eventKey
+           }),
+           let plan = stepPlanner(.keyUp(eventKey)) {
+            execute(plan)
+            return
+        }
         if let mapped = mappedKeys.removeValue(forKey: event.keyCode) {
+            releaseMappingContact(owner: mapped.owner)
             sendTouch(
                 TouchPoint(
                     identifier: mapped.slot,
@@ -301,6 +453,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     pressure: 0
                 )
             )
+            return
+        }
+        if rawKeys.remove(event.keyCode) != nil {
+            bridge.key(code: Int(event.keyCode), type: .keyup, codeType: .mac)
             return
         }
         bridge.key(code: Int(event.keyCode), type: .keyup, codeType: .mac)
@@ -419,6 +575,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     deinit {
+        plannerDeadlineTask?.cancel()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
     }
@@ -437,6 +594,126 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         sendTouch(id: point.identifier, x: point.x, y: point.y, pressure: point.pressure)
     }
 
+    private func stepPlanner(_ event: ControlInputEvent) -> ControlPlan? {
+        guard var planner else { return nil }
+        let plan = planner.step(event, at: ProcessInfo.processInfo.systemUptime)
+        self.planner = planner
+        schedulePlannerDeadline(plan.nextDeadline)
+        return plan
+    }
+
+    private func advancePlanner() {
+        guard var planner else { return }
+        let plan = planner.advance(to: ProcessInfo.processInfo.systemUptime)
+        self.planner = planner
+        execute(plan)
+    }
+
+    private func schedulePlannerDeadline(_ deadline: TimeInterval?) {
+        plannerDeadlineTask?.cancel()
+        guard let deadline, deadline.isFinite else { return }
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        plannerDeadlineTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(min(delay, 3_600) * 1_000_000_000))
+            }
+            guard !Task.isCancelled else { return }
+            self?.advancePlanner()
+        }
+    }
+
+    private func execute(_ plan: ControlPlan) {
+        if let failure = plan.failure {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastPlanFailureAt > 0.25 {
+                lastPlanFailureAt = now
+                NSSound.beep()
+            }
+            NSLog("MeoMeoPlayer control plan rejected: %@", String(describing: failure))
+        }
+        for command in plan.commands {
+            switch command {
+            case .touchFrame(let active, let released):
+                plannerContacts = Dictionary(uniqueKeysWithValues: active.map { ($0.identifier, $0) })
+                let manual = Array(activeTouches.values)
+                let plannerPoints = plannerContacts.values.map(touchPoint(for:))
+                var points = (manual + plannerPoints).sorted { $0.identifier < $1.identifier }
+                let activeIDs = Set(points.map(\.identifier))
+                for contact in released where !activeIDs.contains(contact.identifier) {
+                    points.append(touchPoint(for: contact))
+                }
+                bridge.touch(points)
+            case .keyDown(let key):
+                sendGuestKey(key, type: .keydown)
+            case .keyUp(let key):
+                sendGuestKey(key, type: .keyup)
+            case .scroll(let point, let deltaX, let deltaY):
+                let pixel = guestPixel(for: point)
+                bridge.scroll(x: pixel.x, y: pixel.y, dx: Int(deltaX.rounded()), dy: Int(deltaY.rounded()))
+            }
+        }
+        schedulePlannerDeadline(plan.nextDeadline)
+    }
+
+    private func touchPoint(for contact: ControlContact) -> TouchPoint {
+        let pixel = guestPixel(for: contact.point)
+        return TouchPoint(identifier: contact.identifier, x: pixel.x, y: pixel.y, pressure: contact.pressure > 0 ? 1 : 0)
+    }
+
+    private func guestPixel(for point: ControlPoint) -> (x: Int, y: Int) {
+        let width = max(1, Int(bridge.frameSize.width.rounded(.down)))
+        let height = max(1, Int(bridge.frameSize.height.rounded(.down)))
+        return (
+            max(0, min(width - 1, Int((point.x * Double(width - 1)).rounded()))),
+            max(0, min(height - 1, Int((point.y * Double(height - 1)).rounded())))
+        )
+    }
+
+    private func sendGuestKey(_ key: String, type: KeyEventType) {
+        if let code = Int(key.trimmingCharacters(in: .whitespacesAndNewlines)), (0...255).contains(code) {
+            bridge.key(code: code, type: type, codeType: .evdev)
+            return
+        }
+        if let code = Self.guestKeyCodes[key.lowercased()] {
+            bridge.key(code: code, type: type, codeType: .mac)
+            return
+        }
+        if type == .keydown, key.count == 1 {
+            bridge.text(key)
+        }
+    }
+
+    private static let guestKeyCodes: [String: Int] = [
+        "space": 49, "return": 36, "enter": 36, "tab": 48, "escape": 53, "backspace": 51,
+        "left": 123, "right": 124, "down": 125, "up": 126
+    ]
+
+    private func profileKey(for event: NSEvent) -> String {
+        let raw = (event.charactersIgnoringModifiers ?? event.characters ?? "").lowercased()
+        guard let profile = controlProfile else { return raw }
+        let semantic = Self.semanticKeyName(for: event)
+        let candidates = [raw, semantic].filter { !$0.isEmpty }
+        return profile.bindings.compactMap { binding -> String? in
+            guard binding.isEnabled, case .key(let trigger) = binding.trigger else { return nil }
+            return candidates.contains(where: { $0 == trigger.lowercased() }) ? trigger : nil
+        }.first ?? raw
+    }
+
+    private static func semanticKeyName(for event: NSEvent) -> String {
+        switch event.keyCode {
+        case 36: return "return"
+        case 48: return "tab"
+        case 49: return "space"
+        case 51: return "backspace"
+        case 53: return "escape"
+        case 123: return "left"
+        case 124: return "right"
+        case 125: return "down"
+        case 126: return "up"
+        default: return ""
+        }
+    }
+
     private func sendTouch(id: Int, x: Int, y: Int, pressure: Int) {
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
         if pressure > 0 {
@@ -449,6 +726,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         // while retaining the just-released contact long enough for Android to
         // close its slot.
         var points = activeTouches.values.sorted { $0.identifier < $1.identifier }
+        points.append(contentsOf: plannerContacts.values.map(touchPoint(for:)))
+        points.sort { $0.identifier < $1.identifier }
         if pressure == 0 {
             points.append(point)
         }
@@ -456,13 +735,24 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func cancelAllInput() {
+        plannerDeadlineTask?.cancel()
+        plannerDeadlineTask = nil
+        if var planner {
+            let plan = planner.cancelAll()
+            self.planner = planner
+            execute(plan)
+            plannerContacts.removeAll()
+        }
         for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
-        modifierKeys.removeAll(); textKeys.removeAll(); marked = NSAttributedString(string: "")
+        for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }
+        modifierKeys.removeAll(); rawKeys.removeAll(); textKeys.removeAll(); marked = NSAttributedString(string: "")
         pinchActive = false
         let active = activeTouches.values.sorted { $0.identifier < $1.identifier }
         let mapped = mappedKeys.values.map(\.point).sorted { $0.identifier < $1.identifier }
+        for mappedKey in mappedKeys.values { releaseMappingContact(owner: mappedKey.owner) }
         activeTouches.removeAll()
         mappedKeys.removeAll()
+        lastGuestPoints.removeAll(keepingCapacity: true)
         var released = Set<Int>()
         for point in active + mapped where released.insert(point.identifier).inserted {
             sendTouch(id: point.identifier, x: point.x, y: point.y, pressure: 0)
@@ -474,6 +764,23 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         guard !eventKey.isEmpty else { return nil }
         guard let index = mappings.firstIndex(where: { $0.key.lowercased() == eventKey }) else { return nil }
         return (index, mappings[index])
+    }
+
+    private func acquireMappingContact(owner: ControlContactOwner) -> Int? {
+        guard case .mapping(let bindingID) = owner else { return nil }
+        if let contactCoordinator {
+            return contactCoordinator.acquireMapping(bindingID, preferredRange: ControlContactID.mappingRange)
+        }
+        return legacyContactAllocator.acquire(owner: owner, preferredRange: ControlContactID.mappingRange)
+    }
+
+    private func releaseMappingContact(owner: ControlContactOwner) {
+        guard case .mapping(let bindingID) = owner else { return }
+        if let contactCoordinator {
+            contactCoordinator.releaseMapping(bindingID)
+        } else {
+            legacyContactAllocator.release(owner: owner)
+        }
     }
 
     private func mappingPoint(_ mapping: KeyMapping) -> (x: Int, y: Int)? {
@@ -514,5 +821,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             max(0, min(Int(guest.width) - 1, Int(x.rounded()))),
             max(0, min(Int(guest.height) - 1, Int(y.rounded())))
         )
+    }
+
+    private func normalizedGuestPoint(for windowPoint: NSPoint) -> ControlPoint? {
+        guard let pixel = guestPoint(for: windowPoint), bridge.frameSize.width > 1, bridge.frameSize.height > 1 else { return nil }
+        return try? ControlPoint(
+            x: Double(pixel.x) / Double(max(1, Int(bridge.frameSize.width) - 1)),
+            y: Double(pixel.y) / Double(max(1, Int(bridge.frameSize.height) - 1))
+        )
+    }
+
+    private func vector(from start: ControlPoint, to end: ControlPoint) -> ControlVector {
+        (try? ControlVector(x: end.x - start.x, y: end.y - start.y)) ?? .zero
     }
 }
