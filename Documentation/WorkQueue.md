@@ -197,6 +197,21 @@ The temporary resource-probe package was removed after the check. These
 observations satisfy the wallpaper-specific gate, while SystemUI rendering
 and the complete UI matrix remain pending.
 
+The first live Home/Root accessibility matrix captured baseline, 480/640 DPI,
+large-font and low-DPI states. It found real clipping at 640 DPI with font
+scale 2.0 in Home and Root, plus inconsistent text alignment in Root's RTL
+layout. The baseline Root header also left too little space for the app list.
+Root's compact layout is implemented in source; the large-font and RTL
+repairs and their platform-signed runtime rerun remain in progress. The
+portrait cases were left unvalidated because the screenshots remained
+1600×900; a separate real-rotation check must establish portrait dimensions.
+An initial unsupported locale command was corrected to per-app locale
+commands and the failed attempts are retained. The fixture remains alive;
+a final ADB command aimed at the default server briefly misreported the
+device as missing. Checking its recorded private endpoint confirmed the
+same boot and a running root watcher. No process-exit result came from that
+mistargeted command.
+
 The primary instance remains stopped and protected. Do not mark ROOT-001 or
 UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
 software rendering to satisfy this gate. Rebuild the affected GPU path and
