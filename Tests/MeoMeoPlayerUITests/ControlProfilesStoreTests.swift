@@ -147,7 +147,14 @@ final class ControlProfilesStoreTests: XCTestCase {
 
         let data = try JSONEncoder.meoMeo.encode(profile)
         let decoded = try JSONDecoder.meoMeo.decode(HostControlProfile.self, from: data)
-        XCTAssertEqual(decoded, profile)
+        // The product's ISO-8601 persistence format intentionally stores
+        // dates at whole-second precision. Compare the profile semantically,
+        // then verify that the timestamp stayed within that serialization
+        // boundary instead of requiring the discarded fractional seconds.
+        var expected = profile
+        expected.updatedAt = decoded.updatedAt
+        XCTAssertEqual(decoded, expected)
+        XCTAssertLessThan(abs(decoded.updatedAt.timeIntervalSince(profile.updatedAt)), 1.0)
     }
 
     func testLegacyKeyProfileUsesTriggerAsAndroidOutputWhenFieldIsAbsent() throws {
