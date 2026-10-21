@@ -636,6 +636,83 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
     }
 }
 
+extension ManagedAndroidGuestLifecycleTests {
+    func testIOSurfacePixelProbeSamplesInteriorBeyondBlackBorder() throws {
+        let width = 24
+        let height = 16
+        let bytesPerRow = width * 4 + 16
+        let properties: [String: Any] = [
+            kIOSurfaceWidth as String: width,
+            kIOSurfaceHeight as String: height,
+            kIOSurfaceBytesPerRow as String: bytesPerRow,
+            kIOSurfaceBytesPerElement as String: 4,
+            kIOSurfaceAllocSize as String: bytesPerRow * height,
+            kIOSurfacePixelFormat as String: IOSurfaceSnapshot.rgbaPixelFormat,
+        ]
+        guard let surface = IOSurfaceCreate(properties as CFDictionary) else {
+            throw XCTSkip("The host did not create an IOSurface fixture")
+        }
+        do {
+            guard IOSurfaceLock(surface, [], nil) == kIOReturnSuccess else {
+                throw XCTSkip("The host did not lock an IOSurface fixture")
+            }
+            defer { _ = IOSurfaceUnlock(surface, [], nil) }
+            let baseAddress = IOSurfaceGetBaseAddress(surface)
+            guard baseAddress != UnsafeMutableRawPointer(bitPattern: 0) else {
+                throw XCTSkip("The IOSurface fixture has no base address")
+            }
+            let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
+            for index in 0..<(bytesPerRow * height) {
+                bytes[index] = 0
+            }
+            // Leave a black border around the fixture while filling only the
+            // interior. The padded stride makes row-boundary mistakes visible.
+            for y in 2..<(height - 2) {
+                for x in 2..<(width - 2) {
+                    let offset = y * bytesPerRow + x * 4
+                    bytes[offset] = 18
+                    bytes[offset + 1] = 52
+                    bytes[offset + 2] = 86
+                    bytes[offset + 3] = 255
+                }
+            }
+        }
+
+        let sample = try XCTUnwrap(
+            Self.sampleIOSurfacePixels(
+                surface: surface,
+                sequence: 17,
+                generation: 3,
+                context: "settings",
+                contextTransitionCount: 4,
+                elapsedSeconds: 45,
+                targetFraction: 0.5
+            )
+        )
+        XCTAssertGreaterThan(sample["nonzero_bytes"] as? Int ?? 0, 0)
+        XCTAssertEqual(sample["sampled_bytes"] as? Int, 3 * 4 * 4 * 4)
+        XCTAssertEqual(sample["nonzero_bytes"] as? Int, sample["sampled_bytes"] as? Int)
+        XCTAssertEqual(sample["sequence"] as? Int, 17)
+        XCTAssertEqual(sample["context"] as? String, "settings")
+        XCTAssertEqual(sample["context_transition_count"] as? Int, 4)
+        XCTAssertEqual(sample["target_fraction"] as? Double, 0.5)
+        let regions = try XCTUnwrap(sample["sample_regions"] as? [[String: Int]])
+        XCTAssertEqual(regions.count, 3)
+        XCTAssertTrue(regions.allSatisfy { region in
+            guard let x = region["x"],
+                  let y = region["y"],
+                  let regionWidth = region["width"],
+                  let regionHeight = region["height"] else {
+                return false
+            }
+            return x > 0
+                && y > 0
+                && x + regionWidth < width
+                && y + regionHeight < height
+        })
+    }
+}
+
 private extension ManagedAndroidGuestLifecycleTests {
     static let maximumDuration: TimeInterval = 7_200
     static let minimumDuration: TimeInterval = 30
@@ -643,6 +720,7 @@ private extension ManagedAndroidGuestLifecycleTests {
     static let contextInterval: TimeInterval = 10
     static let frameStallLimit: TimeInterval = 10
     static let nativePixelProbeLimit = 3
+    static let nativePixelProbeFractions: [Double] = [0.10, 0.50, 0.90]
 
     enum LifecycleTransport: String {
         case mmap
@@ -1178,6 +1256,8 @@ private extension ManagedAndroidGuestLifecycleTests {
         var nextProgress = startedAt + 30
         var lastPixelProbeSequence = UInt64(0)
         var pixelProbeSamples = [[String: Any]]()
+        var nextPixelProbeFractionIndex = 0
+        var lastPixelProbeContextCount = 0
 
         func visit(_ name: String) async throws {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
@@ -1237,14 +1317,30 @@ private extension ManagedAndroidGuestLifecycleTests {
                 sequence: sequence,
                 arrivalUptime: bridge.lastFrameArrivalUptime
             )
+            let contextTransitionCount = contexts.count
             if transport == .iosurface,
-               pixelProbeSamples.count < Self.nativePixelProbeLimit,
+               nextPixelProbeFractionIndex < min(
+                   Self.nativePixelProbeLimit,
+                   Self.nativePixelProbeFractions.count
+               ),
+               contextTransitionCount > lastPixelProbeContextCount,
+               now - startedAt >= duration * Self.nativePixelProbeFractions[nextPixelProbeFractionIndex],
                let frame = bridge.frameStore.surfaceFrame,
                frame.metadata.sequence > lastPixelProbeSequence {
-                if let sample = Self.sampleIOSurfacePixels(frame: frame) {
+                let context = contexts.last?["name"] as? String ?? "unknown"
+                let targetFraction = Self.nativePixelProbeFractions[nextPixelProbeFractionIndex]
+                if let sample = Self.sampleIOSurfacePixels(
+                    frame: frame,
+                    context: context,
+                    contextTransitionCount: contextTransitionCount,
+                    elapsedSeconds: now - startedAt,
+                    targetFraction: targetFraction
+                ) {
                     pixelProbeSamples.append(sample)
+                    lastPixelProbeSequence = frame.metadata.sequence
+                    lastPixelProbeContextCount = contextTransitionCount
+                    nextPixelProbeFractionIndex += 1
                 }
-                lastPixelProbeSequence = frame.metadata.sequence
             }
             if sequence > lastObservedSequence {
                 lastObservedSequence = sequence
@@ -1321,39 +1417,142 @@ private extension ManagedAndroidGuestLifecycleTests {
         return result
     }
 
+    struct PixelProbeRegion: Equatable {
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+
+        var dictionary: [String: Int] {
+            [
+                "x": x,
+                "y": y,
+                "width": width,
+                "height": height,
+            ]
+        }
+    }
+
+    /// Select three small regions well inside the guest surface. A black
+    /// window border or rounded-corner mask can legitimately occupy the outer
+    /// rows and columns, so the probe must not use only x=0 row starts.
+    static func interiorProbeRegions(width: Int, height: Int) -> [PixelProbeRegion] {
+        guard width > 0, height > 0 else { return [] }
+        let sampleWidth = min(4, width)
+        let sampleHeight = min(4, height)
+        let maxX = width - sampleWidth
+        let maxY = height - sampleHeight
+        let xPositions = [
+            max(0, min(maxX, width / 3 - sampleWidth / 2)),
+            max(0, min(maxX, width / 2 - sampleWidth / 2)),
+            max(0, min(maxX, (width / 3) * 2 + (width % 3 >= 2 ? 1 : 0) - sampleWidth / 2)),
+        ]
+        let yPositions = [
+            max(0, min(maxY, height / 3 - sampleHeight / 2)),
+            max(0, min(maxY, height / 2 - sampleHeight / 2)),
+            max(0, min(maxY, (height / 3) * 2 + (height % 3 >= 2 ? 1 : 0) - sampleHeight / 2)),
+        ]
+        var regions = [PixelProbeRegion]()
+        for index in 0..<min(xPositions.count, yPositions.count) {
+            let region = PixelProbeRegion(
+                x: xPositions[index],
+                y: yPositions[index],
+                width: sampleWidth,
+                height: sampleHeight
+            )
+            if !regions.contains(region) {
+                regions.append(region)
+            }
+        }
+        return regions
+    }
+
     /// Read only a few bounded bytes from a leased IOSurface as a diagnostic
     /// liveness check. The production display path remains zero-copy: this
     /// helper is used by the opt-in lifecycle proof only and never constructs
     /// a CGImage or copies a complete frame to the CPU.
-    static func sampleIOSurfacePixels(frame: IOSurfaceDisplayFrame) -> [String: Any]? {
-        let surface = frame.surface
+    static func sampleIOSurfacePixels(
+        frame: IOSurfaceDisplayFrame,
+        context: String,
+        contextTransitionCount: Int,
+        elapsedSeconds: TimeInterval,
+        targetFraction: Double
+    ) -> [String: Any]? {
+        sampleIOSurfacePixels(
+            surface: frame.surface,
+            sequence: frame.metadata.sequence,
+            generation: frame.metadata.generation,
+            context: context,
+            contextTransitionCount: contextTransitionCount,
+            elapsedSeconds: elapsedSeconds,
+            targetFraction: targetFraction
+        )
+    }
+
+    /// Raw-surface form used by the focused regression test. It deliberately
+    /// reads only three bounded interior regions and validates every
+    /// row/stride calculation before touching the surface bytes.
+    static func sampleIOSurfacePixels(
+        surface: IOSurfaceRef,
+        sequence: UInt64 = 0,
+        generation: UInt64 = 0,
+        context: String = "test",
+        contextTransitionCount: Int = 0,
+        elapsedSeconds: TimeInterval = 0,
+        targetFraction: Double = 0
+    ) -> [String: Any]? {
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
         let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
-        guard width > 0, height > 0, bytesPerRow >= width * 4 else {
+        guard width > 0,
+              height > 0,
+              width <= Int.max / 4,
+              bytesPerRow >= width * 4,
+              height <= Int.max / bytesPerRow else {
+            return nil
+        }
+        let allocationSize = IOSurfaceGetAllocSize(surface)
+        let sourceBytes = bytesPerRow * height
+        guard allocationSize >= sourceBytes else { return nil }
+        let baseAddress = IOSurfaceGetBaseAddress(surface)
+        guard baseAddress != UnsafeMutableRawPointer(bitPattern: 0) else {
             return nil
         }
         guard IOSurfaceLock(surface, .readOnly, nil) == kIOReturnSuccess else {
             return nil
         }
         defer { _ = IOSurfaceUnlock(surface, .readOnly, nil) }
-        let baseAddress = IOSurfaceGetBaseAddress(surface)
 
-        // Sample three small, aligned windows rather than reading the entire
-        // 1600x900 surface. Keep offsets within the first pixel of each row
-        // even when a producer uses padding between rows.
-        let rowOffsets = [0, height / 2, max(0, height - 1)]
+        let regions = interiorProbeRegions(width: width, height: height)
+        guard !regions.isEmpty else { return nil }
         var bytes = [UInt8]()
-        bytes.reserveCapacity(rowOffsets.count * 32)
-        for row in rowOffsets {
-            let rowOffset = row * bytesPerRow
-            guard rowOffset >= 0, rowOffset < bytesPerRow * height else { continue }
-            let sampleLength = min(32, bytesPerRow - rowOffset % bytesPerRow)
-            let rowPointer = baseAddress.advanced(by: rowOffset)
-            bytes.append(contentsOf: UnsafeBufferPointer(
-                start: rowPointer.assumingMemoryBound(to: UInt8.self),
-                count: sampleLength
-            ))
+        bytes.reserveCapacity(regions.reduce(into: 0) { total, region in
+            total += region.width * region.height * 4
+        })
+        for region in regions {
+            guard region.x >= 0,
+                  region.y >= 0,
+                  region.x <= width - region.width,
+                  region.y <= height - region.height,
+                  region.width <= Int.max / 4 else {
+                return nil
+            }
+            let rowBytes = region.width * 4
+            for row in 0..<region.height {
+                guard row <= Int.max / bytesPerRow else { return nil }
+                let rowOffset = (region.y + row) * bytesPerRow
+                let columnOffset = region.x * 4
+                guard rowOffset <= allocationSize,
+                      columnOffset <= allocationSize - rowOffset,
+                      rowBytes <= allocationSize - rowOffset - columnOffset else {
+                    return nil
+                }
+                let rowPointer = baseAddress.advanced(by: rowOffset + columnOffset)
+                bytes.append(contentsOf: UnsafeBufferPointer(
+                    start: rowPointer.assumingMemoryBound(to: UInt8.self),
+                    count: rowBytes
+                ))
+            }
         }
         guard !bytes.isEmpty else { return nil }
         let nonzero = bytes.reduce(into: 0) { count, byte in
@@ -1363,13 +1562,18 @@ private extension ManagedAndroidGuestLifecycleTests {
             .map { String(format: "%02x", $0) }
             .joined()
         return [
-            "sequence": Int(frame.metadata.sequence),
-            "generation": Int(frame.metadata.generation),
+            "sequence": Int(sequence),
+            "generation": Int(generation),
             "width": width,
             "height": height,
             "sampled_bytes": bytes.count,
             "nonzero_bytes": nonzero,
             "sample_sha256": digest,
+            "sample_regions": regions.map(\.dictionary),
+            "context": context,
+            "context_transition_count": contextTransitionCount,
+            "elapsed_seconds": elapsedSeconds,
+            "target_fraction": targetFraction,
         ]
     }
 
@@ -1378,9 +1582,11 @@ private extension ManagedAndroidGuestLifecycleTests {
         return [
             "mode": "bounded IOSurface diagnostic readback",
             "sample_limit": nativePixelProbeLimit,
+            "target_fractions": nativePixelProbeFractions,
             "sample_count": samples.count,
             "nonzero_sample_count": nonzero,
             "samples": samples,
+            "sampling_policy": "three interior regions after context transitions at bounded workload fractions",
             "production_path": "no CPU frame copy; no CGImage conversion",
         ]
     }
