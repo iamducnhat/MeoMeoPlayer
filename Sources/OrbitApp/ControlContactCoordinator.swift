@@ -18,21 +18,55 @@ public final class ControlContactCoordinator {
 
     public let maximumActiveContacts = ControlContactAllocator.defaultMaximumActiveContacts
 
-    func sync(profile: ControlProfile?) {
+    /// Rebuilds profile reservations transactionally and returns the exact
+    /// physical IDs that the value-type planner must use for this profile.
+    ///
+    /// A profile transition is deferred when every enabled mapping cannot be
+    /// reserved alongside active macro/manual owners.  Keeping the old table
+    /// in that case is important: assigning a partial table here would let a
+    /// newly-created planner independently choose a different physical ID.
+    @discardableResult
+    func sync(profile: ControlProfile?) -> [UUID: Int]? {
+        var candidateAllocator = allocator
+        var candidateActiveOwners = activeOwners
         for bindingID in profileOwners {
-            allocator.release(owner: .mapping(bindingID))
-            activeOwners.remove(.mapping(bindingID))
+            candidateAllocator.release(owner: .mapping(bindingID))
+            candidateActiveOwners.remove(.mapping(bindingID))
         }
-        profileOwners.removeAll(keepingCapacity: true)
 
-        guard let profile else { return }
-        for binding in profile.bindings where binding.isEnabled && binding.action.requiresMappingContact {
-            let owner = ControlContactOwner.mapping(binding.id)
-            let preferred = binding.contactID.map { $0...$0 }
-            if allocator.acquire(owner: owner, preferredRange: preferred) != nil {
-                profileOwners.insert(binding.id)
+        var candidateProfileOwners = Set<UUID>()
+        var assignments: [UUID: Int] = [:]
+        if let profile {
+            for binding in profile.bindings where binding.isEnabled && binding.action.requiresMappingContact {
+                let owner = ControlContactOwner.mapping(binding.id)
+                let physicalID: Int?
+                if let preferredID = binding.contactID,
+                   let preferred = candidateAllocator.acquire(
+                       owner: owner,
+                       preferredRange: preferredID...preferredID
+                   ) {
+                    physicalID = preferred
+                } else {
+                    // A persisted ID is a preference, not a permanent lease.
+                    // A macro may currently occupy it, so retry the remaining
+                    // editable mapping range before deferring the transition.
+                    physicalID = candidateAllocator.acquire(
+                        owner: owner,
+                        preferredRange: ControlContactID.mappingRange
+                    )
+                }
+                guard let physicalID else {
+                    return nil
+                }
+                candidateProfileOwners.insert(binding.id)
+                assignments[binding.id] = physicalID
             }
         }
+
+        allocator = candidateAllocator
+        activeOwners = candidateActiveOwners
+        profileOwners = candidateProfileOwners
+        return assignments
     }
 
     func acquireMapping(_ bindingID: UUID, preferredRange: ClosedRange<Int>? = nil) -> Int? {
@@ -88,6 +122,21 @@ public final class ControlContactCoordinator {
         externalActiveIDs = identifiers
     }
 
+    /// Checks a complete planner candidate against contacts owned by this
+    /// coordinator. `externalActiveIDs` is the previously committed planner
+    /// set, so it is replaced by `identifiers` for this admission decision.
+    /// A collision with a macro/manual/mapping owner is rejected even when the
+    /// candidate's own frame has ten or fewer points.
+    func canAdmitPlannerContacts(_ identifiers: Set<Int>) -> Bool {
+        guard identifiers.isSubset(of: ControlContactID.physicalRange) else { return false }
+        let ownedIDs = Set(activeOwners.compactMap { allocator.id(for: $0) })
+        guard ownedIDs.isDisjoint(with: externalActiveIDs),
+              ownedIDs.isDisjoint(with: identifiers) else {
+            return false
+        }
+        return ownedIDs.union(identifiers).count <= maximumActiveContacts
+    }
+
     /// AppKit-owned contacts (mouse and pinch) use fixed IDs. Marking them in
     /// the shared table makes the macro budget include a held mouse/pinch
     /// contact without moving those IDs into the macro allocator.
@@ -110,6 +159,12 @@ public final class ControlContactCoordinator {
         guard owners.count == identifiers.count else { return false }
 
         if active {
+            let requestedIDs = Set(owners.compactMap { allocator.id(for: $0) })
+            // A planner pinch can use the same reserved physical range as
+            // AppKit's mouse/pinch contacts. Reject the manual admission if
+            // that ID is already down through the planner, even when it
+            // would not increase the union's cardinality.
+            guard requestedIDs.isDisjoint(with: externalActiveIDs) else { return false }
             let newOwners = owners.filter { !activeOwners.contains($0) }
             let currentIDs = activeContactIDs
             let additionalIDs = Set(newOwners.compactMap { allocator.id(for: $0) })

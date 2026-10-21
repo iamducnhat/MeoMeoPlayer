@@ -693,6 +693,38 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertTrue(planner.isIdle)
     }
 
+    func testCapacityFailurePreservesTimedBindingDeadline() throws {
+        let repeatBinding = binding(
+            id: "73000000-0000-0000-0000-000000000001",
+            label: "Repeat",
+            trigger: .key("E"),
+            action: .repeatTap(at: point(0.65, 0.5), count: 3, interval: 0.1)
+        )
+        let holds = (0...10).map { index in
+            binding(
+                id: String(format: "73000000-0000-0000-0000-%012d", index + 2),
+                label: "Hold \(index)",
+                trigger: .key("H\(index)"),
+                action: .hold(at: point(0.1 + Double(index) * 0.06, 0.8))
+            )
+        }
+        var planner = try ControlPlanner(profile: try profile([repeatBinding] + holds))
+
+        let first = planner.step(.keyDown("e"), at: 0)
+        XCTAssertEqual(first.nextDeadline ?? -1, 0.1, accuracy: 0.000_001)
+        for index in 0..<10 {
+            XCTAssertNil(planner.step(.keyDown("h\(index)"), at: 0.01 + Double(index) * 0.01).failure)
+        }
+
+        let rejected = planner.step(.keyDown("h10"), at: 0.11)
+        XCTAssertEqual(
+            rejected.failure,
+            .contactCapacityExceeded(requested: 11, maximum: 10)
+        )
+        XCTAssertEqual(rejected.nextDeadline ?? -1, 0.1, accuracy: 0.000_001)
+        XCTAssertEqual(planner.activeContactIDs.count, 10)
+    }
+
     func testProfileCodableRoundTripAndDuplicateCreatesNewIdentity() throws {
         let original = try profile([
             binding(

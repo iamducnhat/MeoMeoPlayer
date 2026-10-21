@@ -130,7 +130,8 @@ public struct ControlPlanner: Sendable {
     public init(
         profile: ControlProfile,
         maximumActiveContacts: Int = ControlContactAllocator.defaultMaximumActiveContacts,
-        guestDisplaySize: ControlDisplayMetrics = .normalized
+        guestDisplaySize: ControlDisplayMetrics = .normalized,
+        assignedContactIDs: [UUID: Int] = [:]
     ) throws {
         let validatedProfile = try profile.validated()
         self.profile = validatedProfile
@@ -141,12 +142,22 @@ public struct ControlPlanner: Sendable {
         let mappingBindings = validatedProfile.bindings.filter {
             $0.isEnabled && $0.action.requiresMappingContact
         }
-        self.preferredContactIDs = Dictionary(
+        let persistedContactIDs: [UUID: Int] = Dictionary(
             uniqueKeysWithValues: mappingBindings.compactMap { binding in
                 guard let contactID = binding.contactID else { return nil }
                 return (binding.id, contactID)
             }
         )
+        // The host coordinator is the owner of physical slots when the
+        // planner shares a device with manual input and macro playback.  Use
+        // its complete assignment when supplied; falling back to the
+        // persisted/profile preference remains correct for core-only callers
+        // that do not have a host coordinator.
+        self.preferredContactIDs = mappingBindings.reduce(into: persistedContactIDs) { result, binding in
+            if let assigned = assignedContactIDs[binding.id] {
+                result[binding.id] = assigned
+            }
+        }
         self.contactAllocator = allocator
         self.displayMetrics = guestDisplaySize
     }
@@ -240,9 +251,17 @@ public struct ControlPlanner: Sendable {
     /// backend capacity. No partial touch-down is sent and the planner stays
     /// ready for a later key-up or cancellation.
     private mutating func validated(_ plan: ControlPlan, restoring snapshot: StateSnapshot) -> ControlPlan {
-        if plan.failure != nil {
+        if let failure = plan.failure {
             restore(snapshot)
-            return plan
+            // A failed event must not cancel a deadline owned by a binding
+            // that was already active before the event.  Recompute it from
+            // the restored state so host schedulers can keep the timed
+            // action alive even though the failure plan has no commands.
+            return ControlPlan(
+                commands: plan.commands,
+                nextDeadline: nextDeadline(),
+                failure: failure
+            )
         }
         for command in plan.commands {
             guard case .touchFrame(let active, _) = command else { continue }

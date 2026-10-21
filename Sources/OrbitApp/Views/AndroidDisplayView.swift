@@ -222,6 +222,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var pinchActive = false
     private var pinchRadius: CGFloat = 80
     private var planner: ControlPlanner?
+    /// The coordinator's actual mapping assignment.  Keeping this beside the
+    /// planner prevents a profile rebuild from independently starting at the
+    /// first free mapping slot while a macro owns one of those slots.
+    private var plannerContactAssignments: [UUID: Int]?
     private var plannerContacts: [Int: ControlContact] = [:]
     private var lastGuestPoints: [ControlMouseButton: ControlPoint] = [:]
     private var lastPlanFailureAt: TimeInterval = 0
@@ -256,8 +260,21 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.mappingEnabled = mappingEnabled
         self.controlProfile = controlProfile
         self.contactCoordinator = contactCoordinator
-        self.planner = controlProfile.flatMap { Self.makePlanner(profile: $0, frameSize: bridge.frameSize) }
-        contactCoordinator?.sync(profile: controlProfile)
+        let assignments: [UUID: Int]?
+        if let contactCoordinator {
+            assignments = contactCoordinator.sync(profile: controlProfile)
+        } else {
+            assignments = [:]
+        }
+        self.plannerContactAssignments = assignments
+        self.planner = controlProfile.flatMap {
+            guard let assignments else { return nil }
+            return Self.makePlanner(
+                profile: $0,
+                frameSize: bridge.frameSize,
+                assignedContactIDs: assignments
+            )
+        }
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
@@ -286,6 +303,22 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         keyboardCapture: Bool,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
+        let profileChanged = self.controlProfile != controlProfile
+        var assignments = plannerContactAssignments
+        if profileChanged || plannerContactAssignments == nil {
+            if let contactCoordinator {
+                // Do this before cancelling the old planner.  A failed
+                // transition leaves the old profile and its live contacts
+                // untouched, so a macro cannot force a partial profile swap.
+                guard let synced = contactCoordinator.sync(profile: controlProfile) else {
+                    return
+                }
+                assignments = synced
+            } else {
+                assignments = [:]
+            }
+        }
+
         let frameSizeChanged = self.bridge.frameSize != bridge.frameSize
         if frameSizeChanged {
             cancelAllInput()
@@ -296,7 +329,6 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             // The next setting is applied only after these releases are sent.
             cancelAllInput()
         }
-        let profileChanged = self.controlProfile != controlProfile
         if profileChanged {
             cancelAllInput()
         }
@@ -309,9 +341,16 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.mappingEnabled = mappingEnabled
         self.controlProfile = controlProfile
         self.contactCoordinator = contactCoordinator
-        if profileChanged || frameSizeChanged {
-            self.planner = controlProfile.flatMap { Self.makePlanner(profile: $0, frameSize: bridge.frameSize) }
-            contactCoordinator?.sync(profile: controlProfile)
+        self.plannerContactAssignments = assignments
+        if profileChanged || frameSizeChanged || planner == nil {
+            self.planner = controlProfile.flatMap {
+                guard let assignments else { return nil }
+                return Self.makePlanner(
+                    profile: $0,
+                    frameSize: bridge.frameSize,
+                    assignedContactIDs: assignments
+                )
+            }
         }
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
@@ -323,11 +362,19 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
     }
 
-    private static func makePlanner(profile: ControlProfile, frameSize: CGSize) -> ControlPlanner? {
+    private static func makePlanner(
+        profile: ControlProfile,
+        frameSize: CGSize,
+        assignedContactIDs: [UUID: Int] = [:]
+    ) -> ControlPlanner? {
         let width = Double(max(1, frameSize.width.rounded(.down)))
         let height = Double(max(1, frameSize.height.rounded(.down)))
         let metrics = (try? ControlDisplayMetrics(width: width, height: height)) ?? .normalized
-        return try? ControlPlanner(profile: profile, guestDisplaySize: metrics)
+        return try? ControlPlanner(
+            profile: profile,
+            guestDisplaySize: metrics,
+            assignedContactIDs: assignedContactIDs
+        )
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -743,7 +790,6 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let previousDeadline = plannerDeadline
         let plan = planner.step(event, at: ProcessInfo.processInfo.systemUptime)
         self.planner = planner
-        schedulePlannerDeadline(plan.nextDeadline)
         return PlannedExecution(
             plan: plan,
             previousPlanner: previousPlanner,
@@ -792,6 +838,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 NSSound.beep()
             }
             NSLog("MeoMeoPlayer control plan rejected: %@", String(describing: failure))
+            if let restoringPlanner {
+                self.planner = restoringPlanner
+                schedulePlannerDeadline(restoringDeadline)
+            } else {
+                schedulePlannerDeadline(nil)
+            }
+            return
         }
 
         // Validate the entire plan before mutating the coordinator or writing
@@ -812,6 +865,16 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 )
                 let manual = Array(activeTouches.values)
                 let plannerPoints = candidatePlannerContacts.values.map(touchPoint(for:))
+                guard contactCoordinator?.canAdmitPlannerContacts(Set(candidatePlannerContacts.keys)) ?? true else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    } else {
+                        schedulePlannerDeadline(nil)
+                    }
+                    reportManualContactAdmissionFailure(requestedAdditional: 1)
+                    return
+                }
                 guard let frames = AndroidTouchFrameAdmission.batches(
                     manual: manual,
                     planner: plannerPoints,

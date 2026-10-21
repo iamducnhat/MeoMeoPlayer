@@ -74,6 +74,104 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.activeContactCount, 3)
     }
 
+    func testPlannerCandidateIncludesActiveMacrosAndCanBeRetriedAfterCleanup() {
+        let coordinator = ControlContactCoordinator()
+        let eightPlannerIDs = Set(4...11)
+        coordinator.updatePlannerActiveContacts(eightPlannerIDs)
+
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 0), ControlContactID.macroRange.lowerBound)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 1), ControlContactID.macroRange.upperBound)
+        XCTAssertEqual(coordinator.activeContactCount, 10)
+
+        // The ninth planner ID fits in its own wire frame, but not alongside
+        // the two macro owners. Rejection leaves the committed planner set
+        // unchanged so the candidate can be retried after cleanup.
+        XCTAssertFalse(coordinator.canAdmitPlannerContacts(Set(4...12)))
+        XCTAssertTrue(coordinator.canAdmitPlannerContacts(eightPlannerIDs))
+        XCTAssertEqual(coordinator.activeContactCount, 10)
+
+        coordinator.releaseMacro(logicalID: 0)
+        coordinator.releaseMacro(logicalID: 1)
+        XCTAssertTrue(coordinator.canAdmitPlannerContacts(Set(4...12)))
+        coordinator.updatePlannerActiveContacts(Set(4...12))
+        XCTAssertEqual(coordinator.activeContactCount, 9)
+    }
+
+    func testManualContactCannotReusePlannerOwnedReservedID() {
+        let coordinator = ControlContactCoordinator()
+        // Profile pinch plans use the reserved 0/1 IDs. The manual path must
+        // reject an overlapping ID even though the union count would not grow.
+        coordinator.updatePlannerActiveContacts([ControlContactID.manualPrimary])
+
+        XCTAssertFalse(coordinator.setManualContact(ControlContactID.manualPrimary, active: true))
+        XCTAssertEqual(coordinator.activeContactCount, 1)
+        XCTAssertTrue(coordinator.setManualContact(ControlContactID.manualSecondary, active: true))
+        XCTAssertEqual(coordinator.activeContactCount, 2)
+    }
+
+    func testPlannerUsesCoordinatorAssignmentAfterMacroUsesMappingFallback() throws {
+        let coordinator = ControlContactCoordinator()
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 0), 14)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 1), 15)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 2), 4)
+
+        let bindingID = UUID(uuidString: "D0000000-0000-0000-0000-000000000001")!
+        let profile = ControlProfile(
+            name: "Macro assignment",
+            bindings: [
+                ControlBinding(
+                    id: bindingID,
+                    label: "Hold",
+                    trigger: .key("H"),
+                    action: .hold(at: .center),
+                    contactID: ControlContactID.mappingRange.lowerBound
+                )
+            ]
+        )
+        let assignments = try XCTUnwrap(coordinator.sync(profile: profile))
+        XCTAssertEqual(assignments[bindingID], 5)
+        XCTAssertEqual(coordinator.allocations[.mapping(bindingID)], 5)
+
+        var planner = try ControlPlanner(profile: profile, assignedContactIDs: assignments)
+        let plan = planner.step(.keyDown("h"), at: 0)
+        guard case .touchFrame(let active, _) = plan.commands.first else {
+            return XCTFail("the assigned hold did not produce a touch frame")
+        }
+        XCTAssertEqual(active.map(\.identifier), [5])
+        XCTAssertTrue(coordinator.canAdmitPlannerContacts([5]))
+    }
+
+    func testProfileSyncDefersAtomicallyWhenMacroFallbackConsumesMappingCapacity() {
+        let coordinator = ControlContactCoordinator()
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 0), 14)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 1), 15)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 2), 4)
+
+        let bindings = Array("abcdefghij").map { key in
+            HostControlBinding(
+                label: "Hold \(key)",
+                trigger: .keyboard,
+                triggerValue: String(key),
+                action: .hold
+            )
+        }
+        let profile = HostControlProfile(name: "Deferred mapping", bindings: bindings)
+        XCTAssertNil(coordinator.sync(profile: profile.coreProfile))
+        XCTAssertEqual(coordinator.allocations[.macro(0)], 14)
+        XCTAssertEqual(coordinator.allocations[.macro(1)], 15)
+        XCTAssertEqual(coordinator.allocations[.macro(2)], 4)
+        XCTAssertTrue(coordinator.allocations.keys.allSatisfy {
+            if case .mapping = $0 { return false }
+            return true
+        })
+
+        coordinator.releaseMacro(logicalID: 2)
+        guard let assignments = coordinator.sync(profile: profile.coreProfile) else {
+            return XCTFail("the profile should fit after the fallback macro releases")
+        }
+        XCTAssertEqual(Set(assignments.values), Set(4...13))
+    }
+
     func testTenActiveMappingsRejectAnotherManualContact() {
         let coordinator = ControlContactCoordinator()
         for _ in 0..<10 {
