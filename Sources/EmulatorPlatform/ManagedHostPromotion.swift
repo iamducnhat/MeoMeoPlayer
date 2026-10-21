@@ -39,6 +39,14 @@ public enum ManagedHostPromotion {
         ManagedAndroidSystem.manifestFilename,
     ]
 
+    private static let edge0020ChangedPaths: Set<String> = [
+        "emulator/lib64/gles_angle/libGLESv2.dylib",
+        "provenance/host/managed-host-provenance.json",
+        "provenance/host/new0020-angle-candidate-receipt.json",
+        "provenance/host/new0020-angle-candidate-delta.json",
+        ManagedAndroidSystem.manifestFilename,
+    ]
+
     private static let compositionPath = "provenance/guest/managed-guest-composition.json"
     private static let compositionSchema = "meomeoplayer.managed-android-guest-composition.v1"
 
@@ -182,6 +190,7 @@ public enum ManagedHostPromotion {
         public let baseManifestSHA256: String
         public let iosurfaceCandidateManifestSHA256: String
         public let angleCandidateManifestSHA256: String
+        public let angle0020CandidateManifestSHA256: String?
         public let composedCandidateManifestSHA256: String
         public let edgeReviews: [EdgeReview]
         public let runtime: RuntimeReview?
@@ -191,6 +200,7 @@ public enum ManagedHostPromotion {
             baseManifestSHA256: String,
             iosurfaceCandidateManifestSHA256: String,
             angleCandidateManifestSHA256: String,
+            angle0020CandidateManifestSHA256: String?,
             composedCandidateManifestSHA256: String,
             edgeReviews: [EdgeReview],
             runtime: RuntimeReview?
@@ -199,6 +209,7 @@ public enum ManagedHostPromotion {
             self.baseManifestSHA256 = baseManifestSHA256
             self.iosurfaceCandidateManifestSHA256 = iosurfaceCandidateManifestSHA256
             self.angleCandidateManifestSHA256 = angleCandidateManifestSHA256
+            self.angle0020CandidateManifestSHA256 = angle0020CandidateManifestSHA256
             self.composedCandidateManifestSHA256 = composedCandidateManifestSHA256
             self.edgeReviews = edgeReviews
             self.runtime = runtime
@@ -258,6 +269,11 @@ public enum ManagedHostPromotion {
 
     /// Review the complete 0016 -> 0018r1 -> 0019 -> guest-composed chain.
     ///
+    /// When supplied, `angle0020Candidate` inserts the reviewed additive
+    /// 0019 -> 0020 ANGLE edge before guest composition.  The optional form
+    /// preserves the established 0019-only review contract while allowing a
+    /// real 0020 receipt to be verified without a direct-base shortcut.
+    ///
     /// `runtimeProof` is optional so callers can inspect package lineage before
     /// the long run finishes.  A review without a passed native lifecycle proof
     /// has `eligible == false` and cannot be written as a promotion receipt.
@@ -266,9 +282,15 @@ public enum ManagedHostPromotion {
         iosurfaceCandidate: PackageSnapshot,
         angleCandidate: PackageSnapshot,
         composedCandidate: PackageSnapshot,
-        runtimeProof: URL? = nil
+        runtimeProof: URL? = nil,
+        angle0020Candidate: PackageSnapshot? = nil
     ) throws -> Review {
-        try requireSamePackageIdentity([base, iosurfaceCandidate, angleCandidate, composedCandidate])
+        var packageChain = [base, iosurfaceCandidate, angleCandidate]
+        if let angle0020Candidate {
+            packageChain.append(angle0020Candidate)
+        }
+        packageChain.append(composedCandidate)
+        try requireSamePackageIdentity(packageChain)
 
         let edge0018 = try reviewHostEdge(
             name: "new0016_to_new0018r1",
@@ -296,21 +318,51 @@ public enum ManagedHostPromotion {
             expectedPaths: edge0019ChangedPaths
         )
 
+        let finalHostCandidate: PackageSnapshot
+        let edge0020: EdgeReview?
+        if let angle0020Candidate {
+            edge0020 = try reviewHostEdge(
+                name: "new0019_to_new0020",
+                base: angleCandidate,
+                candidate: angle0020Candidate,
+                deltaPath: "provenance/host/new0020-angle-candidate-delta.json",
+                receiptPath: "provenance/host/new0020-angle-candidate-receipt.json",
+                expectedDeltaSchema: "meomeoplayer.android-engine.angle-new0020-candidate-delta.v1",
+                expectedLayerKey: "derived_angle_0020_layer",
+                expectedLayerSchema: "meomeoplayer.managed-android-host-angle-0020-reference.v1",
+                artifactPath: "emulator/lib64/gles_angle/libGLESv2.dylib",
+                expectedPaths: edge0020ChangedPaths,
+                expectedParentLayerKey: "derived_angle_0019_layer"
+            )
+            finalHostCandidate = angle0020Candidate
+        } else {
+            edge0020 = nil
+            finalHostCandidate = angleCandidate
+        }
+
         let composition = try reviewGuestComposition(
-            hostCandidate: angleCandidate,
-            composedCandidate: composedCandidate
+            hostCandidate: finalHostCandidate,
+            composedCandidate: composedCandidate,
+            edgeName: edge0020 == nil ? "new0019_to_guest_composed" : "new0020_to_guest_composed"
         )
 
         let runtime = try runtimeProof.map {
             try reviewNativeLifecycleProof(at: $0, candidate: composedCandidate)
         }
 
+        var edges = [edge0018, edge0019]
+        if let edge0020 {
+            edges.append(edge0020)
+        }
+        edges.append(composition)
+
         return Review(
             baseManifestSHA256: base.manifestSHA256,
             iosurfaceCandidateManifestSHA256: iosurfaceCandidate.manifestSHA256,
             angleCandidateManifestSHA256: angleCandidate.manifestSHA256,
+            angle0020CandidateManifestSHA256: angle0020Candidate?.manifestSHA256,
             composedCandidateManifestSHA256: composedCandidate.manifestSHA256,
-            edgeReviews: [edge0018, edge0019, composition],
+            edgeReviews: edges,
             runtime: runtime
         )
     }
@@ -346,7 +398,8 @@ public enum ManagedHostPromotion {
         expectedLayerKey: String,
         expectedLayerSchema: String,
         artifactPath: String,
-        expectedPaths: Set<String>
+        expectedPaths: Set<String>,
+        expectedParentLayerKey: String? = nil
     ) throws -> EdgeReview {
         guard base.manifest.guestSourceProvenance == candidate.manifest.guestSourceProvenance else {
             throw Error.guestChanged(edge: name, path: candidate.manifest.guestSourceProvenance.path)
@@ -464,6 +517,37 @@ public enum ManagedHostPromotion {
             try requireDigest(layerDerived, equals: actualCandidateArtifact, field: "host.\(expectedLayerKey).derived_artifact_sha256")
         }
 
+        if let expectedParentLayerKey {
+            guard let parentLayer = host[expectedParentLayerKey] as? [String: Any] else {
+                throw Error.invalidLayer(edge: name, reason: "missing parent \(expectedParentLayerKey)")
+            }
+            try requireOptionalBool(
+                parentLayer,
+                key: "production_rollout_accepted",
+                equals: false,
+                path: "host.\(expectedParentLayerKey).production_rollout_accepted"
+            )
+            if let parentArtifact = parentLayer["derived_artifact_sha256"] as? String {
+                try requireDigest(
+                    parentArtifact,
+                    equals: actualBaseArtifact,
+                    field: "host.\(expectedParentLayerKey).derived_artifact_sha256"
+                )
+            } else {
+                throw Error.invalidLayer(edge: name, reason: "parent layer has no derived artifact digest")
+            }
+            if let parent = delta["parent_angle_layer"] as? [String: Any] {
+                try requireString(parent, key: "name", equals: expectedParentLayerKey, path: "\(deltaPath).parent_angle_layer.name")
+                try requireDigest(
+                    try string(parent, key: "artifact_sha256", path: "\(deltaPath).parent_angle_layer.artifact_sha256"),
+                    equals: actualBaseArtifact,
+                    field: "\(deltaPath).parent_angle_layer.artifact_sha256"
+                )
+            } else {
+                throw Error.invalidDelta(edge: name, reason: "missing parent_angle_layer binding")
+            }
+        }
+
         return EdgeReview(
             name: name,
             baseManifestSHA256: base.manifestSHA256,
@@ -474,7 +558,8 @@ public enum ManagedHostPromotion {
 
     private static func reviewGuestComposition(
         hostCandidate: PackageSnapshot,
-        composedCandidate: PackageSnapshot
+        composedCandidate: PackageSnapshot,
+        edgeName: String
     ) throws -> EdgeReview {
         let actualPaths = changedPaths(from: hostCandidate, to: composedCandidate)
         let allowed = actualPaths.filter {
@@ -522,7 +607,7 @@ public enum ManagedHostPromotion {
         }
         let declaredPaths = try stringArray(composition, key: "changed_paths", path: "\(compositionPath).changed_paths")
         guard Set(declaredPaths) == actualPaths, declaredPaths.count == Set(declaredPaths).count else {
-            throw Error.changedPathsMismatch(edge: "new0019_to_guest_composed", expected: actualPaths.sorted(), actual: declaredPaths.sorted())
+            throw Error.changedPathsMismatch(edge: edgeName, expected: actualPaths.sorted(), actual: declaredPaths.sorted())
         }
 
         let inputManifests = try object(composition, key: "input_manifests", path: "\(compositionPath).input_manifests")
@@ -547,7 +632,7 @@ public enum ManagedHostPromotion {
         }
 
         return EdgeReview(
-            name: "new0019_to_guest_composed",
+            name: edgeName,
             baseManifestSHA256: hostCandidate.manifestSHA256,
             candidateManifestSHA256: composedCandidate.manifestSHA256,
             changedPaths: actualPaths

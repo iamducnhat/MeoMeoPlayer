@@ -37,6 +37,62 @@ final class ManagedHostPromotionTests: XCTestCase {
         })
     }
 
+    func testReviewsTheOrdered0019To0020EdgeBeforeGuestComposition() throws {
+        let fixture = try ManagedHostPromotionFixture()
+        defer { fixture.remove() }
+
+        let review = try ManagedHostPromotion.review(
+            base: fixture.base,
+            iosurfaceCandidate: fixture.iosurfaceCandidate,
+            angleCandidate: fixture.angleCandidate,
+            composedCandidate: fixture.composed0020Candidate,
+            angle0020Candidate: fixture.angle0020Candidate
+        )
+
+        XCTAssertFalse(review.eligible, "Lineage without a passed runtime proof must remain ineligible")
+        XCTAssertEqual(review.angle0020CandidateManifestSHA256, fixture.angle0020Candidate.manifestSHA256)
+        XCTAssertEqual(
+            review.edgeReviews.map(\.name),
+            [
+                "new0016_to_new0018r1",
+                "new0018r1_to_new0019",
+                "new0019_to_new0020",
+                "new0020_to_guest_composed",
+            ]
+        )
+    }
+
+    func testRejects0020WhenParentLayerBindingIsMissing() throws {
+        let fixture = try ManagedHostPromotionFixture()
+        defer { fixture.remove() }
+
+        let deltaURL = fixture.angle0020Root.appendingPathComponent(
+            "provenance/host/new0020-angle-candidate-delta.json"
+        )
+        var delta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: deltaURL)) as? [String: Any]
+        )
+        delta.removeValue(forKey: "parent_angle_layer")
+        try JSONSerialization.data(withJSONObject: delta, options: [.sortedKeys])
+            .write(to: deltaURL, options: [.atomic])
+
+        XCTAssertThrowsError(
+            try ManagedHostPromotion.review(
+                base: fixture.base,
+                iosurfaceCandidate: fixture.iosurfaceCandidate,
+                angleCandidate: fixture.angleCandidate,
+                composedCandidate: fixture.composed0020Candidate,
+                angle0020Candidate: try fixture.currentAngle0020Snapshot()
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.invalidDelta(let edge, let reason) = error else {
+                return XCTFail("Expected 0020 parent binding rejection, got \(error)")
+            }
+            XCTAssertEqual(edge, "new0019_to_new0020")
+            XCTAssertTrue(reason.contains("parent_angle_layer"))
+        }
+    }
+
     func testRejectsDeltaThatClaimsAnUnreviewedHostPath() throws {
         let fixture = try ManagedHostPromotionFixture()
         defer { fixture.remove() }
@@ -217,11 +273,15 @@ private final class ManagedHostPromotionFixture {
     let baseRoot: URL
     let iosurfaceRoot: URL
     let angleRoot: URL
+    let angle0020Root: URL
     let composedRoot: URL
+    let composed0020Root: URL
     private(set) var base: ManagedHostPromotion.PackageSnapshot!
     private(set) var iosurfaceCandidate: ManagedHostPromotion.PackageSnapshot!
     private(set) var angleCandidate: ManagedHostPromotion.PackageSnapshot!
+    private(set) var angle0020Candidate: ManagedHostPromotion.PackageSnapshot!
     private(set) var composedCandidate: ManagedHostPromotion.PackageSnapshot!
+    private(set) var composed0020Candidate: ManagedHostPromotion.PackageSnapshot!
 
     func nativeLifecycleProofObject() -> [String: Any] {
         let candidateRoot = composedCandidate.root.path
@@ -364,6 +424,10 @@ private final class ManagedHostPromotionFixture {
         try makeSnapshot(at: angleRoot)
     }
 
+    func currentAngle0020Snapshot() throws -> ManagedHostPromotion.PackageSnapshot {
+        try makeSnapshot(at: angle0020Root)
+    }
+
     private let encoder = JSONEncoder()
 
     init() throws {
@@ -375,7 +439,9 @@ private final class ManagedHostPromotionFixture {
         baseRoot = parent.appendingPathComponent("base", isDirectory: true)
         iosurfaceRoot = parent.appendingPathComponent("new0018r1", isDirectory: true)
         angleRoot = parent.appendingPathComponent("new0019", isDirectory: true)
+        angle0020Root = parent.appendingPathComponent("new0020", isDirectory: true)
         composedRoot = parent.appendingPathComponent("composed", isDirectory: true)
+        composed0020Root = parent.appendingPathComponent("composed-0020", isDirectory: true)
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
 
         try createBase(at: baseRoot)
@@ -384,8 +450,12 @@ private final class ManagedHostPromotionFixture {
         iosurfaceCandidate = try makeSnapshot(at: iosurfaceRoot)
         try createAngleCandidate(at: angleRoot, base: iosurfaceCandidate)
         angleCandidate = try makeSnapshot(at: angleRoot)
+        try createAngle0020Candidate(at: angle0020Root, base: angleCandidate)
+        angle0020Candidate = try makeSnapshot(at: angle0020Root)
         try createComposedCandidate(at: composedRoot, host: angleCandidate)
         composedCandidate = try makeSnapshot(at: composedRoot)
+        try createComposedCandidate(at: composed0020Root, host: angle0020Candidate)
+        composed0020Candidate = try makeSnapshot(at: composed0020Root)
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     }
 
@@ -548,11 +618,108 @@ private final class ManagedHostPromotionFixture {
         _ = try makeSnapshot(at: root, releaseID: candidateRelease)
     }
 
+    private func createAngle0020Candidate(
+        at root: URL,
+        base: ManagedHostPromotion.PackageSnapshot
+    ) throws {
+        try clone(angleRoot, to: root)
+        try write(Data("angle-0020".utf8), to: root, path: Self.anglePath)
+        let artifactDigest = Self.digest(Data("angle-0020".utf8))
+        let baseArtifactDigest = base.inventory[Self.anglePath]!.sha256
+        let receiptPath = "provenance/host/new0020-angle-candidate-receipt.json"
+        let deltaPath = "provenance/host/new0020-angle-candidate-delta.json"
+        let receipt = try jsonData([
+            "schema": "meomeoplayer.android-engine.metal-render-target-move-format-candidate-build.v1",
+            "status": "built_candidate_external_incremental",
+            "scope_status": "candidate_only_not_installed",
+            "runtime": [
+                "installed": false,
+                "launched": false,
+                "runtime_900_soak": false,
+                "vm_modified": false,
+                "canonical_engine_modified": false,
+                "canonical_source_modified": false,
+                "applications_modified": false,
+                "software_rendering_fallback": false,
+            ],
+        ])
+        try write(receipt, to: root, path: receiptPath)
+        let receiptDigest = Self.digest(receipt)
+        let candidateRelease = "new0020-candidate"
+        let hostObject: [String: Any] = [
+            "schema": ManagedAndroidSystem.hostProvenanceSchema,
+            "product": ManagedAndroidSystem.product,
+            "source_schema": ManagedAndroidSystem.hostSourceSchema,
+            "engine_path": "emulator/emulator",
+            "engine_sha256": Self.digest(Data("engine".utf8)),
+            "derived_angle_0019_layer": [
+                "schema": "meomeoplayer.managed-android-host-angle-0019-reference.v1",
+                "release_id": base.manifest.releaseID,
+                "artifact_path": Self.anglePath,
+                "derived_artifact_sha256": baseArtifactDigest,
+                "production_rollout_accepted": false,
+            ],
+            "derived_angle_0020_layer": [
+                "schema": "meomeoplayer.managed-android-host-angle-0020-reference.v1",
+                "release_id": candidateRelease,
+                "base_release_id": base.manifest.releaseID,
+                "base_manifest_sha256": base.manifestSHA256,
+                "base_host_provenance_sha256": base.manifest.hostSourceProvenance.sha256,
+                "artifact_path": Self.anglePath,
+                "base_artifact_sha256": baseArtifactDigest,
+                "derived_artifact_sha256": artifactDigest,
+                "candidate_receipt_path": receiptPath,
+                "candidate_receipt_sha256": receiptDigest,
+                "delta_provenance_path": deltaPath,
+                "host_gpu_required": true,
+                "software_rendering_fallback": false,
+                "production_rollout_accepted": false,
+                "guest_preserved": true,
+                "parent_angle_layer": "derived_angle_0019_layer",
+                "parent_angle_artifact_sha256": baseArtifactDigest,
+            ],
+        ]
+        let hostData = try jsonData(hostObject)
+        try write(hostData, to: root, path: Self.hostPath)
+        let delta = try jsonData([
+            "schema": "meomeoplayer.android-engine.angle-new0020-candidate-delta.v1",
+            "release_id": candidateRelease,
+            "base_release_id": base.manifest.releaseID,
+            "base_manifest_sha256": base.manifestSHA256,
+            "base_host_provenance_sha256": base.manifest.hostSourceProvenance.sha256,
+            "base_guest_provenance_sha256": base.manifest.guestSourceProvenance.sha256,
+            "artifact": [
+                "path": Self.anglePath,
+                "base_sha256": baseArtifactDigest,
+                "derived_sha256": artifactDigest,
+                "receipt_sha256": receiptDigest,
+            ],
+            "parent_angle_layer": [
+                "name": "derived_angle_0019_layer",
+                "artifact_sha256": baseArtifactDigest,
+            ],
+            "changed_paths": Self.edge0020Paths,
+            "policy": [
+                "base_guest_preserved": true,
+                "all_other_host_bytes_preserved": true,
+                "host_gpu_required": true,
+                "software_rendering_fallback": false,
+                "installation_performed": false,
+                "runtime_launch": false,
+                "production_rollout_accepted": false,
+                "canonical_system_mutated": false,
+                "parent_candidate_preserved": true,
+            ],
+        ])
+        try write(delta, to: root, path: deltaPath)
+        _ = try makeSnapshot(at: root, releaseID: candidateRelease)
+    }
+
     private func createComposedCandidate(
         at root: URL,
         host: ManagedHostPromotion.PackageSnapshot
     ) throws {
-        try clone(angleRoot, to: root)
+        try clone(host.root, to: root)
         try write(Data("guest-composed".utf8), to: root, path: Self.guestPath)
         try write(Data("system-composed".utf8), to: root, path: Self.systemImagePath)
         try write(Data("vendor-composed".utf8), to: root, path: Self.vendorImagePath)
@@ -754,6 +921,13 @@ private final class ManagedHostPromotionFixture {
         hostPath,
         "provenance/host/new0019-angle-candidate-receipt.json",
         "provenance/host/new0019-angle-candidate-delta.json",
+        "system.json",
+    ]
+    private static let edge0020Paths = [
+        anglePath,
+        hostPath,
+        "provenance/host/new0020-angle-candidate-receipt.json",
+        "provenance/host/new0020-angle-candidate-delta.json",
         "system.json",
     ]
 }
