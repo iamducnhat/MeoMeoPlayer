@@ -27,6 +27,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             throw LifecycleError.message("MEOMEOPLAYER_MANAGED_SYSTEM must be an absolute package path.")
         }
         let duration = try Self.longDuration(from: environment)
+        let workloadMode = try Self.workloadMode(from: environment)
         let transport = try Self.lifecycleTransport(from: environment)
         if transport == .iosurface {
             guard environment["MEOMEOPLAYER_IOSURFACE"] == "1" else {
@@ -110,9 +111,11 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             "duration_requested_seconds": duration,
             "duration_bound_seconds": Self.maximumDuration,
             "transport_requested": transport.rawValue,
+            "workload_mode": workloadMode.rawValue,
             "workload": [
                 "online_games": false,
-                "contexts": ["home", "settings"],
+                "mode": workloadMode.rawValue,
+                "contexts": workloadMode.expectedContextNames,
                 "context_interval_seconds": Self.contextInterval,
                 "transport": transport.workloadName,
             ],
@@ -400,23 +403,43 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             )
             try Self.writeReport(report, to: reportURL)
 
-            report["stage"] = "home_settings_workload"
+            report["stage"] = workloadMode.startStage
             try Self.writeReport(report, to: reportURL)
-            let workload = try await Self.runHomeSettingsWorkload(
-                client: client,
-                runtime: runtime,
-                session: started,
-                bootID: currentBootID,
-                bridge: bridge,
-                transport: transport,
-                duration: duration,
-                expectedWidth: configuration.displayWidth,
-                expectedHeight: configuration.displayHeight,
-                onProgress: { progress in
-                    report["progress"] = progress
-                    try? Self.writeReport(report, to: reportURL)
-                }
-            )
+            let workload: [String: Any]
+            switch workloadMode {
+            case .homeSettings:
+                workload = try await Self.runHomeSettingsWorkload(
+                    client: client,
+                    runtime: runtime,
+                    session: started,
+                    bootID: currentBootID,
+                    bridge: bridge,
+                    transport: transport,
+                    duration: duration,
+                    expectedWidth: configuration.displayWidth,
+                    expectedHeight: configuration.displayHeight,
+                    onProgress: { progress in
+                        report["progress"] = progress
+                        try? Self.writeReport(report, to: reportURL)
+                    }
+                )
+            case .systemSurfaces:
+                workload = try await Self.runSystemSurfacesWorkload(
+                    client: client,
+                    runtime: runtime,
+                    session: started,
+                    bootID: currentBootID,
+                    bridge: bridge,
+                    transport: transport,
+                    duration: duration,
+                    expectedWidth: configuration.displayWidth,
+                    expectedHeight: configuration.displayHeight,
+                    onProgress: { progress in
+                        report["progress"] = progress
+                        try? Self.writeReport(report, to: reportURL)
+                    }
+                )
+            }
             report["workload"] = workload
             report["claims"] = Self.updatedClaims(
                 report["claims"],
@@ -711,6 +734,55 @@ extension ManagedAndroidGuestLifecycleTests {
                 && y + regionHeight < height
         })
     }
+
+    func testSystemSurfaceSnapshotParserRequiresNativeVisibleWindow() {
+        let statusBar = """
+            mQsExpanded=true
+            qsExpandedFraction: 1.0
+            """
+        let visibleShade = """
+              Window #2 Window{abc u0 NotificationShade}:
+                mHasSurface=true isReadyForDisplay()=true
+                isVisible=true
+            """
+        let quickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: statusBar,
+            windowsOutput: visibleShade
+        )
+        XCTAssertTrue(quickSettings.accepted, "\(quickSettings.dictionary)")
+        XCTAssertTrue(quickSettings.statusMarkers.contains("mQsExpanded=true"))
+        XCTAssertTrue(quickSettings.windowVisible)
+
+        let hiddenShade = visibleShade.replacingOccurrences(of: "isVisible=true", with: "isVisible=false")
+        let hiddenQuickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: statusBar,
+            windowsOutput: hiddenShade
+        )
+        XCTAssertFalse(hiddenQuickSettings.accepted)
+
+        let notifications = Self.systemSurfaceSnapshot(
+            expectation: .notifications,
+            statusBarOutput: "isPanelExpanded()=true\nmExpandedFraction=1.0",
+            windowsOutput: visibleShade
+        )
+        XCTAssertTrue(notifications.accepted, "\(notifications.dictionary)")
+        XCTAssertTrue(notifications.statusMarkers.contains("isPanelExpanded()=true"))
+
+        let visibleVolume = """
+              Window #3 Window{def u0 VolumeDialog}:
+                mHasSurface=true isReadyForDisplay()=true
+                isVisible=true
+            """
+        let volume = Self.systemSurfaceSnapshot(
+            expectation: .volume,
+            statusBarOutput: "",
+            windowsOutput: visibleVolume
+        )
+        XCTAssertTrue(volume.accepted, "\(volume.dictionary)")
+        XCTAssertEqual(volume.windowName, "VolumeDialog")
+    }
 }
 
 private extension ManagedAndroidGuestLifecycleTests {
@@ -721,6 +793,29 @@ private extension ManagedAndroidGuestLifecycleTests {
     static let frameStallLimit: TimeInterval = 10
     static let nativePixelProbeLimit = 3
     static let nativePixelProbeFractions: [Double] = [0.10, 0.50, 0.90]
+
+    enum LifecycleWorkloadMode: String {
+        case homeSettings = "home-settings"
+        case systemSurfaces = "system-surfaces"
+
+        var expectedContextNames: [String] {
+            switch self {
+            case .homeSettings:
+                return ["home", "settings"]
+            case .systemSurfaces:
+                return ["home", "quick-settings", "notifications", "volume", "settings"]
+            }
+        }
+
+        var startStage: String {
+            switch self {
+            case .homeSettings:
+                return "home_settings_workload"
+            case .systemSurfaces:
+                return "system_surfaces_workload"
+            }
+        }
+    }
 
     enum LifecycleTransport: String {
         case mmap
@@ -789,6 +884,554 @@ private extension ManagedAndroidGuestLifecycleTests {
                 "surfaceflinger_renderer_lines": surfaceFlinger,
             ]
         }
+    }
+
+    enum SystemSurfaceExpectation: String {
+        case quickSettings = "quick-settings"
+        case notifications
+        case volume
+
+        var windowName: String {
+            switch self {
+            case .quickSettings, .notifications:
+                return "NotificationShade"
+            case .volume:
+                return "VolumeDialog"
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .quickSettings:
+                return "cmd statusbar expand-settings"
+            case .notifications:
+                return "cmd statusbar expand-notifications"
+            case .volume:
+                return "input keyevent 24"
+            }
+        }
+
+        var statusMarkerPatterns: [(label: String, patterns: [String])] {
+            switch self {
+            case .quickSettings:
+                return [
+                    ("mQsExpanded=true", ["mqsexpanded=true"]),
+                    ("isQsExpanded=true", ["isqsexpanded=true"]),
+                    ("qsExpandedFraction=1.0", ["qsexpandedfraction=1.0", "qsexpandedfraction:1.0"]),
+                ]
+            case .notifications:
+                return [
+                    ("isPanelExpanded()=true", ["ispanelexpanded()=true"]),
+                    ("mExpandedFraction=1.0", ["mexpandedfraction=1.0", "mexpandedfraction:1.0"]),
+                    ("shadeExpanded=true", ["shadeexpanded=true", "shadeexpanded:true"]),
+                    ("mExpandedVisible=true", ["mexpandedvisible=true"]),
+                ]
+            case .volume:
+                return []
+            }
+        }
+    }
+
+    struct SystemSurfaceSnapshot {
+        let expectation: SystemSurfaceExpectation
+        let statusMarkers: [String]
+        let windowName: String
+        let windowBlockPresent: Bool
+        let windowHasSurface: Bool
+        let windowReady: Bool
+        let windowVisible: Bool
+
+        var accepted: Bool {
+            let windowAccepted = windowBlockPresent && windowHasSurface && windowReady && windowVisible
+            switch expectation {
+            case .quickSettings, .notifications:
+                return windowAccepted && !statusMarkers.isEmpty
+            case .volume:
+                return windowAccepted
+            }
+        }
+
+        var dictionary: [String: Any] {
+            [
+                "expectation": expectation.rawValue,
+                "action": expectation.action,
+                "status_markers": statusMarkers,
+                "window_name": windowName,
+                "window_block_present": windowBlockPresent,
+                "window_has_surface": windowHasSurface,
+                "window_ready_for_display": windowReady,
+                "window_visible": windowVisible,
+                "accepted": accepted,
+                "semantic_source": "dumpsys statusbar + dumpsys window windows",
+            ]
+        }
+
+        var failureSummary: String {
+            "status_markers=\(statusMarkers), window=\(windowName), block=\(windowBlockPresent), has_surface=\(windowHasSurface), ready=\(windowReady), visible=\(windowVisible)"
+        }
+    }
+
+    static func systemSurfaceSnapshot(
+        expectation: SystemSurfaceExpectation,
+        statusBarOutput: String,
+        windowsOutput: String
+    ) -> SystemSurfaceSnapshot {
+        let statusMarkers: [String] = expectation.statusMarkerPatterns.compactMap { marker in
+            let rawPattern = marker.patterns[0]
+            let key: String
+            if let first = rawPattern.split(separator: "=", maxSplits: 1).first {
+                key = String(first)
+            } else if let first = rawPattern.split(separator: ":", maxSplits: 1).first {
+                key = String(first)
+            } else {
+                key = rawPattern
+            }
+            guard let line = firstNormalizedStatusLine(statusBarOutput, containing: key) else {
+                return nil
+            }
+            let isFraction = marker.label.lowercased().contains("fraction")
+            let matched = isFraction
+                ? line.contains("=1.0") || line.contains(":1.0")
+                : line.contains("=true") || line.contains(":true")
+            return matched ? marker.label : nil
+        }
+        let windowBlock = namedWindowBlock(expectation.windowName, in: windowsOutput)
+        let normalizedWindow = windowBlock?
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\t", with: "")
+            ?? ""
+        return SystemSurfaceSnapshot(
+            expectation: expectation,
+            statusMarkers: statusMarkers,
+            windowName: expectation.windowName,
+            windowBlockPresent: windowBlock != nil,
+            windowHasSurface: normalizedWindow.contains("mhassurface=true"),
+            windowReady: normalizedWindow.contains("isreadyfordisplay()=true"),
+            windowVisible: normalizedWindow.contains("isvisible=true")
+        )
+    }
+
+    static func firstNormalizedStatusLine(_ output: String, containing key: String) -> String? {
+        let normalizedKey = key.lowercased().replacingOccurrences(of: " ", with: "")
+        return output
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { String($0).lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\t", with: "") }
+            .first { $0.contains(normalizedKey) }
+    }
+
+    static func namedWindowBlock(_ name: String, in output: String) -> String? {
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lowerName = name.lowercased()
+        guard let start = lines.firstIndex(where: { line in
+            let lower = line.lowercased()
+            return lower.contains("window #") && lower.contains(lowerName)
+        }) else {
+            return nil
+        }
+        var end = lines.count
+        if start + 1 < lines.count {
+            for index in (start + 1)..<lines.count where lines[index].lowercased().contains("window #") {
+                end = index
+                break
+            }
+        }
+        return lines[start..<end].joined(separator: "\n")
+    }
+
+    static func namedWindowIsVisible(_ name: String, in output: String) -> Bool {
+        guard let block = namedWindowBlock(name, in: output) else { return false }
+        return block
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\t", with: "")
+            .contains("isvisible=true")
+    }
+
+    static func statusBarReportsExpanded(_ output: String) -> Bool {
+        let booleanKeys = [
+            "mqsexpanded",
+            "isqsexpanded",
+            "ispanelexpanded()",
+            "shadeexpanded:",
+            "mexpandedvisible",
+        ]
+        if booleanKeys.contains(where: { key in
+            guard let line = firstNormalizedStatusLine(output, containing: key) else { return false }
+            return line.contains("=true") || line.contains(":true")
+        }) {
+            return true
+        }
+        let fractionKeys = ["qsexpandedfraction", "mexpandedfraction", "shadeexpandedfraction"]
+        return fractionKeys.contains { key in
+            guard let line = firstNormalizedStatusLine(output, containing: key) else { return false }
+            return line.contains("=1.0") || line.contains(":1.0")
+        }
+    }
+
+    @MainActor
+    static func waitForSystemSurface(
+        client: ADBClient,
+        runtime: AndroidRuntime,
+        session: RuntimeSession,
+        bootID: String,
+        expectation: SystemSurfaceExpectation,
+        timeout: TimeInterval = 6
+    ) async throws -> [String: Any] {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        var polls = 0
+        var lastSnapshot: SystemSurfaceSnapshot?
+        while true {
+            try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            let statusBar = try await client.shell(["dumpsys", "statusbar"], maxOutputBytes: 1 * 1_048_576)
+            let windows = try await client.shell(["dumpsys", "window", "windows"], maxOutputBytes: 256 * 1024)
+            let snapshot = systemSurfaceSnapshot(
+                expectation: expectation,
+                statusBarOutput: statusBar,
+                windowsOutput: windows
+            )
+            polls += 1
+            lastSnapshot = snapshot
+            if snapshot.accepted {
+                var result = snapshot.dictionary
+                result["poll_count"] = polls
+                result["elapsed_seconds"] = ProcessInfo.processInfo.systemUptime - startedAt
+                return result
+            }
+            if ProcessInfo.processInfo.systemUptime - startedAt >= timeout {
+                throw LifecycleError.message(
+                    "The native \(expectation.rawValue) action returned, but its SystemUI/window semantic state was not accepted within \(Int(timeout)) seconds (\(lastSnapshot?.failureSummary ?? "no snapshot"))."
+                )
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    @MainActor
+    static func collapseSystemSurfaces(
+        client: ADBClient,
+        runtime: AndroidRuntime,
+        session: RuntimeSession,
+        bootID: String,
+        timeout: TimeInterval = 5
+    ) async throws -> [String: Any] {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        _ = try await client.shell(["cmd", "statusbar", "collapse"], maxOutputBytes: 64 * 1024)
+        var polls = 0
+        var lastState: [String: Any] = [:]
+        while true {
+            try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            let statusBar = try await client.shell(["dumpsys", "statusbar"], maxOutputBytes: 1 * 1_048_576)
+            let windows = try await client.shell(["dumpsys", "window", "windows"], maxOutputBytes: 256 * 1024)
+            let shadeVisible = namedWindowIsVisible("NotificationShade", in: windows)
+            let volumeVisible = namedWindowIsVisible("VolumeDialog", in: windows)
+            let expanded = statusBarReportsExpanded(statusBar)
+            polls += 1
+            lastState = [
+                "statusbar_reports_expanded": expanded,
+                "notification_shade_visible": shadeVisible,
+                "volume_dialog_visible": volumeVisible,
+            ]
+            if !expanded && !shadeVisible && !volumeVisible {
+                return [
+                    "stage": "collapsed",
+                    "action": "cmd statusbar collapse",
+                    "poll_count": polls,
+                    "elapsed_seconds": ProcessInfo.processInfo.systemUptime - startedAt,
+                    "final_state": lastState,
+                    "semantic_source": "dumpsys statusbar + dumpsys window windows",
+                ]
+            }
+            if ProcessInfo.processInfo.systemUptime - startedAt >= timeout {
+                throw LifecycleError.message(
+                    "SystemUI did not collapse before the next workload context (\(lastState))."
+                )
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    @MainActor
+    static func exerciseSystemSurface(
+        _ expectation: SystemSurfaceExpectation,
+        client: ADBClient,
+        runtime: AndroidRuntime,
+        session: RuntimeSession,
+        bootID: String
+    ) async throws -> [String: Any] {
+        try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+        switch expectation {
+        case .quickSettings:
+            _ = try await client.shell(["cmd", "statusbar", "expand-settings"], maxOutputBytes: 64 * 1024)
+        case .notifications:
+            _ = try await client.shell(["cmd", "statusbar", "expand-notifications"], maxOutputBytes: 64 * 1024)
+        case .volume:
+            try await client.keyEvent(24)
+        }
+        return try await waitForSystemSurface(
+            client: client,
+            runtime: runtime,
+            session: session,
+            bootID: bootID,
+            expectation: expectation
+        )
+    }
+
+    @MainActor
+    static func runSystemSurfacesWorkload(
+        client: ADBClient,
+        runtime: AndroidRuntime,
+        session: RuntimeSession,
+        bootID: String,
+        bridge: DisplayBridge,
+        transport: LifecycleTransport,
+        duration: TimeInterval,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        onProgress: @escaping @MainActor ([String: Any]) -> Void
+    ) async throws -> [String: Any] {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let deadline = startedAt + duration
+        var contexts = [[String: Any]]()
+        var transitions = [[String: Any]]()
+        let frameSequenceStart = bridge.frameSequence
+        let recorder = FrameArrivalRecorder(
+            initialSequence: frameSequenceStart,
+            initialArrivalUptime: bridge.lastFrameArrivalUptime
+        )
+        let frameSubscription = bridge.frameStore.$image.sink { _ in
+            recorder.record(
+                sequence: bridge.frameSequence,
+                arrivalUptime: bridge.lastFrameArrivalUptime
+            )
+        }
+        defer { frameSubscription.cancel() }
+        var lastObservedSequence = frameSequenceStart
+        var lastPollUptime = startedAt
+        var pollSamples = 0
+        var maximumPollGap: TimeInterval = 0
+        var nextContext = startedAt + contextInterval
+        var nextProgress = startedAt + 30
+        var nextCycleIndex = 0
+        var lastPixelProbeSequence = UInt64(0)
+        var pixelProbeSamples = [[String: Any]]()
+        var nextPixelProbeFractionIndex = 0
+        var lastPixelProbeContextCount = 0
+
+        func visitBaseContext(_ name: String) async throws {
+            guard name == "home" || name == "settings" else {
+                throw LifecycleError.message("Unknown base system-surface context \(name).")
+            }
+            let collapsed = try await collapseSystemSurfaces(
+                client: client,
+                runtime: runtime,
+                session: session,
+                bootID: bootID
+            )
+            transitions.append(collapsed)
+            try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            switch name {
+            case "home":
+                try await client.keyEvent(3)
+            case "settings":
+                _ = try await client.shell(
+                    ["am", "start", "-a", "android.settings.SETTINGS"],
+                    maxOutputBytes: 64 * 1024
+                )
+            default:
+                break
+            }
+            try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            contexts.append([
+                "name": name,
+                "stage": "accepted",
+                "elapsed_seconds": ProcessInfo.processInfo.systemUptime - startedAt,
+                "frame_sequence": Int(bridge.frameSequence),
+                "semantic_source": "fenced ADB action",
+            ])
+        }
+
+        func visitSurface(_ expectation: SystemSurfaceExpectation) async throws {
+            let surface = try await exerciseSystemSurface(
+                expectation,
+                client: client,
+                runtime: runtime,
+                session: session,
+                bootID: bootID
+            )
+            contexts.append([
+                "name": expectation.rawValue,
+                "stage": "accepted",
+                "elapsed_seconds": ProcessInfo.processInfo.systemUptime - startedAt,
+                "frame_sequence": Int(bridge.frameSequence),
+                "surface": surface,
+            ])
+            transitions.append(try await collapseSystemSurfaces(
+                client: client,
+                runtime: runtime,
+                session: session,
+                bootID: bootID
+            ))
+        }
+
+        // Exercise every required surface before the long interval. This
+        // makes a 30-second local run meaningful while the 900-second mode
+        // continues cycling them under the same blur/render load.
+        try await visitBaseContext("home")
+        try await visitSurface(.quickSettings)
+        try await visitSurface(.notifications)
+        try await visitSurface(.volume)
+        try await visitBaseContext("settings")
+
+        let cycle = ["home", "quick-settings", "notifications", "volume", "settings"]
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            switch transport {
+            case .mmap:
+                guard bridge.usesSharedMemory,
+                      let image = bridge.image,
+                      image.width == expectedWidth,
+                      image.height == expectedHeight,
+                      bridge.mmapFallbackDiagnostic == nil,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message("MMAP display transport was lost during the system-surfaces workload.")
+                }
+            case .iosurface:
+                guard let frame = bridge.frameStore.surfaceFrame,
+                      frame.metadata.width == expectedWidth,
+                      frame.metadata.height == expectedHeight,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message("IOSurface display transport was lost during the system-surfaces workload.")
+                }
+            }
+
+            let now = ProcessInfo.processInfo.systemUptime
+            pollSamples += 1
+            maximumPollGap = max(maximumPollGap, now - lastPollUptime)
+            lastPollUptime = now
+            let sequence = bridge.frameSequence
+            recorder.record(sequence: sequence, arrivalUptime: bridge.lastFrameArrivalUptime)
+            let contextTransitionCount = contexts.count
+
+            if transport == .iosurface,
+               nextPixelProbeFractionIndex < min(
+                   Self.nativePixelProbeLimit,
+                   Self.nativePixelProbeFractions.count
+               ),
+               contextTransitionCount > lastPixelProbeContextCount,
+               now - startedAt >= duration * Self.nativePixelProbeFractions[nextPixelProbeFractionIndex],
+               let frame = bridge.frameStore.surfaceFrame,
+               frame.metadata.sequence > lastPixelProbeSequence {
+                let context = contexts.last?["name"] as? String ?? "unknown"
+                let targetFraction = Self.nativePixelProbeFractions[nextPixelProbeFractionIndex]
+                if let sample = Self.sampleIOSurfacePixels(
+                    frame: frame,
+                    context: context,
+                    contextTransitionCount: contextTransitionCount,
+                    elapsedSeconds: now - startedAt,
+                    targetFraction: targetFraction
+                ) {
+                    pixelProbeSamples.append(sample)
+                    lastPixelProbeSequence = frame.metadata.sequence
+                    lastPixelProbeContextCount = contextTransitionCount
+                    nextPixelProbeFractionIndex += 1
+                }
+            }
+
+            if sequence > lastObservedSequence {
+                lastObservedSequence = sequence
+            } else if now - max(bridge.lastFrameArrivalUptime, startedAt) > frameStallLimit {
+                throw LifecycleError.message("The display frame sequence stalled for more than \(Int(frameStallLimit)) seconds during the system-surfaces workload.")
+            }
+
+            if now >= nextContext {
+                let next = cycle[nextCycleIndex % cycle.count]
+                nextCycleIndex += 1
+                switch next {
+                case "home", "settings":
+                    try await visitBaseContext(next)
+                case "quick-settings":
+                    try await visitSurface(.quickSettings)
+                case "notifications":
+                    try await visitSurface(.notifications)
+                case "volume":
+                    try await visitSurface(.volume)
+                default:
+                    throw LifecycleError.message("Unknown system-surfaces cycle context \(next).")
+                }
+                repeat { nextContext += contextInterval } while nextContext <= now
+            }
+
+            if now >= nextProgress {
+                onProgress([
+                    "status": "running",
+                    "stage": "system_surfaces_workload",
+                    "mode": LifecycleWorkloadMode.systemSurfaces.rawValue,
+                    "elapsed_seconds": now - startedAt,
+                    "requested_duration_seconds": duration,
+                    "frame_arrival": recorder.dictionary,
+                    "poll_observation": [
+                        "sample_count": pollSamples,
+                        "last_sequence": Int(lastObservedSequence),
+                        "maximum_poll_gap_seconds": maximumPollGap,
+                    ],
+                    "contexts": contexts,
+                    "transitions": transitions,
+                    "online_games": false,
+                    "transport": transport.workloadName,
+                ])
+                repeat { nextProgress += 30 } while nextProgress <= now
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        guard elapsed >= duration - 1 else {
+            throw LifecycleError.message("The system-surfaces workload ended early after \(String(format: "%.2f", elapsed)) seconds.")
+        }
+        guard recorder.publishedFrameCount > 0, bridge.frameSequence > frameSequenceStart else {
+            throw LifecycleError.message("The display frame sequence did not progress during the system-surfaces workload.")
+        }
+        if transport == .iosurface {
+            let nonzeroSamples = pixelProbeSamples.filter {
+                ($0["nonzero_bytes"] as? Int ?? 0) > 0
+            }.count
+            guard pixelProbeSamples.count > 0, nonzeroSamples > 0 else {
+                throw LifecycleError.message(
+                    "The IOSurface frame sequence progressed, but the system-surfaces pixel probe observed no nonzero samples."
+                )
+            }
+        }
+        let requiredContexts = LifecycleWorkloadMode.systemSurfaces.expectedContextNames
+        guard requiredContexts.allSatisfy({ required in
+            contexts.contains(where: { $0["name"] as? String == required })
+        }) else {
+            throw LifecycleError.message("The system-surfaces workload did not accept every required Home/QS/notification/volume/Settings context.")
+        }
+        guard !transitions.isEmpty else {
+            throw LifecycleError.message("The system-surfaces workload recorded no collapse transitions.")
+        }
+
+        var result: [String: Any] = [
+            "mode": LifecycleWorkloadMode.systemSurfaces.rawValue,
+            "duration_seconds": elapsed,
+            "requested_duration_seconds": duration,
+            "frame_arrival": recorder.dictionary,
+            "poll_observation": [
+                "sample_count": pollSamples,
+                "last_sequence": Int(lastObservedSequence),
+                "maximum_poll_gap_seconds": maximumPollGap,
+                "measurement": "250 ms lifecycle polling; not per-frame jitter",
+            ],
+            "contexts": contexts,
+            "transitions": transitions,
+            "online_games": false,
+            "transport": transport.workloadName,
+        ]
+        if transport == .iosurface {
+            result["pixel_probe"] = Self.pixelProbeDictionary(samples: pixelProbeSamples)
+        }
+        return result
     }
 
     /// MainActor-local observer for the DisplayBridge's published image.
@@ -898,6 +1541,24 @@ private extension ManagedAndroidGuestLifecycleTests {
             )
         }
         return value
+    }
+
+    static func workloadMode(from environment: [String: String]) throws -> LifecycleWorkloadMode {
+        let raw = (
+            environment["MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_WORKLOAD_MODE"]
+                ?? environment["MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_WORKLOAD"]
+                ?? LifecycleWorkloadMode.homeSettings.rawValue
+        )
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+
+        guard let mode = LifecycleWorkloadMode(rawValue: raw) else {
+            throw LifecycleError.message(
+                "MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_WORKLOAD_MODE must be home-settings or system-surfaces."
+            )
+        }
+        return mode
     }
 
     static func lifecycleTransport(from environment: [String: String]) throws -> LifecycleTransport {
