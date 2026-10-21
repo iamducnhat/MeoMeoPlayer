@@ -78,19 +78,24 @@ exists in the pinned source before building it.
 
 The supplied wallpaper is the user-provided
 `jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The product overlay keeps that JPEG
-as one reviewed `meomeo_default_wallpaper` payload and exposes it through XML
-aliases at the three AOSP framework qualifiers:
-`drawable-nodpi-v4`, `drawable-sw600dp-nodpi-v13`, and
-`drawable-sw720dp-nodpi-v13`. The qualifiers are required because Android's
+as one reviewed `meomeo_default_wallpaper` payload and exposes it through
+values resource references at the three AOSP framework qualifiers:
+`values-nodpi-v4`, `values-sw600dp-nodpi-v13`, and
+`values-sw720dp-nodpi-v13`. The qualifiers are required because Android's
 large-screen framework resource can otherwise win over an unqualified device
 overlay. This product enforces device overlays as a generated vendor Runtime
 Resource Overlay, so the base `framework-res.apk` remains separate evidence;
 the compiled owner is
 `vendor/overlay/framework-res__meomeo_arm64__auto_generated_rro_vendor.apk`.
 The guest build validates the RRO payload, its `android` static overlay
-contract, all three qualifier entries and the single JPEG source before
-export. Runtime `idmap` creation is a boot-time OverlayManager operation and
-is recorded as pending until boot QA observes the mapping.
+contract, all three `TYPE_REFERENCE` entries resolving to the single JPEG
+source and the single JPEG payload before export. In the offline `idmap2`
+probe, a reference is represented as a typed numeric resource ID rather than
+as a file path; the proof binds that ID's type/entry portion to the compiled
+RRO JPEG resource and records the corresponding payload path. Runtime `idmap`
+creation is a boot-time OverlayManager operation and is recorded as pending
+until boot QA observes the mapping. The offline proof does not claim that
+`WallpaperManager`/BitmapFactory decoded the image at runtime.
 
 The managed-system packager also copies the resulting
 `meomeoplayer-wallpaper-resources.json` into

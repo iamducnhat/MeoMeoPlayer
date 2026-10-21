@@ -151,6 +151,18 @@ The move repair therefore does not yet satisfy the normal-blur visual gate.
 This fixture uses a fresh 8 GB test data partition after the 16 GB launch was
 refused by the disk-space preflight; it does not change the primary instance.
 
+A subsequent fenced run captured SurfaceFlinger both before and after the
+QS trigger. The shade became an active full-screen CLIENT layer with a
+51-pixel background blur; the display changed from device composition to
+client composition. A post-trigger authenticated IOSurface capture at
+sequence 844 still showed Home. ADB captures changed no pixels below the
+status bar. The engine log also recorded an IOSurface GPU blit error 0x506.
+This narrows the next investigation to the composition/output path, without
+identifying its cause yet. The parent then stopped the disposable engine
+through the emulator console protocol. The host reported the externally
+ended session as failed; the ADB acknowledgement is not a runtime exit-code
+or long-run acceptance result.
+
 An actual Home capture exposed a separate wallpaper defect:
 the framework's large-screen resource qualifiers selected the old image.
 Fixing only the launcher or setting a wallpaper through ADB does not satisfy

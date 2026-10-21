@@ -153,10 +153,13 @@ icon-to-task remote transition remains outside this unprivileged HOME APK.
 
 The default wallpaper source is the user-provided
 `jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The framework overlay stores one
-reviewed `meomeo_default_wallpaper` payload and aliases it at
-`drawable-nodpi-v4`, `drawable-sw600dp-nodpi-v13`, and
-`drawable-sw720dp-nodpi-v13`, matching the AOSP resources selected by the
-guest's logical workspace. The image builder validates the final
+reviewed `meomeo_default_wallpaper` JPEG and exposes it through values
+resource references at `values-nodpi-v4`, `values-sw600dp-nodpi-v13`, and
+`values-sw720dp-nodpi-v13`, matching the AOSP resources selected by the
+guest's logical workspace. Values references are required because
+WallpaperManager opens the selected resource as a raw image stream; an XML
+`<bitmap>` wrapper would be decoded as XML rather than as the JPEG payload.
+The image builder validates the final
 compiled vendor Runtime Resource Overlay
 `framework-res__meomeo_arm64__auto_generated_rro_vendor.apk` and retains the
 base `framework-res.apk` as separate evidence. The launcher is not allowed to
