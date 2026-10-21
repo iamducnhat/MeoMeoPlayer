@@ -1,0 +1,1069 @@
+import CryptoKit
+import Foundation
+
+/// Read-only proof and promotion boundary for the reviewed host/guest chain.
+///
+/// This type deliberately sits beside the existing package loader and update
+/// guards.  It does not change their schemas, enable a renderer, install a
+/// package, or mutate the canonical system.  A caller must load each package
+/// through `ManagedAndroidSystem.load` before the chain can be considered
+/// eligible for a later adoption transaction.
+public enum ManagedHostPromotion {
+    public static let schema = "meomeoplayer.managed-host-promotion.v1"
+    private static let nativeLifecycleSchema = "meomeoplayer.managed-android-long-lifecycle.v1"
+    private static let imagePrefix = "system-images/"
+    private static let imageDirectoryPath = "system-images/android-36/meomeo/arm64-v8a"
+    private static let imageDigestPaths: [String: String] = [
+        "kernel": "system-images/android-36/meomeo/arm64-v8a/kernel-ranchu",
+        "ramdisk": "system-images/android-36/meomeo/arm64-v8a/ramdisk.img",
+        "system": "system-images/android-36/meomeo/arm64-v8a/system.img",
+        "vendor": "system-images/android-36/meomeo/arm64-v8a/vendor.img",
+        "userdata": "system-images/android-36/meomeo/arm64-v8a/userdata.img",
+    ]
+    private static let guestProvenancePrefix = "provenance/guest/"
+    private static let hostProvenancePath = "provenance/host/managed-host-provenance.json"
+
+    private static let edge0018ChangedPaths: Set<String> = [
+        "emulator/lib64/libgfxstream_backend.dylib",
+        "provenance/host/managed-host-provenance.json",
+        "provenance/host/new0018r1-iosurface-candidate-receipt.json",
+        "provenance/host/new0018r1-iosurface-candidate-delta.json",
+        ManagedAndroidSystem.manifestFilename,
+    ]
+
+    private static let edge0019ChangedPaths: Set<String> = [
+        "emulator/lib64/gles_angle/libGLESv2.dylib",
+        "provenance/host/managed-host-provenance.json",
+        "provenance/host/new0019-angle-candidate-receipt.json",
+        "provenance/host/new0019-angle-candidate-delta.json",
+        ManagedAndroidSystem.manifestFilename,
+    ]
+
+    private static let compositionPath = "provenance/guest/managed-guest-composition.json"
+    private static let compositionSchema = "meomeoplayer.managed-android-guest-composition.v1"
+
+    /// A loader-verified package snapshot.  The inventory is copied from the
+    /// loader result so later comparisons do not reread multi-gigabyte images.
+    public struct PackageSnapshot: Equatable, Sendable {
+        public let root: URL
+        public let manifest: ManagedAndroidSystemManifest
+        public let manifestSHA256: String
+        public let inventory: [String: ManagedAndroidSystemFile]
+
+        public init(verified: VerifiedManagedAndroidSystem) {
+            self.root = verified.root.standardizedFileURL
+            self.manifest = verified.manifest
+            self.manifestSHA256 = verified.manifestSHA256.lowercased()
+            self.inventory = Dictionary(uniqueKeysWithValues: verified.manifest.files.map { ($0.path, $0) })
+        }
+
+        /// Loads and fully verifies a managed package before taking the
+        /// metadata snapshot used by this verifier.
+        public static func load(from root: URL) throws -> Self {
+            Self(verified: try ManagedAndroidSystem.load(from: root))
+        }
+
+        /// Test-only construction for small metadata fixtures.  Production
+        /// callers must use `load(from:)` or `init(verified:)`; this initializer
+        /// intentionally performs no package validation.
+        internal init(
+            uncheckedRoot root: URL,
+            manifest: ManagedAndroidSystemManifest,
+            manifestSHA256: String,
+            inventory: [String: ManagedAndroidSystemFile]
+        ) {
+            self.root = root.standardizedFileURL
+            self.manifest = manifest
+            self.manifestSHA256 = manifestSHA256.lowercased()
+            self.inventory = inventory
+        }
+
+        fileprivate func entry(for path: String) throws -> ManagedAndroidSystemFile {
+            guard let entry = inventory[path] else {
+                throw Error.missingPath(package: root.path, path: path)
+            }
+            return entry
+        }
+
+        fileprivate func jsonObject(at relativePath: String) throws -> [String: Any] {
+            guard isSafeRelativePath(relativePath) else {
+                throw Error.invalidPath(relativePath)
+            }
+            let url = root.appendingPathComponent(relativePath, isDirectory: false).standardizedFileURL
+            guard isWithin(url, root: root) else {
+                throw Error.invalidPath(relativePath)
+            }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw Error.missingPath(package: root.path, path: relativePath)
+            }
+            let data: Data
+            do {
+                data = try Data(contentsOf: url, options: [.mappedIfSafe])
+            } catch {
+                throw Error.unreadablePath(relativePath, error.localizedDescription)
+            }
+            do {
+                guard let object = try JSONSerialization.jsonObject(
+                    with: data,
+                    options: [.fragmentsAllowed]
+                ) as? [String: Any] else {
+                    throw Error.invalidJSON(relativePath, "top-level value is not an object")
+                }
+                return object
+            } catch let error as Error {
+                throw error
+            } catch {
+                throw Error.invalidJSON(relativePath, error.localizedDescription)
+            }
+        }
+
+        fileprivate func data(at relativePath: String) throws -> Data {
+            guard isSafeRelativePath(relativePath) else {
+                throw Error.invalidPath(relativePath)
+            }
+            let url = root.appendingPathComponent(relativePath, isDirectory: false).standardizedFileURL
+            guard isWithin(url, root: root) else {
+                throw Error.invalidPath(relativePath)
+            }
+            do {
+                return try Data(contentsOf: url, options: [.mappedIfSafe])
+            } catch {
+                throw Error.unreadablePath(relativePath, error.localizedDescription)
+            }
+        }
+    }
+
+    public struct EdgeReview: Codable, Equatable, Sendable {
+        public let name: String
+        public let baseManifestSHA256: String
+        public let candidateManifestSHA256: String
+        public let changedPaths: [String]
+
+        fileprivate init(
+            name: String,
+            baseManifestSHA256: String,
+            candidateManifestSHA256: String,
+            changedPaths: Set<String>
+        ) {
+            self.name = name
+            self.baseManifestSHA256 = baseManifestSHA256
+            self.candidateManifestSHA256 = candidateManifestSHA256
+            self.changedPaths = changedPaths.sorted()
+        }
+    }
+
+    public struct RuntimeReview: Codable, Equatable, Sendable {
+        public let proofPath: String
+        public let proofSHA256: String
+        public let manifestSHA256: String
+        public let requestedSeconds: Double
+        public let workloadSeconds: Double
+        public let displayTransport: String
+
+        fileprivate init(
+            proofPath: String,
+            proofSHA256: String,
+            manifestSHA256: String,
+            requestedSeconds: Double,
+            workloadSeconds: Double,
+            displayTransport: String
+        ) {
+            self.proofPath = proofPath
+            self.proofSHA256 = proofSHA256
+            self.manifestSHA256 = manifestSHA256
+            self.requestedSeconds = requestedSeconds
+            self.workloadSeconds = workloadSeconds
+            self.displayTransport = displayTransport
+        }
+    }
+
+    public struct Review: Codable, Equatable, Sendable {
+        public let schema: String
+        public let baseManifestSHA256: String
+        public let iosurfaceCandidateManifestSHA256: String
+        public let angleCandidateManifestSHA256: String
+        public let composedCandidateManifestSHA256: String
+        public let edgeReviews: [EdgeReview]
+        public let runtime: RuntimeReview?
+        public let eligible: Bool
+
+        fileprivate init(
+            baseManifestSHA256: String,
+            iosurfaceCandidateManifestSHA256: String,
+            angleCandidateManifestSHA256: String,
+            composedCandidateManifestSHA256: String,
+            edgeReviews: [EdgeReview],
+            runtime: RuntimeReview?
+        ) {
+            self.schema = ManagedHostPromotion.schema
+            self.baseManifestSHA256 = baseManifestSHA256
+            self.iosurfaceCandidateManifestSHA256 = iosurfaceCandidateManifestSHA256
+            self.angleCandidateManifestSHA256 = angleCandidateManifestSHA256
+            self.composedCandidateManifestSHA256 = composedCandidateManifestSHA256
+            self.edgeReviews = edgeReviews
+            self.runtime = runtime
+            self.eligible = runtime != nil
+        }
+    }
+
+    public enum Error: Swift.Error, LocalizedError, Equatable, Sendable {
+        case invalidPath(String)
+        case missingPath(package: String, path: String)
+        case unreadablePath(String, String)
+        case invalidJSON(String, String)
+        case invalidField(path: String, reason: String)
+        case identityMismatch(field: String, expected: String, actual: String)
+        case guestChanged(edge: String, path: String)
+        case changedPathsMismatch(edge: String, expected: [String], actual: [String])
+        case invalidDelta(edge: String, reason: String)
+        case invalidLayer(edge: String, reason: String)
+        case invalidComposition(String)
+        case runtimeProof(String)
+        case outputExists(URL)
+        case outputWriteFailed(URL, String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidPath(let path):
+                return "Managed host promotion contains an unsafe relative path: \(path)."
+            case .missingPath(let package, let path):
+                return "Managed host promotion package \(package) is missing \(path)."
+            case .unreadablePath(let path, let reason):
+                return "Managed host promotion could not read \(path): \(reason)."
+            case .invalidJSON(let path, let reason):
+                return "Managed host promotion JSON is invalid at \(path): \(reason)."
+            case .invalidField(let path, let reason):
+                return "Managed host promotion field \(path) is invalid: \(reason)."
+            case .identityMismatch(let field, let expected, let actual):
+                return "Managed host promotion identity mismatch for \(field): expected \(expected), got \(actual)."
+            case .guestChanged(let edge, let path):
+                return "Managed host promotion \(edge) changed guest content at \(path)."
+            case .changedPathsMismatch(let edge, let expected, let actual):
+                return "Managed host promotion \(edge) changed-path set mismatch (expected \(expected), got \(actual))."
+            case .invalidDelta(let edge, let reason):
+                return "Managed host promotion \(edge) delta is invalid: \(reason)."
+            case .invalidLayer(let edge, let reason):
+                return "Managed host promotion \(edge) host layer is invalid: \(reason)."
+            case .invalidComposition(let reason):
+                return "Managed host promotion guest composition is invalid: \(reason)."
+            case .runtimeProof(let reason):
+                return "Managed host promotion runtime proof is invalid: \(reason)."
+            case .outputExists(let url):
+                return "Managed host promotion receipt already exists: \(url.path)."
+            case .outputWriteFailed(let url, let reason):
+                return "Managed host promotion receipt could not be written at \(url.path): \(reason)."
+            }
+        }
+    }
+
+    /// Review the complete 0016 -> 0018r1 -> 0019 -> guest-composed chain.
+    ///
+    /// `runtimeProof` is optional so callers can inspect package lineage before
+    /// the long run finishes.  A review without a passed native lifecycle proof
+    /// has `eligible == false` and cannot be written as a promotion receipt.
+    public static func review(
+        base: PackageSnapshot,
+        iosurfaceCandidate: PackageSnapshot,
+        angleCandidate: PackageSnapshot,
+        composedCandidate: PackageSnapshot,
+        runtimeProof: URL? = nil
+    ) throws -> Review {
+        try requireSamePackageIdentity([base, iosurfaceCandidate, angleCandidate, composedCandidate])
+
+        let edge0018 = try reviewHostEdge(
+            name: "new0016_to_new0018r1",
+            base: base,
+            candidate: iosurfaceCandidate,
+            deltaPath: "provenance/host/new0018r1-iosurface-candidate-delta.json",
+            receiptPath: "provenance/host/new0018r1-iosurface-candidate-receipt.json",
+            expectedDeltaSchema: "meomeoplayer.iosurface-transport-host-delta-provenance.v1",
+            expectedLayerKey: "candidate_iosurface_layer",
+            expectedLayerSchema: "meomeoplayer.managed-android-host-iosurface-candidate.v1",
+            artifactPath: "emulator/lib64/libgfxstream_backend.dylib",
+            expectedPaths: edge0018ChangedPaths
+        )
+
+        let edge0019 = try reviewHostEdge(
+            name: "new0018r1_to_new0019",
+            base: iosurfaceCandidate,
+            candidate: angleCandidate,
+            deltaPath: "provenance/host/new0019-angle-candidate-delta.json",
+            receiptPath: "provenance/host/new0019-angle-candidate-receipt.json",
+            expectedDeltaSchema: "meomeoplayer.android-engine.angle-new0019-candidate-delta.v1",
+            expectedLayerKey: "derived_angle_0019_layer",
+            expectedLayerSchema: "meomeoplayer.managed-android-host-angle-0019-reference.v1",
+            artifactPath: "emulator/lib64/gles_angle/libGLESv2.dylib",
+            expectedPaths: edge0019ChangedPaths
+        )
+
+        let composition = try reviewGuestComposition(
+            hostCandidate: angleCandidate,
+            composedCandidate: composedCandidate
+        )
+
+        let runtime = try runtimeProof.map {
+            try reviewNativeLifecycleProof(at: $0, candidate: composedCandidate)
+        }
+
+        return Review(
+            baseManifestSHA256: base.manifestSHA256,
+            iosurfaceCandidateManifestSHA256: iosurfaceCandidate.manifestSHA256,
+            angleCandidateManifestSHA256: angleCandidate.manifestSHA256,
+            composedCandidateManifestSHA256: composedCandidate.manifestSHA256,
+            edgeReviews: [edge0018, edge0019, composition],
+            runtime: runtime
+        )
+    }
+
+    /// Write a create-only proof outside the managed package.  This helper
+    /// never sets an existing production marker or rewrites `system.json`.
+    public static func writePromotionReceipt(_ review: Review, to url: URL) throws {
+        guard review.eligible, review.runtime != nil else {
+            throw Error.runtimeProof("a passed native lifecycle proof is required before promotion")
+        }
+        let destination = url.standardizedFileURL
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw Error.outputExists(destination)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data: Data
+        do {
+            data = try encoder.encode(review)
+            try data.write(to: destination, options: [.atomic])
+        } catch {
+            throw Error.outputWriteFailed(destination, error.localizedDescription)
+        }
+    }
+
+    private static func reviewHostEdge(
+        name: String,
+        base: PackageSnapshot,
+        candidate: PackageSnapshot,
+        deltaPath: String,
+        receiptPath: String,
+        expectedDeltaSchema: String,
+        expectedLayerKey: String,
+        expectedLayerSchema: String,
+        artifactPath: String,
+        expectedPaths: Set<String>
+    ) throws -> EdgeReview {
+        guard base.manifest.guestSourceProvenance == candidate.manifest.guestSourceProvenance else {
+            throw Error.guestChanged(edge: name, path: candidate.manifest.guestSourceProvenance.path)
+        }
+
+        let actualPaths = changedPaths(from: base, to: candidate)
+        guard actualPaths == expectedPaths else {
+            throw Error.changedPathsMismatch(edge: name, expected: expectedPaths.sorted(), actual: actualPaths.sorted())
+        }
+
+        let delta = try candidate.jsonObject(at: deltaPath)
+        try requireString(delta, key: "schema", equals: expectedDeltaSchema, path: "\(deltaPath).schema")
+        try requireString(delta, key: "base_release_id", equals: base.manifest.releaseID, path: "\(deltaPath).base_release_id")
+        let baseManifest = try firstString(
+            delta,
+            paths: [["base_manifest_sha256"], ["base_system", "manifest_sha256"]],
+            field: "\(deltaPath).base_manifest_sha256"
+        )
+        try requireDigest(baseManifest, equals: base.manifestSHA256, field: "\(deltaPath).base_manifest_sha256")
+        let baseHost = try firstString(
+            delta,
+            paths: [["base_host_provenance_sha256"], ["base_system", "host_provenance_sha256"]],
+            field: "\(deltaPath).base_host_provenance_sha256"
+        )
+        try requireDigest(baseHost, equals: base.manifest.hostSourceProvenance.sha256, field: "\(deltaPath).base_host_provenance_sha256")
+
+        let declaredPaths = try stringArray(delta, key: "changed_paths", path: "\(deltaPath).changed_paths")
+        guard Set(declaredPaths) == expectedPaths, declaredPaths.count == Set(declaredPaths).count else {
+            throw Error.changedPathsMismatch(edge: name, expected: expectedPaths.sorted(), actual: declaredPaths.sorted())
+        }
+
+        let policy = try optionalObject(delta, key: "policy", path: "\(deltaPath).policy")
+        try requireOptionalBool(policy, key: "base_guest_preserved", equals: true, path: "\(deltaPath).policy.base_guest_preserved")
+        try requireOptionalBool(policy, key: "guest_files_changed", equals: false, path: "\(deltaPath).policy.guest_files_changed")
+        try requireOptionalBool(policy, key: "host_gpu_required", equals: true, path: "\(deltaPath).policy.host_gpu_required")
+        try requireOptionalBool(policy, key: "software_rendering_fallback", equals: false, path: "\(deltaPath).policy.software_rendering_fallback")
+        try requireOptionalBool(policy, key: "software_rendering_fallback_added", equals: false, path: "\(deltaPath).policy.software_rendering_fallback_added")
+        try requireOptionalBool(policy, key: "production_rollout_accepted", equals: false, path: "\(deltaPath).policy.production_rollout_accepted")
+        try requireOptionalBool(policy, key: "installation_performed", equals: false, path: "\(deltaPath).policy.installation_performed")
+        try requireOptionalBool(policy, key: "runtime_launch", equals: false, path: "\(deltaPath).policy.runtime_launch")
+        try requireOptionalBool(policy, key: "runtime_launched", equals: false, path: "\(deltaPath).policy.runtime_launched")
+        try requireOptionalBool(policy, key: "canonical_system_mutated", equals: false, path: "\(deltaPath).policy.canonical_system_mutated")
+        try requireOptionalBool(policy, key: "user_data_changed", equals: false, path: "\(deltaPath).policy.user_data_changed")
+
+        let artifact = try artifactObject(delta)
+        let actualBaseArtifact = try base.entry(for: artifactPath).sha256
+        let actualCandidateArtifact = try candidate.entry(for: artifactPath).sha256
+        // The 0018 candidate delta records the base backend under
+        // `base_system.backend_sha256` because `candidate_backend` is a
+        // standalone artifact object.  Later deltas use the flatter
+        // `artifact.base_sha256` spelling.  Accept both representations while
+        // still requiring the digest to bind to the previous package.
+        let artifactBase = try firstString(
+            delta,
+            paths: [["artifact", "base_sha256"], ["artifact", "before_sha256"], ["base_system", "backend_sha256"]],
+            field: "\(deltaPath).artifact.base_sha256"
+        )
+        let artifactDerived = try firstString(artifact, paths: [["derived_sha256"], ["sha256"]], field: "\(deltaPath).artifact.derived_sha256")
+        try requireDigest(artifactBase, equals: actualBaseArtifact, field: "\(deltaPath).artifact.base_sha256")
+        try requireDigest(artifactDerived, equals: actualCandidateArtifact, field: "\(deltaPath).artifact.derived_sha256")
+        if let path = artifact["path"] as? String, path != artifactPath {
+            throw Error.invalidDelta(edge: name, reason: "artifact.path does not match the allowlisted artifact")
+        }
+
+        let receiptEntry = try candidate.entry(for: receiptPath)
+        if let candidateReceipt = delta["candidate_receipt"] as? [String: Any],
+           let declaredPath = candidateReceipt["path"] as? String,
+           declaredPath != receiptPath {
+            throw Error.invalidDelta(edge: name, reason: "candidate_receipt.path does not match the reviewed receipt")
+        }
+        let receiptSHA: String
+        if let candidateReceipt = delta["candidate_receipt"] as? [String: Any] {
+            receiptSHA = try firstString(
+                candidateReceipt,
+                paths: [["sha256"]],
+                field: "\(deltaPath).candidate_receipt.sha256"
+            )
+        } else if artifact["receipt_sha256"] != nil {
+            receiptSHA = try firstString(
+                artifact,
+                paths: [["receipt_sha256"]],
+                field: "\(deltaPath).artifact.receipt_sha256"
+            )
+        } else {
+            // Every reviewed edge must bind the on-disk receipt.  A missing
+            // digest would let a candidate replace the receipt after the
+            // delta was reviewed, so it is a hard rejection rather than an
+            // optional compatibility field.
+            throw Error.invalidDelta(edge: name, reason: "missing candidate receipt digest")
+        }
+        try requireDigest(receiptSHA, equals: receiptEntry.sha256, field: "\(deltaPath).candidate_receipt_sha256")
+        let receiptData = try candidate.data(at: receiptPath)
+        try requireDigest(digest(receiptData), equals: receiptEntry.sha256, field: "\(receiptPath).sha256")
+
+        let host = try candidate.jsonObject(at: candidate.manifest.hostSourceProvenance.path)
+        guard let layer = host[expectedLayerKey] as? [String: Any] else {
+            throw Error.invalidLayer(edge: name, reason: "missing \(expectedLayerKey)")
+        }
+        try requireString(layer, key: "schema", equals: expectedLayerSchema, path: "host.\(expectedLayerKey).schema")
+        try requireOptionalString(layer, key: "base_release_id", equals: base.manifest.releaseID, path: "host.\(expectedLayerKey).base_release_id")
+        try requireOptionalDigest(layer, key: "base_manifest_sha256", equals: base.manifestSHA256, path: "host.\(expectedLayerKey).base_manifest_sha256")
+        try requireOptionalDigest(layer, key: "base_host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, path: "host.\(expectedLayerKey).base_host_provenance_sha256")
+        try requireOptionalBool(layer, key: "host_gpu_required", equals: true, path: "host.\(expectedLayerKey).host_gpu_required")
+        try requireOptionalBool(layer, key: "software_rendering_fallback", equals: false, path: "host.\(expectedLayerKey).software_rendering_fallback")
+        try requireOptionalBool(layer, key: "production_rollout_accepted", equals: false, path: "host.\(expectedLayerKey).production_rollout_accepted")
+        try requireOptionalBool(layer, key: "guest_preserved", equals: true, path: "host.\(expectedLayerKey).guest_preserved")
+        try requireOptionalBool(layer, key: "base_guest_preserved", equals: true, path: "host.\(expectedLayerKey).base_guest_preserved")
+
+        let layerArtifactPath = (layer["artifact_path"] as? String) ?? (layer["candidate_backend_path"] as? String)
+        if let layerArtifactPath, layerArtifactPath != artifactPath {
+            throw Error.invalidLayer(edge: name, reason: "artifact path is not the reviewed path")
+        }
+        let layerDerived = (layer["derived_artifact_sha256"] as? String) ?? (layer["candidate_backend_sha256"] as? String)
+        if let layerDerived {
+            try requireDigest(layerDerived, equals: actualCandidateArtifact, field: "host.\(expectedLayerKey).derived_artifact_sha256")
+        }
+
+        return EdgeReview(
+            name: name,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: actualPaths
+        )
+    }
+
+    private static func reviewGuestComposition(
+        hostCandidate: PackageSnapshot,
+        composedCandidate: PackageSnapshot
+    ) throws -> EdgeReview {
+        let actualPaths = changedPaths(from: hostCandidate, to: composedCandidate)
+        let allowed = actualPaths.filter {
+            $0 == ManagedAndroidSystem.manifestFilename
+                || $0.hasPrefix(imagePrefix)
+                || $0.hasPrefix(guestProvenancePrefix)
+        }
+        guard allowed.count == actualPaths.count else {
+            let unexpected = actualPaths.subtracting(Set(allowed)).sorted()
+            throw Error.invalidComposition("host bytes changed outside guest prefixes: \(unexpected)")
+        }
+        guard !actualPaths.isEmpty else {
+            throw Error.invalidComposition("composition did not change any guest or manifest path")
+        }
+
+        let composition = try composedCandidate.jsonObject(at: compositionPath)
+        try requireString(composition, key: "schema", equals: compositionSchema, path: "\(compositionPath).schema")
+        try requireOptionalBool(composition, key: "sources_before_after_unchanged", equals: true, path: "\(compositionPath).sources_before_after_unchanged")
+
+        let policy = try object(composition, key: "policy", path: "\(compositionPath).policy")
+        try requireBool(policy, key: "fresh_guest_composition", equals: true, path: "\(compositionPath).policy.fresh_guest_composition")
+        try requireBool(policy, key: "canonical_system_mutated", equals: false, path: "\(compositionPath).policy.canonical_system_mutated")
+        try requireBool(policy, key: "installation_performed", equals: false, path: "\(compositionPath).policy.installation_performed")
+        try requireBool(policy, key: "production_rollout_accepted", equals: false, path: "\(compositionPath).policy.production_rollout_accepted")
+        try requireBool(policy, key: "runtime_launched", equals: false, path: "\(compositionPath).policy.runtime_launched")
+        try requireBool(policy, key: "software_rendering_fallback_added", equals: false, path: "\(compositionPath).policy.software_rendering_fallback_added")
+
+        let hostPreservation = try object(composition, key: "host_preservation", path: "\(compositionPath).host_preservation")
+        try requireBool(hostPreservation, key: "unchanged", equals: true, path: "\(compositionPath).host_preservation.unchanged")
+        try requireString(hostPreservation, key: "host_provenance_path", equals: composedCandidate.manifest.hostSourceProvenance.path, path: "\(compositionPath).host_preservation.host_provenance_path")
+        try requireDigest(
+            try string(hostPreservation, key: "host_provenance_sha256", path: "\(compositionPath).host_preservation.host_provenance_sha256"),
+            equals: composedCandidate.manifest.hostSourceProvenance.sha256,
+            field: "\(compositionPath).host_preservation.host_provenance_sha256"
+        )
+        try requireOptionalBool(hostPreservation, key: "derived_iosurface_transport_layer_production_rollout_accepted", equals: false, path: "\(compositionPath).host_preservation.derived_iosurface_transport_layer_production_rollout_accepted")
+
+        let prefixes = try stringArray(
+            object(composition, key: "replacement", path: "\(compositionPath).replacement"),
+            key: "prefixes",
+            path: "\(compositionPath).replacement.prefixes"
+        )
+        guard prefixes.contains(imagePrefix), prefixes.contains(guestProvenancePrefix) else {
+            throw Error.invalidComposition("guest replacement prefixes do not cover system-images/ and provenance/guest/")
+        }
+        let declaredPaths = try stringArray(composition, key: "changed_paths", path: "\(compositionPath).changed_paths")
+        guard Set(declaredPaths) == actualPaths, declaredPaths.count == Set(declaredPaths).count else {
+            throw Error.changedPathsMismatch(edge: "new0019_to_guest_composed", expected: actualPaths.sorted(), actual: declaredPaths.sorted())
+        }
+
+        let inputManifests = try object(composition, key: "input_manifests", path: "\(compositionPath).input_manifests")
+        let hostInput = try object(inputManifests, key: "host_system", path: "\(compositionPath).input_manifests.host_system")
+        try requireDigest(
+            try string(hostInput, key: "sha256", path: "\(compositionPath).input_manifests.host_system.sha256"),
+            equals: hostCandidate.manifestSHA256,
+            field: "\(compositionPath).input_manifests.host_system.sha256"
+        )
+        try requireString(hostInput, key: "release_id", equals: hostCandidate.manifest.releaseID, path: "\(compositionPath).input_manifests.host_system.release_id")
+
+        let recomputed = try object(composition, key: "recomputed_inventory", path: "\(compositionPath).recomputed_inventory")
+        try requireBool(recomputed, key: "bound_by_output_system_json", equals: true, path: "\(compositionPath).recomputed_inventory.bound_by_output_system_json")
+        if let count = recomputed["entry_count"] as? NSNumber, count.intValue != composedCandidate.inventory.count {
+            throw Error.invalidComposition("recomputed inventory entry count does not match system.json")
+        }
+
+        let hostNonGuest = hostCandidate.inventory.filter { !isGuestPath($0.key) }
+        let composedNonGuest = composedCandidate.inventory.filter { !isGuestPath($0.key) }
+        guard hostNonGuest == composedNonGuest else {
+            throw Error.invalidComposition("non-guest inventory differs after composition")
+        }
+
+        return EdgeReview(
+            name: "new0019_to_guest_composed",
+            baseManifestSHA256: hostCandidate.manifestSHA256,
+            candidateManifestSHA256: composedCandidate.manifestSHA256,
+            changedPaths: actualPaths
+        )
+    }
+
+    private static func reviewNativeLifecycleProof(
+        at url: URL,
+        candidate: PackageSnapshot
+    ) throws -> RuntimeReview {
+        let proofURL = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: proofURL.path) else {
+            throw Error.runtimeProof("proof file does not exist")
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: proofURL, options: [.mappedIfSafe])
+        } catch {
+            throw Error.runtimeProof("proof file could not be read: \(error.localizedDescription)")
+        }
+        guard data.count <= 16 * 1024 * 1024 else {
+            throw Error.runtimeProof("proof file exceeds the 16 MiB bound")
+        }
+        let proof: [String: Any]
+        do {
+            guard let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any] else {
+                throw Error.runtimeProof("top-level value is not an object")
+            }
+            proof = object
+        } catch let error as Error {
+            throw error
+        } catch {
+            throw Error.runtimeProof("proof JSON is invalid: \(error.localizedDescription)")
+        }
+
+        guard proof["schema"] as? String == nativeLifecycleSchema else {
+            throw Error.runtimeProof("unsupported native lifecycle schema")
+        }
+        guard proof["status"] as? String == "passed", proof["stage"] as? String == "complete" else {
+            throw Error.runtimeProof("native lifecycle proof is not a final passed/complete report")
+        }
+        if let errors = proof["errors"] as? [Any], !errors.isEmpty {
+            throw Error.runtimeProof("native lifecycle proof contains errors")
+        }
+
+        let expectedRoot = candidate.root.standardizedFileURL.path
+        guard let packagePath = proof["package_path"] as? String,
+              URL(fileURLWithPath: packagePath).standardizedFileURL.path == expectedRoot else {
+            throw Error.runtimeProof("package_path is not bound to the composed candidate")
+        }
+        let managed = try object(proof, key: "managed_system", path: "managed_system")
+        try requirePath(managed, key: "engine_path", equals: candidate.root.appendingPathComponent("emulator/emulator").path, path: "managed_system.engine_path")
+        try requirePath(managed, key: "image_path", equals: candidate.root.appendingPathComponent("system-images/android-36/meomeo/arm64-v8a").path, path: "managed_system.image_path")
+        try requireOptionalPath(managed, key: "adb_path", equals: candidate.root.appendingPathComponent("platform-tools/adb").path, path: "managed_system.adb_path")
+        try requireString(managed, key: "release_id", equals: candidate.manifest.releaseID, path: "managed_system.release_id")
+        try requireDigest(try string(managed, key: "manifest_sha256", path: "managed_system.manifest_sha256"), equals: candidate.manifestSHA256, field: "managed_system.manifest_sha256")
+        try requireDigest(try string(managed, key: "engine_sha256", path: "managed_system.engine_sha256"), equals: try candidate.entry(for: "emulator/emulator").sha256, field: "managed_system.engine_sha256")
+
+        // The native report historically placed the complete ADB/image
+        // fingerprint in canonical_before/after.  If a newer producer also
+        // projects those fields into managed_system, validate them rather
+        // than silently accepting a second identity.
+        try requireOptionalDigest(
+            managed,
+            key: "adb_sha256",
+            equals: try candidate.entry(for: "platform-tools/adb").sha256,
+            path: "managed_system.adb_sha256"
+        )
+        try requireOptionalDigest(
+            managed,
+            key: "image_sha256",
+            equals: imageInventorySHA256(candidate),
+            path: "managed_system.image_sha256"
+        )
+        if managed["inventory_count"] != nil {
+            try requireInteger(managed, key: "inventory_count", equals: candidate.inventory.count, path: "managed_system.inventory_count")
+        }
+        try requireOptionalImageDigests(managed, candidate: candidate, path: "managed_system.image_digests")
+
+        let before = try object(proof, key: "canonical_before", path: "canonical_before")
+        let after = try object(proof, key: "canonical_after", path: "canonical_after")
+        try requirePath(before, key: "root", equals: expectedRoot, path: "canonical_before.root")
+        try requirePath(after, key: "root", equals: expectedRoot, path: "canonical_after.root")
+        guard NSDictionary(dictionary: before).isEqual(to: after) else {
+            throw Error.runtimeProof("canonical before/after fingerprints differ")
+        }
+        try requireCanonicalFingerprint(before, candidate: candidate, path: "canonical_before")
+        try requireCanonicalFingerprint(after, candidate: candidate, path: "canonical_after")
+
+        let claims = try object(proof, key: "claims", path: "claims")
+        for key in [
+            "managed_package_verified",
+            "canonical_package_unchanged",
+            "boot_fence_verified",
+            "root_uid_zero",
+            "display_iosurface_verified",
+            "frame_sequence_progressed",
+            "angle_metal_hardware_verified",
+            "no_software_renderer_observed",
+            "runtime_exit_status_zero",
+            "netsim_process_gone",
+            "netsim_ini_removed",
+        ] {
+            try requireBool(claims, key: key, equals: true, path: "claims.\(key)")
+        }
+
+        let root = try object(proof, key: "root", path: "root")
+        try requireBool(root, key: "is_root", equals: true, path: "root.is_root")
+        if let uid = root["adb_uid"] as? NSNumber, uid.intValue != 0 {
+            throw Error.runtimeProof("root.adb_uid is not zero")
+        } else if root["adb_uid"] == nil {
+            throw Error.runtimeProof("root.adb_uid is missing")
+        }
+
+        let configuration = try object(proof, key: "configuration", path: "configuration")
+        try requireString(configuration, key: "graphics", equals: "host", path: "configuration.graphics")
+        _ = try positiveNumber(configuration, key: "display_width", path: "configuration.display_width")
+        _ = try positiveNumber(configuration, key: "display_height", path: "configuration.display_height")
+
+        let display = try object(proof, key: "display", path: "display")
+        try requireString(display, key: "transport", equals: "iosurface", path: "display.transport")
+        try requireBool(display, key: "uses_iosurface", equals: true, path: "display.uses_iosurface")
+        let configurationWidth = try integer(configuration, key: "display_width", path: "configuration.display_width")
+        let configurationHeight = try integer(configuration, key: "display_height", path: "configuration.display_height")
+        let displayWidth = try integer(display, key: "width", path: "display.width")
+        let displayHeight = try integer(display, key: "height", path: "display.height")
+        guard configurationWidth > 0, configurationHeight > 0,
+              displayWidth == configurationWidth, displayHeight == configurationHeight else {
+            throw Error.runtimeProof("IOSurface display dimensions do not match the configured display")
+        }
+        _ = try positiveNumber(display, key: "frame_sequence", path: "display.frame_sequence")
+        _ = try positiveNumber(display, key: "fps", path: "display.fps")
+        _ = try positiveNumber(display, key: "last_frame_arrival_uptime", path: "display.last_frame_arrival_uptime")
+
+        let graphics = try object(proof, key: "graphics_declaration", path: "graphics_declaration")
+        try requireString(graphics, key: "backend", equals: "angle-metal", path: "graphics_declaration.backend")
+        let environment = try object(graphics, key: "environment", path: "graphics_declaration.environment")
+        try requireString(environment, key: "ANGLE_DEFAULT_PLATFORM", equals: "metal", path: "graphics_declaration.environment.ANGLE_DEFAULT_PLATFORM")
+        try requireString(environment, key: "ANDROID_EGL_ON_EGL", equals: "1", path: "graphics_declaration.environment.ANDROID_EGL_ON_EGL")
+
+        let renderer = try object(proof, key: "renderer_proof", path: "renderer_proof")
+        for key in ["hardware_evidence", "angle_evidence", "metal_evidence"] {
+            try requireBool(renderer, key: key, equals: true, path: "renderer_proof.\(key)")
+        }
+        if let softwareMarkers = renderer["software_markers"] as? [Any], !softwareMarkers.isEmpty {
+            throw Error.runtimeProof("software renderer markers were observed")
+        }
+
+        let requested = try number(proof, key: "duration_requested_seconds", path: "duration_requested_seconds")
+        guard requested >= 900 else {
+            throw Error.runtimeProof("requested runtime is shorter than 900 seconds")
+        }
+        if let elapsed = proof["elapsed_seconds"] as? NSNumber, elapsed.doubleValue < requested {
+            throw Error.runtimeProof("total elapsed runtime is shorter than requested")
+        }
+
+        let workload = try object(proof, key: "workload", path: "workload")
+        let workloadRequested = try number(workload, key: "requested_duration_seconds", path: "workload.requested_duration_seconds")
+        let workloadElapsed = try number(workload, key: "duration_seconds", path: "workload.duration_seconds")
+        guard workloadRequested >= 900, workloadElapsed >= 900, workloadElapsed >= workloadRequested, workloadRequested >= requested else {
+            throw Error.runtimeProof("completed workload is shorter than the requested 900-second run")
+        }
+        try requireString(workload, key: "transport", equals: "native DisplayBridge IOSurface", path: "workload.transport")
+        try requireBool(workload, key: "online_games", equals: false, path: "workload.online_games")
+        let contexts = try array(workload, key: "contexts", path: "workload.contexts")
+        let contextNames = Set(contexts.compactMap { ($0 as? [String: Any])?["name"] as? String })
+        guard contextNames.isSuperset(of: ["home", "settings"]) else {
+            throw Error.runtimeProof("workload did not visit Home and Settings")
+        }
+        try requireFrameProgress(try object(workload, key: "frame_arrival", path: "workload.frame_arrival"), path: "workload.frame_arrival")
+        let pixelProbe = try object(workload, key: "pixel_probe", path: "workload.pixel_probe")
+        let sampleCount = try integer(pixelProbe, key: "sample_count", path: "workload.pixel_probe.sample_count")
+        let nonzeroCount = try integer(pixelProbe, key: "nonzero_sample_count", path: "workload.pixel_probe.nonzero_sample_count")
+        guard sampleCount >= 1, nonzeroCount >= 1, nonzeroCount <= sampleCount else {
+            throw Error.runtimeProof("IOSurface pixel probe did not observe nonzero content")
+        }
+
+        let progress = try object(proof, key: "progress", path: "progress")
+        let progressElapsed = try number(progress, key: "elapsed_seconds", path: "progress.elapsed_seconds")
+        let progressRequested = try number(progress, key: "requested_duration_seconds", path: "progress.requested_duration_seconds")
+        guard progressElapsed >= 900, progressRequested >= 900 else {
+            throw Error.runtimeProof("progress receipt is shorter than 900 seconds")
+        }
+        try requireBool(progress, key: "online_games", equals: false, path: "progress.online_games")
+        try requireFrameProgress(try object(progress, key: "frame_arrival", path: "progress.frame_arrival"), path: "progress.frame_arrival")
+
+        let cleanup = try object(proof, key: "cleanup", path: "cleanup")
+        if let errors = cleanup["errors"] as? [Any], !errors.isEmpty {
+            throw Error.runtimeProof("cleanup contains errors")
+        }
+        for key in ["runtime_stopped", "runtime_reset", "runtime_removed", "runtime_log_preserved"] {
+            try requireBool(cleanup, key: key, equals: true, path: "cleanup.\(key)")
+        }
+        try requireInteger(cleanup, key: "runtime_exit_status", equals: 0, path: "cleanup.runtime_exit_status")
+        let netsim = try object(cleanup, key: "netsim_cleanup", path: "cleanup.netsim_cleanup")
+        try requireBool(netsim, key: "observed", equals: true, path: "cleanup.netsim_cleanup.observed")
+        try requireBool(netsim, key: "process_gone", equals: true, path: "cleanup.netsim_cleanup.process_gone")
+        try requireBool(netsim, key: "ini_removed", equals: true, path: "cleanup.netsim_cleanup.ini_removed")
+        try requireBool(netsim, key: "forced", equals: false, path: "cleanup.netsim_cleanup.forced")
+        _ = try string(netsim, key: "ini_path", path: "cleanup.netsim_cleanup.ini_path")
+
+        let diagnostics = try object(proof, key: "diagnostics_after_stop", path: "diagnostics_after_stop")
+        try requireEmptyArray(diagnostics, key: "new_engine_reports", path: "diagnostics_after_stop.new_engine_reports")
+        try requireEmptyArray(diagnostics, key: "new_runtime_artifacts", path: "diagnostics_after_stop.new_runtime_artifacts")
+
+        return RuntimeReview(
+            proofPath: proofURL.path,
+            proofSHA256: digest(data),
+            manifestSHA256: candidate.manifestSHA256,
+            requestedSeconds: requested,
+            workloadSeconds: workloadElapsed,
+            displayTransport: "iosurface"
+        )
+    }
+
+    private static func requireSamePackageIdentity(_ packages: [PackageSnapshot]) throws {
+        guard let first = packages.first else { return }
+        for package in packages.dropFirst() {
+            for (field, expected, actual) in [
+                ("package_id", first.manifest.packageID, package.manifest.packageID),
+                ("product", first.manifest.product, package.manifest.product),
+                ("product_id", first.manifest.productID, package.manifest.productID),
+                ("variant", first.manifest.variant, package.manifest.variant),
+                ("abi", first.manifest.abi, package.manifest.abi),
+                ("api_level", String(first.manifest.apiLevel), String(package.manifest.apiLevel)),
+            ] where expected != actual {
+                throw Error.identityMismatch(field: field, expected: expected, actual: actual)
+            }
+        }
+    }
+
+    private static func changedPaths(from base: PackageSnapshot, to candidate: PackageSnapshot) -> Set<String> {
+        var paths = Set<String>()
+        let allPaths = Set(base.inventory.keys).union(candidate.inventory.keys)
+        for path in allPaths where base.inventory[path] != candidate.inventory[path] {
+            paths.insert(path)
+        }
+        if base.manifestSHA256 != candidate.manifestSHA256 {
+            paths.insert(ManagedAndroidSystem.manifestFilename)
+        }
+        return paths
+    }
+
+    private static func artifactObject(_ delta: [String: Any]) throws -> [String: Any] {
+        if let artifact = delta["artifact"] as? [String: Any] { return artifact }
+        if let backend = delta["candidate_backend"] as? [String: Any] { return backend }
+        throw Error.invalidDelta(edge: "unknown", reason: "missing artifact/candidate_backend object")
+    }
+
+    private static func imageInventorySHA256(_ candidate: PackageSnapshot) -> String {
+        let prefix = imageDirectoryPath.hasSuffix("/") ? imageDirectoryPath : imageDirectoryPath + "/"
+        let records = candidate.inventory.values
+            .filter { $0.path == imageDirectoryPath || $0.path.hasPrefix(prefix) }
+            .sorted { $0.path < $1.path }
+            .map { entry in
+                [
+                    entry.path,
+                    entry.kind.rawValue,
+                    String(entry.size),
+                    entry.sha256.lowercased(),
+                    entry.target ?? "",
+                ].joined(separator: "\u{1f}")
+            }
+            .joined(separator: "\n")
+        return digest(Data(records.utf8))
+    }
+
+    private static func imageDigests(_ candidate: PackageSnapshot) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for (name, path) in imageDigestPaths {
+            result[name] = try candidate.entry(for: path).sha256.lowercased()
+        }
+        return result
+    }
+
+    private static func requireOptionalImageDigests(
+        _ root: [String: Any],
+        candidate: PackageSnapshot,
+        path: String
+    ) throws {
+        guard let value = root["image_digests"] else { return }
+        guard let object = value as? [String: Any] else {
+            throw Error.invalidField(path: path, reason: "expected an object")
+        }
+        let expected = try imageDigests(candidate)
+        guard object.count == expected.count else {
+            throw Error.invalidField(path: path, reason: "image digest set does not match the candidate image inventory")
+        }
+        for (name, digestValue) in expected {
+            guard let actual = object[name] as? String else {
+                throw Error.invalidField(path: "\(path).\(name)", reason: "expected a SHA-256 digest")
+            }
+            try requireDigest(actual, equals: digestValue, field: "\(path).\(name)")
+        }
+    }
+
+    private static func requireCanonicalFingerprint(
+        _ snapshot: [String: Any],
+        candidate: PackageSnapshot,
+        path: String
+    ) throws {
+        try requireDigest(
+            try string(snapshot, key: "manifest_sha256", path: "\(path).manifest_sha256"),
+            equals: candidate.manifestSHA256,
+            field: "\(path).manifest_sha256"
+        )
+        try requireDigest(
+            try string(snapshot, key: "engine_sha256", path: "\(path).engine_sha256"),
+            equals: try candidate.entry(for: "emulator/emulator").sha256,
+            field: "\(path).engine_sha256"
+        )
+        try requireDigest(
+            try string(snapshot, key: "adb_sha256", path: "\(path).adb_sha256"),
+            equals: try candidate.entry(for: "platform-tools/adb").sha256,
+            field: "\(path).adb_sha256"
+        )
+        try requireDigest(
+            try string(snapshot, key: "image_sha256", path: "\(path).image_sha256"),
+            equals: imageInventorySHA256(candidate),
+            field: "\(path).image_sha256"
+        )
+        try requireInteger(
+            snapshot,
+            key: "inventory_count",
+            equals: candidate.inventory.count,
+            path: "\(path).inventory_count"
+        )
+        try requireOptionalImageDigests(snapshot, candidate: candidate, path: "\(path).image_digests")
+    }
+
+    private static func requireFrameProgress(_ object: [String: Any], path: String) throws {
+        let published = try integer(object, key: "published_frame_count", path: "\(path).published_frame_count")
+        let sequenceStart = try integer(object, key: "sequence_start", path: "\(path).sequence_start")
+        let sequenceEnd = try integer(object, key: "sequence_end", path: "\(path).sequence_end")
+        let sequenceDelta = try integer(object, key: "sequence_delta", path: "\(path).sequence_delta")
+        let sequenceGaps = try integer(object, key: "sequence_gap_count", path: "\(path).sequence_gap_count")
+        let intervalSamples = try integer(object, key: "interval_sample_count", path: "\(path).interval_sample_count")
+        let first = try number(object, key: "first_arrival_uptime", path: "\(path).first_arrival_uptime")
+        let last = try number(object, key: "last_arrival_uptime", path: "\(path).last_arrival_uptime")
+        guard published > 0,
+              sequenceStart >= 0,
+              sequenceEnd > sequenceStart,
+              sequenceDelta > 0,
+              sequenceEnd - sequenceStart == sequenceDelta,
+              sequenceGaps >= 0,
+              sequenceGaps == sequenceDelta - published,
+              intervalSamples > 0,
+              first > 0,
+              last >= first else {
+            throw Error.runtimeProof("\(path) does not show frame progress")
+        }
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isGuestPath(_ path: String) -> Bool {
+        path.hasPrefix(imagePrefix) || path.hasPrefix(guestProvenancePrefix)
+    }
+
+    private static func isSafeRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\") else { return false }
+        return !path.split(separator: "/", omittingEmptySubsequences: false).contains { $0.isEmpty || $0 == "." || $0 == ".." }
+    }
+
+    private static func isWithin(_ url: URL, root: URL) -> Bool {
+        let rootPath = root.standardizedFileURL.path.hasSuffix("/") ? root.standardizedFileURL.path : root.standardizedFileURL.path + "/"
+        let candidate = url.standardizedFileURL.path
+        return candidate == root.standardizedFileURL.path || candidate.hasPrefix(rootPath)
+    }
+
+    private static func object(_ root: [String: Any], key: String, path: String) throws -> [String: Any] {
+        guard let value = root[key] as? [String: Any] else {
+            throw Error.invalidField(path: path, reason: "expected an object")
+        }
+        return value
+    }
+
+    private static func optionalObject(_ root: [String: Any], key: String, path: String) throws -> [String: Any] {
+        guard let value = root[key] else { return [:] }
+        guard let object = value as? [String: Any] else {
+            throw Error.invalidField(path: path, reason: "expected an object")
+        }
+        return object
+    }
+
+    private static func array(_ root: [String: Any], key: String, path: String) throws -> [Any] {
+        guard let value = root[key] as? [Any] else {
+            throw Error.invalidField(path: path, reason: "expected an array")
+        }
+        return value
+    }
+
+    private static func stringArray(_ root: [String: Any], key: String, path: String) throws -> [String] {
+        let values = try array(root, key: key, path: path)
+        guard let strings = values as? [String] else {
+            throw Error.invalidField(path: path, reason: "expected a string array")
+        }
+        return strings
+    }
+
+    private static func string(_ root: [String: Any], key: String, path: String) throws -> String {
+        guard let value = root[key] as? String, !value.isEmpty else {
+            throw Error.invalidField(path: path, reason: "expected a non-empty string")
+        }
+        return value
+    }
+
+    private static func firstString(
+        _ root: [String: Any],
+        paths: [[String]],
+        field: String
+    ) throws -> String {
+        for path in paths {
+            var current: Any = root
+            var found = true
+            for key in path {
+                guard let object = current as? [String: Any], let next = object[key] else {
+                    found = false
+                    break
+                }
+                current = next
+            }
+            if found, let value = current as? String, !value.isEmpty {
+                return value
+            }
+        }
+        throw Error.invalidField(path: field, reason: "expected a non-empty string")
+    }
+
+    private static func number(_ root: [String: Any], key: String, path: String) throws -> Double {
+        guard let value = root[key] as? NSNumber, value.doubleValue.isFinite else {
+            throw Error.invalidField(path: path, reason: "expected a finite number")
+        }
+        return value.doubleValue
+    }
+
+    private static func positiveNumber(_ root: [String: Any], key: String, path: String) throws -> Double {
+        let value = try number(root, key: key, path: path)
+        guard value > 0 else { throw Error.invalidField(path: path, reason: "must be positive") }
+        return value
+    }
+
+    private static func integer(_ root: [String: Any], key: String, path: String) throws -> Int {
+        guard let value = root[key] as? NSNumber, value.doubleValue.rounded() == value.doubleValue else {
+            throw Error.invalidField(path: path, reason: "expected an integer")
+        }
+        return value.intValue
+    }
+
+    private static func requireInteger(_ root: [String: Any], key: String, equals expected: Int, path: String) throws {
+        guard try integer(root, key: key, path: path) == expected else {
+            throw Error.invalidField(path: path, reason: "expected \(expected)")
+        }
+    }
+
+    private static func requireString(_ root: [String: Any], key: String, equals expected: String, path: String) throws {
+        let actual = try string(root, key: key, path: path)
+        guard actual == expected else {
+            throw Error.invalidField(path: path, reason: "expected \(expected), got \(actual)")
+        }
+    }
+
+    private static func requireOptionalString(_ root: [String: Any], key: String, equals expected: String, path: String) throws {
+        guard root[key] != nil else { return }
+        try requireString(root, key: key, equals: expected, path: path)
+    }
+
+    private static func requirePath(_ root: [String: Any], key: String, equals expected: String, path: String) throws {
+        let actual = try string(root, key: key, path: path)
+        guard URL(fileURLWithPath: actual).standardizedFileURL.path == URL(fileURLWithPath: expected).standardizedFileURL.path else {
+            throw Error.invalidField(path: path, reason: "path is not bound to the candidate")
+        }
+    }
+
+    private static func requireOptionalPath(_ root: [String: Any], key: String, equals expected: String, path: String) throws {
+        guard root[key] != nil else { return }
+        try requirePath(root, key: key, equals: expected, path: path)
+    }
+
+    private static func requireBool(_ root: [String: Any], key: String, equals expected: Bool, path: String) throws {
+        guard let actual = root[key] as? Bool else {
+            throw Error.invalidField(path: path, reason: "expected a boolean")
+        }
+        guard actual == expected else {
+            throw Error.invalidField(path: path, reason: "expected \(expected), got \(actual)")
+        }
+    }
+
+    private static func requireEmptyArray(_ root: [String: Any], key: String, path: String) throws {
+        guard let values = root[key] as? [Any], values.isEmpty else {
+            throw Error.invalidField(path: path, reason: "expected an empty array")
+        }
+    }
+
+    private static func requireOptionalBool(_ root: [String: Any], key: String, equals expected: Bool, path: String) throws {
+        guard root[key] != nil else { return }
+        try requireBool(root, key: key, equals: expected, path: path)
+    }
+
+    private static func requireDigest(_ value: String, equals expected: String, field: String) throws {
+        let normalized = value.lowercased()
+        guard normalized.count == 64, normalized.allSatisfy({ $0.isHexDigit }) else {
+            throw Error.invalidField(path: field, reason: "expected a SHA-256 digest")
+        }
+        guard normalized == expected.lowercased() else {
+            throw Error.invalidField(path: field, reason: "digest does not match the bound package inventory")
+        }
+    }
+
+    private static func requireOptionalDigest(_ root: [String: Any], key: String, equals expected: String, path: String) throws {
+        guard let value = root[key] else { return }
+        guard let string = value as? String else {
+            throw Error.invalidField(path: path, reason: "expected a SHA-256 digest")
+        }
+        try requireDigest(string, equals: expected, field: path)
+    }
+}
