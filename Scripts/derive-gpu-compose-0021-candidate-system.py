@@ -387,11 +387,21 @@ def validate_receipt(
     staged_record = build.get("staged_artifact")
     if not isinstance(old, dict) or require_hash(old.get("sha256"), f"0021 {component} old artifact sha256") != base_artifact_sha:
         fail(f"0021 {component} receipt does not bind the exact 0020 input artifact")
+    old_path = old.get("path")
+    if not isinstance(old_path, str) or Path(old_path).as_posix().rstrip("/").endswith(
+        ARTIFACT_PATH_BY_COMPONENT[component]
+    ) is False:
+        fail(f"0021 {component} receipt names the wrong 0020 input artifact")
     if old.get("mutated") is not False:
         fail(f"0021 {component} receipt does not prove the 0020 artifact was preserved")
     if not isinstance(staged_record, dict):
         fail(f"0021 {component} receipt has no staged_artifact record")
     staged_sha = sha256_file(staged)
+    receipt_staged_path = resolve_receipt_file(
+        staged_record.get("path"), f"0021 {component} staged artifact", receipt_path
+    )
+    if receipt_staged_path.resolve(strict=True) != staged.resolve(strict=True):
+        fail(f"0021 {component} receipt staged path does not match the supplied artifact")
     if staged_sha != require_hash(staged_record.get("sha256"), f"0021 {component} staged artifact sha256"):
         fail(f"staged 0021 {component} artifact differs from the receipt")
     if staged_record.get("size") != staged.stat().st_size:
