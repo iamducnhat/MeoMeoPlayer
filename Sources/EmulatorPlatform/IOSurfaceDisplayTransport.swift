@@ -170,6 +170,7 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
 
     public init(serviceName: String, expectedServerPID: Int32) throws {
         guard !serviceName.isEmpty,
+              !serviceName.utf8.contains(0),
               serviceName.utf8.count < Int(MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME) else {
             throw IOSurfaceDisplayTransportError.invalidServiceName
         }

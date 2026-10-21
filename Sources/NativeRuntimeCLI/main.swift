@@ -18,8 +18,53 @@ struct MeoMeoRuntimeCLI {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "guest-upgrade-adopt"].contains(args[0]) else {
-                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
+            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
+                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
+            }
+            if args[0] == "surface-snapshot" {
+                guard args.count == 4 else {
+                    throw RuntimeFailure(message: "surface-snapshot requires an exact IOSurface service name, expected engine PID, and a new absolute PNG path")
+                }
+                let serviceName = args[1]
+                guard !serviceName.isEmpty,
+                      !serviceName.utf8.contains(0),
+                      serviceName.utf8.count < 128 else {
+                    throw RuntimeFailure(message: "surface-snapshot service name is empty, contains NUL, or exceeds the native transport limit")
+                }
+                guard let expectedServerPID = Int32(args[2]), expectedServerPID > 0 else {
+                    throw RuntimeFailure(message: "surface-snapshot PID must be a positive 32-bit process ID")
+                }
+                guard args[3].hasPrefix("/"),
+                      URL(fileURLWithPath: args[3]).pathExtension.lowercased() == "png" else {
+                    throw RuntimeFailure(message: "surface-snapshot output must be a new absolute path ending in .png")
+                }
+                let result = try IOSurfaceSnapshot.capture(
+                    serviceName: serviceName,
+                    expectedServerPID: expectedServerPID,
+                    outputURL: URL(fileURLWithPath: args[3]),
+                    timeoutMilliseconds: 1_000
+                )
+                try emit([
+                    "schema": "meomeoplayer.iosurface-snapshot.v1",
+                    "status": "captured",
+                    "service": result.serviceName,
+                    "expected_server_pid": result.expectedServerPID,
+                    "server_pid_fence": result.expectedServerPID,
+                    "engine_pid": result.expectedServerPID,
+                    "output": result.outputURL.path,
+                    "width": result.width,
+                    "height": result.height,
+                    "bytes_per_row": result.bytesPerRow,
+                    "pixel_format": String(format: "0x%08x", result.pixelFormat),
+                    "sequence": result.sequence,
+                    "generation": result.generation,
+                    "rgba_bytes": result.rgbaBytes,
+                    "png_bytes": result.pngBytes,
+                    "capture_count": 1,
+                    "transport": "separate authenticated IOSurfaceDisplayTransport lease",
+                    "production_render_loop_changed": false
+                ])
+                return
             }
             if args[0] == "guest-upgrade-adopt" {
                 guard args.count >= 3 else {
