@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Narrow product privilege contract for the preinstalled, platform-signed
+    MeoMeoRoot manager. This is required for the consent prompt to work after
+    boot while no manager task is visible; it does not grant root or any
+    overlay capability to the package.
+-->
+<permissions>
+    <privapp-permissions package="dev.meomeoplayer.root">
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+        <permission name="android.permission.START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
+    </privapp-permissions>
+</permissions>

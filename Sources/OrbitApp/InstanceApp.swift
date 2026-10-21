@@ -1,0 +1,879 @@
+import AppKit
+import Foundation
+import SwiftUI
+import EmulatorCore
+
+/// Marker used to reproduce SwiftPM's resource-bundle search without calling
+/// the generated `Bundle.module` accessor. That accessor traps when a copied
+/// per-instance app intentionally has no copied SwiftPM resource bundle.
+private final class InstanceAppBundleResourceMarker {}
+
+/// The same executable is used for the library manager and for a running
+/// device.  The bundle metadata is the source of truth in a packaged app;
+/// environment variables are kept as a development/test escape hatch.
+enum OrbitAppRole: Equatable, Sendable {
+    case manager
+    case instance(UUID)
+
+    static var current: OrbitAppRole {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let role = (info["MeoMeoPlayerRole"] as? String) ?? ProcessInfo.processInfo.environment["MEOMEOPLAYER_ROLE"]
+        guard role == "instance" else { return .manager }
+        let value = (info["MeoMeoPlayerInstanceID"] as? String)
+            ?? ProcessInfo.processInfo.environment["MEOMEOPLAYER_INSTANCE_ID"]
+        guard let value, let id = UUID(uuidString: value) else { return .manager }
+        return .instance(id)
+    }
+
+    var instanceID: UUID? {
+        if case .instance(let id) = self { return id }
+        return nil
+    }
+
+    var isManager: Bool {
+        if case .manager = self { return true }
+        return false
+    }
+}
+
+enum InstanceCommand: String, Codable, Sendable {
+    case start
+    case stop
+    case pause
+    case resume
+    case open
+    case settings
+
+    var requiresRuntimeEpoch: Bool {
+        switch self {
+        case .stop, .pause, .resume:
+            return true
+        case .start, .open, .settings:
+            return false
+        }
+    }
+}
+
+struct InstanceCommandEnvelope: Codable, Sendable {
+    let id: UUID
+    let command: InstanceCommand
+    let nonce: String
+    let issuedAt: Date
+    let runtimeEpoch: UUID?
+
+    init(
+        id: UUID,
+        command: InstanceCommand,
+        nonce: String,
+        issuedAt: Date,
+        runtimeEpoch: UUID? = nil
+    ) {
+        self.id = id
+        self.command = command
+        self.nonce = nonce
+        self.issuedAt = issuedAt
+        self.runtimeEpoch = runtimeEpoch
+    }
+}
+
+struct InstanceStatusEnvelope: Codable, Sendable {
+    let id: UUID
+    let phase: DevicePhase
+    let processID: Int32?
+    let runtimeEpoch: UUID?
+    let updatedAt: Date
+    let message: String?
+    /// Optional fields were added after the original status protocol. Keep
+    /// them optional so a manager can read a heartbeat written by an older
+    /// child and still use its phase/process information.
+    let remoteObservation: RuntimeObservation?
+    let adbSerial: String?
+    let frameFPS: Double?
+
+    init(
+        id: UUID,
+        phase: DevicePhase,
+        processID: Int32?,
+        runtimeEpoch: UUID?,
+        updatedAt: Date,
+        message: String?,
+        remoteObservation: RuntimeObservation? = nil,
+        adbSerial: String? = nil,
+        frameFPS: Double? = nil
+    ) {
+        self.id = id
+        self.phase = phase
+        self.processID = processID
+        self.runtimeEpoch = runtimeEpoch
+        self.updatedAt = updatedAt
+        self.message = message
+        self.remoteObservation = remoteObservation
+        self.adbSerial = adbSerial
+        self.frameFPS = frameFPS
+    }
+}
+
+/// A small, private, same-user control channel.  Each message is an atomic
+/// file in a 0700 directory.  The manifest nonce prevents a stale command
+/// from a previous generated bundle from controlling a newly-created app.
+struct InstanceControlChannel: Sendable {
+    let directory: URL
+    let instanceID: UUID
+    let nonce: String
+
+    init(storeBase: URL, instanceID: UUID, nonce: String) throws {
+        self.instanceID = instanceID
+        self.nonce = nonce
+        let root = storeBase
+            .appendingPathComponent("Instances", isDirectory: true)
+            .appendingPathComponent(instanceID.uuidString.lowercased(), isDirectory: true)
+        self.directory = root
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    }
+
+    var statusURL: URL { directory.appendingPathComponent("status.json") }
+    var manifestURL: URL { directory.appendingPathComponent("manifest.json") }
+
+    func write(_ command: InstanceCommand, issuedAt: Date = Date(), runtimeEpoch: UUID? = nil) throws {
+        let envelope = InstanceCommandEnvelope(id: instanceID, command: command, nonce: nonce, issuedAt: issuedAt, runtimeEpoch: runtimeEpoch)
+        let data = try JSONEncoder.meoMeo.encode(envelope)
+        let file = directory.appendingPathComponent("command-\(UUID().uuidString).json")
+        try data.write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    func readCommands() -> [InstanceCommandEnvelope] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return [] }
+        let now = Date()
+        return names
+            .filter { $0.hasPrefix("command-") && $0.hasSuffix(".json") }
+            .compactMap { name -> (String, InstanceCommandEnvelope)? in
+                let url = directory.appendingPathComponent(name)
+                defer { try? fm.removeItem(at: url) }
+                guard let data = try? Data(contentsOf: url),
+                      let envelope = try? JSONDecoder.meoMeo.decode(InstanceCommandEnvelope.self, from: data),
+                      envelope.id == instanceID,
+                      envelope.nonce == nonce,
+                      envelope.issuedAt <= now.addingTimeInterval(5),
+                      envelope.issuedAt >= now.addingTimeInterval(-120)
+                else { return nil }
+                return (name, envelope)
+            }
+            .sorted {
+                if $0.1.issuedAt != $1.1.issuedAt { return $0.1.issuedAt < $1.1.issuedAt }
+                return $0.0 < $1.0
+            }
+            .map(\.1)
+    }
+
+    func write(status: InstanceStatusEnvelope) throws {
+        let data = try JSONEncoder.meoMeo.encode(status)
+        let temporary = directory.appendingPathComponent("status-\(UUID().uuidString).tmp")
+        try data.write(to: temporary, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: statusURL.path) {
+            _ = try fm.replaceItemAt(statusURL, withItemAt: temporary)
+        } else {
+            try fm.moveItem(at: temporary, to: statusURL)
+        }
+    }
+
+    func readStatus() -> InstanceStatusEnvelope? {
+        guard let data = try? Data(contentsOf: statusURL),
+              let status = try? JSONDecoder.meoMeo.decode(InstanceStatusEnvelope.self, from: data),
+              status.id == instanceID
+        else { return nil }
+        return status
+    }
+}
+
+/// Serializes child heartbeat writes away from the main actor.
+///
+/// The instance UI samples its state on `@MainActor`, but replacing the
+/// heartbeat file is filesystem work and can briefly block AppKit/SwiftUI
+/// presentation.  Only the newest not-yet-written snapshot is retained.  A
+/// process-local generation makes the ordering explicit: a status from an
+/// older runtime can never be written after a newer snapshot, even when a
+/// stop/restart races with the 400 ms publisher tick.  `flush` is a barrier,
+/// so the terminal stopped snapshot is committed before an orderly instance
+/// shutdown returns.
+final class InstanceStatusWriter: @unchecked Sendable {
+    private struct Pending: Sendable {
+        let generation: UInt64
+        let status: InstanceStatusEnvelope
+    }
+
+    private let channel: InstanceControlChannel
+    private let queue: DispatchQueue
+    private let lock = NSLock()
+    private var pending: Pending?
+    private var draining = false
+    private var nextGeneration: UInt64 = 0
+    private var committedGeneration: UInt64 = 0
+    private var waiters: [(generation: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+
+    init(channel: InstanceControlChannel, label: String = "dev.meomeoplayer.instance-status-writer") {
+        self.channel = channel
+        queue = DispatchQueue(label: label, qos: .utility, autoreleaseFrequency: .workItem)
+    }
+
+    /// Enqueue a snapshot and return its monotonically increasing sequence.
+    /// Intermediate heartbeats may be coalesced while a filesystem write is
+    /// in progress; the newest state always replaces the older pending state.
+    @discardableResult
+    func enqueue(_ status: InstanceStatusEnvelope) -> UInt64 {
+        lock.lock()
+        nextGeneration &+= 1
+        let generation = nextGeneration
+        pending = Pending(generation: generation, status: status)
+        let shouldStart = !draining
+        if shouldStart { draining = true }
+        lock.unlock()
+
+        if shouldStart {
+            queue.async { [weak self] in self?.drain() }
+        }
+        return generation
+    }
+
+    /// Enqueue a snapshot and suspend until that generation, or a newer
+    /// generation which supersedes it, has completed its write attempt.
+    /// Write errors preserve the existing heartbeat behavior (`try?` at the
+    /// call site) while still releasing the shutdown barrier.
+    func flush(_ status: InstanceStatusEnvelope) async {
+        let generation = enqueue(status)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if committedGeneration >= generation {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append((generation: generation, continuation: continuation))
+                lock.unlock()
+            }
+        }
+    }
+
+    private func drain() {
+        while true {
+            let item: Pending
+            lock.lock()
+            if let next = pending {
+                pending = nil
+                item = next
+                lock.unlock()
+            } else {
+                draining = false
+                let ready = takeReadyWaitersLocked()
+                lock.unlock()
+                resume(ready)
+                return
+            }
+
+            // The dispatch queue is serial, and `committedGeneration` is
+            // advanced only after a completed write attempt. Keep the guard
+            // here as a second line of defense if this implementation is
+            // changed to use more than one draining worker in the future.
+            lock.lock()
+            let shouldWrite = item.generation >= committedGeneration
+            lock.unlock()
+            if shouldWrite { try? channel.write(status: item.status) }
+
+            lock.lock()
+            if item.generation > committedGeneration {
+                committedGeneration = item.generation
+            }
+            let ready = takeReadyWaitersLocked()
+            lock.unlock()
+            resume(ready)
+        }
+    }
+
+    /// Must be called with `lock` held.  A newer committed generation also
+    /// satisfies every older barrier because it supersedes that snapshot.
+    private func takeReadyWaitersLocked() -> [CheckedContinuation<Void, Never>] {
+        guard !waiters.isEmpty else { return [] }
+        var ready: [CheckedContinuation<Void, Never>] = []
+        var pendingWaiters: [(generation: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+        pendingWaiters.reserveCapacity(waiters.count)
+        for waiter in waiters {
+            if waiter.generation <= committedGeneration {
+                ready.append(waiter.continuation)
+            } else {
+                pendingWaiters.append(waiter)
+            }
+        }
+        waiters = pendingWaiters
+        return ready
+    }
+
+    private func resume(_ continuations: [CheckedContinuation<Void, Never>]) {
+        for continuation in continuations { continuation.resume() }
+    }
+}
+
+extension JSONEncoder {
+    static var meoMeo: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+}
+
+extension JSONDecoder {
+    static var meoMeo: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}
+
+/// Creates the lightweight child application used for one device. The child
+/// contains its own executable and metadata, while the large runtime payload
+/// remains in the validated manager bundle and is resolved explicitly at
+/// runtime. This gives every instance a separate Dock identity without
+/// duplicating the bundled Python/Android bridge.
+enum InstanceAppBundle {
+    static let roleKey = "MeoMeoPlayerRole"
+    static let idKey = "MeoMeoPlayerInstanceID"
+    static let nonceKey = "MeoMeoPlayerInstanceNonce"
+    static let managerPathKey = "MeoMeoPlayerManagerPath"
+
+    /// The manager build compiles the user-supplied Device.icon with actool.
+    /// Keep this directory deliberately small: a child needs only the compiled
+    /// icon payload, while all runtime resources continue to resolve from the
+    /// validated manager bundle.
+    private static let instanceIconDirectoryName = "InstanceAppIcon"
+    private static let instanceIconResourceNames = ["Assets.car", "Device.icns"]
+
+    /// LaunchServices uses this identifier for the Dock/process identity. It
+    /// is deliberately derived only from the UUID, so two devices with the
+    /// same display name still get separate applications.
+    static func bundleIdentifier(for id: UUID) -> String {
+        "dev.meomeoplayer.instance.\(id.uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+    }
+
+    /// A child app contains only its executable and metadata. Its large
+    /// runtime payload stays in the manager bundle and is resolved through a
+    /// validated, same-build path recorded in the child Info.plist. Symlinks
+    /// out of an app bundle are rejected by `codesign`, so this explicit
+    /// resolver keeps each child signable without copying 100+ MB of Python.
+    static var managerBundleURL: URL? {
+        guard case .instance = OrbitAppRole.current,
+              let path = Bundle.main.infoDictionary?[managerPathKey] as? String
+        else { return nil }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        let executable = url.appendingPathComponent("Contents/MacOS/MeoMeoPlayer")
+        let info = url.appendingPathComponent("Contents/Info.plist")
+        guard url.pathExtension.lowercased() == "app",
+              FileManager.default.isExecutableFile(atPath: executable.path),
+              FileManager.default.fileExists(atPath: info.path),
+              let data = try? Data(contentsOf: info),
+              let values = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              values["CFBundleIdentifier"] as? String == "dev.meomeoplayer.emulator"
+        else { return nil }
+        return url
+    }
+
+    /// Resolve a resource only inside a validated manager app. Keeping this
+    /// path construction here lets both AppModel and DisplayBridge use the
+    /// same trust boundary instead of falling back to a checkout or a host
+    /// Python installation in a generated child app.
+    static func managerResourceURL(relativePath: String, managerBundle: URL? = nil) -> URL? {
+        let root: URL
+        if let managerBundle {
+            root = managerBundle.standardizedFileURL
+        } else if let managerBundleURL {
+            root = managerBundleURL
+        } else {
+            root = Bundle.main.bundleURL.standardizedFileURL
+        }
+        let infoURL = root.appendingPathComponent("Contents/Info.plist")
+        let executable = root.appendingPathComponent("Contents/MacOS/MeoMeoPlayer")
+        guard root.pathExtension.lowercased() == "app",
+              FileManager.default.isExecutableFile(atPath: executable.path),
+              let data = try? Data(contentsOf: infoURL),
+              let values = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              values["CFBundleIdentifier"] as? String == "dev.meomeoplayer.emulator"
+        else { return nil }
+        let candidate = root.appendingPathComponent("Contents/Resources", isDirectory: true)
+            .appendingPathComponent(relativePath)
+        return FileManager.default.isReadableFile(atPath: candidate.path) ? candidate : nil
+    }
+
+    static var runtimeBridgeScriptURL: URL? {
+        runtimeBridgeScriptURL(from: nil)
+    }
+
+    static var runtimePythonURL: URL? {
+        runtimePythonURL(from: nil)
+    }
+
+    static func runtimeBridgeScriptURL(from managerBundle: URL?) -> URL? {
+        managerResourceURL(relativePath: "RuntimeBridge/runtime_bridge.py", managerBundle: managerBundle)
+    }
+
+    static func runtimePythonURL(from managerBundle: URL?) -> URL? {
+        let candidates = [
+            "RuntimeBridge/python/bin/python3.13",
+            "RuntimeBridge/python/bin/python3",
+            "RuntimeBridge/python/bin/python",
+        ]
+        return candidates.lazy.compactMap { managerResourceURL(relativePath: $0, managerBundle: managerBundle) }.first {
+            FileManager.default.isExecutableFile(atPath: $0.path)
+        }
+    }
+
+    /// Validate the optional compiled child icon payload before touching the
+    /// generated child. A missing directory is the compatibility path for
+    /// older manager fixtures and means the child keeps no private Resources
+    /// directory. A present directory must be the exact two-file output of the
+    /// macOS 27 icon compiler; silently accepting a partial payload would leave
+    /// LaunchServices with a broken or inherited icon reference.
+    private static func compiledInstanceIconDirectory(
+        in managerBundle: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL? {
+        let directory = managerBundle
+            .appendingPathComponent("Contents/Resources", isDirectory: true)
+            .appendingPathComponent(instanceIconDirectoryName, isDirectory: true)
+        var isDirectory = ObjCBool(false)
+        guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory) else {
+            return nil
+        }
+        guard isDirectory.boolValue else {
+            throw OrbitError.message(
+                "The manager's \(instanceIconDirectoryName) resource is not a directory. "
+                    + "Rebuild the app icons before creating an instance."
+            )
+        }
+
+        let names = try fileManager.contentsOfDirectory(atPath: directory.path).sorted()
+        let expectedNames = instanceIconResourceNames.sorted()
+        guard names == expectedNames else {
+            throw OrbitError.message(
+                "The manager's \(instanceIconDirectoryName) resource is incomplete or contains unexpected files. "
+                    + "Expected Assets.car and Device.icns; found \(names.joined(separator: ", "))."
+            )
+        }
+        for name in expectedNames {
+            let url = directory.appendingPathComponent(name)
+            var isDirectory = ObjCBool(false)
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+                throw OrbitError.message(
+                    "The manager's \(instanceIconDirectoryName)/\(name) is not a regular icon file. "
+                        + "Rebuild the app icons before creating an instance."
+                )
+            }
+        }
+        return directory
+    }
+
+    /// Install only the small compiled icon payload in the child bundle. The
+    /// staged directory is moved into place after both files copy so a failed
+    /// copy cannot leave a half-populated Resources directory. `nil` removes
+    /// any stale icon payload from an older child and preserves the legacy
+    /// no-Resources fixture behavior.
+    private static func installCompiledInstanceIcon(
+        from sourceDirectory: URL?,
+        into contents: URL,
+        fileManager: FileManager = .default
+    ) throws -> Bool {
+        let destination = contents.appendingPathComponent("Resources", isDirectory: true)
+        if let sourceDirectory {
+            let staging = contents.appendingPathComponent(".InstanceAppIcon-\(UUID().uuidString)", isDirectory: true)
+            try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
+            defer { try? fileManager.removeItem(at: staging) }
+
+            for name in instanceIconResourceNames {
+                try fileManager.copyItem(
+                    at: sourceDirectory.appendingPathComponent(name),
+                    to: staging.appendingPathComponent(name)
+                )
+            }
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.moveItem(at: staging, to: destination)
+            return true
+        }
+
+        if fileManager.fileExists(atPath: destination.path) {
+            try fileManager.removeItem(at: destination)
+        }
+        return false
+    }
+
+    /// Resolve a resource from an app's explicit Resources tree. Generated
+    /// children may contain only their compiled icon files, so shared runtime
+    /// resources are searched in the validated manager URL first.
+    static func resourceURL(
+        forResource name: String,
+        withExtension suffix: String,
+        subdirectory: String,
+        managerBundle: URL? = nil
+    ) -> URL? {
+        var roots: [URL] = []
+        if let managerBundle {
+            roots.append(managerBundle.standardizedFileURL)
+        } else if let managerBundleURL {
+            roots.append(managerBundleURL)
+        }
+        roots.append(Bundle.main.bundleURL.standardizedFileURL)
+        for root in roots {
+            let candidate = root
+                .appendingPathComponent("Contents/Resources", isDirectory: true)
+                .appendingPathComponent(subdirectory, isDirectory: true)
+                .appendingPathComponent("\(name).\(suffix)")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return nil
+    }
+
+    /// Return the SwiftPM resource bundle when it is actually present.
+    ///
+    /// SwiftPM's generated `Bundle.module` accessor has a fatal-error branch
+    /// for a missing bundle. A generated child app deliberately has no copied
+    /// SwiftPM resource bundle, so this resolver mirrors the accessor's
+    /// candidate paths while returning nil instead of evaluating that trap.
+    static func swiftPackageResourceBundle(
+        managerBundle: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bundle? {
+        let bundleName = "MeoMeoPlayer_OrbitApp.bundle"
+        var candidates: [URL] = []
+        var seen: Set<String> = []
+
+        func append(_ url: URL) {
+            let standardized = url.standardizedFileURL
+            guard seen.insert(standardized.path).inserted else { return }
+            candidates.append(standardized)
+        }
+
+        // SwiftPM supports this override for debug/test launches.  It points
+        // directly at the resource bundle rather than at its parent.
+        if let override = environment["PACKAGE_RESOURCE_BUNDLE_PATH"]
+            ?? environment["PACKAGE_RESOURCE_BUNDLE_URL"] {
+            append(URL(fileURLWithPath: override))
+        }
+
+        if let managerBundle {
+            append(managerBundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+                .appendingPathComponent(bundleName, isDirectory: true))
+        } else if let managerBundleURL {
+            append(managerBundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+                .appendingPathComponent(bundleName, isDirectory: true))
+        }
+
+        if let resourceURL = Bundle.main.resourceURL {
+            append(resourceURL.appendingPathComponent(bundleName, isDirectory: true))
+        }
+        if let markerResourceURL = Bundle(for: InstanceAppBundleResourceMarker.self).resourceURL {
+            append(markerResourceURL.appendingPathComponent(bundleName, isDirectory: true))
+        }
+        // Direct `swift run` / command-line launches place the bundle beside
+        // the executable rather than under a Contents/Resources directory.
+        append(Bundle.main.bundleURL.appendingPathComponent(bundleName, isDirectory: true))
+
+        for candidate in candidates {
+            guard FileManager.default.fileExists(atPath: candidate.path),
+                  let bundle = Bundle(url: candidate)
+            else { continue }
+            return bundle
+        }
+        return nil
+    }
+
+    static func swiftPackageResourceURL(
+        forResource name: String,
+        withExtension suffix: String,
+        subdirectory: String,
+        managerBundle: URL? = nil
+    ) -> URL? {
+        swiftPackageResourceBundle(managerBundle: managerBundle)?.url(
+            forResource: name,
+            withExtension: suffix,
+            subdirectory: subdirectory
+        )
+    }
+
+    /// Load the validated app resource before asking for development-only
+    /// fallbacks.  The fallback closure is deliberately lazy because a
+    /// generated SwiftPM accessor can trap when its bundle is not packaged.
+    static func firstAvailableResource<Value>(
+        preferred: URL?,
+        fallback: () -> [URL],
+        load: (URL) -> Value?
+    ) -> Value? {
+        if let preferred, let value = load(preferred) {
+            return value
+        }
+        for url in fallback() {
+            if let value = load(url) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// Reconstruct an already-created child path without creating, signing or
+    /// modifying the app. Manager relaunch uses the manifest as the source of
+    /// truth so a device name change cannot make it select another UUID's app.
+    static func existingURL(storeBase: URL, instanceID: UUID, deviceName: String? = nil) -> URL? {
+        let channelDirectory = storeBase
+            .appendingPathComponent("Instances", isDirectory: true)
+            .appendingPathComponent(instanceID.uuidString.lowercased(), isDirectory: true)
+        let manifestURL = channelDirectory.appendingPathComponent("manifest.json")
+        if let data = try? Data(contentsOf: manifestURL),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let path = object["bundlePath"] as? String {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            if isChildBundle(url, inside: channelDirectory, instanceID: instanceID) { return url }
+        }
+        if let names = try? FileManager.default.contentsOfDirectory(at: channelDirectory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]),
+           let url = names.first(where: { isChildBundle($0, inside: channelDirectory, instanceID: instanceID) }) {
+            return url
+        }
+        guard let deviceName else { return nil }
+        let fallback = channelDirectory.appendingPathComponent("\(sanitizedName(deviceName)).app", isDirectory: true)
+        return isChildBundle(fallback, inside: channelDirectory, instanceID: instanceID) ? fallback : nil
+    }
+
+    private static func isChildBundle(_ url: URL, inside directory: URL, instanceID: UUID) -> Bool {
+        let directoryPath = directory.standardizedFileURL.path
+        let urlPath = url.standardizedFileURL.path
+        guard url.pathExtension.lowercased() == "app",
+              urlPath.hasPrefix(directoryPath + "/"),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path)
+        else { return false }
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let values = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+        else { return false }
+        return values[idKey] as? String == instanceID.uuidString
+    }
+
+    static func make(
+        device: DeviceInstance,
+        storeBase: URL,
+        managerBundle: URL = Bundle.main.bundleURL
+    ) throws -> (url: URL, channel: InstanceControlChannel) {
+        let id = device.id
+        let instancesRoot = storeBase.appendingPathComponent("Instances", isDirectory: true)
+        try FileManager.default.createDirectory(at: instancesRoot, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: instancesRoot.path)
+
+        let channelDirectory = instancesRoot.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+        let existingBundleURL = existingURL(storeBase: storeBase, instanceID: id, deviceName: device.name)
+        // Keep the on-disk child name stable and independent from the user's
+        // display name.  The UUID directory is the ownership boundary; the
+        // Dock/window labels come from the generated Info.plist instead.
+        let url = existingBundleURL ?? channelDirectory.appendingPathComponent("MeoMeo Android Device.app", isDirectory: true)
+        let manifestURL = channelDirectory.appendingPathComponent("manifest.json")
+        let existingNonce: String? = {
+            guard let data = try? Data(contentsOf: manifestURL),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let value = object["nonce"] as? String
+            else { return nil }
+            return value
+        }()
+        let nonce = existingNonce ?? UUID().uuidString
+        let channel = try InstanceControlChannel(storeBase: storeBase, instanceID: id, nonce: nonce)
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        let contents = url.appendingPathComponent("Contents", isDirectory: true)
+        let macOS = contents.appendingPathComponent("MacOS", isDirectory: true)
+        try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
+
+        let bundleIdentifier = bundleIdentifier(for: id)
+        let childIsRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).contains { !$0.isTerminated }
+
+        // A manager relaunch may discover an existing running child. Never
+        // rewrite its Info.plist, executable or signature while it is alive;
+        // doing so invalidates the code signature of the running bundle.
+        if childIsRunning {
+            guard fm.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path) else {
+                throw OrbitError.message("The running instance app for \(device.name) has no valid bundle metadata.")
+            }
+            return (url, channel)
+        }
+
+        // Validate the manager icon before mutating the child. Older manager
+        // fixtures may omit this directory; a partial directory is an error
+        // because it must never produce an apparently valid but broken Dock
+        // icon.
+        let compiledIconSource = try compiledInstanceIconDirectory(in: managerBundle, fileManager: fm)
+
+        let executableSource = managerBundle.appendingPathComponent("Contents/MacOS/MeoMeoPlayer")
+        let executableFallback = URL(fileURLWithPath: CommandLine.arguments.first ?? "")
+        let source = fm.isExecutableFile(atPath: executableSource.path) ? executableSource : executableFallback
+        guard fm.isExecutableFile(atPath: source.path) else {
+            throw OrbitError.message("MeoMeoPlayer's executable could not be located for the instance app.")
+        }
+        let executableDestination = macOS.appendingPathComponent("MeoMeoPlayer")
+        if !childIsRunning, fm.fileExists(atPath: executableDestination.path) {
+            try? fm.removeItem(at: executableDestination)
+        }
+        if !fm.fileExists(atPath: executableDestination.path) {
+            try fm.copyItem(at: source, to: executableDestination)
+        }
+
+        // Copy only the compiled Device icon payload. Shared runtime
+        // resources remain in the validated manager bundle and are resolved
+        // explicitly at launch time.
+        let hasPrivateInstanceIcon = try installCompiledInstanceIcon(
+            from: compiledIconSource,
+            into: contents,
+            fileManager: fm
+        )
+
+        var info: [String: Any] = [:]
+        let sourceInfo = managerBundle.appendingPathComponent("Contents/Info.plist")
+        if let data = try? Data(contentsOf: sourceInfo),
+           let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+            info = object
+        }
+        // The Dock identity follows the emulator family name, while the
+        // window title continues to use the user's device name. This keeps
+        // several instances recognizable in the Dock without collapsing
+        // their LaunchServices identities (the UUID bundle ID is unique).
+        let dockDisplayName = dockDisplayName(for: device.name)
+        info["CFBundleDisplayName"] = dockDisplayName
+        info["CFBundleName"] = dockDisplayName
+        info["CFBundleIdentifier"] = bundleIdentifier
+        info["CFBundleExecutable"] = "MeoMeoPlayer"
+        info["CFBundlePackageType"] = "APPL"
+        info["LSMinimumSystemVersion"] = "27.0"
+        // Only the manager owns the .meomeosystem document association. A
+        // running device app must not become a second installer/handler in
+        // LaunchServices when each instance is registered as its own app.
+        info.removeValue(forKey: "CFBundleDocumentTypes")
+        info.removeValue(forKey: "UTExportedTypeDeclarations")
+        info[roleKey] = "instance"
+        info[idKey] = id.uuidString
+        info[nonceKey] = nonce
+        info[managerPathKey] = managerBundle.standardizedFileURL.path
+        // Never inherit the manager's Player icon. The child either declares
+        // its private compiled Device icon or has no icon keys when using an
+        // older manager fixture without InstanceAppIcon.
+        info.removeValue(forKey: "CFBundleIconName")
+        info.removeValue(forKey: "CFBundleIconFile")
+        info.removeValue(forKey: "CFBundleIconFiles")
+        if hasPrivateInstanceIcon {
+            info["CFBundleIconName"] = "Device"
+            info["CFBundleIconFile"] = "Device"
+        }
+        let infoData = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try infoData.write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+
+        let manifest: [String: Any] = [
+            "instanceID": id.uuidString,
+            "name": device.name,
+            "displayName": dockDisplayName,
+            "nonce": nonce,
+            "managerBundle": managerBundle.standardizedFileURL.path,
+            "bundlePath": url.standardizedFileURL.path,
+            "bundleID": info["CFBundleIdentifier"] as? String ?? "",
+            "createdAt": ISO8601DateFormatter().string(from: Date())
+        ]
+        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
+        try manifestData.write(to: channel.manifestURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: channel.manifestURL.path)
+
+        // Ad-hoc signing keeps LaunchServices from treating the generated
+        // child as a foreign binary. The child does not duplicate the
+        // manager's large Python/bridge payload.
+        try sign(url: url)
+        try markBundleUpdated(url: url, fileManager: fm)
+        return (url, channel)
+    }
+
+    private static func sign(url: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        process.arguments = ["--force", "--sign", "-", "--timestamp=none", url.path]
+        let pipe = Pipe()
+        process.standardError = pipe
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "codesign failed"
+            throw OrbitError.message(detail.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// Refresh the outer bundle directory after all child contents and its
+    /// signature are final. LaunchServices and Finder use this filesystem
+    /// metadata when deciding whether to refresh a cached application icon.
+    /// This is reached only after the stopped-child path above; a live child
+    /// returns before any bundle mutation.
+    private static func markBundleUpdated(url: URL, fileManager: FileManager = .default) throws {
+        try fileManager.setAttributes(
+            [.modificationDate: Date()],
+            ofItemAtPath: url.path
+        )
+    }
+
+    private static func sanitizedName(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? "Android Device" : trimmed
+        let allowed = base.map { character in
+            character.isLetter || character.isNumber || character == " " || character == "-" || character == "_" ? character : "-"
+        }
+        let result = String(allowed).trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? "Android Device" : String(result.prefix(80))
+    }
+
+    static func dockDisplayName(for value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "MeoMeo Android Device"
+        guard !trimmed.isEmpty else { return prefix }
+        if trimmed.lowercased().hasPrefix(prefix.lowercased()) {
+            return trimmed
+        }
+        if trimmed.lowercased() == "android device" {
+            return prefix
+        }
+        // The managed system's default display name is "MeoMeo Android".
+        // Keep the Dock label in the same family as generated devices without
+        // repeating the prefix ("MeoMeo Android Device MeoMeo Android").
+        if trimmed.lowercased() == "meomeo android" {
+            return prefix
+        }
+        if trimmed.lowercased().hasPrefix("android device ") {
+            return prefix + String(trimmed.dropFirst("Android Device".count))
+        }
+        return "\(prefix) \(trimmed)"
+    }
+}
+
+struct InstanceAppView: View {
+    let id: UUID
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    private func consumeSettingsRequestIfNeeded() {
+        guard model.pendingInstanceSettingsID == id else { return }
+        model.pendingInstanceSettingsID = nil
+        openWindow(id: "device-settings", value: id)
+    }
+
+    var body: some View {
+        PlayerView(id: id)
+            .environmentObject(model)
+            .onAppear {
+                model.startInstanceIfNeeded()
+                consumeSettingsRequestIfNeeded()
+            }
+            .onChange(of: model.pendingInstanceSettingsID) { _, _ in
+                consumeSettingsRequestIfNeeded()
+            }
+            .navigationTitle(model.device(id)?.name ?? "MeoMeo Android Device")
+    }
+}

@@ -1,0 +1,80 @@
+{
+  "schema": "meomeoplayer.android-engine.async-native-capture.v1",
+  "status": "candidate-only",
+  "generated_at": "2026-10-19T23:33:57+07:00",
+  "source": {
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "preimage": {
+      "host/frame_buffer.cpp": "2b1c7aa92b0bde797061c5c17c7f053ee8ca7b534ff5d8d493481a1c29aeb0d2",
+      "host/frame_buffer.h": "5e3cd18059c6d8e3916bb5140086f84df243b644aed9784219a1c8d61916e980",
+      "host/common/include/gfxstream/host/global_state.h": "24873089a613a4ab784234dc636bd388eb06ec18386751c555a9fc8cd23a3b7a"
+    },
+    "candidate": {
+      "host/frame_buffer.cpp": "cf14fecba1bce60456c430e5d2acce3bc4713c96d4bea3e77612cd9407e669e9",
+      "host/frame_buffer.h": "5e3cd18059c6d8e3916bb5140086f84df243b644aed9784219a1c8d61916e980",
+      "host/common/include/gfxstream/host/global_state.h": "24873089a613a4ab784234dc636bd388eb06ec18386751c555a9fc8cd23a3b7a"
+    },
+    "existing_source_changes_required": [
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0006-colorbuffer-lifetime.patch",
+        "sha256": "b0a799ae187f93666c8e44c6e537f6cb2b76c0034dfcd33abfbfd3d438be785b"
+      },
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0007-colorbuffer-trace-diagnostic.patch",
+        "sha256": "cf7afaddd9571b27d278edc6ce3352691d380c2f55b3c9e4e5f1546b60ab7379"
+      },
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0008-colorbuffer-refcount-order-diagnostic.patch",
+        "sha256": "a15f58e43c82da1219de606bdd6d74b49c8d98e90fd06465d1b77b122d0b0213"
+      }
+    ]
+  },
+  "patch": {
+    "path": "NativeRuntime/AndroidEngine/patches/new0010-async-native-capture.patch",
+    "sha256": "026ac83070223aaa377e355aa22ab0f69430ff6e5ee6d97a969b441135b1d2b8",
+    "affected_files": [
+      "hardware/google/gfxstream/host/frame_buffer.cpp"
+    ]
+  },
+  "activation": {
+    "environment": "MEOMEOPLAYER_ASYNC_CAPTURE=1",
+    "default": "disabled",
+    "mode_log": "MeoMeoPlayer async native capture: opt_in=<0|1> async_readback_supported=<0|1> mode=<eligible-only|synchronous-fallback>"
+  },
+  "eligibility": {
+    "display_id": 0,
+    "channels": 4,
+    "native_dimensions": true,
+    "desired_width_and_height": 0,
+    "rotation": 0,
+    "crop": false,
+    "display_layout": false,
+    "color_transform": false,
+    "screen_background": false,
+    "max_bytes": 4294967295
+  },
+  "ownership": {
+    "recording_callback": "existing m_onPost owner is preserved; async path falls back",
+    "request_scope": "one request, one temporary m_onPost slot, one PBO schedule",
+    "resize": "generation dimensions are checked before scheduling; mismatch cancels",
+    "static_frame": "flushPipeline makes the single queued PBO available without repaint passes",
+    "teardown": "pending request state is marked Cancelled before worker teardown",
+    "protocol": "unary getScreenshot/MMAP and copy ACK unchanged"
+  },
+  "verification": {
+    "patch_dry_run_against_preimage": "pass",
+    "git_diff_check": "pass",
+    "native_compile": "pending",
+    "engine_link": "pending",
+    "opt_in_runtime_native_rgba": "pending",
+    "recording_callback_fallback": "pending",
+    "resize_and_teardown_soak": "pending"
+  },
+  "limits": [
+    "No IOSurface or MTLTexture export is added.",
+    "No MMAP ring is added; existing producer/consumer ACK serialization remains.",
+    "No 240 FPS end-to-end display claim is made.",
+    "No software-rendering fallback is introduced."
+  ]
+}

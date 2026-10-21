@@ -1,0 +1,1402 @@
+{
+  "schema": "meomeoplayer.emulator-feature-map.v1",
+  "generated_at": "2026-10-17",
+  "project": "MeoMeoPlayer",
+  "host_scope": "macOS on Apple Silicon; source audit performed in the current checkout",
+  "research_boundary": {
+    "purpose": "Map a compact BlueStacks-inspired UX/runtime surface against the current MeoMeo source.",
+    "official_source_policy": "Only official BlueStacks Support or BlueStacks-owned release/blog pages are used for vendor claims.",
+    "product_split": "BlueStacks Air means the Mac/Apple-Silicon product. BlueStacks 5 entries mean the Windows documentation set unless an Air source is also listed.",
+    "parity_rule": "A Windows 5 feature is not treated as an Air feature without an Air-specific source. A source listing is not evidence that MeoMeo has implemented it.",
+    "implementation_evidence": "Statuses are a lightweight source audit of this checkout. Existing engineering smoke records are not used to turn WIP UI or unverified commercial flows into completion claims.",
+    "status_vocabulary": {
+      "implemented": "Relevant source path is wired and has a concrete local acceptance target; this is not a claim of BlueStacks parity.",
+      "partial": "Some source/UI/runtime pieces exist, but an end-to-end product behavior, stability gate or important subfeature is missing.",
+      "not_implemented": "No end-to-end path was found in the current source audit; settings descriptors alone do not count as implementation."
+    }
+  },
+  "official_sources": [
+    {
+      "id": "air_controls",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/32337810945293-How-to-use-game-controls-on-BlueStacks-Air",
+      "topics": [
+        "keyboard",
+        "mouse",
+        "trackpad",
+        "scroll",
+        "controls overlay"
+      ]
+    },
+    {
+      "id": "air_gamepad",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/32442639283725-Gamepads-on-BlueStacks-Air",
+      "topics": [
+        "gamepad"
+      ]
+    },
+    {
+      "id": "air_instances",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air",
+      "topics": [
+        "instances",
+        "clone",
+        "batch management"
+      ]
+    },
+    {
+      "id": "air_settings",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/32272893259533-How-to-use-the-Settings-Menu-on-BlueStacks-Air",
+      "topics": [
+        "performance",
+        "display",
+        "graphics",
+        "settings"
+      ]
+    },
+    {
+      "id": "air_media",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/33603404995725-How-to-transfer-files-using-the-Media-Manager-on-BlueStacks-Air",
+      "topics": [
+        "media manager",
+        "import",
+        "export",
+        "drag and drop"
+      ]
+    },
+    {
+      "id": "air_install",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/32272892398093-How-to-install-and-play-games-with-BlueStacks-Air-on-Mac",
+      "topics": [
+        "Apple Silicon",
+        "trackpad",
+        "keyboard",
+        "store"
+      ]
+    },
+    {
+      "id": "air_release",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/48822906769805-Release-Notes-for-older-versions-of-BlueStacks-Air",
+      "topics": [
+        "Air release history",
+        "Vulkan",
+        "high FPS",
+        "controls editor",
+        "media",
+        "multi-monitor"
+      ]
+    },
+    {
+      "id": "air_mouse_permissions",
+      "product": "BlueStacks Air",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/32611424304781-Solution-for-mouse-related-issues-in-FPS-games-like-Free-Fire-PUBG-Stand-Off-2-COD-M-on-BlueStacks-Air",
+      "topics": [
+        "macOS Accessibility permission",
+        "mouse capture"
+      ]
+    },
+    {
+      "id": "bs5_controls",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360058928871-How-to-create-and-edit-controls-in-BlueStacks-5",
+      "topics": [
+        "controls editor",
+        "tap",
+        "D-pad",
+        "swipe",
+        "zoom"
+      ]
+    },
+    {
+      "id": "bs5_advanced_controls",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360058638032-Advanced-settings-for-key-controls-in-BlueStacks-5",
+      "topics": [
+        "keyboard",
+        "mouse",
+        "gamepad",
+        "advanced controls"
+      ]
+    },
+    {
+      "id": "bs5_overlay",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360061963872-How-to-view-or-hide-keyboard-mouse-controls-on-screen-on-BlueStacks-5",
+      "topics": [
+        "control overlay",
+        "opacity"
+      ]
+    },
+    {
+      "id": "bs5_macro",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360056012412-How-to-record-and-manage-macros-using-the-Macro-manager-on-BlueStacks-5",
+      "topics": [
+        "macro recording",
+        "repeat",
+        "import",
+        "export",
+        "folders",
+        "shortcuts"
+      ]
+    },
+    {
+      "id": "bs5_macro_schedule",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/7311670381197-How-to-schedule-macros-on-BlueStacks-5",
+      "topics": [
+        "macro scheduling",
+        "repeat"
+      ]
+    },
+    {
+      "id": "bs5_sync",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4403071374861-Sync-operations-on-BlueStacks-5",
+      "topics": [
+        "instance synchronization",
+        "replay actions"
+      ]
+    },
+    {
+      "id": "bs5_instances",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360052834092-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-5",
+      "topics": [
+        "instances",
+        "Android versions",
+        "folders",
+        "batch operations"
+      ]
+    },
+    {
+      "id": "bs5_instance_settings",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4422291276429-How-to-change-settings-in-the-Multi-instance-Manager-on-BlueStacks-5",
+      "topics": [
+        "CPU",
+        "RAM",
+        "FPS",
+        "resolution",
+        "arrangement"
+      ]
+    },
+    {
+      "id": "bs5_settings",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360053245871-How-to-use-the-BlueStacks-5-Settings-menu",
+      "topics": [
+        "performance",
+        "display",
+        "graphics",
+        "audio",
+        "camera",
+        "gamepad",
+        "phone",
+        "ADB"
+      ]
+    },
+    {
+      "id": "bs5_gamepad",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360059482992-Gamepads-on-BlueStacks-5",
+      "topics": [
+        "gamepad",
+        "custom controls",
+        "vibration"
+      ]
+    },
+    {
+      "id": "bs5_gamepad_settings",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4405061625485-How-to-choose-your-preferred-gamepad-settings-on-BlueStacks-5",
+      "topics": [
+        "gamepad detection",
+        "vibration"
+      ]
+    },
+    {
+      "id": "bs5_install",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360057712191-How-to-install-an-app-from-the-BlueStacks-Store-Play-Store-or-using-an-APK-on-BlueStacks-5",
+      "topics": [
+        "Store",
+        "Play Store",
+        "APK",
+        "XAPK",
+        "drag and drop"
+      ]
+    },
+    {
+      "id": "bs5_toolbar",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360055672212-How-to-use-the-Side-toolbar-in-BlueStacks-5",
+      "topics": [
+        "screenshot",
+        "recording",
+        "install APK",
+        "macro",
+        "sync"
+      ]
+    },
+    {
+      "id": "bs5_recording",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/360059539352-How-to-record-your-gameplay-in-BlueStacks-5",
+      "topics": [
+        "screen recording",
+        "media gallery"
+      ]
+    },
+    {
+      "id": "bs5_moments",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/19368193418509-How-to-record-your-gameplay-highlights-with-Moments-Mode-on-BlueStacks-5",
+      "topics": [
+        "Moments",
+        "last 60 seconds"
+      ]
+    },
+    {
+      "id": "bs5_media",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4405395140621-How-to-upload-and-share-media-files-on-BlueStacks-5",
+      "topics": [
+        "media sharing",
+        "Media Manager",
+        "drag and drop"
+      ]
+    },
+    {
+      "id": "bs5_location",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4407396486157-How-to-set-your-preferred-location-on-BlueStacks-5",
+      "topics": [
+        "GPS",
+        "custom location",
+        "map"
+      ]
+    },
+    {
+      "id": "bs5_audio",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4405388977549-How-to-choose-between-different-audio-devices-on-BlueStacks-5",
+      "topics": [
+        "speaker",
+        "microphone",
+        "device routing"
+      ]
+    },
+    {
+      "id": "bs5_resolution",
+      "product": "BlueStacks 5 (Windows documentation)",
+      "url": "https://support.bluestacks.com/hc/en-us/articles/4402958247949-How-to-change-screen-resolution-on-BlueStacks-5",
+      "topics": [
+        "orientation",
+        "resolution",
+        "DPI",
+        "4K"
+      ]
+    }
+  ],
+  "features": [
+    {
+      "id": "input_pointer_keyboard_touch",
+      "name": "Pointer, keyboard and touch input",
+      "name_vi": "Chuột, bàn phím và cảm ứng",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air documents trackpad/keyboard play; BlueStacks 5 documents keyboard/mouse controls and press/release mappings.",
+      "official_sources": [
+        "air_controls",
+        "air_install",
+        "bs5_controls",
+        "bs5_advanced_controls"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/AndroidDisplayView.swift:208-369,412-464",
+        "Sources/EmulatorPlatform/DisplayBridge.swift:129-313,891-960",
+        "Sources/OrbitApp/Views/PlayerView.swift:146-160,324-415",
+        "RuntimeBridge/runtime_bridge.py:61-205,1164-1238",
+        "Tests/EmulatorCoreTests/DisplayBridgeInputTests.swift:1-80"
+      ],
+      "meomeo_observation": "Left and right mouse buttons become separate touch IDs; bounded streaming input preserves terminal events while coalescing only safe motion/wheel updates. Key down/up, printable text, Escape navigation, and configured key-to-touch mappings are forwarded to the guest. The Player toolbar exposes physical Back, Home and Recent buttons that route to GoBack, GoHome and AppSwitch. The Python bridge uses streamInputEvent when available and has a bounded unary fallback with diagnostics.",
+      "runtime_verification": {
+        "state": "source_and_unit_tests_passed; live_app_ui_verification_pending",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "output/current-python-tests.log"
+        ],
+        "scope_limit": "No claim of Liên Quân or other commercial-game control compatibility from these transport tests."
+      },
+      "acceptance_criteria": [
+        "Left/right press-drag-release produces distinct Android touch streams without a stuck pointer.",
+        "Printable text, modifiers, Escape and configured MOBA keys reach a focused guest app.",
+        "Focus loss, pause, stop and session replacement release all active touches and keys."
+      ]
+    },
+    {
+      "id": "scroll_pan",
+      "name": "Scroll and pan",
+      "name_vi": "Cuộn và kéo bản đồ",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air explicitly documents two-finger scroll/pan; the Windows 5 controls editor documents swipe/pan-style gestures.",
+      "official_sources": [
+        "air_controls",
+        "bs5_controls"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/AndroidDisplayView.swift:224-238",
+        "Sources/EmulatorPlatform/DisplayBridge.swift:923-927",
+        "Tests/EmulatorCoreTests/DisplayBridgeInputTests.swift:39-70"
+      ],
+      "meomeo_observation": "macOS precise trackpad and ordinary wheel deltas are accumulated, direction-preserving and sent as bounded guest scroll events while no touch is active. Small deltas are retained until they form a transportable event.",
+      "runtime_verification": {
+        "state": "source_and_unit_tests_passed; live_scroll_session_pending",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "output/current-python-tests.log"
+        ],
+        "scope_limit": "The map does not claim that every Android app consumes wheel events identically."
+      },
+      "acceptance_criteria": [
+        "Precise trackpad and ordinary wheel deltas both scroll a scrollable Android view.",
+        "Horizontal and vertical deltas preserve direction and small deltas are not lost.",
+        "Scrolling while a touch is down does not create an unintended second gesture."
+      ]
+    },
+    {
+      "id": "pinch_zoom_multitouch",
+      "name": "Pinch, zoom and multi-touch gestures",
+      "name_vi": "Pinch, zoom và đa điểm",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air release notes describe trackpad zoom; BlueStacks 5 controls documents zoom gestures and multi-touch controls.",
+      "official_sources": [
+        "air_release",
+        "bs5_controls"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/AndroidDisplayView.swift:240-260,412-464",
+        "Sources/EmulatorPlatform/DisplayBridge.swift:905-920",
+        "Tests/EmulatorCoreTests/DisplayBridgeInputTests.swift:39-70"
+      ],
+      "meomeo_observation": "The host view now handles NSEvent magnify gestures by emitting two stable touch contacts around the gesture center, and the bridge forwards multi-contact touch batches. The gesture state is cancelled on interruption and does not reuse the right-click slot.",
+      "runtime_verification": {
+        "state": "source_implemented; physical_trackpad_gesture_and_guest_diagnostic_pending",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "output/current-python-tests.log"
+        ],
+        "scope_limit": "A real trackpad pinch and game-specific zoom behavior still need a live disposable guest check."
+      },
+      "acceptance_criteria": [
+        "A two-finger trackpad pinch generates two stable contacts with changing separation in Android.",
+        "Pinch does not collide with right-click semantics or key mappings.",
+        "A gesture diagnostic shows contact IDs, down/move/up ordering and cancellation on interruption."
+      ]
+    },
+    {
+      "id": "controls_editor_overlay",
+      "name": "Game controls editor and on-screen overlay",
+      "name_vi": "Trình sửa phím điều khiển và lớp phủ",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document a control overlay/editor, including editable key mappings and opacity.",
+      "official_sources": [
+        "air_controls",
+        "air_release",
+        "bs5_controls",
+        "bs5_overlay"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:223-235",
+        "Sources/OrbitApp/Views/PlayerView.swift:173-200",
+        "Sources/OrbitApp/Resources/settings-catalog.json:2289-2560"
+      ],
+      "meomeo_observation": "A persisted key-to-coordinate mapping editor and a controls help sheet exist. The current code has no draggable in-player editor/overlay; the catalog labels several advanced mapping fields configOnly.",
+      "acceptance_criteria": [
+        "User can add, drag, rename, duplicate, delete and validate a mapping directly over the live display.",
+        "Overlay visibility and opacity are persisted per device/game profile.",
+        "Saved mappings are replayed after stop/start and have a clear recovery path if a mapping is invalid."
+      ]
+    },
+    {
+      "id": "gamepad",
+      "name": "Gamepad input and vibration",
+      "name_vi": "Tay cầm và rung",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document supported console controllers, detection settings, custom mappings and vibration options.",
+      "official_sources": [
+        "air_gamepad",
+        "bs5_gamepad",
+        "bs5_gamepad_settings",
+        "bs5_settings"
+      ],
+      "meomeo_status": "not_implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/DisplayBridge.swift:545-585",
+        "Sources/OrbitApp/Resources/settings-catalog.json:2483-2514"
+      ],
+      "meomeo_observation": "The settings catalog describes a gamepad profile, but no GameController framework input path or bridge gamepad protocol exists in the current source audit.",
+      "acceptance_criteria": [
+        "A supported controller hot-plugs and is shown with battery/buttons/axes state.",
+        "Per-profile axis/button mapping reaches Android consistently at 60 Hz or better.",
+        "Vibration can be enabled/disabled and the unsupported-device state is explicit."
+      ]
+    },
+    {
+      "id": "macro_record_editor",
+      "name": "Macro recording and editing",
+      "name_vi": "Ghi và chỉnh sửa macro",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "BlueStacks 5 documents recording and managing macros with a Macro Manager. This is a Windows 5 documented feature; Air parity is not assumed.",
+      "official_sources": [
+        "bs5_macro"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorCore/MacroScript.swift:222-617",
+        "Sources/OrbitApp/MacroController.swift:1-471",
+        "Sources/OrbitApp/Views/MacroManagerView.swift:1-350",
+        "Tests/EmulatorCoreTests/MacroScriptTests.swift:1-180",
+        "Tests/MeoMeoPlayerUITests/MacroControllerPersistenceTests.swift:1-220"
+      ],
+      "meomeo_observation": "A bounded AppleScript-like macro grammar, validator, recorder conversion, session-fenced playback controller and per-device MacroController are wired to the native Macro Manager. Recording observes accepted bridge input events with timestamps, while the editor supports validation, save, run, stop, import and export.",
+      "runtime_verification": {
+        "state": "source_and_unit_tests_passed; live_record_playback_ui_pending",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "output/current-python-tests.log"
+        ],
+        "scope_limit": "This is a MeoMeo macro surface, not a claim of BlueStacks Macro Manager parity or commercial-game automation success."
+      },
+      "acceptance_criteria": [
+        "Recording captures real pointer, key, text, scroll and touch events with timestamps.",
+        "The editor can move, split, delete and preview commands while preserving validation limits.",
+        "Playback stops on cancellation/session replacement and never targets a different device."
+      ]
+    },
+    {
+      "id": "macro_repeat_import_export_schedule",
+      "name": "Macro repeat, import/export and scheduling",
+      "name_vi": "Lặp, nhập/xuất và hẹn giờ macro",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "BlueStacks 5 documents repeat count/duration/infinite mode, import/export and scheduled macros. This is not an Air claim.",
+      "official_sources": [
+        "bs5_macro",
+        "bs5_macro_schedule"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorCore/MacroScript.swift:29-41,222-617",
+        "Sources/OrbitApp/MacroController.swift:30-52,200-280,333-449",
+        "Sources/OrbitApp/Views/MacroManagerView.swift:90-160,320-350",
+        "Tests/MeoMeoPlayerUITests/MacroControllerPersistenceTests.swift:1-220"
+      ],
+      "meomeo_observation": "Repeat count and interval are implemented in MacroController and the Macro Manager; macros are persisted per device and can be imported/exported as versioned JSON plus DSL text. A scheduler, infinite mode, background execution and command-level editing are still absent.",
+      "runtime_verification": {
+        "state": "source_and_unit_tests_passed; scheduled_background_execution_not_implemented",
+        "evidence": [
+          "output/current-swift-tests.log"
+        ],
+        "scope_limit": "Do not describe this as BlueStacks scheduling or Windows macro parity."
+      },
+      "acceptance_criteria": [
+        "A versioned macro file imports/exports losslessly with validation and a visible trust boundary.",
+        "Repeat count, duration, interval, infinite mode and stop-on-error are deterministic and cancellable.",
+        "Scheduling is scoped to a named device/game profile and survives app restart without running while the device is stopped."
+      ]
+    },
+    {
+      "id": "multi_instance_create_clone",
+      "name": "Multi-instance create, clone and reset",
+      "name_vi": "Tạo, nhân bản và đặt lại instance",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document fresh/clone instances with per-instance performance and identity settings.",
+      "official_sources": [
+        "air_instances",
+        "bs5_instances",
+        "bs5_instance_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorCore/DeviceStore.swift:168-229",
+        "Sources/OrbitApp/Views/LibraryView.swift:1015-1122"
+      ],
+      "meomeo_observation": "DeviceStore can clone a store-owned device with a fresh UUID, AVD name and generated identity, and can reset identity. There is no BlueStacks-style dedicated multi-instance manager yet.",
+      "acceptance_criteria": [
+        "New and cloned instances have isolated userdata, AVD paths, runtime ports and logs.",
+        "Clone/reset operations show exactly which identity fields change and preserve or replace data by explicit choice.",
+        "Two instances can start together within the memory budget and stop independently."
+      ]
+    },
+    {
+      "id": "multi_instance_batch_folders",
+      "name": "Instance folders, search, sorting and batch actions",
+      "name_vi": "Thư mục, tìm kiếm, sắp xếp và thao tác hàng loạt",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document instance list management, folders/search/sort and batch actions.",
+      "official_sources": [
+        "air_instances",
+        "bs5_instances"
+      ],
+      "meomeo_status": "not_implemented",
+      "source_evidence": [
+        "Sources/EmulatorCore/DeviceStore.swift:1-260",
+        "Sources/OrbitApp/Views/LibraryView.swift:1-520"
+      ],
+      "meomeo_observation": "The library supports device records and individual actions, but no instance folders, multi-select batch start/stop/clone or batch settings workflow was found.",
+      "acceptance_criteria": [
+        "User can create nested-safe folders, search and sort without changing device identity.",
+        "Batch start/stop/clone/delete requires a reviewable selection and reports per-instance results.",
+        "A failed member does not silently mutate the remaining selected instances."
+      ]
+    },
+    {
+      "id": "sync_operations",
+      "name": "Cross-instance sync operations",
+      "name_vi": "Đồng bộ thao tác giữa nhiều instance",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "BlueStacks 5 documents replaying the same user actions across selected active instances. Air parity is not documented by the cited Air sources.",
+      "official_sources": [
+        "bs5_sync"
+      ],
+      "meomeo_status": "not_implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/DisplayBridge.swift:545-585",
+        "Sources/OrbitApp/AppModel.swift:90-220"
+      ],
+      "meomeo_observation": "Each runtime has its own bridge/session; no sync group, event fan-out or cross-instance timing policy is present.",
+      "acceptance_criteria": [
+        "A named sync group can be created, paused and stopped without affecting unselected devices.",
+        "Pointer, key and text events replay to all selected guests with sequence numbers and bounded skew.",
+        "Session replacement or an error in one target removes that target from the group visibly."
+      ]
+    },
+    {
+      "id": "per_instance_cpu_ram",
+      "name": "Per-instance CPU and RAM allocation",
+      "name_vi": "Phân bổ CPU và RAM theo instance",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 settings document CPU/RAM allocation and instance performance controls.",
+      "official_sources": [
+        "air_settings",
+        "air_instances",
+        "bs5_instance_settings",
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1165-1187",
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:180-220"
+      ],
+      "meomeo_observation": "The configured core count and memory are emitted into the AVD config and validated before launch; shared memory budget checks prevent unsafe concurrent launches.",
+      "acceptance_criteria": [
+        "Changing CPU/RAM is reflected in generated AVD configuration before the next boot.",
+        "Invalid values are rejected with a precise field error and do not partially write the device.",
+        "Concurrent instance admission accounts for configured memory and reports why a launch is deferred."
+      ]
+    },
+    {
+      "id": "performance_modes_fps_vsync",
+      "name": "Performance modes, FPS/VSync and diagnostics",
+      "name_vi": "Chế độ hiệu năng, FPS/VSync và chẩn đoán",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document performance settings, FPS/VSync and performance modes/overlays.",
+      "official_sources": [
+        "air_settings",
+        "air_release",
+        "bs5_settings",
+        "bs5_instance_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1200-1212",
+        "Sources/OrbitApp/Resources/settings-catalog.json:1892-2135",
+        "Sources/OrbitApp/Views/PlayerView.swift:123-130"
+      ],
+      "meomeo_observation": "A requested FPS is converted to emulator vsync rate and a frame-rate label is shown. Eco/performance profiles, in-game FPS overlay and resource telemetry are not fully wired.",
+      "acceptance_criteria": [
+        "60/90/120 FPS profiles produce measured frame pacing within a declared tolerance for 10 minutes.",
+        "FPS display distinguishes received host frames from game-reported FPS.",
+        "A performance profile records CPU/RAM/FPS choices and can be restored per instance."
+      ]
+    },
+    {
+      "id": "gpu_renderer_host_vulkan",
+      "name": "GPU renderer selection and host-GPU stability",
+      "name_vi": "Chọn renderer GPU và độ ổn định GPU host",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 settings/release notes document graphics renderer choices and Vulkan/GPU paths.",
+      "official_sources": [
+        "air_settings",
+        "air_release",
+        "bs5_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1174-1176,1221-1226",
+        "Sources/EmulatorPlatform/HostGraphicsPolicy.swift:1-84",
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:180-220",
+        "output/gpu-fix/provenance-angle-metal2.json",
+        "output/gpu-fix/canonical-install.json",
+        "output/gpu-fix/installable-system-verify.json",
+        "output/gpu-fix/production-userdata-after-install.json",
+        "output/gpu-fix/controlled-install-gate.json",
+        "output/gpu-fix/validation/angle-metal-rgb-smoke-20261017-112218.json"
+      ],
+      "meomeo_observation": "Automatic, host and SwiftShader values can reach emulator GPU arguments. The canonical angle-metal2 package was verified and installed while preserving the previous release, and production userdata hashes were unchanged across package installation. The controlled host-only rollout checkpoint measured 1,770.001 seconds, 106,201 nonzero frames and zero RPC errors before polling was paused for guest integration; two color-buffer bind failures appeared directly after boot and did not recur. Hardware guest testing was then paused at roughly 40 minutes. This remains host-renderer evidence only, not a production boot, game or Store result.",
+      "runtime_verification": {
+        "state": "canonical_angle_metal2_installed_verified;_controlled_hardware_rollout_checkpoint_paused;_production_boot_pending",
+        "evidence": [
+          "output/gpu-fix/canonical-install.json",
+          "output/gpu-fix/installable-system-verify.json",
+          "output/gpu-fix/production-userdata-after-install.json",
+          "output/gpu-fix/controlled-install-gate.json",
+          "output/gpu-fix/validation/angle-metal-rgb-smoke-20261017-112218.json",
+          "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/GPUValidation/angle-metal-20261017-104536-c5c48020/validation.json",
+          "output/gpu-fix/provenance-angle-metal2.json"
+        ],
+        "observed": {
+          "canonical_install_result": "verified_and_installed",
+          "previous_release_preserved": true,
+          "production_userdata_unchanged": true,
+          "boot_elapsed_seconds": 22.393704417001572,
+          "renderer": "ANGLE Metal Renderer: Apple M3 Pro",
+          "software_fallback": false,
+          "validation_disabled": false,
+          "controlled_elapsed_seconds": 1770.0012019999995,
+          "controlled_target_seconds": 1800,
+          "controlled_frames": 106201,
+          "controlled_rpc_errors": 0,
+          "rgb_smoke_seconds": 60.00233650000155,
+          "rgb_smoke_frames": 3600,
+          "rgb_smoke_rpc_errors": 0
+        },
+        "scope_limit": "The controlled run stopped at 1,770 seconds rather than completing a continuous 1,800-second pass, and the post-install production boot remains pending. No claim of a 30-minute continuous stream, Liên Quân stability, Play Store sign-in, Play Integrity or commercial-game access is made."
+      },
+      "acceptance_criteria": [
+        "Each exposed renderer has a truthful capability check and a deterministic fallback before boot.",
+        "Host GPU sustains a 10-minute 60 FPS session with no Metal/GLES abort and records renderer/device identifiers.",
+        "A renderer crash produces an actionable log and offers SwiftShader recovery without corrupting guest data."
+      ]
+    },
+    {
+      "id": "display_resolution_orientation_dpi",
+      "name": "Resolution, orientation, density and display scale",
+      "name_vi": "Độ phân giải, hướng màn hình, DPI và scale",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document display resolution, orientation, pixel density and Retina/4K-related choices.",
+      "official_sources": [
+        "air_settings",
+        "bs5_settings",
+        "bs5_resolution",
+        "air_install"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1177-1193",
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:154-178"
+      ],
+      "meomeo_observation": "Width, height, initial orientation, density and skin dimensions are emitted into the AVD and emulator launch arguments.",
+      "acceptance_criteria": [
+        "Preset and custom values are validated, persisted and reflected by Android display metrics after reboot.",
+        "Portrait and landscape boot without a stretched or cropped display frame.",
+        "Changing scale never changes the guest identity or userdata unexpectedly."
+      ]
+    },
+    {
+      "id": "window_fullscreen_multimonitor",
+      "name": "Fullscreen, multi-monitor and window presentation",
+      "name_vi": "Toàn màn hình, nhiều màn hình và trình bày cửa sổ",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air release notes document multi-monitor improvements; Windows 5 settings document fullscreen and display presentation.",
+      "official_sources": [
+        "air_release",
+        "bs5_settings"
+      ],
+      "meomeo_status": "not_implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PlayerView.swift:1-225",
+        "Sources/OrbitApp/OrbitApp.swift:1-120"
+      ],
+      "meomeo_observation": "The current app provides a normal SwiftUI player window. No explicit fullscreen policy, multi-monitor placement or always-on-top/presentation manager was found.",
+      "acceptance_criteria": [
+        "Fullscreen preserves display aspect ratio and restores the prior window frame on exit.",
+        "A device window can move between monitors and remember monitor/scale safely.",
+        "Stop, crash recovery and permission denial leave no off-screen or unclosable window."
+      ]
+    },
+    {
+      "id": "apk_xapk_install_drag_drop",
+      "name": "APK/XAPK installation and drag-and-drop",
+      "name_vi": "Cài APK/XAPK và kéo thả",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents Store/Play Store/APK/XAPK installation and drag-and-drop; Air documents installing games on Mac but the cited Air pages do not establish XAPK parity.",
+      "official_sources": [
+        "bs5_install",
+        "air_install",
+        "bs5_toolbar"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PlayerView.swift:152-158,205-224",
+        "Sources/OrbitApp/AppModel.swift:1140-1245",
+        "Sources/EmulatorPlatform/ADBClient.swift:477-495"
+      ],
+      "meomeo_observation": "The toolbar and one-file drag/drop path install APK through ADB with cancellation/session fencing. XAPK/split-package handling and multi-file import are absent.",
+      "acceptance_criteria": [
+        "A valid APK installs, reports the package result and can be cancelled without stale status.",
+        "XAPK/APKS/split packages either install through a tested bundle path or receive a clear unsupported message.",
+        "Drag/drop validates file type, session epoch and permission errors before touching the guest."
+      ]
+    },
+    {
+      "id": "play_store_store",
+      "name": "Play Store and app-store workflow",
+      "name_vi": "Play Store và luồng cửa hàng ứng dụng",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 documents Store/Play Store installation flows. This does not imply Play Integrity, certification or game access guarantees.",
+      "official_sources": [
+        "air_install",
+        "bs5_install",
+        "bs5_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1155-1158",
+        "Sources/OrbitApp/Views/LibraryView.swift:850-900"
+      ],
+      "meomeo_observation": "The managed package enables its Play Store image and the product has a managed guest package. Account sign-in, downloads and Play Integrity are separate acceptance gates and are not claimed by this source map.",
+      "acceptance_criteria": [
+        "Play Store launches in a fresh managed guest and its package inventory is verified.",
+        "A user can sign in and install/update a harmless test app in a controlled test account.",
+        "The UI reports Store, account and Integrity state separately; no device-model field is presented as an attestation guarantee."
+      ]
+    },
+    {
+      "id": "media_manager_file_sharing",
+      "name": "Media Manager and host/guest file sharing",
+      "name_vi": "Media Manager và chia sẻ tệp host/guest",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document Media Manager import/export of pictures, video and audio plus drag-and-drop sharing.",
+      "official_sources": [
+        "air_media",
+        "bs5_media"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/MediaTransferView.swift:1-465",
+        "Sources/OrbitApp/Views/MediaTransferView.swift:467-574",
+        "Sources/EmulatorPlatform/ADBClient.swift:545-558",
+        "Sources/OrbitApp/Views/PlayerView.swift:182-187,229-233",
+        "Tests/MeoMeoPlayerUITests/MediaTransferPathTests.swift:1-41"
+      ],
+      "meomeo_observation": "The Files & Media sheet lists direct children of the owned guest media folder, imports multiple host files through fenced private-ADB push plus a media-scan broadcast, and exports through fenced private-ADB pull to a temporary file followed by an atomic move. Filename sanitization, extension-preserving collision names, direct-child validation, cancellation cleanup and a permission-recovery hint are present. The four media path tests now pass in the shared Swift suite; a live guest Gallery/file-manager check remains pending.",
+      "runtime_verification": {
+        "state": "source_and_shared_path_tests_passed; live_guest_media_check_pending",
+        "evidence": [
+          "Sources/OrbitApp/Views/MediaTransferView.swift:209-355,362-465",
+          "Sources/OrbitApp/Views/MediaTransferView.swift:467-574",
+          "Tests/MeoMeoPlayerUITests/MediaTransferPathTests.swift:1-41",
+          "Sources/EmulatorPlatform/ADBClient.swift:545-558",
+          "output/current-swift-tests.log"
+        ],
+        "scope_limit": "The shared path tests and source audit cover naming/path policy, fencing and transfer control flow; they do not prove a live ADB push/pull, Android media indexing or Gallery visibility."
+      },
+      "acceptance_criteria": [
+        "Import/export of image, video and audio has a preview, progress, cancellation and destination choice.",
+        "Android Gallery and a file manager can see imported media with correct MIME metadata.",
+        "The app gives a direct repair link when macOS file access permission was denied."
+      ]
+    },
+    {
+      "id": "clipboard",
+      "name": "Two-way clipboard sharing",
+      "name_vi": "Chia sẻ clipboard hai chiều",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air release notes document Cmd+V and Windows 5 settings include host/guest input preferences; clipboard behavior is treated as an explicit capability rather than inferred parity.",
+      "official_sources": [
+        "air_release",
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/AndroidDisplayView.swift:203-240",
+        "Sources/EmulatorPlatform/DisplayBridge.swift:578-585",
+        "Sources/EmulatorCore/DeviceModels.swift:49-80"
+      ],
+      "meomeo_observation": "Cmd-V sends macOS text to Android; Cmd-C/Cut request guest clipboard back; a per-device clipboard toggle exists.",
+      "acceptance_criteria": [
+        "Unicode, multiline and emoji text round-trips in both directions without truncation.",
+        "Disabled clipboard sharing never reads or writes the macOS pasteboard.",
+        "Clipboard errors and a denied permission state point to the relevant repair setting."
+      ]
+    },
+    {
+      "id": "screenshot",
+      "name": "Screenshot capture",
+      "name_vi": "Chụp ảnh màn hình",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents screenshot access from the side toolbar; Air has screenshot-related capture in its product surface/release history.",
+      "official_sources": [
+        "bs5_toolbar",
+        "air_release"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PlayerView.swift:152-155",
+        "Sources/OrbitApp/AppModel.swift:1246-1260",
+        "Sources/EmulatorPlatform/ADBClient.swift:533-537"
+      ],
+      "meomeo_observation": "The player invokes ADB screencap and saves PNG data through an NSSavePanel.",
+      "acceptance_criteria": [
+        "Captured PNG dimensions and orientation match the current guest display.",
+        "A stopped or stale session cannot save a misleading screenshot.",
+        "Save cancellation leaves no partial file and an I/O error is visible in the activity log."
+      ]
+    },
+    {
+      "id": "screen_recording_moments",
+      "name": "Screen recording and highlight/Moments capture",
+      "name_vi": "Quay màn hình và Moments",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents gameplay recording and Moments last-60-second capture; the cited Air sources do not establish parity for this feature.",
+      "official_sources": [
+        "bs5_toolbar",
+        "bs5_recording",
+        "bs5_moments"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/ScreenRecordingController.swift:1-662",
+        "Sources/OrbitApp/Views/PlayerView.swift:162-168,214-233",
+        "Sources/OrbitApp/Resources/settings-catalog.json:4349-4365",
+        "Tests/MeoMeoPlayerUITests/ScreenRecordingTests.swift:1-149"
+      ],
+      "meomeo_observation": "A bounded host-side H.264 movie writer is wired to the decoded display path and the player toolbar exposes recording controls. Four recording tests pass in the shared 161-test Swift run: readable even-dimension H.264 output, cancellation cleanup, no-frame failure cleanup and directory-output rejection. Moments/last-60-second ring-buffer capture, audio muxing, and full live display recording remain pending.",
+      "runtime_verification": {
+        "state": "four_recording_tests_and_shared_full_suite_passed; live_display_capture_pending",
+        "evidence": [
+          "Sources/OrbitApp/ScreenRecordingController.swift:56-445,448-662",
+          "Sources/OrbitApp/Views/PlayerView.swift:162-168,214-233",
+          "Tests/MeoMeoPlayerUITests/ScreenRecordingTests.swift:1-149",
+          "output/current-swift-tests.log"
+        ],
+        "observed_tests": 4,
+        "scope_limit": "The four tests exercise the movie writer with synthetic frames. They do not establish Moments/ring-buffer behavior, audio capture or a long live guest recording."
+      },
+      "acceptance_criteria": [
+        "Start/pause/stop produces a playable file with declared resolution, frame rate and audio choice.",
+        "Moments mode retains a bounded ring buffer and exports the requested interval without unbounded memory use.",
+        "Recording failure or permission denial leaves the emulator usable and provides a repair action."
+      ]
+    },
+    {
+      "id": "audio_microphone_camera",
+      "name": "Audio output, microphone and camera",
+      "name_vi": "Âm thanh, microphone và camera",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents selecting speaker, microphone and camera devices; Air release notes document microphone/camera additions. Exact Air device-routing parity is not assumed from Windows pages.",
+      "official_sources": [
+        "bs5_audio",
+        "bs5_settings",
+        "air_release"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1165-1169,1215-1217",
+        "Sources/OrbitApp/Views/PermissionSettingsView.swift:1-110",
+        "Sources/OrbitApp/Resources/settings-catalog.json:3033-3260"
+      ],
+      "meomeo_observation": "AVD audio input/output and virtual camera flags are emitted, and macOS microphone permission status is inspected. A host device-route selector and verified live audio/camera transport are not complete.",
+      "acceptance_criteria": [
+        "A selected host speaker/microphone/camera is reflected inside Android after a controlled restart.",
+        "macOS denial shows the exact System Settings destination and a re-check action.",
+        "Audio and camera teardown does not crash the host renderer or leave a live capture handle."
+      ]
+    },
+    {
+      "id": "location_gps",
+      "name": "Location/GPS injection",
+      "name_vi": "Thiết lập vị trí/GPS",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents a map-based custom location picker; this is not asserted as an Air feature without an Air-specific source.",
+      "official_sources": [
+        "bs5_location"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PlayerView.swift:160-167,470-482",
+        "Sources/EmulatorPlatform/ADBClient.swift:603-614",
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1172-1175"
+      ],
+      "meomeo_observation": "The device controls open a location sheet and send validated latitude/longitude through the emulator console; the AVD declares GPS hardware.",
+      "acceptance_criteria": [
+        "Valid coordinates reach Android and a location-aware test app observes the new fix.",
+        "Out-of-range values are rejected before any guest command.",
+        "Reset/clear behavior and location permission state are visible to the user."
+      ]
+    },
+    {
+      "id": "battery_rotation_power",
+      "name": "Battery, rotation, volume and power controls",
+      "name_vi": "Pin, xoay, âm lượng và nút nguồn",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 side-toolbar/settings surfaces document device controls; Air device-control parity is not assumed from the cited Air pages.",
+      "official_sources": [
+        "bs5_toolbar",
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PlayerView.swift:159-171,455-482",
+        "Sources/EmulatorPlatform/ADBClient.swift:583-631"
+      ],
+      "meomeo_observation": "The player exposes rotate, volume, power, battery percentage and location controls, backed by key events and emulator/ADB commands.",
+      "acceptance_criteria": [
+        "Each control produces a visible Android state change or a precise unsupported error.",
+        "Battery values remain bounded and do not alter persistent guest identity.",
+        "Rotation updates the display bridge dimensions without stale-frame or input-coordinate mismatch."
+      ]
+    },
+    {
+      "id": "network_proxy_dns_throttle",
+      "name": "Network proxy, DNS, speed and latency controls",
+      "name_vi": "Proxy, DNS, tốc độ và độ trễ mạng",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 Settings documents developer/device settings; the exact network-throttle surface is treated as a Windows 5 reference, not Air parity.",
+      "official_sources": [
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:1185-1187,1227-1250",
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:270-310"
+      ],
+      "meomeo_observation": "Proxy, DNS, network speed and latency are stored and emitted as emulator launch arguments. IPv6/interconnect profiles remain catalog descriptors.",
+      "acceptance_criteria": [
+        "Proxy/DNS/speed/latency values are validated and appear in the exact next launch command.",
+        "A controlled network test reports the configured delay/throttle without claiming a real carrier network.",
+        "Invalid proxy or DNS input is rejected with no partial configuration write."
+      ]
+    },
+    {
+      "id": "device_profile_identity_sim",
+      "name": "Device model, identity and virtual SIM profile",
+      "name_vi": "Model máy, định danh và SIM ảo",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents phone/device-profile settings; the cited BlueStacks sources do not prove that a user-entered IMEI creates hardware trust or attestation.",
+      "official_sources": [
+        "bs5_settings",
+        "air_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorCore/IdentityTools.swift:1-125,152-234",
+        "Sources/EmulatorCore/DeviceModels.swift:60-88",
+        "Sources/EmulatorPlatform/VirtualSIMCompiler.swift:1-70"
+      ],
+      "meomeo_observation": "Six descriptive device presets, format-valid generated serial/IMEI/IMEISV/MAC values and a virtual SIM compiler exist. Source comments explicitly say these values do not allocate a modem/TAC or provide hardware-backed attestation; IMEI is not proven applied to Android.",
+      "acceptance_criteria": [
+        "Selecting a model changes the intended Android build properties and records the exact applied-vs-descriptive fields.",
+        "IMEI/serial/MAC/SIM values are deterministic per instance, validated and applied only where the guest transport proves support.",
+        "The UI clearly separates presentation identity from Google certification/Play Integrity, with no misleading guarantee."
+      ]
+    },
+    {
+      "id": "root_adb_memory_inspection",
+      "name": "Root, ADB and fenced memory inspection",
+      "name_vi": "Root, ADB và đọc bộ nhớ có fence",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 documents ADB/debugging access in Advanced settings. BlueStacks documentation does not establish an equivalent root or memory-reading guarantee; this is a MeoMeo-specific engineering feature.",
+      "official_sources": [
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/ADBClient.swift:350-380,673-776",
+        "Sources/OrbitApp/Views/DeveloperToolsView.swift:180-500",
+        "Sources/OrbitApp/Views/ManagedRootControlsView.swift:1-210",
+        "output/guest-ux/integration-20261017-112218/guest-ux-integration.v1.json"
+      ],
+      "meomeo_observation": "The source contains a managed root broker, PID/start-time and `/proc/<pid>/maps` snapshot fencing, readable ELF selection and bounded memory reads. The passed guest UX report observed root UID 0 and preserved the `dev.meomeoplayer.root` package in the same guest, while this report did not execute a memory probe. This is a controlled development capability, not a Play Integrity claim.",
+      "runtime_verification": {
+        "state": "guest_ux_root_uid_0_and_root_package_preserved; memory_probe_not_in_guest_ux_report",
+        "evidence": [
+          "output/guest-ux/integration-20261017-112218/guest-ux-integration.v1.json",
+          "output/current-swift-tests.log"
+        ],
+        "scope_limit": "Root UID and package preservation do not by themselves prove a successful target-process memory read or a hardware-backed trust verdict."
+      },
+      "acceptance_criteria": [
+        "Root authority, target PID/start time and boot/session fence are verified before a read.",
+        "A maps snapshot is required and changed mappings reject the read rather than silently retrying stale addresses.",
+        "A known 32-byte ELF probe succeeds in the same boot and all errors remain visible in Developer Tools."
+      ]
+    },
+    {
+      "id": "adb_connection_developer_tools",
+      "name": "Private ADB connection and developer routing",
+      "name_vi": "Kết nối ADB riêng và công cụ nhà phát triển",
+      "bluestacks_scope": [
+        "windows5"
+      ],
+      "official_claim": "Windows 5 settings document ADB/debugging access. The vendor documentation does not define MeoMeo's private-server or root-memory contract.",
+      "official_sources": [
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/OrbitApp/ADBConnectionInfo.swift:1-72",
+        "Sources/OrbitApp/Views/DeveloperToolsView.swift:75-105,220-420",
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:350-410,480-520",
+        "Tests/MeoMeoPlayerUITests/ADBConnectionInfoTests.swift:1-47",
+        "output/current-swift-tests.log",
+        "output/design/2026-10-17/live-current/adb-final-offline.png"
+      ],
+      "meomeo_observation": "Each running instance exposes its private loopback ADB server, exact server port and emulator serial. Developer Tools checks the selected endpoint and provides shell-quoted devices, shell and getprop commands; it explicitly avoids adb connect and explains the offline/recovery path. The current live capture reached Developer Tools while the device was stopped, showed the correct offline state and displayed all five native tabs (ADB, Processes, Apps, Logs, Root); no connected endpoint was claimed from that capture.",
+      "runtime_verification": {
+        "state": "shared_tests_passed; private_adb_runtime_measured_on_isolated_gpu_guest; offline_live_ui_verified_after_latest_install",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/GPUValidation/angle-metal-20261017-104536-c5c48020/validation.json",
+          "output/design/2026-10-17/live-current/adb-final-offline.png"
+        ],
+        "observed": {
+          "offline_ui_reachable_while_stopped": true,
+          "native_developer_tabs": ["ADB", "Processes", "Apps", "Logs", "Root"],
+          "endpoint_allocated_in_offline_capture": false,
+          "copy_commands_enabled_in_offline_capture": false
+        },
+        "scope_limit": "The offline screenshot proves the stopped-session recovery surface and tab navigation only. It does not prove a currently connected ADB endpoint, shell execution or root authority in the captured app session."
+      },
+      "acceptance_criteria": [
+        "Starting a device allocates a private loopback ADB server and binds commands to its exact serial.",
+        "Copied devices, shell and property commands target the same -H, -P and -s endpoint and quote user-controlled tokens safely.",
+        "A stopped or replaced session reports the endpoint as stale/offline and points to starting or refreshing the device."
+      ]
+    },
+    {
+      "id": "lightweight_guest_profile",
+      "name": "Lightweight guest profile and reversible provisioning",
+      "name_vi": "Profile Android nhẹ và provision có thể khôi phục",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 settings advertise performance/resource controls. Their documentation does not define MeoMeo's package allowlist, receipt or restoration policy.",
+      "official_sources": [
+        "air_settings",
+        "bs5_settings"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/Resources/lightweight-policy.json:1-180",
+        "Sources/EmulatorPlatform/GuestLightweightProfile.swift:1-760",
+        "Sources/EmulatorPlatform/GuestHomeUpdate.swift:65-230",
+        "Tests/EmulatorCoreTests/GuestLightweightProfileTests.swift:57-160",
+        "Tests/EmulatorCoreTests/GuestUXIntegrationTests.swift:1-220"
+      ],
+      "meomeo_observation": "The source policy keeps Play Store, GMS/GSF, root, Settings, SystemUI, package installation, DocumentsUI, media/storage providers, permissions, WebView and input services. It only permits eight reviewed optional AOSP user apps for disable-user treatment, records a per-instance receipt, verifies the session fence, rolls back failed applies and restores only packages recorded as changed. In the first disposable guest apply, six of the eight optional packages changed to disabled and two were already absent; the later idempotent apply recorded zero changes. The passed Guest UX report preserved root UID 0, the Store, GMS, GSF, DocumentsUI, Latin input, MeoMeoHome and MeoMeoRoot core roles, and hid the navigation bar. A fresh lightweight Azure image build and matched before/after Liên Quân measurements are still pending.",
+      "runtime_verification": {
+        "state": "policy_tests_and_disposable_guest_ux_passed; fresh_lightweight_image_build_pending",
+        "evidence": [
+          "output/current-swift-tests.log",
+          "Tests/GuestOS/test_lightweight_product_policy.py:1-71",
+          "Sources/OrbitApp/Resources/lightweight-policy.json",
+          "output/guest-ux/integration-20261017-111746/EFD3F529-27B3-49E9-88F7-B4670850D6AA/lightweight-profile.v1.json",
+          "output/guest-ux/integration-20261017-112218/EFD3F529-27B3-49E9-88F7-B4670850D6AA/lightweight-profile.v1.json",
+          "output/guest-ux/integration-20261017-112218/guest-ux-integration.v1.json"
+        ],
+        "observed": {
+          "first_apply_changed_optional_packages": 6,
+          "first_apply_absent_optional_packages": 2,
+          "later_idempotent_apply_changed_packages": 0,
+          "root_uid": 0,
+          "navigation_bar_hidden": true,
+          "core_roles_missing_before": [],
+          "core_roles_missing_after": [],
+          "play_store_gms_gsf_root_documentsui_input_preserved": true,
+          "guest_ux_report_status": "passed"
+        },
+        "scope_limit": "The disposable-guest integration validates the policy and receipt behavior on an existing guest. It does not prove that a newly rebuilt lightweight Azure image is smaller/faster, and it provides no Liên Quân, Google sign-in or Play Integrity result."
+      },
+      "acceptance_criteria": [
+        "A rebuilt gaming profile preserves root, Play Store/GMS/GSF, package installation, file access, keyboard and required providers.",
+        "A disposable guest records matched before/after boot, idle and Liên Quân menu/match memory and CPU measurements without hidden process killing.",
+        "Apply, failure rollback and receipt-based restore are verified on the same fenced guest, and full-profile restoration is a deterministic rebuild path."
+      ]
+    },
+    {
+      "id": "snapshots_clone_backup",
+      "name": "Snapshots, restore, clone and backup",
+      "name_vi": "Snapshot, khôi phục, clone và sao lưu",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Air and Windows 5 document instance cloning and user-data/backup-oriented management; exact feature sets differ by product and version.",
+      "official_sources": [
+        "air_instances",
+        "bs5_instances",
+        "bs5_settings"
+      ],
+      "meomeo_status": "implemented",
+      "source_evidence": [
+        "Sources/EmulatorPlatform/AndroidRuntime.swift:511-542",
+        "Sources/OrbitApp/Views/UtilityViews.swift:150-230",
+        "Sources/EmulatorCore/DeviceStore.swift:168-229"
+      ],
+      "meomeo_observation": "The runtime exposes snapshot list/save/load/delete and DeviceStore clone/reset operations. A packaged full backup/restore workflow is not the same as a snapshot and remains a separate product need.",
+      "acceptance_criteria": [
+        "Save/load/delete operates on the selected device only and reports a complete operation result.",
+        "Restoring a snapshot preserves the expected boot/session fence or invalidates stale bridges safely.",
+        "Clone has explicit data-copy semantics and never overwrites the source instance."
+      ]
+    },
+    {
+      "id": "macos_permissions_recovery",
+      "name": "macOS permission guidance and recovery",
+      "name_vi": "Hướng dẫn và khôi phục quyền macOS",
+      "bluestacks_scope": [
+        "air"
+      ],
+      "official_claim": "Air documents Accessibility permission for FPS mouse controls and microphone/camera-related permissions. This map records the recovery UX target, not parity with every BlueStacks permission path.",
+      "official_sources": [
+        "air_mouse_permissions",
+        "air_release"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/OrbitApp/Views/PermissionSettingsView.swift:1-110",
+        "Sources/OrbitApp/Views/PlayerView.swift:330-380"
+      ],
+      "meomeo_observation": "Microphone permission status and a controls-help surface exist. A complete per-capability System Settings deep link/recheck flow for Accessibility, screen recording, camera, microphone and file access is not complete.",
+      "acceptance_criteria": [
+        "After any denial, the affected feature shows one direct Settings destination, current status and a re-check button.",
+        "The app never says permission is fixed before macOS reports it as granted.",
+        "Restarting after permission repair resumes the same device without changing userdata or identity."
+      ]
+    },
+    {
+      "id": "advanced_settings_truth_diagnostics",
+      "name": "Advanced settings truthfulness and diagnostics",
+      "name_vi": "Tính trung thực của settings nâng cao và chẩn đoán",
+      "bluestacks_scope": [
+        "air",
+        "windows5"
+      ],
+      "official_claim": "Both products expose broad settings menus. The implementation target here is explicit capability/apply-state reporting rather than copying every vendor option.",
+      "official_sources": [
+        "air_settings",
+        "bs5_settings",
+        "bs5_toolbar"
+      ],
+      "meomeo_status": "partial",
+      "source_evidence": [
+        "Sources/EmulatorCore/SettingsCatalog.swift:1-120",
+        "Sources/OrbitApp/Resources/settings-catalog.json:1880-3680",
+        "Sources/OrbitApp/Views/DeviceSettingsView.swift:1-330"
+      ],
+      "meomeo_observation": "MeoMeo has a structured settings catalog with apply phase and capability fields, but many advanced rows are deliberately configOnly/unavailable until a runtime adapter exists.",
+      "acceptance_criteria": [
+        "Every editable setting declares whether it is applied at prepare, boot, runtime or is only a descriptor.",
+        "Applying a setting produces a structured success/failure record with the effective value.",
+        "Unavailable settings are disabled or labelled clearly and never imply device, Store or Integrity guarantees."
+      ]
+    }
+  ],
+  "verification": {
+    "recorded_at": "2026-10-17",
+    "automated_tests": {
+      "swift": {
+        "passed": 161,
+        "skipped": 8,
+        "failed": 0,
+        "state": "shared_full_suite_passed",
+        "evidence": "output/current-swift-tests.log"
+      },
+      "python": {
+        "passed": 19,
+        "failed": 0,
+        "state": "python_bridge_passed",
+        "evidence": "output/current-python-tests.log"
+      },
+      "guest_os_policy": {
+        "passed": 3,
+        "skipped": 0,
+        "failed": 0,
+        "state": "passed",
+        "evidence": "Tests/GuestOS/test_lightweight_product_policy.py:1-71"
+      },
+      "azure_guest_builder": {
+        "total": 15,
+        "passed": 14,
+        "skipped": 1,
+        "failed": 0,
+        "state": "passed_with_one_skip",
+        "evidence": [
+          "Tests/AzureGuestBuilder/test_azure_guest_builder.py:1-343",
+          "Tests/AzureGuestBuilder/test_build_android_guest_shell_compat.py:1-300"
+        ]
+      }
+    },
+    "focused_targets": {
+      "screen_recording": {
+        "passed": 4,
+        "failed": 0,
+        "state": "targeted_and_shared_full_suite_passed",
+        "evidence": "Tests/MeoMeoPlayerUITests/ScreenRecordingTests.swift:1-149"
+      },
+      "media_transfer_paths": {
+        "passed": 4,
+        "failed": 0,
+        "state": "shared_full_suite_passed; live_guest_media_check_pending",
+        "evidence": "Tests/MeoMeoPlayerUITests/MediaTransferPathTests.swift:1-41"
+      },
+      "shared_swift_suite": {
+        "passed": 161,
+        "skipped": 8,
+        "failed": 0,
+        "state": "passed",
+        "current_attempt_evidence": "output/current-swift-tests.log",
+        "current_attempt_note": "All shared Swift targets passed; the eight skips are the existing opt-in runtime/UI checks recorded in the log."
+      }
+    },
+    "installed_app": {
+      "path": "/Users/nguyenducnhat/Applications/MeoMeoPlayer.app",
+      "executable_sha256": "cca2bd5742ccad48561425a7387976156200308181fefb39fcaf490f3f4a20b6",
+      "codesign_verified": true,
+      "state": "installed_not_launched",
+      "evidence": "output/current-app-install.json"
+    },
+    "live_ui": {
+      "state": "developer_tools_offline_ui_verified_after_latest_install",
+      "last_capture_note": "Developer Tools was reachable with Cmd+Option+D while the device was stopped. The ADB tab correctly showed no running session, no allocated endpoint and disabled copy commands; all five native Developer Tools tabs were visible: ADB, Processes, Apps, Logs and Root. This verifies the offline UI path only, not a connected live ADB session.",
+      "evidence": [
+        "output/design/2026-10-17/live-current/adb-final-offline.png",
+        "Sources/OrbitApp/Views/DeveloperToolsView.swift:75-105"
+      ]
+    },
+    "claims_excluded": [
+      "No full BlueStacks or BlueStacks Air parity claim.",
+      "No commercial-game, Liên Quân, Play Store sign-in/download or Play Integrity claim.",
+      "No device certificate, hardware-backed attestation or IMEI-based trust claim."
+    ]
+  },
+  "summary": {
+    "feature_count": 32,
+    "status_counts": {
+      "implemented": 14,
+      "partial": 14,
+      "not_implemented": 4
+    },
+    "notable_gaps": [
+      "Macro recording, persistence, import/export, repeat count and interval exist, but scheduling, infinite mode and command-level editing remain absent.",
+      "Input transport, pinch, scroll, keyboard and native three-button navigation are implemented in source; live app and physical-trackpad verification remains a separate gate.",
+      "The lightweight policy and reversible receipt path passed disposable-guest integration: the first apply disabled six optional packages while two were absent, and the later apply was idempotent with zero changes. A fresh lightweight Azure image build and matched before/after Liên Quân measurements are still pending.",
+      "ADB Developer Tools now routes to the per-instance private server and copies exact commands. A live stopped-device capture verified the offline state and all five native tabs; a connected endpoint, shell execution and root session still need a running-device proof.",
+      "Screen recording now has a bounded H.264 writer, player controls and four focused target tests passing in the shared Swift suite; Moments/ring-buffer capture, audio muxing and live guest recording remain pending.",
+      "Files & Media now has a user-facing import/export sheet with fenced private-ADB transfers, path safety, progress/cancel and permission guidance; the four path tests pass in the shared Swift suite, while live guest media indexing and Gallery/file-manager visibility remain pending.",
+      "No Air evidence was used to promise Windows 5 macro scheduler, sync operations, XAPK or gamepad parity.",
+      "Model/IMEI/SIM fields are configuration and virtual identity work; they do not create hardware-backed attestation or Play Integrity verdicts.",
+      "Play Store, sign-in, game downloads, commercial games and Play Integrity remain separate acceptance gates.",
+      "The canonical angle-metal2 package was verified and installed with the previous release preserved and production userdata unchanged. The controlled host-only checkpoint reached 1,770.001 of the 1,800 seconds target with 106,201 nonzero frames and zero RPC errors before polling paused; this is not a continuous 30-minute or post-install production-boot claim.",
+      "The fresh lightweight full-image Azure build has not been built yet, and final curated APK 1702 remains pending."
+    ]
+  },
+  "vietnamese_summary": [
+    "BlueStacks Air có tài liệu riêng cho Mac/Apple Silicon về điều khiển bàn phím/trackpad, tay cầm, multi-instance, Media Manager và settings. BlueStacks 5 có bộ tài liệu Windows rộng hơn, đặc biệt là Macro Manager, Sync operations, XAPK, quay màn hình và nhiều tuỳ chọn gamepad; không được tự suy ra các mục này có trên Air.",
+    "MeoMeo hiện đã có input chuột/bàn phím/cuộn/pinch với transport có giới hạn, navigation ba nút vật lý trên host, clipboard, APK, screenshot, location, battery/rotation, CPU/RAM, network cơ bản, snapshot/clone và root/ADB đọc bộ nhớ có fence.",
+    "Macro DSL kiểu AppleScript, controller, Macro Manager, ghi sự kiện, import/export, lặp và interval đã có ở source; scheduler, infinite mode và editor thao tác cấp lệnh vẫn còn thiếu.",
+    "Profile nhẹ giữ Play Store/GMS/GSF/root và provider cần thiết, chỉ disable-user nhóm app AOSP đã review, có receipt và restore. Guest UX integration đã pass: root UID 0, navigation bar ẩn, Store/GMS/GSF/DocumentsUI/Latin input/MeoMeoHome/MeoMeoRoot được giữ; lần apply đầu đổi sáu gói và có hai gói vắng, lần apply sau idempotent với 0 thay đổi. Fresh lightweight Azure image và đo trước/sau Liên Quân vẫn chưa có.",
+    "Các phần cần làm tiếp để đạt UX kiểu emulator thương mại là controls editor/overlay hoàn chỉnh, gamepad, multi-instance manager/batch/sync, xác nhận Gallery/file-manager qua media transfer, Moments/audio/live recording, audio route/camera host, scheduler macro và recovery quyền macOS.",
+    "ADB Developer Tools đã có định tuyến private ADB theo instance, lệnh copy đúng endpoint/serial và đường khôi phục offline. Live capture khi guest dừng đã xác nhận trạng thái Offline cùng đủ năm tab ADB, Processes, Apps, Logs, Root; kết nối endpoint đang chạy vẫn cần bằng chứng riêng.",
+    "Files & Media đã có sheet import/export, fenced private-ADB push/pull, progress/cancel, tên tệp an toàn và hướng dẫn khôi phục quyền; bốn path test đã pass trong shared Swift suite, còn media index/Gallery/file-manager trên guest thật vẫn chờ.",
+    "Quay màn hình đã có writer H.264 giới hạn bộ nhớ, session fence và bốn focused test pass trong shared Swift suite; Moments/ring buffer, audio muxing và live guest capture chưa được xác nhận.",
+    "IMEI, model, serial, MAC và SIM ảo phải được hiển thị đúng phạm vi: có thể là profile/giá trị ảo được lưu hoặc áp dụng một phần; chúng không chứng minh thiết bị vật lý, device certificate hay Play Integrity.",
+    "ANGLE Metal2 đã được cài canonical package, giữ release cũ và không đổi hash userdata. Host-only checkpoint đạt 1.770,001 giây, 106.201 frame khác 0 và 0 RPC error nhưng dừng trước mốc 1.800 giây; không gọi đây là soak liên tục 30 phút hay production boot sau cài đặt.",
+    "Mỗi mục trong bản đồ đã có acceptance criteria độc lập. Chỉ nâng status sau khi kiểm thử hành vi đó trên guest thật và ghi lại apply-state, lỗi và khả năng khôi phục; APK curated 1702 vẫn còn pending."
+  ]
+}

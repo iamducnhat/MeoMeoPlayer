@@ -1,0 +1,2455 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstanceSpec draft 0.1 — requested editable configuration",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "desired_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "requirements": {
+      "type": "object",
+      "properties": {
+        "root_required": {
+          "const": true
+        },
+        "process_memory_reader_required": {
+          "const": true
+        },
+        "same_guest_and_live_session_required": {
+          "const": true
+        }
+      },
+      "required": [
+        "root_required",
+        "process_memory_reader_required",
+        "same_guest_and_live_session_required"
+      ],
+      "additionalProperties": false
+    },
+    "identity_seed_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "profile_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "model",
+              "input",
+              "app_compatibility",
+              "image"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution_state": {
+            "enum": [
+              "unresolved",
+              "pinned"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "version",
+          "digest",
+          "resolution_state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "properties": {
+        "vm_runtime": {
+          "type": "object",
+          "properties": {
+            "vm_active_instance_count": {
+              "type": "integer",
+              "minimum": 1,
+              "x-dynamic-bounds": {
+                "max": "host_resource_limit"
+              },
+              "title": "Số VM hoạt động đồng thời",
+              "description": "Giữ số VM đang chạy trong phiên.",
+              "default": 1,
+              "x-setting-id": "vm_active_instance_count",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "<= host policy after current free-memory check"
+              ]
+            },
+            "vm_runtime_backend": {
+              "enum": [
+                "qemu_android_arm64",
+                "custom_hvf_android",
+                "virtualization_framework_guest"
+              ],
+              "title": "Backend runtime",
+              "description": "Chọn lớp chạy Android ARM64.",
+              "default": "qemu_android_arm64",
+              "x-setting-id": "vm_runtime_backend",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "vm_boot_mode": {
+              "enum": [
+                "cold_boot",
+                "quick_boot",
+                "restored_snapshot"
+              ],
+              "title": "Chế độ boot",
+              "description": "Chọn boot sạch hay khôi phục.",
+              "default": "quick_boot",
+              "x-setting-id": "vm_boot_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "vm_pause_resume": {
+              "type": "boolean",
+              "title": "Cho phép pause/resume VM",
+              "description": "Tạm dừng và tiếp tục VM.",
+              "default": true,
+              "x-setting-id": "vm_pause_resume",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "vm_instance_isolation": {
+              "enum": [
+                "strict",
+                "shared_readonly_artifacts",
+                "developer_shared_state"
+              ],
+              "title": "Mức cô lập instance",
+              "description": "Tách dữ liệu, cổng và quyền giữa instance.",
+              "default": "strict",
+              "x-setting-id": "vm_instance_isolation",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "vm_console_mode": {
+              "enum": [
+                "gui",
+                "headless",
+                "debug_console"
+              ],
+              "title": "Chế độ console",
+              "description": "Chọn UI chơi, chạy nền hoặc debug.",
+              "default": "gui",
+              "x-setting-id": "vm_console_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "host_resources": {
+          "type": "object",
+          "properties": {
+            "host_vcpu_count": {
+              "type": "integer",
+              "minimum": 1,
+              "x-dynamic-bounds": {
+                "max": "host_available_vcpu"
+              },
+              "title": "Số vCPU mỗi VM",
+              "description": "Cấp CPU cho guest.",
+              "default": 4,
+              "x-setting-id": "host_vcpu_count",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": [
+                "default candidate 4",
+                "re-evaluate against active VM count"
+              ]
+            },
+            "guest_memory_mib": {
+              "type": "integer",
+              "minimum": 2048,
+              "x-dynamic-bounds": {
+                "max": "host_memory_budget_mib"
+              },
+              "title": "RAM guest mỗi VM",
+              "description": "Cấp RAM Android guest.",
+              "default": 4096,
+              "x-setting-id": "guest_memory_mib",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": [
+                "default candidate 4096",
+                "must leave host headroom"
+              ]
+            },
+            "host_memory_budget_policy": {
+              "enum": [
+                "auto_free_memory_guard",
+                "manual_budget",
+                "conservative_18gb_profile"
+              ],
+              "title": "Chính sách ngân sách RAM host",
+              "description": "Tính ngân sách theo RAM trống/workload.",
+              "default": "auto_free_memory_guard",
+              "x-setting-id": "host_memory_budget_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "host_cpu_scheduler_policy": {
+              "enum": [
+                "balanced",
+                "performance_while_focused",
+                "background_efficiency"
+              ],
+              "title": "Scheduler host",
+              "description": "Cân bằng frame time, nhiệt và pin.",
+              "default": "balanced",
+              "x-setting-id": "host_cpu_scheduler_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "guest_memory_ballooning": {
+              "type": "boolean",
+              "title": "Cho phép ballooning RAM",
+              "description": "Thu hồi/cấp RAM động.",
+              "default": true,
+              "x-setting-id": "guest_memory_ballooning",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "host_power_policy": {
+              "enum": [
+                "balanced",
+                "plugged_performance",
+                "battery_efficiency"
+              ],
+              "title": "Chính sách điện/nhiệt",
+              "description": "Điều chỉnh ưu tiên hiệu năng/nhiệt.",
+              "default": "balanced",
+              "x-setting-id": "host_power_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "host_free_memory_guard": {
+              "enum": [
+                "auto_os_aware",
+                "warn_then_pause_new_vm",
+                "never_start_if_low"
+              ],
+              "title": "Bảo vệ RAM trống",
+              "description": "Ngăn mở thêm VM khi host thiếu RAM.",
+              "default": "auto_os_aware",
+              "x-setting-id": "host_free_memory_guard",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "android_image_model": {
+          "type": "object",
+          "properties": {
+            "android_api_level": {
+              "enum": [
+                33,
+                34,
+                35
+              ],
+              "title": "Android API level",
+              "description": "Chọn API target image.",
+              "default": 35,
+              "x-setting-id": "android_api_level",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "system_image_source": {
+              "enum": [
+                "aosp_arm64_userdebug",
+                "aosp_arm64_eng",
+                "google_apis_arm64",
+                "google_play_arm64",
+                "vendor_oem_image"
+              ],
+              "title": "Nguồn system image",
+              "description": "Chọn image kiểm soát root hoặc có GMS.",
+              "default": "aosp_arm64_userdebug",
+              "x-setting-id": "system_image_source",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "external_dependency",
+              "x-semantic-constraints": []
+            },
+            "kernel_variant": {
+              "enum": [
+                "generic_android",
+                "project_debug_kernel",
+                "vendor_kernel"
+              ],
+              "title": "Biến thể kernel",
+              "description": "Chọn kernel/driver cần cho VM.",
+              "default": "project_debug_kernel",
+              "x-setting-id": "kernel_variant",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "root_image_flavor": {
+              "enum": [
+                "userdebug",
+                "eng",
+                "release_signed"
+              ],
+              "title": "Flavor image root",
+              "description": "Chọn userdebug/eng có đường root chủ đích.",
+              "default": "userdebug",
+              "x-setting-id": "root_image_flavor",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "selinux_policy_source": {
+              "enum": [
+                "project_memory_service_policy",
+                "aosp_default_policy",
+                "vendor_policy"
+              ],
+              "title": "Nguồn SELinux policy",
+              "description": "Gắn policy cho memory service.",
+              "default": "project_memory_service_policy",
+              "x-setting-id": "selinux_policy_source",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "device_model_profile": {
+          "type": "object",
+          "properties": {
+            "model_preset": {
+              "enum": [
+                "pixel_8_api35_like",
+                "pixel_7a_api34_like",
+                "galaxy_s23_api34_like",
+                "xiaomi_13_api33_like",
+                "generic_tablet_api35",
+                "custom_profile"
+              ],
+              "title": "Model preset mô phỏng",
+              "description": "Chọn tập thuộc tính model.",
+              "default": "custom_profile",
+              "x-setting-id": "model_preset",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "manufacturer_label": {
+              "type": "string",
+              "title": "Nhãn manufacturer mô phỏng",
+              "description": "Nhãn manufacturer cho compatibility test.",
+              "default": "Generic",
+              "x-setting-id": "manufacturer_label",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "agree with model_preset unless custom_profile"
+              ]
+            },
+            "brand_label": {
+              "type": "string",
+              "title": "Nhãn brand mô phỏng",
+              "description": "Nhãn brand nhất quán model.",
+              "default": "generic",
+              "x-setting-id": "brand_label",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "agree with model_preset unless custom_profile"
+              ]
+            },
+            "model_label": {
+              "type": "string",
+              "title": "Nhãn model mô phỏng",
+              "description": "Nhãn model cho compatibility test.",
+              "default": "Custom Android (simulated)",
+              "x-setting-id": "model_label",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "agree with model_preset unless custom_profile"
+              ]
+            },
+            "screen_profile": {
+              "enum": [
+                "phone_20_9",
+                "phone_19_9",
+                "tablet_16_10",
+                "custom_derived"
+              ],
+              "title": "Hình học màn hình theo model",
+              "description": "Chọn tỷ lệ màn hình/capability.",
+              "default": "custom_derived",
+              "x-setting-id": "screen_profile",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "device_nickname": {
+              "type": "string",
+              "title": "Tên VM",
+              "description": "Tên launcher/ADB list.",
+              "default": "LienQuan-Dev",
+              "x-setting-id": "device_nickname",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "non-empty",
+                "unique among profiles"
+              ]
+            },
+            "profile_consistency_check": {
+              "type": "boolean",
+              "title": "Kiểm tra profile nhất quán",
+              "description": "Cảnh báo model/display/capability mâu thuẫn.",
+              "default": true,
+              "x-setting-id": "profile_consistency_check",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "per_app_compatibility_profile": {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet.",
+              "title": "Compatibility profile theo từng app",
+              "description": "Cho phép package dùng compatibility profile riêng khi cần, với fallback về model global.",
+              "default": {
+                "mode": "inherit_global",
+                "rules": []
+              },
+              "x-setting-id": "per_app_compatibility_profile",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "keys are observed package names",
+                "values reference existing simulated profile IDs",
+                "must not alter read_only trust status"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "identity_telephony": {
+          "type": "object",
+          "properties": {
+            "identity_telephony_bundle": {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet.",
+              "title": "IdentityBundle / logical modem và SIM records",
+              "description": "Cho phép user chọn manual test fixture hoặc generated virtual identity có format/Luhn/provenance trong canonical graph; thay đổi stage khi guest dừng, dùng IdentityChangePlan + reboot, giữ equipment IMEI/serial qua normal reboot và same-device factory reset, đồng thời reset guest userdata/provider-scoped IDs theo Android lifecycle.",
+              "default": {
+                "identity_epoch": 1,
+                "identity_provider": "virtual_backend",
+                "slot_subscription_mode": "single_sim",
+                "model_ref": {
+                  "profile_id": "custom_profile",
+                  "source": "device_model_profile"
+                },
+                "hardware": {
+                  "serial": null,
+                  "serial_aliases": [],
+                  "hardware_identity_epoch": 1,
+                  "source_status": "virtual"
+                },
+                "logical_modems": [
+                  {
+                    "modem_id": "modem0",
+                    "imei": null,
+                    "ui_alias": "IMEI1",
+                    "imeisv": null,
+                    "meid": null,
+                    "tac_evidence": null,
+                    "radio_firmware_version": null,
+                    "radio_capabilities": {
+                      "gsm": false,
+                      "lte": false,
+                      "five_g": false,
+                      "cdma": false,
+                      "voice": false,
+                      "sms": false,
+                      "ims": false
+                    },
+                    "identity_provenance": "unknown"
+                  }
+                ],
+                "sim_slots": [
+                  {
+                    "slot_id": "slot0",
+                    "modem_ref": "modem0",
+                    "port_index": null,
+                    "inserted": false,
+                    "uicc_profile_ref": null,
+                    "subscription_ref": null,
+                    "slot_state": "empty",
+                    "slot_index": 0
+                  }
+                ],
+                "sim_profiles": [],
+                "links": [
+                  {
+                    "link_id": "wifi0",
+                    "interface_kind": "wifi",
+                    "guest_mac": null,
+                    "randomization_policy": "stable_instance",
+                    "host_mac_exposure": "never"
+                  },
+                  {
+                    "link_id": "bluetooth0",
+                    "interface_kind": "bluetooth",
+                    "guest_mac": null,
+                    "randomization_policy": "stable_instance",
+                    "host_mac_exposure": "never"
+                  }
+                ],
+                "app_scope_policy": {
+                  "android_id_scope": "signing_key_user_device",
+                  "android_id_reset_policy": "android_framework_semantics",
+                  "gaid_policy": "provider_observation",
+                  "app_set_id_policy": "provider_observation",
+                  "gsf_android_id_policy": "provider_observation",
+                  "app_sdk_id_policy": "provider_observation"
+                },
+                "provenance": [],
+                "field_input_policies": {
+                  "hardware.serial": {
+                    "mode": "generated_virtual",
+                    "source_ref": "identity_seed_ref",
+                    "stability": "identity_epoch",
+                    "nullable": true
+                  },
+                  "logical_modems[0].imei": {
+                    "mode": "generated_virtual",
+                    "source_ref": "identity_seed_ref",
+                    "stability": "identity_epoch",
+                    "nullable": true
+                  },
+                  "logical_modems[0].imeisv": {
+                    "mode": "generated_virtual",
+                    "source_ref": "identity_seed_ref+image_revision",
+                    "stability": "identity_epoch_and_image_revision",
+                    "nullable": true
+                  },
+                  "logical_modems[0].meid": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "identity_epoch",
+                    "nullable": true
+                  },
+                  "sim_slots[0].slot_state": {
+                    "mode": "manual",
+                    "source_ref": "identity_change_plan",
+                    "stability": "identity_epoch",
+                    "nullable": false
+                  },
+                  "sim_slots[0].subscription_ref": {
+                    "mode": "read_only",
+                    "source_ref": "framework_subscription_manager",
+                    "stability": "framework_defined",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].iccid": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].imsi": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].msisdn": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].mcc": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].mnc": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "sim_profiles[new].operator_name": {
+                    "mode": "null_until_resolved",
+                    "source_ref": null,
+                    "stability": "profile_ref",
+                    "nullable": true
+                  },
+                  "links[0].guest_mac": {
+                    "mode": "null_until_resolved",
+                    "source_ref": "virtual_link_backend",
+                    "stability": "identity_epoch",
+                    "nullable": true
+                  },
+                  "links[0].randomization_policy": {
+                    "mode": "manual",
+                    "source_ref": "identity_change_plan",
+                    "stability": "provider_defined",
+                    "nullable": false
+                  },
+                  "links[1].guest_mac": {
+                    "mode": "null_until_resolved",
+                    "source_ref": "virtual_link_backend",
+                    "stability": "identity_epoch",
+                    "nullable": true
+                  },
+                  "links[1].randomization_policy": {
+                    "mode": "manual",
+                    "source_ref": "identity_change_plan",
+                    "stability": "provider_defined",
+                    "nullable": false
+                  },
+                  "app_scope_policy.android_id_scope": {
+                    "mode": "manual",
+                    "source_ref": "android_framework_settings_provider",
+                    "stability": "framework_defined",
+                    "nullable": false
+                  },
+                  "app_scope_policy.android_id_reset_policy": {
+                    "mode": "manual",
+                    "source_ref": "android_framework_settings_provider",
+                    "stability": "framework_defined",
+                    "nullable": false
+                  },
+                  "app_scope_policy.gaid_policy": {
+                    "mode": "external_provider",
+                    "source_ref": "gms_or_provider",
+                    "stability": "provider_defined",
+                    "nullable": true
+                  },
+                  "app_scope_policy.app_set_id_policy": {
+                    "mode": "external_provider",
+                    "source_ref": "gms_or_provider",
+                    "stability": "provider_defined",
+                    "nullable": true
+                  },
+                  "app_scope_policy.gsf_android_id_policy": {
+                    "mode": "external_provider",
+                    "source_ref": "gms_or_provider",
+                    "stability": "provider_defined",
+                    "nullable": true
+                  },
+                  "app_scope_policy.app_sdk_id_policy": {
+                    "mode": "external_provider",
+                    "source_ref": "app_or_sdk_provider",
+                    "stability": "provider_defined",
+                    "nullable": true
+                  }
+                },
+                "lifecycle": {
+                  "normal_reboot": "preserve_identity_and_app_scope",
+                  "same_device_factory_reset": "keep_equipment_identity_reset_guest_userdata_scoped_ids",
+                  "clone_new_device": "new_identity_epoch_and_identity_bundle",
+                  "snapshot_restore_same_device": "restore_identity_and_userdata_state",
+                  "identity_change": "new_identity_epoch_reboot_required"
+                }
+              },
+              "x-setting-id": "identity_telephony_bundle",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "root_memory_access": {
+          "type": "object",
+          "properties": {
+            "root_mode": {
+              "enum": [
+                "enabled",
+                "disabled"
+              ],
+              "title": "Root guest",
+              "description": "Bật root cho game session và memory service.",
+              "default": "enabled",
+              "x-setting-id": "root_mode",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "adbd_privilege": {
+              "enum": [
+                "root",
+                "shell"
+              ],
+              "title": "Quyền adbd",
+              "description": "Cho phép ADB root trong userdebug/eng.",
+              "default": "root",
+              "x-setting-id": "adbd_privilege",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "su_interface": {
+              "enum": [
+                "disabled",
+                "explicit_root_service",
+                "app_grant_prompt"
+              ],
+              "title": "Giao diện su",
+              "description": "Cấp root cho service được chọn.",
+              "default": "explicit_root_service",
+              "x-setting-id": "su_interface",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "selinux_enforcement": {
+              "enum": [
+                "enforcing",
+                "permissive_dev_only"
+              ],
+              "title": "SELinux enforcement",
+              "description": "Giữ policy enforcing; permissive chỉ bring-up.",
+              "default": "enforcing",
+              "x-setting-id": "selinux_enforcement",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "memory_service_enabled": {
+              "type": "boolean",
+              "title": "Memory service bật",
+              "description": "Bật privileged service đọc process memory cùng session.",
+              "default": true,
+              "x-setting-id": "memory_service_enabled",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_service_domain": {
+              "enum": [
+                "dedicated_memory_reader_domain",
+                "root_shell_domain"
+              ],
+              "title": "SELinux domain memory service",
+              "description": "Giới hạn service bằng domain riêng.",
+              "default": "dedicated_memory_reader_domain",
+              "x-setting-id": "memory_service_domain",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "memory_target_process_selection": {
+              "enum": [
+                "package_name",
+                "pid",
+                "foreground_pid",
+                "uid"
+              ],
+              "title": "Cách chọn process",
+              "description": "Chọn đúng process để tránh đọc nhầm.",
+              "default": "package_name",
+              "x-setting-id": "memory_target_process_selection",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_read_method": {
+              "enum": [
+                "process_vm_readv",
+                "proc_pid_mem",
+                "fallback_both"
+              ],
+              "title": "Phương thức đọc",
+              "description": "Chọn API read phù hợp policy/kernel.",
+              "default": "fallback_both",
+              "x-setting-id": "memory_read_method",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "memory_region_filter": {
+              "enum": [
+                "readable_private",
+                "readable_all_mapped",
+                "heap_stack_modules_only",
+                "custom_maps_filter"
+              ],
+              "title": "Bộ lọc region",
+              "description": "Giới hạn scan/dump theo maps/quyền read.",
+              "default": "readable_private",
+              "x-setting-id": "memory_region_filter",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_scan_budget": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 2048,
+              "title": "Ngân sách scan",
+              "description": "Tổng dung lượng bytes được phép đọc trong mỗi lần scan; không phải kích thước một chunk.",
+              "default": 256,
+              "x-setting-id": "memory_scan_budget",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "<= guest_memory_mib",
+                "<= host scan budget"
+              ]
+            },
+            "memory_scan_rate_limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64,
+              "title": "Giới hạn tốc độ scan",
+              "description": "Giảm tranh chấp memory bandwidth khi vừa scan vừa chơi.",
+              "default": 8,
+              "x-setting-id": "memory_scan_rate_limit",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "applies to aggregate scan reads",
+                "must yield to foreground VM scheduling"
+              ]
+            },
+            "memory_scan_time_slice": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 1000,
+              "title": "Time slice tối đa mỗi lượt scan",
+              "description": "Chia scan thành lượt ngắn thay vì burst 256 MiB.",
+              "default": 50,
+              "x-setting-id": "memory_scan_time_slice",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "scheduler may yield before the limit",
+                "must remain below the configured session responsiveness budget"
+              ]
+            },
+            "memory_scan_backpressure_policy": {
+              "enum": [
+                "yield_to_game",
+                "pause_scan_on_overrun",
+                "bounded_queue"
+              ],
+              "title": "Backpressure khi game foreground",
+              "description": "Ưu tiên frame/input của game khi scan chạm ngân sách thời gian.",
+              "default": "yield_to_game",
+              "x-setting-id": "memory_scan_backpressure_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_chunk_size": {
+              "enum": [
+                "64KiB",
+                "256KiB",
+                "1MiB"
+              ],
+              "title": "Kích thước chunk",
+              "description": "Điều chỉnh throughput/partial read.",
+              "default": "256KiB",
+              "x-setting-id": "memory_chunk_size",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_partial_read_policy": {
+              "enum": [
+                "report_and_continue",
+                "fail_region",
+                "zero_fill_for_export"
+              ],
+              "title": "Xử lý partial read",
+              "description": "Ghi nhận vùng lỗi, không giả dữ liệu đầy đủ.",
+              "default": "report_and_continue",
+              "x-setting-id": "memory_partial_read_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_consistency_policy": {
+              "enum": [
+                "best_effort",
+                "double_sample_same_region",
+                "stop_on_maps_change"
+              ],
+              "title": "Memory consistency",
+              "description": "Phát hiện region đổi khi đọc.",
+              "default": "double_sample_same_region",
+              "x-setting-id": "memory_consistency_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "memory_watch_interval": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 10000,
+              "title": "Chu kỳ watch",
+              "description": "Theo dõi địa chỉ đã chọn.",
+              "default": 250,
+              "x-setting-id": "memory_watch_interval",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                ">= scheduler tick"
+              ]
+            },
+            "memory_watch_target_limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "title": "Số địa chỉ watch",
+              "description": "Giới hạn target để tránh load vô hạn.",
+              "default": 256,
+              "x-setting-id": "memory_watch_target_limit",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "bounded by host/UI"
+              ]
+            },
+            "memory_dump_format": {
+              "enum": [
+                "raw_with_manifest",
+                "raw_only",
+                "compressed_zstd"
+              ],
+              "title": "Định dạng dump",
+              "description": "Xuất bytes kèm maps/PID/time/lỗi.",
+              "default": "raw_with_manifest",
+              "x-setting-id": "memory_dump_format",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "memory_write_or_injection": {
+              "enum": [
+                "blocked"
+              ],
+              "title": "Write/injection process memory",
+              "description": "Memory tooling chỉ read-only.",
+              "default": "blocked",
+              "x-setting-id": "memory_write_or_injection",
+              "x-apply-phase": "runtime",
+              "x-support-status": "unsupported",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "play_integrity_status": {
+          "type": "object",
+          "properties": {
+            "gms_distribution_mode": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "licensed_google_play",
+                    "google_apis_developer_image",
+                    "aosp_no_gms"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chế độ Google services",
+              "description": "Chọn image/GMS path cho Play Store/Integrity.",
+              "default": null,
+              "x-setting-id": "gms_distribution_mode",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "external_dependency",
+              "x-semantic-constraints": []
+            },
+            "play_integrity_probe": {
+              "enum": [
+                "disabled",
+                "standard_api_read_only",
+                "classic_api_read_only"
+              ],
+              "title": "Probe Play Integrity read-only",
+              "description": "Ghi nhận token/verdict qua flow hợp lệ.",
+              "default": "standard_api_read_only",
+              "x-setting-id": "play_integrity_probe",
+              "x-apply-phase": "runtime",
+              "x-support-status": "external_dependency",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "graphics_rendering": {
+          "type": "object",
+          "properties": {
+            "graphics_backend": {
+              "enum": [
+                "auto",
+                "gfxstream",
+                "angle_moltenvk",
+                "swiftshader",
+                "software_fallback"
+              ],
+              "title": "Graphics backend",
+              "description": "Chọn đường render guest-to-Mac.",
+              "default": "auto",
+              "x-setting-id": "graphics_backend",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "gles_api_level": {
+              "enum": [
+                "3.0",
+                "3.1",
+                "3.2"
+              ],
+              "title": "GLES API capability",
+              "description": "Chọn GLES capability khai báo.",
+              "default": "3.2",
+              "x-setting-id": "gles_api_level",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "vulkan_path": {
+              "enum": [
+                "disabled",
+                "gfxstream_vulkan",
+                "moltenvk_host",
+                "auto"
+              ],
+              "title": "Vulkan path",
+              "description": "Chọn Vulkan transport nếu hỗ trợ.",
+              "default": "auto",
+              "x-setting-id": "vulkan_path",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "render_scale": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 2,
+              "title": "Render scale",
+              "description": "Đổi render nội bộ với UI resolution.",
+              "default": 1,
+              "x-setting-id": "render_scale",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": [
+                "clamp to backend-supported values"
+              ]
+            },
+            "shader_cache_policy": {
+              "enum": [
+                "persistent",
+                "session_only",
+                "disabled"
+              ],
+              "title": "Shader cache",
+              "description": "Giảm compile stutter.",
+              "default": "persistent",
+              "x-setting-id": "shader_cache_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "frame_pacing_target": {
+              "enum": [
+                30,
+                60,
+                90,
+                120,
+                144,
+                "custom"
+              ],
+              "title": "FPS request/frame pacing",
+              "description": "Yêu cầu pacing; không ép game quảng cáo FPS.",
+              "default": 60,
+              "x-setting-id": "frame_pacing_target",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "force_fps_unlock": {
+              "enum": [
+                "blocked"
+              ],
+              "title": "Force unlock FPS",
+              "description": "Chặn sửa APK/hook/force unlock.",
+              "default": "blocked",
+              "x-setting-id": "force_fps_unlock",
+              "x-apply-phase": "runtime",
+              "x-support-status": "unsupported",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "display_window": {
+          "type": "object",
+          "properties": {
+            "guest_resolution": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "additionalProperties": false,
+              "title": "Độ phân giải guest",
+              "description": "Độ phân giải chơi candidate.",
+              "default": {
+                "width": 1600,
+                "height": 900
+              },
+              "x-setting-id": "guest_resolution",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "custom preserves supported aspect ratio"
+              ]
+            },
+            "guest_dpi": {
+              "type": "integer",
+              "minimum": 120,
+              "maximum": 560,
+              "title": "DPI guest",
+              "description": "Mật độ UI/touch coordinates.",
+              "default": 320,
+              "x-setting-id": "guest_dpi",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "supported by image/display service"
+              ]
+            },
+            "guest_orientation": {
+              "enum": [
+                "landscape",
+                "portrait",
+                "auto"
+              ],
+              "title": "Orientation",
+              "description": "Hướng chính cho Liên Quân.",
+              "default": "landscape",
+              "x-setting-id": "guest_orientation",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "window_mode": {
+              "enum": [
+                "windowed",
+                "fullscreen",
+                "borderless_fullscreen"
+              ],
+              "title": "Window mode",
+              "description": "Cửa sổ hoặc full screen macOS.",
+              "default": "windowed",
+              "x-setting-id": "window_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "retina_scale": {
+              "enum": [
+                "1x",
+                "2x",
+                "match_host"
+              ],
+              "title": "Retina scale",
+              "description": "Giữ pixel density trên Retina.",
+              "default": "match_host",
+              "x-setting-id": "retina_scale",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "controls_mapping": {
+          "type": "object",
+          "properties": {
+            "mapping_profile": {
+              "enum": [
+                "lienquan_vn_default",
+                "generic_moba",
+                "custom"
+              ],
+              "title": "Mapping profile",
+              "description": "Bộ mapping ban đầu.",
+              "default": "lienquan_vn_default",
+              "x-setting-id": "mapping_profile",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "left_stick_mapping": {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet.",
+              "title": "Mapping joystick trái",
+              "description": "Map WASD/left stick thành touch joystick.",
+              "default": {
+                "preset_id": "lienquan_vn_default",
+                "source": "proposed_mapping_asset",
+                "revision": "unimplemented"
+              },
+              "x-setting-id": "left_stick_mapping",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "right_stick_aim_mapping": {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet.",
+              "title": "Mapping aim/skill phải",
+              "description": "Map chuột/gamepad thành vùng aim.",
+              "default": {
+                "preset_id": "lienquan_vn_default",
+                "source": "proposed_mapping_asset",
+                "revision": "unimplemented"
+              },
+              "x-setting-id": "right_stick_aim_mapping",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "press_release_semantics": {
+              "enum": [
+                "touch_down_up",
+                "key_hold",
+                "hybrid"
+              ],
+              "title": "Ngữ nghĩa press/release",
+              "description": "Giữ event touch đúng khi nhấn/thả skill.",
+              "default": "hybrid",
+              "x-setting-id": "press_release_semantics",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "cancel_aim_gesture": {
+              "enum": [
+                "right_click",
+                "escape",
+                "secondary_touch",
+                "custom"
+              ],
+              "title": "Gesture hủy aim",
+              "description": "Hủy aim bằng thao tác chọn.",
+              "default": "right_click",
+              "x-setting-id": "cancel_aim_gesture",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "multi_touch_slot_limit": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 10,
+              "title": "Số touch slot",
+              "description": "Nhiều ngón/joystick/skill.",
+              "default": 10,
+              "x-setting-id": "multi_touch_slot_limit",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": [
+                "<= guest input capability"
+              ]
+            },
+            "mouse_capture_mode": {
+              "enum": [
+                "absolute",
+                "relative_locked",
+                "pass_through"
+              ],
+              "title": "Mouse capture",
+              "description": "Chuột aim tương đối/pass-through.",
+              "default": "relative_locked",
+              "x-setting-id": "mouse_capture_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "gamepad_profile": {
+              "enum": [
+                "none",
+                "xbox_layout",
+                "dualsense_layout",
+                "custom"
+              ],
+              "title": "Gamepad profile",
+              "description": "Nhận controller host.",
+              "default": "none",
+              "x-setting-id": "gamepad_profile",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "input_latency_overlay": {
+              "type": "boolean",
+              "title": "Overlay input latency",
+              "description": "Timestamp/event latency.",
+              "default": false,
+              "x-setting-id": "input_latency_overlay",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "automation_macro_engine": {
+              "enum": [
+                "blocked"
+              ],
+              "title": "Macro/combo automation",
+              "description": "Chặn bot combo/auto-aim/scripted play.",
+              "default": "blocked",
+              "x-setting-id": "automation_macro_engine",
+              "x-apply-phase": "runtime",
+              "x-support-status": "unsupported",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "storage_snapshots": {
+          "type": "object",
+          "properties": {
+            "data_disk_capacity": {
+              "type": "integer",
+              "minimum": 32,
+              "maximum": 256,
+              "title": "Dung lượng data disk",
+              "description": "Dung lượng logical cho app/game.",
+              "default": 64,
+              "x-setting-id": "data_disk_capacity",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "sparse allocation allowed",
+                "fit host volume"
+              ]
+            },
+            "storage_backend": {
+              "enum": [
+                "sparse_apfs",
+                "raw_apfs",
+                "external_volume"
+              ],
+              "title": "Backend storage",
+              "description": "Disk image/vị trí lưu.",
+              "default": "sparse_apfs",
+              "x-setting-id": "storage_backend",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "shared_folder_mode": {
+              "enum": [
+                "off",
+                "read_only",
+                "read_write"
+              ],
+              "title": "Shared folder host↔guest",
+              "description": "Trao đổi file Finder/Android.",
+              "default": "read_only",
+              "x-setting-id": "shared_folder_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "snapshot_mode": {
+              "enum": [
+                "disabled",
+                "quick_boot",
+                "full_vm_state"
+              ],
+              "title": "Snapshot capability",
+              "description": "Quick boot/full state nếu hỗ trợ.",
+              "default": "quick_boot",
+              "x-setting-id": "snapshot_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "clone_strategy": {
+              "enum": [
+                "copy_on_write",
+                "full_copy",
+                "export_import"
+              ],
+              "title": "Chiến lược clone",
+              "description": "Clone nhanh, tách write layer.",
+              "default": "copy_on_write",
+              "x-setting-id": "clone_strategy",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "backup_schedule": {
+              "enum": [
+                "manual",
+                "daily",
+                "weekly"
+              ],
+              "title": "Lịch backup",
+              "description": "Backup profile/data.",
+              "default": "manual",
+              "x-setting-id": "backup_schedule",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "fsync_policy": {
+              "enum": [
+                "safe",
+                "balanced",
+                "performance"
+              ],
+              "title": "Chính sách sync disk",
+              "description": "Độ bền data/throughput.",
+              "default": "safe",
+              "x-setting-id": "fsync_policy",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "networking": {
+          "type": "object",
+          "properties": {
+            "network_mode": {
+              "enum": [
+                "nat",
+                "bridged",
+                "host_only",
+                "offline"
+              ],
+              "title": "Network mode",
+              "description": "Guest ra mạng qua virtual router.",
+              "default": "nat",
+              "x-setting-id": "network_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "dns_mode": {
+              "enum": [
+                "host_resolved",
+                "custom_servers",
+                "guest_default"
+              ],
+              "title": "DNS mode",
+              "description": "Chọn DNS.",
+              "default": "host_resolved",
+              "x-setting-id": "dns_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "ipv6_mode": {
+              "enum": [
+                "auto",
+                "enabled",
+                "disabled"
+              ],
+              "title": "IPv6",
+              "description": "Bật/tắt IPv6.",
+              "default": "auto",
+              "x-setting-id": "ipv6_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "network_throttle_profile": {
+              "enum": [
+                "full",
+                "lte",
+                "3g",
+                "custom"
+              ],
+              "title": "Network speed profile",
+              "description": "Mô phỏng băng thông test.",
+              "default": "full",
+              "x-setting-id": "network_throttle_profile",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "network_latency_profile": {
+              "enum": [
+                "none",
+                "lte_like",
+                "3g_like",
+                "custom"
+              ],
+              "title": "Network latency profile",
+              "description": "Mô phỏng latency.",
+              "default": "none",
+              "x-setting-id": "network_latency_profile",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "instance_interconnect": {
+              "enum": [
+                "isolated",
+                "shared_virtual_wifi",
+                "explicit_port_forward"
+              ],
+              "title": "Interconnect giữa VM",
+              "description": "Cô lập hoặc nối VM cho test.",
+              "default": "isolated",
+              "x-setting-id": "instance_interconnect",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "developer_http_proxy": {
+              "enum": [
+                "off",
+                "host_proxy",
+                "custom_proxy"
+              ],
+              "title": "HTTP proxy dev",
+              "description": "Proxy traffic dev.",
+              "default": "off",
+              "x-setting-id": "developer_http_proxy",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "proxy_ca_installation": {
+              "enum": [
+                "blocked_by_default",
+                "explicit_dev_only"
+              ],
+              "title": "Cài CA proxy",
+              "description": "CA sau thao tác dev rõ ràng.",
+              "default": "blocked_by_default",
+              "x-setting-id": "proxy_ca_installation",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "audio_camera": {
+          "type": "object",
+          "properties": {
+            "audio_output_route": {
+              "enum": [
+                "host_default",
+                "headphones",
+                "custom_device"
+              ],
+              "title": "Audio output route",
+              "description": "Định tuyến audio guest.",
+              "default": "host_default",
+              "x-setting-id": "audio_output_route",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "audio_input_route": {
+              "enum": [
+                "disabled",
+                "host_default_microphone",
+                "custom_device"
+              ],
+              "title": "Audio input route",
+              "description": "Đưa mic host vào guest.",
+              "default": "host_default_microphone",
+              "x-setting-id": "audio_input_route",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "audio_sample_rate": {
+              "enum": [
+                44100,
+                48000,
+                96000
+              ],
+              "title": "Sample rate",
+              "description": "Sample rate guest/host.",
+              "default": 48000,
+              "x-setting-id": "audio_sample_rate",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "audio_latency_profile": {
+              "enum": [
+                "low",
+                "balanced",
+                "compatibility"
+              ],
+              "title": "Audio latency",
+              "description": "Cân bằng delay/ổn định.",
+              "default": "balanced",
+              "x-setting-id": "audio_latency_profile",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "guest_output_volume": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "title": "Volume guest",
+              "description": "Âm lượng guest.",
+              "default": 80,
+              "x-setting-id": "guest_output_volume",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "host_input_gain": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "title": "Mic gain host",
+              "description": "Gain mic host.",
+              "default": 50,
+              "x-setting-id": "host_input_gain",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "camera_source": {
+              "enum": [
+                "disabled",
+                "host_webcam",
+                "video_file",
+                "virtual_camera"
+              ],
+              "title": "Camera source",
+              "description": "Cấp camera host/test source.",
+              "default": "host_webcam",
+              "x-setting-id": "camera_source",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "camera_resolution": {
+              "enum": [
+                "720p",
+                "1080p",
+                "custom"
+              ],
+              "title": "Camera resolution",
+              "description": "Output camera guest.",
+              "default": "720p",
+              "x-setting-id": "camera_resolution",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "sensors_location": {
+          "type": "object",
+          "properties": {
+            "location_mode": {
+              "enum": [
+                "disabled",
+                "fixed",
+                "route_replay",
+                "host_location"
+              ],
+              "title": "Location mode",
+              "description": "Nguồn location.",
+              "default": "disabled",
+              "x-setting-id": "location_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "fixed_location": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tọa độ cố định",
+              "description": "Vị trí test cụ thể.",
+              "default": null,
+              "x-setting-id": "fixed_location",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "valid latitude/longitude",
+                "null unless fixed"
+              ]
+            },
+            "route_replay_source": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Route replay source",
+              "description": "Route đã chọn cho test.",
+              "default": null,
+              "x-setting-id": "route_replay_source",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "user-selected",
+                "null unless route_replay"
+              ]
+            },
+            "accelerometer_profile": {
+              "enum": [
+                "none",
+                "phone_default",
+                "custom_sensor_model"
+              ],
+              "title": "Accelerometer profile",
+              "description": "Capability/value profile accelerometer.",
+              "default": "phone_default",
+              "x-setting-id": "accelerometer_profile",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "gyroscope_profile": {
+              "enum": [
+                "none",
+                "phone_default",
+                "custom_sensor_model"
+              ],
+              "title": "Gyroscope profile",
+              "description": "Capability/value profile gyro.",
+              "default": "phone_default",
+              "x-setting-id": "gyroscope_profile",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "sensor_event_rate": {
+              "enum": [
+                "low",
+                "game",
+                "custom"
+              ],
+              "title": "Sensor event rate",
+              "description": "Tốc độ event sensor.",
+              "default": "game",
+              "x-setting-id": "sensor_event_rate",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "manual_shake_action": {
+              "enum": [
+                "disabled",
+                "host_gesture"
+              ],
+              "title": "Manual shake action",
+              "description": "Shake thủ công test app.",
+              "default": "host_gesture",
+              "x-setting-id": "manual_shake_action",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "ime_accessibility": {
+          "type": "object",
+          "properties": {
+            "guest_locale": {
+              "enum": [
+                "vi-VN",
+                "en-US",
+                "custom"
+              ],
+              "title": "Locale guest",
+              "description": "Ngôn ngữ/locale Android.",
+              "default": "vi-VN",
+              "x-setting-id": "guest_locale",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "guest_timezone": {
+              "enum": [
+                "Asia/Ho_Chi_Minh",
+                "host_timezone",
+                "UTC",
+                "custom"
+              ],
+              "title": "Timezone guest",
+              "description": "Giờ địa phương app.",
+              "default": "Asia/Ho_Chi_Minh",
+              "x-setting-id": "guest_timezone",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "ime_mode": {
+              "enum": [
+                "android_ime",
+                "host_text_input",
+                "passthrough"
+              ],
+              "title": "IME input mode",
+              "description": "Đường nhập keyboard/text.",
+              "default": "android_ime",
+              "x-setting-id": "ime_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "vietnamese_input_method": {
+              "enum": [
+                "none",
+                "telex",
+                "vni",
+                "auto"
+              ],
+              "title": "Kiểu gõ tiếng Việt",
+              "description": "Text input tiếng Việt.",
+              "default": "telex",
+              "x-setting-id": "vietnamese_input_method",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "clipboard_sharing": {
+              "enum": [
+                "off",
+                "host_to_guest",
+                "two_way"
+              ],
+              "title": "Chia sẻ clipboard",
+              "description": "Trao đổi text Mac/guest.",
+              "default": "two_way",
+              "x-setting-id": "clipboard_sharing",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "accessibility_services_mode": {
+              "enum": [
+                "disabled",
+                "manual_permission",
+                "dev_test_only"
+              ],
+              "title": "Accessibility services",
+              "description": "Service user cấp quyền.",
+              "default": "manual_permission",
+              "x-setting-id": "accessibility_services_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "font_scale": {
+              "type": "number",
+              "minimum": 0.85,
+              "maximum": 1.3,
+              "title": "Font scale",
+              "description": "Cỡ chữ UI.",
+              "default": 1,
+              "x-setting-id": "font_scale",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "talkback_audio": {
+              "type": "boolean",
+              "title": "TalkBack/accessibility audio",
+              "description": "Hỗ trợ accessibility test.",
+              "default": false,
+              "x-setting-id": "talkback_audio",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "adb_debug_logs": {
+          "type": "object",
+          "properties": {
+            "adb_enabled": {
+              "type": "boolean",
+              "title": "ADB enabled",
+              "description": "ADB cho root/service/debug.",
+              "default": true,
+              "x-setting-id": "adb_enabled",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "adb_transport_auth": {
+              "enum": [
+                "required",
+                "disabled_dev_only"
+              ],
+              "title": "ADB transport auth",
+              "description": "Giữ xác thực ADB.",
+              "default": "required",
+              "x-setting-id": "adb_transport_auth",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "logcat_buffer_size": {
+              "enum": [
+                "1MiB",
+                "4MiB",
+                "16MiB",
+                "64MiB"
+              ],
+              "title": "Logcat buffer",
+              "description": "Giữ log crash/memory service.",
+              "default": "16MiB",
+              "x-setting-id": "logcat_buffer_size",
+              "x-apply-phase": "service_restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "log_verbosity": {
+              "enum": [
+                "error",
+                "warn",
+                "info",
+                "debug",
+                "trace"
+              ],
+              "title": "Log verbosity",
+              "description": "Giảm noise/chẩn đoán.",
+              "default": "info",
+              "x-setting-id": "log_verbosity",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "perfetto_trace_mode": {
+              "enum": [
+                "off",
+                "on_demand",
+                "continuous"
+              ],
+              "title": "Perfetto/trace mode",
+              "description": "Trace frame/input/CPU.",
+              "default": "off",
+              "x-setting-id": "perfetto_trace_mode",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "bugreport_export": {
+              "enum": [
+                "manual",
+                "auto_on_crash",
+                "disabled"
+              ],
+              "title": "Bugreport export",
+              "description": "Xuất log/bundle khi hỗ trợ.",
+              "default": "manual",
+              "x-setting-id": "bugreport_export",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "port_forwarding": {
+              "enum": [
+                "disabled",
+                "adb_only",
+                "explicit_allowlist"
+              ],
+              "title": "ADB/port forwarding",
+              "description": "Mở kênh service theo allowlist.",
+              "default": "adb_only",
+              "x-setting-id": "port_forwarding",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "security_isolation": {
+          "type": "object",
+          "properties": {
+            "host_file_access_scope": {
+              "enum": [
+                "app_data_only",
+                "selected_user_dirs",
+                "user_selected_paths"
+              ],
+              "title": "Host file access scope",
+              "description": "Chỉ cấp path user chọn.",
+              "default": "user_selected_paths",
+              "x-setting-id": "host_file_access_scope",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "clipboard_isolation": {
+              "enum": [
+                "per_instance",
+                "shared",
+                "disabled"
+              ],
+              "title": "Clipboard theo instance",
+              "description": "Ngăn rò clipboard giữa VM.",
+              "default": "per_instance",
+              "x-setting-id": "clipboard_isolation",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "guest_shared_folder_mount": {
+              "enum": [
+                "none",
+                "read_only",
+                "read_write"
+              ],
+              "title": "Mount shared folder guest",
+              "description": "Kiểm soát mount host folder.",
+              "default": "read_only",
+              "x-setting-id": "guest_shared_folder_mount",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "guest_data_encryption": {
+              "enum": [
+                "file_based_encryption",
+                "host_volume_only",
+                "disabled_dev_only"
+              ],
+              "title": "Guest data encryption",
+              "description": "Bảo vệ data guest.",
+              "default": "file_based_encryption",
+              "x-setting-id": "guest_data_encryption",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "verified_boot_policy": {
+              "enum": [
+                "enforce",
+                "developer_warning",
+                "disabled_dev_only"
+              ],
+              "title": "Verified Boot policy",
+              "description": "Hiển thị rõ dev boot state.",
+              "default": "developer_warning",
+              "x-setting-id": "verified_boot_policy",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "privileged_service_capabilities": {
+              "enum": [
+                "minimal_read_only",
+                "broad_root_dev_only"
+              ],
+              "title": "Capabilities memory service",
+              "description": "Giới hạn service theo read-only scope.",
+              "default": "minimal_read_only",
+              "x-setting-id": "privileged_service_capabilities",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "host_app_sandbox_mode": {
+              "enum": [
+                "sandboxed_user_selected",
+                "developer_unsandboxed_with_warning"
+              ],
+              "title": "macOS app sandbox",
+              "description": "Kiểm soát entitlement/file access.",
+              "default": "sandboxed_user_selected",
+              "x-setting-id": "host_app_sandbox_mode",
+              "x-apply-phase": "restart",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "game_profiles_diagnostics": {
+          "type": "object",
+          "properties": {
+            "game_profile_name": {
+              "type": "string",
+              "title": "Tên game profile",
+              "description": "Tên profile launcher.",
+              "default": "Lien Quan Mobile VN",
+              "x-setting-id": "game_profile_name",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "non-empty"
+              ]
+            },
+            "game_package_target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Package target",
+              "description": "Chọn package cho process/log tools.",
+              "default": null,
+              "x-setting-id": "game_package_target",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "observed from installed app",
+                "null until confirmed"
+              ]
+            },
+            "game_orientation_lock": {
+              "enum": [
+                "landscape",
+                "portrait",
+                "auto"
+              ],
+              "title": "Khóa orientation",
+              "description": "Layout chơi Liên Quân.",
+              "default": "landscape",
+              "x-setting-id": "game_orientation_lock",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "fps_overlay": {
+              "type": "boolean",
+              "title": "FPS overlay",
+              "description": "Hiển thị FPS render/pacing.",
+              "default": true,
+              "x-setting-id": "fps_overlay",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "frame_time_capture": {
+              "enum": [
+                "off",
+                "session",
+                "continuous"
+              ],
+              "title": "Frame-time capture",
+              "description": "Ghi frame time/stutter.",
+              "default": "session",
+              "x-setting-id": "frame_time_capture",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "input_event_trace": {
+              "enum": [
+                "off",
+                "session",
+                "continuous"
+              ],
+              "title": "Input event trace",
+              "description": "Ghi event/timestamp.",
+              "default": "session",
+              "x-setting-id": "input_event_trace",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "network_stats_overlay": {
+              "type": "boolean",
+              "title": "Network stats overlay",
+              "description": "Hiển thị RTT/loss/throughput.",
+              "default": false,
+              "x-setting-id": "network_stats_overlay",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "screen_recording": {
+              "enum": [
+                "disabled",
+                "manual",
+                "continuous"
+              ],
+              "title": "Screen recording",
+              "description": "Ghi session khi user bật.",
+              "default": "manual",
+              "x-setting-id": "screen_recording",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "updates_rollback": {
+          "type": "object",
+          "properties": {
+            "update_channel": {
+              "enum": [
+                "stable",
+                "preview",
+                "pinned"
+              ],
+              "title": "Update channel",
+              "description": "Nguồn update runtime.",
+              "default": "stable",
+              "x-setting-id": "update_channel",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "runtime_update_policy": {
+              "enum": [
+                "manual",
+                "notify",
+                "auto_when_idle"
+              ],
+              "title": "Runtime update policy",
+              "description": "Báo thay đổi runtime.",
+              "default": "notify",
+              "x-setting-id": "runtime_update_policy",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "image_update_policy": {
+              "enum": [
+                "manual",
+                "notify",
+                "auto_when_idle"
+              ],
+              "title": "Image update policy",
+              "description": "Kiểm soát Android image/patch.",
+              "default": "notify",
+              "x-setting-id": "image_update_policy",
+              "x-apply-phase": "image_rebuild",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "rollback_slot": {
+              "enum": [
+                "none",
+                "last_known_good",
+                "retained_versions"
+              ],
+              "title": "Rollback slot",
+              "description": "Giữ image/runtime cuối chạy được.",
+              "default": "last_known_good",
+              "x-setting-id": "rollback_slot",
+              "x-apply-phase": "restart",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "compatibility_profile_version": {
+              "type": "string",
+              "title": "Compatibility profile version",
+              "description": "Gắn version test với image/runtime/settings.",
+              "default": "lqm-vn-unbenchmarked",
+              "x-setting-id": "compatibility_profile_version",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": [
+                "new value creates regression record"
+              ]
+            },
+            "post_update_smoke_test": {
+              "enum": [
+                "disabled",
+                "quick",
+                "full"
+              ],
+              "title": "Smoke test sau update",
+              "description": "Test boot/root/memory/graphics/input.",
+              "default": "quick",
+              "x-setting-id": "post_update_smoke_test",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "mac_integration": {
+          "type": "object",
+          "properties": {
+            "mac_notifications": {
+              "type": "boolean",
+              "title": "macOS notifications",
+              "description": "Thông báo crash/update/status.",
+              "default": true,
+              "x-setting-id": "mac_notifications",
+              "x-apply-phase": "runtime",
+              "x-support-status": "proposed_implementable",
+              "x-semantic-constraints": []
+            },
+            "drag_drop_files": {
+              "enum": [
+                "off",
+                "read_only",
+                "read_write"
+              ],
+              "title": "Drag/drop Finder↔guest",
+              "description": "Kéo file qua shared-folder policy.",
+              "default": "read_only",
+              "x-setting-id": "drag_drop_files",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            },
+            "native_hotkey_scope": {
+              "enum": [
+                "app_only",
+                "global_with_permission",
+                "disabled"
+              ],
+              "title": "Phạm vi hotkey",
+              "description": "Hotkey trong app hay toàn Mac.",
+              "default": "app_only",
+              "x-setting-id": "native_hotkey_scope",
+              "x-apply-phase": "runtime",
+              "x-support-status": "integration_required",
+              "x-semantic-constraints": []
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "instance_id",
+    "name",
+    "desired_revision",
+    "requirements",
+    "configuration"
+  ],
+  "additionalProperties": false,
+  "x-status": "design_only",
+  "x-compile-boundary": "A valid requested draft can still contain unresolved nulls. BootPlan compilation must resolve artifacts, identifiers and runtime-dependent constraints before boot.",
+  "x-schema-coverage": "Scalar/enum/range fields closed; some complex object contracts remain described in the detailed structure records. Dynamic host limits are semantic constraints."
+}

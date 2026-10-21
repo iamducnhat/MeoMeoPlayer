@@ -1,0 +1,40 @@
+--- a/hardware/google/gfxstream/guest/egl/egl.cpp
++++ b/hardware/google/gfxstream/guest/egl/egl.cpp
+@@ -1635,7 +1635,11 @@
+     egl_pbuffer_surface_t* pbSurface = (egl_pbuffer_surface_t*)surface;
+ 
+     DEFINE_AND_VALIDATE_HOST_CONNECTION(EGL_FALSE);
++    // rcBindTexture is asynchronous. The existing synchronous renderer-version
++    // query fences this stream before the pbuffer RefCountPipe can release its
++    // ColorBuffer, without adding a new render-control opcode.
+     rcEnc->rcBindTexture(rcEnc, pbSurface->getRcColorBuffer());
++    (void)rcEnc->rcGetRendererVersion(rcEnc);
+ 
+     return GL_TRUE;
+ }
+--- a/hardware/google/gfxstream/guest/GLESv1/gl.cpp
++++ b/hardware/google/gfxstream/guest/GLESv1/gl.cpp
+@@ -77,7 +77,10 @@
+         ctx->override2DTextureTarget(target);
+ 
+         const int hostHandle = anwHelper->getHostHandle(buffer, grallocHelper);
++        // Fence the asynchronous bind on this render-control stream before the
++        // native image/refcount worker can release the ColorBuffer.
+         rcEnc->rcBindTexture(rcEnc, hostHandle);
++        (void)rcEnc->rcGetRendererVersion(rcEnc);
+ 
+         ctx->restore2DTextureTarget();
+     } else if (image->target == EGL_GL_TEXTURE_2D_KHR) {
+--- a/hardware/google/gfxstream/guest/GLESv2/gl2.cpp
++++ b/hardware/google/gfxstream/guest/GLESv2/gl2.cpp
+@@ -79,7 +79,10 @@
+         ctx->associateEGLImage(target, hostImage, image->width, image->height);
+ 
+         const int hostHandle = anwHelper->getHostHandle(buffer, grallocHelper);
++        // Fence the asynchronous bind on this render-control stream before the
++        // native image/refcount worker can release the ColorBuffer.
+         rcEnc->rcBindTexture(rcEnc, hostHandle);
++        (void)rcEnc->rcGetRendererVersion(rcEnc);
+         ctx->restore2DTextureTarget(target);
+     } else if (image->target == EGL_GL_TEXTURE_2D_KHR) {
+         ctx->override2DTextureTarget(target);

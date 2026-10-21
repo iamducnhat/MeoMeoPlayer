@@ -1,0 +1,164 @@
+--- a/host/gl/glestranslator/egl/egl_imp.cpp
++++ b/host/gl/glestranslator/egl/egl_imp.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include <EGL/egl.h>
+ #include <EGL/eglext.h>
++#include <EGL/eglext_angle.h>
+ #include <common/gles_macros.h>
+ #include <cstring>
+ #include <stdio.h>
+@@ -918,6 +919,12 @@
+     }
+     EglPbufferSurface* translatorSurface =
+             static_cast<EglPbufferSurface*>(pbSurface.get());
++    // An IOSurface client-buffer pbuffer is a real native ANGLE surface.  It
++    // must use ANGLE's default framebuffer rather than gfxstream's emulated
++    // renderbuffer FBO; the latter has no connection to the IOSurface.  Keep
++    // the marker restricted to this client-buffer type so other EGL client
++    // buffer paths retain their existing translator semantics.
++    translatorSurface->setNativeClientBuffer(buftype == EGL_IOSURFACE_ANGLE);
+     if (attrib_list != nullptr) {
+         for (int i = 0; attrib_list[i] != EGL_NONE; i += 2) {
+             switch (attrib_list[i]) {
+@@ -1267,11 +1274,18 @@
+                                                                 dpy->nativeTextureDecompressionEnabled(),
+                                                                 dpy->programBinaryLinkStatusEnabled());
+ 
++            const bool nativeClientBufferSurface =
++                newDrawPtr->type() == EglSurface::PBUFFER &&
++                newReadPtr->type() == EglSurface::PBUFFER &&
++                static_cast<EglPbufferSurface*>(newDrawPtr)->usesNativeClientBuffer() &&
++                static_cast<EglPbufferSurface*>(newReadPtr)->usesNativeClientBuffer();
++            newCtx->getGlesContext()->setNativeDefaultFramebuffer(nativeClientBufferSurface);
+             g_eglInfo->sweepDestroySurfaces();
+         }
+ 
+         if (newDrawPtr->type() == EglSurface::PBUFFER &&
+-            newReadPtr->type() == EglSurface::PBUFFER) {
++            newReadPtr->type() == EglSurface::PBUFFER &&
++            !newCtx->getGlesContext()->usesNativeDefaultFramebuffer()) {
+ 
+             EglPbufferSurface* tmpPbSurfacePtr =
+                 static_cast<EglPbufferSurface*>(newDrawPtr);
+--- a/host/gl/glestranslator/egl/egl_pbuffer_surface.h
++++ b/host/gl/glestranslator/egl/egl_pbuffer_surface.h
+@@ -30,6 +30,10 @@
+                                          m_largest(EGL_FALSE){};
+ 
+     void  setNativePbuffer(EglOS::Surface* srfc) { m_native = srfc; }
++    void  setNativeClientBuffer(bool nativeClientBuffer) {
++        m_nativeClientBuffer = nativeClientBuffer;
++    }
++    bool usesNativeClientBuffer() const { return m_nativeClientBuffer; }
+     bool  setAttrib(EGLint attrib,EGLint val);
+     bool  getAttrib(EGLint attrib,EGLint* val);
+     void  getDim(EGLint* width,EGLint* height,EGLint* largest){
+@@ -45,5 +49,6 @@
+     EGLint               m_texTarget;
+     EGLint               m_texMipmap;
+     EGLint               m_largest;
++    bool                 m_nativeClientBuffer = false;
+ };
+ #endif
+--- a/host/gl/glestranslator/common/include/common/gles_context.h
++++ b/host/gl/glestranslator/common/include/common/gles_context.h
+@@ -336,8 +336,21 @@
+                              GLint colorFormat, GLint depthstencilFormat, GLint multisamples,
+                              GLuint rboColor, GLuint rboDepth);
+ 
+-    GLuint getDefaultFBOGlobalName() const { return m_defaultFBO; }
++    // IOSurface client-buffer pbuffers are backed by the native ANGLE
++    // default framebuffer.  The regular translator path emulates EGL
++    // surfaces with a private renderbuffer FBO, so it must be bypassed while
++    // one of these pbuffers is current.
++    GLuint getDefaultFBOGlobalName() const {
++        return m_nativeDefaultFramebuffer ? 0 : m_defaultFBO;
++    }
+     bool isDefaultFBOBound(GLenum target) const { return !getFramebufferBinding(target); }
++    bool hasEmulatedDefaultFBO() const {
++        return m_defaultFBO != 0 && !m_nativeDefaultFramebuffer;
++    }
++    void setNativeDefaultFramebuffer(bool nativeDefault) {
++        m_nativeDefaultFramebuffer = nativeDefault;
++    }
++    bool usesNativeDefaultFramebuffer() const { return m_nativeDefaultFramebuffer; }
+ 
+     int getDefaultFBOColorFormat() const { return m_defaultFBOColorFormat; }
+     int getDefaultFBOWidth() const { return m_defaultFBOWidth; }
+@@ -644,6 +657,7 @@
+     // Default FBO per-context state
+     GLuint m_defaultFBO = 0;
+     GLuint m_defaultReadFBO = 0;
++    bool m_nativeDefaultFramebuffer = false;
+     GLuint m_defaultFboRBColor = 0;
+     GLuint m_defaultFboRBDepth = 0;
+     GLuint m_defaultReadFboRBColor = 0;
+--- a/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
+@@ -585,10 +585,18 @@
+     if (ctx->isDefaultFBOBound(GL_DRAW_FRAMEBUFFER)) {
+         SET_ERROR_IF(n != 1 || (bufs[0] != GL_NONE && bufs[0] != GL_BACK),
+                 GL_INVALID_OPERATION);
+-        GLenum emulatedBufs = bufs[0] == GL_NONE ? GL_NONE
+-                                                 : GL_COLOR_ATTACHMENT0;
+-        ctx->setDefaultFBODrawBuffer(emulatedBufs);
+-        ctx->dispatcher().glDrawBuffers(1, &emulatedBufs);
++        if (ctx->usesNativeDefaultFramebuffer()) {
++            // Native ANGLE default framebuffers accept GL_BACK.  The
++            // COLOR_ATTACHMENT0 rewrite is only valid for gfxstream's
++            // emulated renderbuffer FBO and causes ANGLE to reject the draw
++            // buffer on an IOSurface pbuffer.
++            ctx->dispatcher().glDrawBuffers(1, bufs);
++        } else {
++            GLenum emulatedBufs = bufs[0] == GL_NONE ? GL_NONE
++                                                     : GL_COLOR_ATTACHMENT0;
++            ctx->setDefaultFBODrawBuffer(emulatedBufs);
++            ctx->dispatcher().glDrawBuffers(1, &emulatedBufs);
++        }
+     } else {
+         GLuint framebuffer = ctx->getFramebufferBinding(GL_DRAW_FRAMEBUFFER);
+         FramebufferData* fbObj = ctx->getFBOData(framebuffer);
+@@ -604,10 +612,14 @@
+     // bc we are using fbo emulation.
+     if (ctx->isDefaultFBOBound(GL_READ_FRAMEBUFFER)) {
+         SET_ERROR_IF(src != GL_NONE && src != GL_BACK, GL_INVALID_OPERATION);
+-        GLenum emulatedSrc = src == GL_NONE ? GL_NONE
+-                                            : GL_COLOR_ATTACHMENT0;
+-        ctx->setDefaultFBOReadBuffer(emulatedSrc);
+-        ctx->dispatcher().glReadBuffer(emulatedSrc);
++        if (ctx->usesNativeDefaultFramebuffer()) {
++            ctx->dispatcher().glReadBuffer(src);
++        } else {
++            GLenum emulatedSrc = src == GL_NONE ? GL_NONE
++                                                : GL_COLOR_ATTACHMENT0;
++            ctx->setDefaultFBOReadBuffer(emulatedSrc);
++            ctx->dispatcher().glReadBuffer(emulatedSrc);
++        }
+     } else {
+         GLuint framebuffer = ctx->getFramebufferBinding(GL_READ_FRAMEBUFFER);
+         FramebufferData* fbObj = ctx->getFBOData(framebuffer);
+--- a/host/gl/color_buffer_gl.cpp
++++ b/host/gl/color_buffer_gl.cpp
+@@ -1248,13 +1248,16 @@
+     };
+ 
+     auto restoreState = [&]() {
+-        // This is called while the destination surface is current.  Restore
+-        // the caller's framebuffer and raster state before restoring its EGL
+-        // draw/read surfaces, so a failed path cannot leak state to guest GL.
+-        restoreGlState();
++        // Restore the caller's EGL surfaces first.  The destination may be an
++        // ANGLE IOSurface pbuffer with a native default framebuffer, while
++        // the saved bindings/buffer enums belong to gfxstream's emulated
++        // pbuffer path.  Applying those enums while the native surface is
++        // current makes GL_COLOR_ATTACHMENT0 invalid and can leak GL errors.
+         if (!s_egl.eglMakeCurrent(previousDisplay, previousDraw, previousRead, previousContext)) {
+             GFXSTREAM_ERROR("Failed to restore EGL current surface after IOSurface blit");
+-        }
++            return;
++        }
++        restoreGlState();
+     };
+ 
+     if (!bindFbo(&m_fbo, m_tex, m_needFboReattach)) {

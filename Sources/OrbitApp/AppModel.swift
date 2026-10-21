@@ -1,0 +1,2112 @@
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+import EmulatorCore
+import EmulatorPlatform
+
+struct ManagedRootPackage: Identifiable, Equatable, Hashable, Sendable {
+    let packageName: String
+    let uid: UInt32?
+
+    var id: String { packageName }
+    var isGrantable: Bool {
+        guard let uid else { return false }
+        return ManagedGuestRootStatus.isValidApplicationUID(uid)
+    }
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    let role: OrbitAppRole
+    @Published var settingsTab: GlobalSettingsTab = .general
+    @Published var devices: [DeviceInstance] = []
+    @Published var selectedID: UUID?
+    @Published var phases: [UUID: DevicePhase] = [:]
+    @Published var sessions: [UUID: RuntimeSession] = [:]
+    @Published var activeConfigurations: [UUID: DeviceConfiguration] = [:]
+    @Published var observations: [UUID: RuntimeObservation] = [:]
+    /// Read-only snapshots published by a per-instance child. The manager
+    /// never adopts the child's ADB client or runtime session to display them.
+    @Published private(set) var remoteADBSerials: [UUID: String] = [:]
+    @Published private(set) var remoteFrameFPS: [UUID: Double] = [:]
+    @Published var activity: [ActivityEntry] = []
+    @Published var apkInstallFilename: [UUID: String] = [:]
+    @Published var apkInstallStatus: [UUID: String] = [:]
+    @Published var error: String?
+    @Published var progress: [UUID: String] = [:]
+    @Published var showNewDevice = false
+    @Published var showActivity = false
+    /// Set by the manager's trusted instance command and consumed by the
+    /// child scene once its SwiftUI window environment is available.
+    @Published var pendingInstanceSettingsID: UUID?
+    @Published var search = ""
+    @Published var bridges: [UUID: DisplayBridge] = [:]
+    @Published private(set) var managedSystemStatus = "MeoMeo Android is not installed"
+    @Published private(set) var managedSystemDetail = "Install the MeoMeo Android system to start a device."
+    @Published private(set) var managedSystemRelease: String?
+    @Published private(set) var managedSystemBusy = false
+    @Published private(set) var managedRootStatuses: [UUID: ManagedGuestRootStatus] = [:]
+    @Published private(set) var adbRootStatuses: [UUID: ADBRootStatus] = [:]
+    @Published private(set) var managedRootSuVerified: [UUID: Bool] = [:]
+    @Published private(set) var managedRootPackages: [UUID: [ManagedRootPackage]] = [:]
+    @Published private(set) var managedRootMessages: [UUID: String] = [:]
+    @Published private(set) var managedRootBusy: Set<UUID> = []
+    private var verifiedManagedSystem: VerifiedManagedAndroidSystem?
+    let store: DeviceStore
+    let runtime: AndroidRuntime
+    let catalog: SettingsCatalog?
+    private var clients: [UUID: ADBClient] = [:]
+    private var macroControllers: [UUID: MacroController] = [:]
+    private var screenRecorders: [UUID: ScreenRecordingController] = [:]
+    private var jobs: [UUID: Task<Void, Never>] = [:]
+    private var apkInstallJobs: [UUID: Task<Void, Never>] = [:]
+    private var apkInstallTokens: [UUID: UUID] = [:]
+    private var monitors: [UUID: Task<Void, Never>] = [:]
+    private var managedRootJobs: [UUID: Task<Void, Never>] = [:]
+    private var runtimeSubscription: AnyCancellable?
+    private var instanceStatusMonitor: Task<Void, Never>?
+    private var instanceCommandMonitor: Task<Void, Never>?
+    private var instanceChannel: InstanceControlChannel?
+    /// Child heartbeat snapshots are sampled on the main actor, then written
+    /// by this serial coalescing writer so filesystem replacement cannot stall
+    /// SwiftUI/AppKit presentation.
+    private var instanceStatusWriter: InstanceStatusWriter?
+    private var managerInstanceChannels: [UUID: InstanceControlChannel] = [:]
+    private var managerInstanceBundles: [UUID: URL] = [:]
+    private var instanceAutoStartRequested = false
+    private var instanceAutoStartSuppressed = false
+    private var instanceOpenAttempts: [UUID: UUID] = [:]
+    private var storeReadable = true
+    private var resolvedSDKByDevice: [UUID: SDKInstallation] = [:]
+    /// A binding validated during launch or ownership-safe recovery. UI reads
+    /// this set instead of rehashing the engine and image on every render.
+    private var verifiedManagedBindingByDevice: Set<UUID> = []
+
+    var selectedDevice: DeviceInstance? { devices.first { $0.id == selectedID } }
+    var runningCount: Int { phases.values.filter(\.isActive).count }
+    var managedSystemReady: Bool { verifiedManagedSystem != nil && !managedSystemBusy }
+    var hasActiveSessions: Bool { runningCount > 0 || !sessions.isEmpty }
+    var filteredDevices: [DeviceInstance] {
+        devices.filter { search.isEmpty || "\($0.name) \($0.identity.brand) \($0.identity.model)".localizedCaseInsensitiveContains(search) }
+    }
+
+    /// Returns a locally owned session serial when this process owns the
+    /// runtime, otherwise the last serial reported by the child heartbeat.
+    /// The fallback is presentation-only and never creates a manager client.
+    func adbSerial(_ id: UUID) -> String? {
+        sessions[id]?.adbSerial ?? remoteADBSerials[id]
+    }
+
+    init(role: OrbitAppRole = .current) {
+        self.role = role
+        let override = ProcessInfo.processInfo.environment["ORBIT_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let store = DeviceStore(baseURL: override)
+        self.store = store
+        runtime = AndroidRuntime(baseDirectory: store.baseURL.appendingPathComponent("Runtime", isDirectory: true))
+        let bundledCatalogURL: URL?
+        // A generated child app intentionally has no copied resource
+        // directory. Resolve the shared catalog from the validated manager
+        // bundle when running as a child, while retaining SwiftPM lookup for
+        // development.
+        bundledCatalogURL = InstanceAppBundle.resourceURL(
+            forResource: "settings-catalog",
+            withExtension: "json",
+            subdirectory: "OrbitAppResources"
+        ) ?? InstanceAppBundle.swiftPackageResourceURL(
+            forResource: "settings-catalog",
+            withExtension: "json",
+            subdirectory: "Resources"
+        )
+        var catalogLoadError: String?
+        if let bundledCatalogURL {
+            do {
+                catalog = try SettingsCatalog.load(data: Data(contentsOf: bundledCatalogURL))
+            } catch {
+                catalog = nil
+                catalogLoadError = "Could not load settings: \(error.localizedDescription)"
+            }
+        } else {
+            catalog = nil
+            catalogLoadError = "Settings catalog is missing from this MeoMeoPlayer build."
+        }
+        if let catalogLoadError { self.error = catalogLoadError }
+        refreshManagedSystem()
+        do {
+            let storedDevices = try store.load()
+            if case .instance(let instanceID) = role {
+                guard let owned = storedDevices.first(where: { $0.id == instanceID }) else {
+                    throw OrbitError.message("This device is no longer in the library.")
+                }
+                devices = [owned]
+                selectedID = instanceID
+            } else {
+                devices = storedDevices
+            }
+            if role.isManager, devices.isEmpty {
+                let device = makeDevice(name: "Android Device 1", preset: .pixel5)
+                try store.save([device]); devices = [device]
+            }
+            if role.isManager {
+                let managedDevices = devices.filter { $0.configuration.imagePackage == ManagedAndroidSystem.packageID }
+                selectedID = (managedDevices.isEmpty ? devices : managedDevices).max {
+                    ($0.lastOpenedAt ?? $0.createdAt) < ($1.lastOpenedAt ?? $1.createdAt)
+                }?.id
+            }
+        } catch { self.error = error.localizedDescription; storeReadable = false }
+        runtimeSubscription = runtime.$activeSessions.dropFirst().sink { [weak self] active in
+            guard let self else { return }
+            for id in self.sessions.keys where active[id] == nil && self.phases[id] != .stopping {
+                self.cancelManagedRootControl(id)
+                self.invalidateAPKInstall(id)
+                self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil
+                self.sessions[id] = nil; self.clients[id] = nil
+                self.remoteADBSerials[id] = nil; self.remoteFrameFPS[id] = nil
+                self.resolvedSDKByDevice[id] = nil
+                self.verifiedManagedBindingByDevice.remove(id)
+                self.managedRootStatuses[id] = nil; self.adbRootStatuses[id] = nil; self.managedRootSuVerified[id] = nil; self.managedRootPackages[id] = nil
+                self.managedRootMessages[id] = nil
+                self.monitors[id]?.cancel(); self.monitors[id] = nil
+                if self.phases[id] != .stopped {
+                    self.phases[id] = .failed
+                    self.progress[id] = "The Android process exited. Open the runtime log for details."
+                    self.error = "Android stopped unexpectedly. Open Runtime Log in the player for details, then try again."
+                    self.log(id, "Android process exited", level: "error")
+                }
+            }
+        }
+        if case .instance(let instanceID) = role {
+            do {
+                let channel = try InstanceControlChannel(
+                    storeBase: store.baseURL,
+                    instanceID: instanceID,
+                    nonce: Self.instanceNonce(from: Bundle.main.infoDictionary) ?? UUID().uuidString
+                )
+                instanceChannel = channel
+                instanceStatusWriter = InstanceStatusWriter(channel: channel)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            startInstanceCommandMonitor()
+            startInstanceStatusPublisher()
+            Task { [weak self] in await self?.recoverExistingSessions() }
+        } else {
+            startManagerStatusMonitor()
+        }
+    }
+
+    private static func instanceNonce(from info: [String: Any]?) -> String? {
+        info?[InstanceAppBundle.nonceKey] as? String
+    }
+
+    private func recoverExistingSessions() async {
+        guard case .instance(let ownedID) = role else { return }
+        // Synchronous discovery is deliberately cache-only so app relaunch
+        // never adopts a persisted PID before its complete ownership fence is
+        // rechecked through bounded asynchronous process inspection.
+        let lingering: [RuntimeSession]
+        do {
+            lingering = try await runtime.discoverLingeringSessionsAsync()
+        } catch {
+            // A failed or incomplete process scan is a lifecycle error, not
+            // an empty recovery result. Surface it and leave every persisted
+            // process unadopted until the next bounded scan succeeds.
+            report(error, id: ownedID)
+            return
+        }
+        for previous in lingering {
+            let id = previous.deviceID
+            guard id == ownedID else { continue }
+            guard let instance = device(id), sessions[id] == nil, !phase(id).isActive else { continue }
+            do {
+                let sessionSDK: SDKInstallation
+                var hasVerifiedManagedBinding = false
+                do {
+                    if let pinned = try runtime.runtimeBinding(for: previous) {
+                        sessionSDK = pinned
+                        hasVerifiedManagedBinding = true
+                    } else if let legacy = SDKDiscovery.discover() {
+                        // Read-only recovery of an already-owned legacy process.
+                        // New device starts never enter SDK discovery.
+                        sessionSDK = legacy
+                        log(id, "Recovered an older development session. Its Android data stays separate from MeoMeo Android.", level: "warning")
+                    } else {
+                        throw OrbitError.message("The tools for this older Android session are missing. Its saved data is intact.")
+                    }
+                } catch {
+                    // Artifact verification gates new launches, but must not
+                    // strand an already-owned process. Keep the recorded
+                    // engine path for identity and use only the official
+                    // discovered ADB for display/stop; no engine is launched
+                    // on this recovery path.
+                    guard runtime.distributionIdentity(for: previous) != nil,
+                          let recordedEngine = runtime.engineIdentity(for: previous)?.enginePath,
+                          let official = SDKDiscovery.discover()
+                    else {
+                        throw error
+                    }
+                    sessionSDK = SDKInstallation(
+                        root: official.root,
+                        emulator: recordedEngine,
+                        adb: official.adb,
+                        avdmanager: official.avdmanager,
+                        sdkmanager: official.sdkmanager
+                    )
+                    log(id, "Recovered Android using its saved engine path. The system files could not be verified, so root controls are unavailable until they are repaired. You can still view or stop the device.", level: "warning")
+                }
+                let session = try await runtime.adoptLingeringSession(session: previous)
+                resolvedSDKByDevice[id] = sessionSDK
+                if hasVerifiedManagedBinding {
+                    verifiedManagedBindingByDevice.insert(id)
+                }
+                var launchConfiguration = instance.configuration
+                launchConfiguration.maxFPS = DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchConfiguration.maxFPS)
+                sessions[id] = session; activeConfigurations[id] = launchConfiguration
+                phases[id] = .booting; progress[id] = "Reconnecting to Android…"
+                let client = ADBClient(adb: sessionSDK.adb, serial: session.adbSerial, serverPort: session.adbServerPort)
+                clients[id] = client
+                let bootClient = ADBClient(
+                    adb: sessionSDK.adb,
+                    serial: session.adbSerial,
+                    runner: ProcessRunnerADBAdapter(timeout: 5),
+                    serverPort: session.adbServerPort
+                )
+                do {
+                    try await AndroidStartupPolicy.waitUntilBooted(
+                        isBooted: { try await bootClient.isBooted() },
+                        sessionIsCurrent: { self.runtime.activeSessions[id]?.epoch == session.epoch },
+                        progress: { _ in self.progress[id] = "Reconnecting to Android…" }
+                    )
+                } catch AndroidStartupPolicy.Error.timedOut {
+                    throw OrbitError.message("The recovered device did not finish booting within ten minutes. Stop it and start again.")
+                } catch AndroidStartupPolicy.Error.sessionChanged {
+                    throw ADBClientError.sessionChanged
+                }
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch else { throw ADBClientError.sessionChanged }
+                let observation = try await client.observation()
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch,
+                      !observation.bootID.isEmpty else {
+                    throw OrbitError.message("The recovered device has not finished booting. Stop it and start again.")
+                }
+                observations[id] = observation
+                await client.setSessionFence(.init(runtimeSession: session, bootID: observation.bootID, configRevision: 1))
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch else { throw ADBClientError.sessionChanged }
+                log(id, "Android boot identity verified; connecting display")
+                let bridge = DisplayBridge(); bridges[id] = bridge
+                let bridgeResources = try displayBridgeResources()
+                try await bridge.start(
+                    grpcPort: session.grpcPort,
+                    tokenFile: nil,
+                    discoveryDirectory: runtime.discoveryDirectory(session: session),
+                    maxFPS: DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: launchConfiguration.maxFPS),
+                    runtimeBridgeScript: bridgeResources.script,
+                    runtimePython: bridgeResources.python,
+                    surfaceServiceName: session.surfaceServiceName,
+                    surfaceServerPID: session.processID
+                )
+                phases[id] = .running; progress[id] = nil
+                monitor(session: session, client: client)
+                if hasVerifiedManagedBinding {
+                    refreshManagedRoot(id)
+                } else if runtime.distributionIdentity(for: session) != nil {
+                    log(id, "Recovered Android. Its saved engine could not be verified, so root controls are unavailable until it is repaired. You can still view or stop the device.", level: "warning")
+                }
+                log(id, "Reconnected to Android after reopening MeoMeoPlayer")
+            } catch {
+                // Once adoptLingeringSession succeeds, keep the exact SDK
+                // pin even if display or observation recovery fails.  The
+                // controls must still be able to stop that owned process.
+                if sessions[id] == nil {
+                    resolvedSDKByDevice[id] = nil
+                    verifiedManagedBindingByDevice.remove(id)
+                }
+                phases[id] = sessions[id] == nil ? .failed : .running
+                progress[id] = error.localizedDescription
+                report(error, id: id)
+            }
+        }
+    }
+
+    private func runtimeSDK(for id: UUID) -> SDKInstallation? {
+        resolvedSDKByDevice[id] ?? verifiedManagedSystem?.sdk
+    }
+
+    private struct ManagedRootContext {
+        let deviceID: UUID
+        let session: RuntimeSession
+        let client: ADBClient
+        let sdk: SDKInstallation
+        let distribution: AndroidRuntimeDistributionIdentity
+        let bootID: String
+    }
+
+    func managedRootStatus(_ id: UUID) -> ManagedGuestRootStatus? {
+        managedRootStatuses[id]
+    }
+
+    func adbRootStatus(_ id: UUID) -> ADBRootStatus? {
+        adbRootStatuses[id]
+    }
+
+    func managedRootSuStatus(_ id: UUID) -> Bool? {
+        managedRootSuVerified[id]
+    }
+
+    func managedRootPackageList(_ id: UUID) -> [ManagedRootPackage] {
+        managedRootPackages[id] ?? []
+    }
+
+    func isManagedRootBusy(_ id: UUID) -> Bool {
+        managedRootBusy.contains(id)
+    }
+
+    func managedRootMessage(_ id: UUID) -> String? {
+        managedRootMessages[id]
+    }
+
+    /// Root controls are live-session controls. A saved rootEnabled value is
+    /// a startup preference and is deliberately not used as proof that the
+    /// currently running guest has an enabled broker.
+    func managedRootControlsAvailable(_ id: UUID) -> Bool {
+        guard phase(id) == .running,
+              sessions[id] != nil,
+              clients[id] != nil,
+              resolvedSDKByDevice[id] != nil,
+              verifiedManagedBindingByDevice.contains(id),
+              let session = sessions[id],
+              runtime.distributionIdentity(for: session) != nil
+        else { return false }
+        return true
+    }
+
+    func refreshManagedRoot(_ id: UUID) {
+        enqueueManagedRootOperation(id, label: "Refreshing managed root status") { [weak self] context in
+            guard let self else { return }
+            let state = try await self.fetchManagedRootState(context)
+            try self.assertManagedRootContext(context)
+            self.applyManagedRootState(state, deviceID: id)
+            self.managedRootMessages[id] = "Managed root status refreshed."
+        }
+    }
+
+    func enableManagedRoot(_ id: UUID) {
+        enqueueManagedRootOperation(id, label: "Enabling managed app root") { [weak self] context in
+            guard let self else { return }
+            var changedADB = false
+            do {
+                try await self.verifyManagedRootContext(context)
+                let initialADB = try await context.client.rootStatus()
+                try await self.verifyManagedRootContext(context)
+                changedADB = initialADB.uid != 0 || !initialADB.isRoot
+                let adb = try await context.client.root()
+                try await self.verifyManagedRootContext(context)
+                guard adb.uid == 0, adb.isRoot else {
+                    throw OrbitError.message("ADB did not report UID 0. The root service was left unchanged.")
+                }
+
+                let broker = try await context.client.configureManagedRoot(enabled: true)
+                try await self.verifyManagedRootContext(context)
+                guard broker.enabled else {
+                    throw OrbitError.message("The root service did not confirm that root access for apps is enabled.")
+                }
+
+                let suUID = try await context.client.shell(["/system/bin/su", "-c", "id -u"], maxOutputBytes: 4 * 1024)
+                try await self.verifyManagedRootContext(context)
+                guard suUID.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else {
+                    throw OrbitError.message("The root service was enabled, but su did not run as UID 0.")
+                }
+
+                let observation = try await context.client.observation()
+                try await self.verifyManagedRootContext(context)
+                try self.persistRootPreference(id, enabled: true)
+                self.applyManagedRootState(
+                    .init(adb: adb, broker: broker, suVerified: true, packages: self.managedRootPackages[id] ?? [], observation: observation),
+                    deviceID: id
+                )
+                self.managedRootMessages[id] = "App root is enabled for this running guest."
+            } catch {
+                if changedADB {
+                    await self.restoreTemporaryADBRootIfSafe(context)
+                }
+                await self.refreshManagedRootStateAfterFailure(id, context: context)
+                throw error
+            }
+        }
+    }
+
+    func disableManagedRoot(_ id: UUID) {
+        enqueueManagedRootOperation(id, label: "Disabling managed app root") { [weak self] context in
+            guard let self else { return }
+            var changedADB = false
+            var brokerDisabled = false
+            do {
+                try await self.verifyManagedRootContext(context)
+                let initialADB = try await context.client.rootStatus()
+                try await self.verifyManagedRootContext(context)
+                var adb = initialADB
+                if initialADB.uid != 0 || !initialADB.isRoot {
+                    changedADB = true
+                    adb = try await context.client.root()
+                    try await self.verifyManagedRootContext(context)
+                    guard adb.uid == 0, adb.isRoot else {
+                        throw OrbitError.message("ADB could not switch to UID 0. The root service was left unchanged.")
+                    }
+                }
+
+                let broker = try await context.client.configureManagedRoot(enabled: false)
+                try await self.verifyManagedRootContext(context)
+                guard !broker.enabled else {
+                    throw OrbitError.message("The root service did not confirm that root access for apps is disabled.")
+                }
+                brokerDisabled = true
+
+                adb = try await context.client.unroot()
+                try await self.verifyManagedRootContext(context)
+                guard adb.uid != 0 else {
+                    throw OrbitError.message("ADB remained UID 0 after disabling the managed root broker.")
+                }
+                let observation = try await context.client.observation()
+                try await self.verifyManagedRootContext(context)
+                try self.persistRootPreference(id, enabled: false)
+                self.applyManagedRootState(
+                    .init(adb: adb, broker: broker, suVerified: false, packages: self.managedRootPackages[id] ?? [], observation: observation),
+                    deviceID: id
+                )
+                self.managedRootMessages[id] = "App root is disabled for this running guest."
+            } catch {
+                if changedADB || brokerDisabled {
+                    await self.restoreTemporaryADBRootIfSafe(context)
+                }
+                await self.refreshManagedRootStateAfterFailure(id, context: context)
+                throw error
+            }
+        }
+    }
+
+    func grantManagedRoot(_ id: UUID, package: ManagedRootPackage) {
+        guard let uid = package.uid, package.isGrantable else {
+            error = "\(package.packageName) does not resolve to a grantable Android application UID."
+            return
+        }
+        mutateManagedRoot(id, packageName: package.packageName, expectedUID: uid, granting: true)
+    }
+
+    func revokeManagedRoot(_ id: UUID, package: ManagedRootPackage) {
+        guard let uid = package.uid, package.isGrantable else {
+            error = "\(package.packageName) does not resolve to a grantable Android application UID."
+            return
+        }
+        mutateManagedRoot(id, packageName: package.packageName, expectedUID: uid, granting: false)
+    }
+
+    func cancelManagedRootControl(_ id: UUID) {
+        if let job = managedRootJobs[id] {
+            job.cancel()
+        } else {
+            managedRootBusy.remove(id)
+        }
+    }
+
+    private struct ManagedRootState {
+        let adb: ADBRootStatus
+        let broker: ManagedGuestRootStatus
+        let suVerified: Bool?
+        let packages: [ManagedRootPackage]
+        let observation: RuntimeObservation
+    }
+
+    private func mutateManagedRoot(
+        _ id: UUID,
+        packageName: String,
+        expectedUID: UInt32,
+        granting: Bool
+    ) {
+        enqueueManagedRootOperation(id, label: granting ? "Granting app root" : "Revoking app root") { [weak self] context in
+            guard let self else { return }
+            try await self.verifyManagedRootContext(context)
+            let packageText = try await context.client.shell(["pm", "list", "packages", "-U"], maxOutputBytes: 2 * 1_048_576)
+            try await self.verifyManagedRootContext(context)
+            let packages = Self.parseManagedRootPackages(packageText)
+            guard let current = packages.first(where: { $0.packageName == packageName }), current.uid == expectedUID else {
+                throw OrbitError.message("The package list changed. Refresh Root Access to check the app UID again.")
+            }
+
+            let initialADB = try await context.client.rootStatus()
+            try await self.verifyManagedRootContext(context)
+            var restoredADB = false
+            var finalADB = initialADB
+            do {
+                if initialADB.uid != 0 || !initialADB.isRoot {
+                    finalADB = try await context.client.root()
+                    restoredADB = true
+                    try await self.verifyManagedRootContext(context)
+                    guard finalADB.uid == 0, finalADB.isRoot else {
+                        throw OrbitError.message("ADB could not switch to UID 0. The app grant was left unchanged.")
+                    }
+                }
+
+                let broker: ManagedGuestRootStatus
+                if granting {
+                    broker = try await context.client.grantManagedRoot(uid: expectedUID)
+                } else {
+                    broker = try await context.client.revokeManagedRoot(uid: expectedUID)
+                }
+                try await self.verifyManagedRootContext(context)
+
+                let suVerified: Bool
+                if broker.enabled {
+                    if let suOutput = try? await context.client.shell(["/system/bin/su", "-c", "id -u"], maxOutputBytes: 4 * 1024) {
+                        suVerified = suOutput.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+                    } else {
+                        suVerified = false
+                    }
+                    try await self.verifyManagedRootContext(context)
+                } else {
+                    suVerified = false
+                }
+
+                if restoredADB {
+                    finalADB = try await context.client.unroot()
+                    try await self.verifyManagedRootContext(context)
+                    guard finalADB.uid != 0 else {
+                        throw OrbitError.message("The app grant was updated, but ADB could not return to its previous non-root state.")
+                    }
+                }
+
+                let observation = try await context.client.observation()
+                try await self.verifyManagedRootContext(context)
+                self.applyManagedRootState(
+                    .init(adb: finalADB, broker: broker, suVerified: suVerified, packages: packages, observation: observation),
+                    deviceID: id
+                )
+                self.managedRootMessages[id] = granting
+                    ? "Granted app root to \(packageName) · UID \(expectedUID)."
+                    : "Revoked app root from \(packageName) · UID \(expectedUID)."
+            } catch {
+                // Do not issue an unroot command after the session fence has
+                // changed: that could mutate a newly started guest. If the
+                // same fenced session is still present, restore the previous
+                // non-root ADB authority before surfacing the error.
+                if restoredADB {
+                    await self.restoreTemporaryADBRootIfSafe(context)
+                }
+                await self.refreshManagedRootStateAfterFailure(id, context: context)
+                throw error
+            }
+        }
+    }
+
+    private func enqueueManagedRootOperation(
+        _ id: UUID,
+        label: String,
+        operation: @escaping @MainActor (ManagedRootContext) async throws -> Void
+    ) {
+        guard managedRootJobs[id] == nil else {
+            managedRootMessages[id] = "A managed root operation is already running for this device."
+            return
+        }
+        let context: ManagedRootContext
+        do {
+            context = try makeManagedRootContext(id)
+        } catch {
+            report(error, id: id)
+            return
+        }
+
+        managedRootBusy.insert(id)
+        managedRootMessages[id] = "\(label)…"
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await operation(context)
+            } catch is CancellationError {
+                if self.sessions[id] == context.session, self.phase(id).isActive {
+                    self.managedRootMessages[id] = "Root change canceled. Saved settings are unchanged."
+                }
+            } catch {
+                if self.sessions[id] == context.session, self.phase(id).isActive {
+                    self.managedRootMessages[id] = error.localizedDescription
+                    self.report(error, id: id)
+                }
+            }
+            self.managedRootJobs[id] = nil
+            self.managedRootBusy.remove(id)
+        }
+        managedRootJobs[id] = task
+    }
+
+    private func makeManagedRootContext(_ id: UUID) throws -> ManagedRootContext {
+        guard phase(id) == .running else {
+            throw OrbitError.message("Start Android before using root controls.")
+        }
+        guard let session = sessions[id], let client = clients[id], let observation = observations[id] else {
+            throw OrbitError.message("Root controls are waiting for the Android boot ID.")
+        }
+        let bootID = observation.bootID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bootID.isEmpty else {
+            throw OrbitError.message("Root controls are waiting for the Android boot ID.")
+        }
+        guard runtime.activeSessions[id]?.epoch == session.epoch, runtime.isRunning(session: session) else {
+            throw OrbitError.message("This Android session is no longer active.")
+        }
+        guard verifiedManagedBindingByDevice.contains(id),
+              let distribution = runtime.distributionIdentity(for: session),
+              let sdk = resolvedSDKByDevice[id]
+        else {
+            throw OrbitError.message("Root controls require a running device with a verified MeoMeo Android system.")
+        }
+        return ManagedRootContext(
+            deviceID: id,
+            session: session,
+            client: client,
+            sdk: sdk,
+            distribution: distribution,
+            bootID: bootID
+        )
+    }
+
+    private func assertManagedRootContext(_ context: ManagedRootContext) throws {
+        guard phase(context.deviceID) == .running,
+              sessions[context.deviceID] == context.session,
+              clients[context.deviceID] === context.client,
+              observations[context.deviceID]?.bootID == context.bootID,
+              runtime.activeSessions[context.deviceID]?.epoch == context.session.epoch,
+              runtime.distributionIdentity(for: context.session) == context.distribution,
+              runtime.isRunning(session: context.session)
+        else {
+            throw OrbitError.message("The Android session changed during the root operation. Nothing was applied to the new session.")
+        }
+    }
+
+    private func verifyManagedRootContext(_ context: ManagedRootContext) async throws {
+        try Task.checkCancellation()
+        try assertManagedRootContext(context)
+        let actualBootID = try await context.client.bootID()
+        try Task.checkCancellation()
+        try assertManagedRootContext(context)
+        guard actualBootID == context.bootID else {
+            throw OrbitError.message("Android restarted during the root operation.")
+        }
+    }
+
+    private func fetchManagedRootState(_ context: ManagedRootContext) async throws -> ManagedRootState {
+        try await verifyManagedRootContext(context)
+        let adb = try await context.client.rootStatus()
+        try await verifyManagedRootContext(context)
+        let broker = try await context.client.managedRootStatus()
+        try await verifyManagedRootContext(context)
+        let suVerified: Bool?
+        if broker.enabled && adb.uid == 0 && adb.isRoot {
+            if let suOutput = try? await context.client.shell(["/system/bin/su", "-c", "id -u"], maxOutputBytes: 4 * 1024) {
+                suVerified = suOutput.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+            } else {
+                suVerified = false
+            }
+            try await verifyManagedRootContext(context)
+        } else if !broker.enabled {
+            suVerified = false
+        } else {
+            // The unprivileged ADB shell is not an application grant. A
+            // denied shell probe would not establish whether app su works.
+            suVerified = nil
+        }
+        let packageText = try await context.client.shell(["pm", "list", "packages", "-U"], maxOutputBytes: 2 * 1_048_576)
+        try await verifyManagedRootContext(context)
+        let observation = try await context.client.observation()
+        try await verifyManagedRootContext(context)
+        return ManagedRootState(
+            adb: adb,
+            broker: broker,
+            suVerified: suVerified,
+            packages: Self.parseManagedRootPackages(packageText),
+            observation: observation
+        )
+    }
+
+    private func applyManagedRootState(_ state: ManagedRootState, deviceID: UUID) {
+        managedRootStatuses[deviceID] = state.broker
+        adbRootStatuses[deviceID] = state.adb
+        managedRootSuVerified[deviceID] = state.suVerified
+        managedRootPackages[deviceID] = state.packages
+        observations[deviceID] = state.observation
+    }
+
+    /// Refresh state after a partial live mutation without allowing a
+    /// cancelled parent task to skip the read. The operation never changes
+    /// the guest and is still fenced to the exact session and boot id.
+    private func refreshManagedRootStateAfterFailure(_ id: UUID, context: ManagedRootContext) async {
+        let refresh = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let state = try await self.fetchManagedRootState(context)
+                try self.assertManagedRootContext(context)
+                self.applyManagedRootState(state, deviceID: id)
+            } catch {
+                // The original mutation error is more useful to the user. If
+                // the guest changed or stopped, its next session starts with
+                // a fresh status read rather than this stale snapshot.
+            }
+        }
+        await refresh.value
+    }
+
+    /// Restore temporary ADB authority only after checking both the cached
+    /// session fence and the guest's current boot id. The unstructured task
+    /// continues a bounded cleanup even when the initiating operation was
+    /// cancelled; it can never issue unroot to a different boot.
+    private func restoreTemporaryADBRootIfSafe(_ context: ManagedRootContext) async {
+        let cleanup = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard (try? self.assertManagedRootContext(context)) != nil else { return }
+            guard let actualBootID = try? await context.client.bootID(),
+                  actualBootID == context.bootID
+            else { return }
+            guard (try? self.assertManagedRootContext(context)) != nil else { return }
+            _ = try? await context.client.unroot()
+        }
+        await cleanup.value
+    }
+
+    private func persistRootPreference(_ id: UUID, enabled: Bool) throws {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else {
+            throw OrbitError.message("This device no longer exists. The live root change was not saved.")
+        }
+        let updated = try store.update(id) { stored in
+            stored.configuration.rootEnabled = enabled
+        }
+        devices[index] = updated
+        activeConfigurations[id]?.rootEnabled = enabled
+    }
+
+    /// Parse only package identities returned by Android's package manager.
+    /// Duplicate lines with a conflicting UID are omitted entirely so a later
+    /// grant cannot target an arbitrary interpretation of a shared identity.
+    /// A malformed or out-of-range UID remains visible as unresolved, which
+    /// keeps the diagnostic list useful while isGrantable blocks mutation.
+    nonisolated static func parseManagedRootPackages(_ text: String) -> [ManagedRootPackage] {
+        var seen = Set<String>()
+        var uids: [String: UInt32] = [:]
+        var ambiguous = Set<String>()
+        for line in text.split(whereSeparator: \.isNewline) {
+            let value = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard value.hasPrefix("package:") else { continue }
+            let rest = String(value.dropFirst("package:".count))
+            let parts = rest.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard let packagePart = parts.first, !packagePart.isEmpty else { continue }
+            let packageName = String(packagePart)
+            let packageSegments = packageName.split(separator: ".", omittingEmptySubsequences: false)
+            guard !packageSegments.isEmpty,
+                  packageSegments.allSatisfy({ segment in
+                      guard let first = segment.first, first.isASCII, first.isLetter else { return false }
+                      return segment.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+                  })
+            else { continue }
+            var parsedUID: UInt32?
+            var malformedUID = false
+            for token in parts.dropFirst() where token.hasPrefix("uid:") {
+                let value = String(token.dropFirst("uid:".count))
+                guard let uid = UInt32(value), ManagedGuestRootStatus.isValidApplicationUID(uid) else {
+                    malformedUID = true
+                    continue
+                }
+                if let parsedUID, parsedUID != uid {
+                    malformedUID = true
+                } else {
+                    parsedUID = uid
+                }
+            }
+            if !seen.insert(packageName).inserted {
+                let prior = uids[packageName]
+                if prior != parsedUID || malformedUID {
+                    ambiguous.insert(packageName)
+                }
+                continue
+            }
+            if let parsedUID, !malformedUID {
+                uids[packageName] = parsedUID
+            }
+        }
+        return seen
+            .filter { !ambiguous.contains($0) }
+            .map { ManagedRootPackage(packageName: $0, uid: uids[$0]) }
+            .sorted { $0.packageName.localizedCaseInsensitiveCompare($1.packageName) == .orderedAscending }
+    }
+
+    func device(_ id: UUID) -> DeviceInstance? { devices.first { $0.id == id } }
+    func phase(_ id: UUID) -> DevicePhase { phases[id] ?? .stopped }
+
+    /// Opens the per-device application.  The manager never creates a
+    /// DisplayBridge or adopts the guest; the child application owns the
+    /// runtime session and therefore has its own Dock item and window.
+    func openInstance(_ id: UUID) {
+        guard let device = device(id) else { return }
+        guard role.isManager else {
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        do {
+            let generated = try instanceBundle(for: device)
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.hides = false
+            NSWorkspace.shared.openApplication(at: generated.url, configuration: configuration) { [weak self] _, error in
+                guard let error else { return }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.instanceOpenAttempts[id] = nil
+                    self.phases[id] = .failed
+                    self.progress[id] = nil
+                    self.error = "Could not open \(device.name): \(error.localizedDescription)"
+                    self.log(id, "Could not open instance app: \(error.localizedDescription)", level: "error")
+                }
+            }
+            let wasActive = phase(id).isActive
+            phases[id] = wasActive ? phase(id) : .preparing
+            if !wasActive {
+                progress[id] = "Opening instance…"
+                let attempt = UUID()
+                instanceOpenAttempts[id] = attempt
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(15))
+                    guard let self,
+                          self.instanceOpenAttempts[id] == attempt,
+                          self.phase(id) == .preparing else { return }
+                    self.instanceOpenAttempts[id] = nil
+                    self.phases[id] = .failed
+                    self.progress[id] = nil
+                    self.error = "The player app did not become ready within 15 seconds. Open it from the Dock or try again."
+                    self.log(id, "Timed out waiting for instance app to open", level: "error")
+                }
+            }
+        } catch {
+            report(error, id: id)
+        }
+    }
+
+    private func startManagerStatusMonitor() {
+        guard role.isManager else { return }
+        instanceStatusMonitor?.cancel()
+        instanceStatusMonitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                for device in self.devices {
+                    guard let status = self.readInstanceStatus(device.id) else { continue }
+                    if status.phase != .preparing {
+                        self.instanceOpenAttempts[device.id] = nil
+                    }
+                    self.phases[device.id] = status.phase
+                    if status.phase.isActive {
+                        self.progress[device.id] = status.message
+                    } else {
+                        self.progress[device.id] = nil
+                    }
+                    self.applyRemoteStatus(status, for: device.id)
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+    }
+
+    /// Applies only presentation facts from a child heartbeat. The manager
+    /// deliberately leaves `sessions`, `clients`, and `bridges` untouched so
+    /// one process cannot adopt or control another process's runtime.
+    private func applyRemoteStatus(_ status: InstanceStatusEnvelope, for id: UUID) {
+        guard role.isManager else { return }
+        guard status.phase.isActive else {
+            observations[id] = nil
+            remoteADBSerials[id] = nil
+            remoteFrameFPS[id] = nil
+            return
+        }
+        observations[id] = status.remoteObservation
+        if let serial = status.adbSerial?.trimmingCharacters(in: .whitespacesAndNewlines), !serial.isEmpty {
+            remoteADBSerials[id] = serial
+        } else {
+            remoteADBSerials[id] = nil
+        }
+        if let fps = status.frameFPS, fps.isFinite, fps >= 0 {
+            remoteFrameFPS[id] = fps
+        } else {
+            remoteFrameFPS[id] = nil
+        }
+    }
+
+    private func readInstanceStatus(_ id: UUID) -> InstanceStatusEnvelope? {
+        guard let channel = managerInstanceChannels[id] ?? existingInstanceChannel(id) else { return nil }
+        managerInstanceChannels[id] = channel
+        if managerInstanceBundles[id] == nil {
+            managerInstanceBundles[id] = InstanceAppBundle.existingURL(storeBase: store.baseURL, instanceID: id, deviceName: device(id)?.name)
+        }
+        guard let status = channel.readStatus() else { return nil }
+        // A child writes a heartbeat every 400 ms.  A status file can survive
+        // a crash or a force-quit, so never leave the manager showing a stale
+        // running device after its Dock process has disappeared.
+        if status.phase.isActive,
+           Date().timeIntervalSince(status.updatedAt) > 1.5 {
+            let childIsRunning = NSRunningApplication
+                .runningApplications(withBundleIdentifier: InstanceAppBundle.bundleIdentifier(for: id))
+                .contains { !$0.isTerminated }
+            if !childIsRunning {
+                return InstanceStatusEnvelope(
+                    id: id,
+                    phase: .stopped,
+                    processID: nil,
+                    runtimeEpoch: nil,
+                    updatedAt: Date(),
+                    message: nil
+                )
+            }
+        }
+        return status
+    }
+
+    private func existingInstanceChannel(_ id: UUID) -> InstanceControlChannel? {
+        let directory = store.baseURL
+            .appendingPathComponent("Instances", isDirectory: true)
+            .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+        let manifestURL = directory.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nonce = object["nonce"] as? String,
+              let channel = try? InstanceControlChannel(storeBase: store.baseURL, instanceID: id, nonce: nonce)
+        else { return nil }
+        return channel
+    }
+
+    func startInstanceIfNeeded() {
+        guard case .instance(let id) = role else { return }
+        guard !instanceAutoStartSuppressed,
+              !phase(id).isActive,
+              !instanceAutoStartRequested else { return }
+        instanceAutoStartRequested = true
+        guard managedSystemReady else {
+            Task { @MainActor [weak self] in
+                for _ in 0..<300 {
+                    guard let self, !Task.isCancelled else { return }
+                    if self.managedSystemReady {
+                        self.startLocal(id)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                self?.instanceAutoStartRequested = false
+            }
+            return
+        }
+        startLocal(id)
+    }
+
+    private func startInstanceCommandMonitor() {
+        guard case .instance(let id) = role else { return }
+        // Settings is queued before the manager launches a stopped child.
+        // Drain that command synchronously so InstanceAppView cannot start
+        // Android before it has observed the requested launch intent.
+        if let channel = instanceChannel {
+            processInstanceCommands(channel, id: id)
+        }
+        instanceCommandMonitor?.cancel()
+        instanceCommandMonitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let channel = self.instanceChannel else { return }
+                self.processInstanceCommands(channel, id: id)
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    private func processInstanceCommands(_ channel: InstanceControlChannel, id: UUID) {
+        for command in channel.readCommands() {
+            if command.command.requiresRuntimeEpoch {
+                guard let commandEpoch = command.runtimeEpoch,
+                      self.sessions[id]?.epoch == commandEpoch else {
+                    let epoch = command.runtimeEpoch?.uuidString ?? "missing"
+                    self.log(id, "Ignored stale instance command for runtime epoch \(epoch).", level: "warning")
+                    continue
+                }
+            } else if let commandEpoch = command.runtimeEpoch,
+                      self.sessions[id]?.epoch != commandEpoch {
+                self.log(id, "Ignored stale instance command for runtime epoch \(commandEpoch.uuidString).", level: "warning")
+                continue
+            }
+            switch command.command {
+            case .start:
+                instanceAutoStartSuppressed = false
+                startLocal(id)
+            case .stop:
+                stopLocal(id)
+            case .pause:
+                pauseLocal(id)
+            case .resume:
+                resumeLocal(id)
+            case .open:
+                NSApp.activate(ignoringOtherApps: true)
+            case .settings:
+                instanceAutoStartSuppressed = true
+                pendingInstanceSettingsID = id
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+    }
+
+    private func startInstanceStatusPublisher() {
+        guard case .instance(let id) = role else { return }
+        instanceStatusMonitor?.cancel()
+        instanceStatusMonitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.instanceStatusWriter != nil else { return }
+                self.publishInstanceStatus(id: id)
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+    }
+
+    /// Construct the heartbeat while isolated to the main actor.  The
+    /// resulting value is immutable and handed to the writer immediately;
+    /// no AppModel state is read from its background queue.
+    private func instanceStatus(id: UUID) -> InstanceStatusEnvelope {
+        InstanceStatusEnvelope(
+            id: id,
+            phase: phase(id),
+            processID: sessions[id].map(\.processID),
+            runtimeEpoch: sessions[id]?.epoch,
+            updatedAt: Date(),
+            message: progress[id],
+            remoteObservation: observations[id],
+            adbSerial: sessions[id]?.adbSerial,
+            frameFPS: bridges[id]?.fps
+        )
+    }
+
+    @discardableResult
+    private func publishInstanceStatus(id: UUID) -> UInt64? {
+        guard case .instance(let ownedID) = role, ownedID == id,
+              let writer = instanceStatusWriter else { return nil }
+        return writer.enqueue(instanceStatus(id: id))
+    }
+
+    /// Used after a stop transition so the `.stopped` heartbeat is committed
+    /// before an orderly child termination returns to the app delegate.
+    private func flushInstanceStatus(id: UUID) async {
+        guard case .instance(let ownedID) = role, ownedID == id,
+              let writer = instanceStatusWriter else { return }
+        await writer.flush(instanceStatus(id: id))
+    }
+
+    private func sendInstanceCommand(_ command: InstanceCommand, id: UUID, attempt: Int = 0) {
+        guard let device = device(id) else { return }
+        do {
+            let channel = try instanceChannel(for: device)
+            let status = channel.readStatus()
+            let statusIsFresh = status.map { Date().timeIntervalSince($0.updatedAt) <= 1.5 } ?? false
+            let runtimeEpoch = statusIsFresh ? status?.runtimeEpoch : nil
+            if command.requiresRuntimeEpoch && runtimeEpoch == nil {
+                guard attempt < 20 else {
+                    report(OrbitError.message("The device has not published a live runtime session; the \(command.rawValue) command was discarded."), id: id)
+                    return
+                }
+                // The child may still be launching and has not published its
+                // session epoch yet. Retry briefly instead of writing an
+                // unscoped stop/pause/resume that a later session could run.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    self?.sendInstanceCommand(command, id: id, attempt: attempt + 1)
+                }
+                return
+            }
+            try channel.write(command, runtimeEpoch: runtimeEpoch)
+        } catch {
+            report(error, id: id)
+        }
+    }
+
+    /// The manager has no Android session or display of its own. Device
+    /// settings therefore open in the per-instance process, alongside the
+    /// Android window that owns the live runtime. The command can safely be
+    /// queued before the child finishes launching.
+    func openDeviceSettings(_ id: UUID) {
+        guard role.isManager else {
+            pendingInstanceSettingsID = id
+            return
+        }
+        sendInstanceCommand(.settings, id: id)
+        openInstance(id)
+    }
+
+    /// A child app's global Library/New Device commands belong to the
+    /// manager. Keep the child Dock window focused while routing those
+    /// commands back to the validated manager bundle.
+    func openManagerApp() {
+        guard role.isManager else {
+            guard let manager = InstanceAppBundle.managerBundleURL else {
+                error = "Could not find the MeoMeoPlayer manager app. Repair the installation to open the device library."
+                return
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.hides = false
+            NSWorkspace.shared.openApplication(at: manager, configuration: configuration) { [weak self] _, error in
+                guard let error else { return }
+                Task { @MainActor in
+                    self?.error = "Could not open MeoMeoPlayer: \(error.localizedDescription)"
+                }
+            }
+            return
+        }
+    }
+
+    private func instanceBundle(for device: DeviceInstance) throws -> (url: URL, channel: InstanceControlChannel) {
+        // Always pass through make. It is a no-op for a live child, while a
+        // stopped child is refreshed from the current manager executable and
+        // re-signed after a manager update.
+        let generated = try InstanceAppBundle.make(device: device, storeBase: store.baseURL)
+        managerInstanceChannels[device.id] = generated.channel
+        managerInstanceBundles[device.id] = generated.url
+        return generated
+    }
+
+    private func instanceChannel(for device: DeviceInstance) throws -> InstanceControlChannel {
+        if let channel = managerInstanceChannels[device.id] { return channel }
+        let generated = try InstanceAppBundle.make(device: device, storeBase: store.baseURL)
+        managerInstanceChannels[device.id] = generated.channel
+        managerInstanceBundles[device.id] = generated.url
+        return generated.channel
+    }
+
+    private func bundledGuestResource(_ name: String, extension suffix: String) -> URL? {
+        if let url = InstanceAppBundle.resourceURL(forResource: name, withExtension: suffix, subdirectory: "OrbitAppResources") {
+            return url
+        }
+        return InstanceAppBundle.swiftPackageResourceURL(
+            forResource: name,
+            withExtension: suffix,
+            subdirectory: "Resources"
+        )
+    }
+
+    /// RuntimeBridge is shared by the manager and every generated child app.
+    /// A child has deliberately no copied Resources directory, so resolve the
+    /// two executable inputs through the manager bundle recorded in its
+    /// signed metadata.  The manager may still use its normal development
+    /// lookup when running directly from SwiftPM.
+    private func displayBridgeResources() throws -> (script: URL?, python: URL?) {
+        let script = InstanceAppBundle.runtimeBridgeScriptURL
+        let python = InstanceAppBundle.runtimePythonURL
+        if case .instance = role, script == nil || python == nil {
+            throw OrbitError.message(
+                "This player cannot find the manager app's signed RuntimeBridge. Repair MeoMeoPlayer before reconnecting the Android display."
+            )
+        }
+        return (script, python)
+    }
+
+    func client(_ id: UUID) -> ADBClient? { clients[id] }
+
+    func screenRecorder(_ id: UUID) -> ScreenRecordingController {
+        if let controller = screenRecorders[id] { return controller }
+        let controller = ScreenRecordingController(deviceID: id, model: self)
+        screenRecorders[id] = controller
+        return controller
+    }
+
+    func macroController(_ id: UUID) -> MacroController {
+        if let controller = macroControllers[id] { return controller }
+        let controller = MacroController(deviceID: id, model: self)
+        macroControllers[id] = controller
+        return controller
+    }
+
+    var managedSystemURL: URL {
+        store.baseURL.appendingPathComponent("Systems/MeoMeoAndroid.meomeosystem", isDirectory: true)
+    }
+
+    func refreshManagedSystem() {
+        guard !managedSystemBusy else { return }
+        managedSystemBusy = true
+        managedSystemStatus = "Checking MeoMeo Android…"
+        managedSystemDetail = "Verifying Android system files…"
+        let root = managedSystemURL
+        Task { [weak self] in
+            do {
+                let system = try await Task.detached(priority: .utility) {
+                    try ManagedAndroidSystem.load(from: root)
+                }.value
+                guard let self else { return }
+                self.verifiedManagedSystem = system
+                self.managedSystemRelease = system.releaseID
+                self.managedSystemStatus = "MeoMeo Android is installed"
+                self.managedSystemDetail = "System files verified. Check root and Google Play after starting Android."
+            } catch {
+                guard let self else { return }
+                self.verifiedManagedSystem = nil
+                self.managedSystemRelease = nil
+                let exists = FileManager.default.fileExists(atPath: root.path)
+                self.managedSystemStatus = exists ? "MeoMeo Android needs attention" : "MeoMeo Android is not installed"
+                self.managedSystemDetail = exists ? error.localizedDescription : "Install a MeoMeo Android system package to start a device."
+            }
+            self?.managedSystemBusy = false
+        }
+    }
+
+    private func canInstallManagedSystem() -> Bool {
+        guard !managedSystemBusy, !hasActiveSessions, runtime.discoverLingeringSessions().isEmpty else {
+            error = "Stop running devices before installing MeoMeo Android."
+            return false
+        }
+        return true
+    }
+
+    /// Present the existing authorized file importer.  The actual installation
+    /// lives in `installManagedSystem(from:)` so Finder/open -a and Settings
+    /// share the same validation, lifecycle guards, and transactional installer.
+    func installManagedSystem() {
+        guard canInstallManagedSystem() else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the MeoMeo Android system package."
+        panel.prompt = "Install System"
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        installManagedSystem(from: source)
+    }
+
+    /// Install a verified `.meomeosystem` package received from Finder or the
+    /// Settings importer.  This method deliberately does not start a runtime;
+    /// the normal start path will use the newly verified managed system later.
+    func installManagedSystem(from source: URL) {
+        guard source.isFileURL else {
+            error = "Choose a local .meomeosystem package for MeoMeo Android."
+            return
+        }
+        if let host = source.host, !host.isEmpty, host.caseInsensitiveCompare("localhost") != .orderedSame {
+            error = "Choose a local .meomeosystem package for MeoMeo Android."
+            return
+        }
+        let source = source.standardizedFileURL
+        guard source.pathExtension.caseInsensitiveCompare("meomeosystem") == .orderedSame else {
+            error = "Choose a .meomeosystem package for MeoMeo Android."
+            return
+        }
+        var isDirectory = ObjCBool(false)
+        guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            error = "The selected MeoMeo Android package is missing or is not a package folder."
+            return
+        }
+        guard canInstallManagedSystem() else { return }
+
+        managedSystemBusy = true
+        managedSystemStatus = "Installing MeoMeo Android…"
+        managedSystemDetail = "Verifying and installing Android. Your device data stays in the library."
+        let destination = managedSystemURL
+        Task { [weak self] in
+            do {
+                let system = try await Task.detached(priority: .utility) {
+                    try ManagedAndroidSystemInstaller.install(from: source, to: destination)
+                }.value
+                guard let self else { return }
+                self.verifiedManagedSystem = system
+                self.managedSystemRelease = system.releaseID
+                self.managedSystemStatus = "MeoMeo Android is installed"
+                self.managedSystemDetail = "System files verified. Check root and Google Play after starting Android."
+                self.log(nil, "Installed MeoMeo Android \(system.releaseID)")
+            } catch {
+                guard let self else { return }
+                self.error = error.localizedDescription
+                self.managedSystemStatus = "MeoMeo Android installation failed"
+                self.managedSystemDetail = error.localizedDescription
+                self.verifiedManagedSystem = nil
+            }
+            self?.managedSystemBusy = false
+        }
+    }
+
+    func revealManagedSystem() {
+        let url = managedSystemURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(store.baseURL)
+        }
+    }
+
+    func makeDevice(name: String, preset: DevicePreset) -> DeviceInstance {
+        var configuration = DeviceConfiguration()
+        configuration.cpuCount = min(4, ProcessInfo.processInfo.processorCount)
+        configuration.imagePackage = ManagedAndroidSystem.packageID
+        configuration.rootEnabled = true
+        configuration.devicePreset = preset.avdPreset
+        return DeviceInstance(name: name, configuration: configuration, identity: .generated(preset: preset))
+    }
+
+    func create(_ device: DeviceInstance) throws {
+        guard storeReadable else { throw OrbitError.message("Fix the device library error before creating a device. The existing library file is intact.") }
+        _ = try store.insert(device)
+        // Refresh from the transaction's latest document so a concurrent
+        // child or manager update is retained in this process's view.
+        devices = try store.load()
+        selectedID = device.id
+        error = nil
+        log(device.id, "Created \(device.name)")
+    }
+
+    func saveDevice(_ device: DeviceInstance) throws {
+        guard let index = devices.firstIndex(where: { $0.id == device.id }) else { throw OrbitError.message("This device no longer exists.") }
+        let baseline = devices[index]
+        try device.configuration.validate()
+        let updated = try store.update(device.id) { stored in
+            // Merge only fields edited by this settings draft. Runtime
+            // bookkeeping (lastOpenedAt) and fields changed by another
+            // process remain from the latest on-disk record.
+            if device.name != baseline.name { stored.name = device.name }
+            if device.configuration != baseline.configuration { stored.configuration = device.configuration }
+            if device.identity != baseline.identity { stored.identity = device.identity }
+            if device.notes != baseline.notes { stored.notes = device.notes }
+            if device.isFavorite != baseline.isFavorite { stored.isFavorite = device.isFavorite }
+        }
+        devices[index] = updated
+        log(device.id, "Saved device settings\(phase(device.id).isActive ? "; applies on next start" : "")")
+    }
+
+    func clone(_ id: UUID) {
+        guard let source = device(id) else { return }
+        do {
+            let clone = try store.cloneNewIdentity(source, imagePackage: ManagedAndroidSystem.packageID)
+            devices = try store.load(); selectedID = clone.id
+            error = nil
+            log(clone.id, "Created \(clone.name) from settings; fresh Android data and identity")
+        } catch { report(error, id: id) }
+    }
+
+    func delete(_ id: UUID) {
+        guard !phase(id).isActive, let instance = device(id) else { return }
+        do {
+            try requireClosedPlayer(instance)
+            try runtime.reset(instance: instance)
+            try store.delete(id); devices = try store.load()
+            if selectedID == id { selectedID = devices.first?.id }
+            phases[id] = nil; observations[id] = nil; bridges[id] = nil
+            log(id, "Deleted \(instance.name)")
+        } catch { report(error, id: id) }
+    }
+
+    func confirmDelete(_ id: UUID) {
+        guard let instance = device(id), !phase(id).isActive else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete \(instance.name)?"
+        alert.informativeText = "This permanently deletes this device's Android data and settings."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete Device"); alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        if alert.runModal() == .alertFirstButtonReturn { delete(id) }
+    }
+
+    func confirmReset(_ id: UUID) {
+        guard let instance = device(id), !phase(id).isActive else { return }
+        let alert = NSAlert()
+        alert.messageText = "Reset \(instance.name)?"
+        alert.informativeText = "Installed apps and Android user data will be erased. Your device profile is preserved."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Reset Android Data"); alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        if alert.runModal() == .alertFirstButtonReturn { reset(id) }
+    }
+
+    func reset(_ id: UUID) {
+        guard !phase(id).isActive, let instance = device(id) else { return }
+        do {
+            try requireClosedPlayer(instance)
+            try runtime.reset(instance: instance)
+            observations[id] = nil; phases[id] = .stopped; progress[id] = nil
+            log(id, "Reset Android data; preserved the device profile")
+        } catch { report(error, id: id) }
+    }
+
+    private func requireClosedPlayer(_ instance: DeviceInstance) throws {
+        let identifier = InstanceAppBundle.bundleIdentifier(for: instance.id)
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .contains(where: { !$0.isTerminated }) else {
+            throw OrbitError.message("Quit the player app for \(instance.name) before deleting or resetting this device.")
+        }
+    }
+
+    func start(_ id: UUID) {
+        guard role.isManager else {
+            startLocal(id)
+            return
+        }
+        openInstance(id)
+        sendInstanceCommand(.start, id: id)
+    }
+
+    private func startLocal(_ id: UUID) {
+        guard !phase(id).isActive, let instance = device(id) else { return }
+        guard managedSystemReady, let system = verifiedManagedSystem else {
+            error = "Install MeoMeo Android in Settings → Runtime before starting a device."
+            settingsTab = .runtime
+            return
+        }
+        guard instance.configuration.imagePackage == ManagedAndroidSystem.packageID else {
+            error = "This device uses an older development system. Create a new MeoMeo Android device. Existing Android data is intact."
+            return
+        }
+        let selectedSDK = system.sdk
+        let engineIdentity = AndroidRuntimeEngineIdentity(enginePath: selectedSDK.emulator, engineSHA256: system.engineSHA256)
+        var launchInstance = instance
+        launchInstance.configuration.quickBoot = false
+        let reserved = devices.filter { phase($0.id).isActive }.reduce(0) { $0 + (activeConfigurations[$1.id] ?? $1.configuration).memoryMB }
+        let budgetMB = Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.75 / 1_048_576)
+        guard reserved + instance.configuration.memoryMB <= budgetMB else {
+            error = "Starting this device would reserve more than 75% of your Mac's memory. Stop another device or lower its memory allocation."; return
+        }
+        do {
+            try launchInstance.configuration.validate()
+        } catch {
+            report(error, id: id)
+            return
+        }
+        launchInstance.configuration.maxFPS = DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchInstance.configuration.maxFPS)
+        resolvedSDKByDevice[id] = selectedSDK
+        verifiedManagedBindingByDevice.remove(id)
+        error = nil; phases[id] = .preparing; activeConfigurations[id] = launchInstance.configuration; progress[id] = "Preparing Android…"
+        jobs[id] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                // Revalidate the managed package off the UI thread before every
+                // new boot; cached Settings status never authorizes changed files.
+                let checkedSystem = try await Task.detached(priority: .utility) {
+                    try ManagedAndroidSystem.load(from: system.root)
+                }.value
+                guard checkedSystem.manifestSHA256 == system.manifestSHA256 else {
+                    throw OrbitError.message("MeoMeo Android changed. Refresh it in Runtime settings, then start again.")
+                }
+                try Task.checkCancellation()
+                try await self.runtime.prepare(instance: launchInstance, sdk: selectedSDK, image: checkedSystem.image, engineIdentity: engineIdentity, distribution: checkedSystem.runtimeDistributionIdentity)
+                try Task.checkCancellation()
+                self.phases[id] = .starting; self.progress[id] = "Starting virtual machine…"
+                let session = try await self.runtime.start(instance: launchInstance, sdk: selectedSDK, image: checkedSystem.image, engineIdentity: engineIdentity, distribution: checkedSystem.runtimeDistributionIdentity)
+                self.sessions[id] = session
+                self.verifiedManagedBindingByDevice.insert(id)
+                self.activeConfigurations[id] = launchInstance.configuration
+                let client = ADBClient(adb: selectedSDK.adb, serial: session.adbSerial, serverPort: session.adbServerPort)
+                self.clients[id] = client
+                self.phases[id] = .booting; self.progress[id] = "Android is starting…"
+                // A new userdata image performs encryption and package setup.
+                // Keep that work bounded without killing it after only 3 minutes.
+                let bootClient = ADBClient(adb: selectedSDK.adb, serial: session.adbSerial, runner: ProcessRunnerADBAdapter(timeout: 5), serverPort: session.adbServerPort)
+                do {
+                    try await AndroidStartupPolicy.waitUntilBooted(
+                        isBooted: { try await bootClient.isBooted() },
+                        sessionIsCurrent: { self.runtime.activeSessions[id]?.epoch == session.epoch },
+                        progress: { elapsed in
+                            let seconds = Int(elapsed)
+                            self.progress[id] = "Starting Android · \(seconds / 60)m \(seconds % 60)s elapsed · first boot can take several minutes"
+                        }
+                    )
+                } catch AndroidStartupPolicy.Error.timedOut {
+                    throw OrbitError.message("Android did not start within ten minutes. Your data is intact. Open Runtime Log to check the image, then try again.")
+                } catch AndroidStartupPolicy.Error.sessionChanged {
+                    throw OrbitError.message("The Android process exited before it finished starting.")
+                }
+                let startupBootID = try await client.bootID()
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch,
+                      !startupBootID.isEmpty else {
+                    throw OrbitError.message("MeoMeo Android did not report its boot identity.")
+                }
+                await client.setSessionFence(.init(instanceID: id, sessionEpoch: session.epoch, bootID: startupBootID, configRevision: 1))
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch else {
+                    throw ADBClientError.sessionChanged
+                }
+                self.log(id, "Android boot identity verified; connecting display")
+                let bridge = DisplayBridge()
+                self.bridges[id] = bridge
+                do {
+                    let bridgeResources = try self.displayBridgeResources()
+                    try await bridge.start(
+                        grpcPort: session.grpcPort,
+                        tokenFile: nil,
+                        discoveryDirectory: self.runtime.discoveryDirectory(session: session),
+                        maxFPS: DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: launchInstance.configuration.maxFPS),
+                        runtimeBridgeScript: bridgeResources.script,
+                        runtimePython: bridgeResources.python,
+                        surfaceServiceName: session.surfaceServiceName,
+                        surfaceServerPID: session.processID
+                    )
+                }
+                catch { self.log(id, "Display connection: \(error.localizedDescription)", level: "warning") }
+                self.progress[id] = "Configuring Android root access…"
+                var adbRootStatus = try await client.root()
+                guard adbRootStatus.uid == 0, adbRootStatus.isRoot else {
+                    throw OrbitError.message("The root service required by MeoMeo Android is missing.")
+                }
+                self.progress[id] = "Waiting for the Android root service…"
+                _ = try await client.waitForManagedRootReady(timeout: 30)
+                guard self.runtime.activeSessions[id]?.epoch == session.epoch else {
+                    throw ADBClientError.sessionChanged
+                }
+                let brokerStatus = try await client.configureManagedRoot(enabled: instance.configuration.rootEnabled)
+                do {
+                    let changes = try await GuestRectangularDisplayPolicy().apply(to: client, instanceID: id)
+                    self.log(id, "Rectangular Android display: \(changes) old hardware overlays removed")
+                } catch ADBClientError.sessionChanged {
+                    throw ADBClientError.sessionChanged
+                } catch {
+                    // Hardware-skin cleanup is a migration aid for existing
+                    // userdata. Keep the boot usable if an older guest does
+                    // not expose the overlay command, while preserving an
+                    // actionable diagnostic in the activity log.
+                    self.log(id, "Rectangular display setup could not finish: \(error.localizedDescription)", level: "warning")
+                }
+                if let rootAPK = self.bundledGuestResource("MeoMeoRoot", extension: "apk") {
+                    self.progress[id] = "Updating managed root controls…"
+                    do {
+                        let result = try await GuestRootUIUpdate().updateIfNeeded(from: rootAPK, to: client, instanceID: id)
+                        self.log(id, "Managed root controls: \(result.installedAPK ? "updated" : "already current")")
+                    } catch ADBClientError.sessionChanged {
+                        throw ADBClientError.sessionChanged
+                    } catch {
+                        // The root broker is already configured and the APK is
+                        // an optional UI refresh. Keep booting with the prior
+                        // signed UI, while retaining an actionable activity log.
+                        self.log(id, "Managed root controls could not be refreshed: \(error.localizedDescription)", level: "warning")
+                    }
+                }
+                if let homeAPK = self.bundledGuestResource("MeoMeoHome", extension: "apk") {
+                    self.progress[id] = "Updating your Android home…"
+                    _ = try await GuestHomeUpdate().updateIfNeeded(from: homeAPK, to: client, instanceID: id)
+                }
+                if let policy = self.bundledGuestResource("lightweight-policy", extension: "json") {
+                    self.progress[id] = "Preparing lightweight Android…"
+                    do {
+                        let profile = try GuestLightweightProfile.load(
+                            policyURL: policy,
+                            receiptDirectory: self.store.baseURL.appendingPathComponent("GuestProfiles", isDirectory: true)
+                        )
+                        let result = try await profile.apply(to: client, instanceID: id)
+                        self.log(id, "Lightweight Android profile: \(result.receipt.changedPackages.count) optional apps disabled")
+                    } catch ADBClientError.sessionChanged {
+                        throw ADBClientError.sessionChanged
+                    } catch {
+                        self.log(id, "Lightweight profile could not finish: \(error.localizedDescription)", level: "warning")
+                    }
+                }
+                let homeInitialized = try await client.shell([
+                    "settings", "get", "secure", "meomeoplayer_home_initialized",
+                ], maxOutputBytes: 4096)
+                if homeInitialized.trimmingCharacters(in: .whitespacesAndNewlines) != "1" {
+                    self.progress[id] = "Setting up your Android home…"
+                    let homeResult = try await client.shell([
+                        "cmd", "package", "set-home-activity", "--user", "0",
+                        "dev.meomeoplayer.home/.MainActivity",
+                    ], maxOutputBytes: 4096)
+                    guard homeResult.trimmingCharacters(in: .whitespacesAndNewlines) == "Success" else {
+                        throw OrbitError.message("Could not finish setting up the Android home screen. Your data is intact.")
+                    }
+                    _ = try await client.shell(["input", "keyevent", "3"], maxOutputBytes: 4096)
+                    _ = try await client.shell([
+                        "settings", "put", "secure", "meomeoplayer_home_initialized", "1",
+                    ], maxOutputBytes: 4096)
+                }
+                if instance.configuration.rootEnabled {
+                    let uid = try await client.shell(["/system/bin/su", "-c", "id -u"], maxOutputBytes: 4096)
+                    guard uid.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else {
+                        throw OrbitError.message("The Android root service did not run the startup check as UID 0.")
+                    }
+                } else {
+                    adbRootStatus = try await client.unroot()
+                }
+                if instance.configuration.keepAwake { _ = try? await client.shell(["svc", "power", "stayon", "true"]) }
+                _ = try? await client.shell(["settings", "put", "system", "peak_refresh_rate", String(launchInstance.configuration.maxFPS)])
+                let observation = try await client.observation()
+                guard observation.bootID == startupBootID,
+                      self.runtime.activeSessions[id]?.epoch == session.epoch else {
+                    throw ADBClientError.sessionChanged
+                }
+                self.observations[id] = observation
+                self.adbRootStatuses[id] = adbRootStatus
+                self.managedRootStatuses[id] = brokerStatus
+                self.managedRootSuVerified[id] = instance.configuration.rootEnabled
+                self.managedRootPackages[id] = []
+                self.phases[id] = .running; self.progress[id] = nil
+                if let index = self.devices.firstIndex(where: { $0.id == id }) {
+                    let openedAt = Date()
+                    self.devices[index].lastOpenedAt = openedAt
+                    _ = try? self.store.update(id) { stored in stored.lastOpenedAt = openedAt }
+                }
+                self.log(id, "Android \(observation.androidVersion) ready · UID \(observation.rootUID)")
+                self.monitor(session: session, client: client)
+            } catch is CancellationError {
+                self.cancelManagedRootControl(id)
+                await self.bridges[id]?.stopAndDrain()
+                if let session = self.sessions[id] { try? await self.runtime.stop(session: session, sdk: selectedSDK) }
+                self.finishStop(id)
+                await self.flushInstanceStatus(id: id)
+            } catch {
+                self.cancelManagedRootControl(id)
+                await self.bridges[id]?.stopAndDrain()
+                if let session = self.sessions[id] { try? await self.runtime.stop(session: session, sdk: selectedSDK) }
+                self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil; self.sessions[id] = nil; self.clients[id] = nil
+                self.resolvedSDKByDevice[id] = nil
+                self.verifiedManagedBindingByDevice.remove(id)
+                self.managedRootStatuses[id] = nil; self.adbRootStatuses[id] = nil; self.managedRootSuVerified[id] = nil; self.managedRootPackages[id] = nil; self.managedRootMessages[id] = nil
+                let fallback = error.localizedDescription
+                let logURL = self.runtime.dataDirectory(for: launchInstance)
+                    .appendingPathComponent("runtime", isDirectory: true)
+                    .appendingPathComponent("emulator.log")
+                let logTail = await Self.readStartupLogTail(at: logURL)
+                let message = Self.startupFailureMessage(fallback: fallback, logTail: logTail)
+                self.phases[id] = .failed; self.progress[id] = message
+                self.error = message
+                self.log(id, message, level: "error")
+            }
+            self.jobs[id] = nil
+        }
+    }
+
+    func stop(_ id: UUID) {
+        guard role.isManager else {
+            stopLocal(id)
+            return
+        }
+        phases[id] = .stopping
+        progress[id] = "Shutting down…"
+        sendInstanceCommand(.stop, id: id)
+    }
+
+    private func stopLocal(_ id: UUID) {
+        cancelAPKInstall(id)
+        let managedRootJob = managedRootJobs[id]
+        cancelManagedRootControl(id)
+        if let job = jobs[id] {
+            phases[id] = .stopping; progress[id] = "Shutting down…"
+            job.cancel()
+            return
+        }
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else {
+            if jobs[id] == nil {
+                finishStop(id)
+                Task { @MainActor [weak self] in
+                    await self?.flushInstanceStatus(id: id)
+                }
+            }
+            return
+        }
+        phases[id] = .stopping; progress[id] = "Shutting down…"
+        monitors[id]?.cancel(); monitors[id] = nil
+        Task {
+            await managedRootJob?.value
+            await bridges[id]?.stopAndDrain()
+            do {
+                try await runtime.stop(session: session, sdk: sdk)
+                finishStop(id)
+                await flushInstanceStatus(id: id)
+                if let status = runtime.lastProcessExitStatuses[id], status != 0 {
+                    report(OrbitError.message("Android stopped with exit status \(status). Open Runtime Log for details."), id: id)
+                } else {
+                    log(id, "Device stopped")
+                }
+            }
+            catch { report(error, id: id); phases[id] = .failed }
+        }
+    }
+
+    func stopAll() async {
+        if role.isManager {
+            for id in devices.map(\.id) where phase(id).isActive {
+                stop(id)
+            }
+            return
+        }
+        let pendingInstalls = Array(apkInstallJobs.values)
+        for id in Array(apkInstallJobs.keys) { cancelAPKInstall(id) }
+        let pendingManagedRoot = Array(managedRootJobs.values)
+        for id in Array(managedRootJobs.keys) { cancelManagedRootControl(id) }
+        for id in sessions.keys {
+            phases[id] = .stopping
+            monitors[id]?.cancel()
+        }
+        for task in pendingInstalls { await task.value }
+        let pending = Array(jobs.values)
+        pending.forEach { $0.cancel() }
+        monitors.values.forEach { $0.cancel() }
+        for job in pending { await job.value }
+        for job in pendingManagedRoot { await job.value }
+        for (id, session) in sessions {
+            guard let sdk = runtimeSDK(for: id) else { continue }
+            phases[id] = .stopping
+            await bridges[id]?.stopAndDrain()
+            try? await runtime.stop(session: session, sdk: sdk)
+            if let status = runtime.lastProcessExitStatuses[id], status != 0 {
+                log(id, "Android shutdown process exit status \(status)", level: "warning")
+            }
+            finishStop(id)
+            await flushInstanceStatus(id: id)
+        }
+    }
+
+    func togglePause(_ id: UUID) {
+        guard role.isManager else {
+            togglePauseLocal(id)
+            return
+        }
+        let command: InstanceCommand = phase(id) == .paused ? .resume : .pause
+        sendInstanceCommand(command, id: id)
+    }
+
+    private func togglePauseLocal(_ id: UUID) {
+        setPauseLocal(id, paused: phase(id) != .paused)
+    }
+
+    private func pauseLocal(_ id: UUID) {
+        setPauseLocal(id, paused: true)
+    }
+
+    private func resumeLocal(_ id: UUID) {
+        setPauseLocal(id, paused: false)
+    }
+
+    private func setPauseLocal(_ id: UUID, paused: Bool) {
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else { return }
+        let managedRootJob = managedRootJobs[id]
+        cancelManagedRootControl(id)
+        Task {
+            do {
+                await managedRootJob?.value
+                if paused {
+                    guard phase(id) == .running else { return }
+                    try await runtime.pause(session: session, sdk: sdk)
+                    phases[id] = .paused
+                } else {
+                    guard phase(id) == .paused else { return }
+                    try await runtime.resume(session: session, sdk: sdk)
+                    phases[id] = .running
+                }
+            } catch { report(error, id: id) }
+        }
+    }
+
+    func sendKey(_ id: UUID, _ code: Int) {
+        guard phase(id) == .running else { return }
+        if let bridge = bridges[id], let name = [3: "GoHome", 4: "GoBack", 187: "AppSwitch", 26: "Power"][code] {
+            bridge.systemKey(name)
+            return
+        }
+        guard let client = clients[id] else { return }
+        Task { do { try await client.keyEvent(code) } catch { report(error, id: id) } }
+    }
+
+    func installAPK(_ id: UUID, url: URL? = nil) {
+        guard let client = clients[id], let session = sessions[id], phase(id) == .running else { return }
+        if apkInstallJobs[id] != nil {
+            error = "An APK installation is already in progress for this device."
+            return
+        }
+        if let url {
+            install(url: url, client: client, id: id, expectedEpoch: session.epoch)
+            return
+        }
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.allowsMultipleSelection = false; panel.message = "Choose an Android application to install."
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in self?.install(url: url, client: client, id: id, expectedEpoch: session.epoch) }
+        }
+    }
+
+    func isAPKInstallInProgress(_ id: UUID) -> Bool {
+        apkInstallJobs[id] != nil
+    }
+
+    func cancelAPKInstall(_ id: UUID) {
+        guard let job = apkInstallJobs[id] else { return }
+        if apkInstallStatus[id] != "Cancelling…" {
+            apkInstallStatus[id] = "Cancelling…"
+            log(id, "Cancelling APK installation", level: "warning")
+        }
+        job.cancel()
+    }
+
+    private func install(url: URL, client: ADBClient, id: UUID, expectedEpoch: UUID) {
+        guard phase(id) == .running,
+              sessions[id]?.epoch == expectedEpoch,
+              let currentClient = clients[id],
+              currentClient === client
+        else {
+            error = "The Android session changed while choosing the APK. Try again."
+            log(id, "APK installation rejected because the Android session changed", level: "warning")
+            return
+        }
+        guard apkInstallJobs[id] == nil else {
+            error = "An APK installation is already in progress for this device."
+            return
+        }
+        let token = UUID()
+        apkInstallTokens[id] = token
+        apkInstallFilename[id] = url.lastPathComponent
+        apkInstallStatus[id] = "Installing…"
+        error = nil
+
+        apkInstallJobs[id] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard self.isCurrentAPKInstall(id, token: token),
+                      self.phase(id) == .running,
+                      self.sessions[id]?.epoch == expectedEpoch,
+                      let currentClient = self.clients[id],
+                      currentClient === client
+                else { throw OrbitError.message("The Android session changed before APK installation started.") }
+                self.log(id, "Installing \(url.lastPathComponent)…")
+                let response = try await client.install(url)
+                guard self.isCurrentAPKInstall(id, token: token) else { return }
+                self.apkInstallStatus[id] = "Installed"
+                self.log(id, "Installed \(url.lastPathComponent): \(response.trimmingCharacters(in: .whitespacesAndNewlines))")
+                self.clearAPKInstallJob(id, token: token)
+            } catch is CancellationError {
+                guard self.isCurrentAPKInstall(id, token: token) else { return }
+                self.apkInstallStatus[id] = "Cancelled"
+                self.log(id, "Cancelled APK installation for \(url.lastPathComponent)", level: "warning")
+                self.clearAPKInstallJob(id, token: token)
+            } catch {
+                guard self.isCurrentAPKInstall(id, token: token) else { return }
+                self.apkInstallStatus[id] = "Failed"
+                self.report(error, id: id)
+                self.clearAPKInstallJob(id, token: token)
+            }
+        }
+    }
+
+    private func isCurrentAPKInstall(_ id: UUID, token: UUID) -> Bool {
+        apkInstallTokens[id] == token && apkInstallJobs[id] != nil
+    }
+
+    private func clearAPKInstallJob(_ id: UUID, token: UUID) {
+        guard apkInstallTokens[id] == token else { return }
+        apkInstallJobs[id] = nil
+        apkInstallTokens[id] = nil
+    }
+
+    private func invalidateAPKInstall(_ id: UUID) {
+        apkInstallJobs[id]?.cancel()
+        apkInstallJobs[id] = nil
+        apkInstallTokens[id] = nil
+        apkInstallFilename[id] = nil
+        apkInstallStatus[id] = nil
+    }
+
+    func screenshot(_ id: UUID) {
+        guard let client = clients[id] else { return }
+        Task {
+            do {
+                let data = try await client.screenshot()
+                let panel = NSSavePanel(); panel.allowedContentTypes = [.png]
+                panel.nameFieldStringValue = "\(device(id)?.name ?? "Android") Screenshot.png"
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                try data.write(to: url, options: .atomic); log(id, "Saved screenshot")
+            } catch { report(error, id: id) }
+        }
+    }
+
+    func refreshObservation(_ id: UUID) {
+        guard let client = clients[id] else { return }
+        Task { do { observations[id] = try await client.observation() } catch { report(error, id: id) } }
+    }
+
+    func reconnectDisplay(_ id: UUID) {
+        guard let session = sessions[id], let bridge = bridges[id] else { return }
+        let requestedFPS = activeConfigurations[id]?.maxFPS ?? device(id)?.configuration.maxFPS ?? DisplayFrameRatePolicy.conservativeFallback
+        let captureFPS = DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: requestedFPS)
+        Task {
+            do {
+                let bridgeResources = try displayBridgeResources()
+                try await bridge.start(
+                    grpcPort: session.grpcPort,
+                    tokenFile: nil,
+                    discoveryDirectory: runtime.discoveryDirectory(session: session),
+                    maxFPS: captureFPS,
+                    runtimeBridgeScript: bridgeResources.script,
+                    runtimePython: bridgeResources.python,
+                    surfaceServiceName: session.surfaceServiceName,
+                    surfaceServerPID: session.processID
+                )
+            }
+            catch { report(error, id: id) }
+        }
+    }
+
+    func snapshots(_ id: UUID) async throws -> [String] {
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else {
+            throw OrbitError.message("Start the device before viewing snapshots.")
+        }
+        return try await runtime.snapshots(session: session, sdk: sdk)
+    }
+
+    func saveSnapshot(_ id: UUID, name: String) async throws {
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else {
+            throw OrbitError.message("Start the device before saving a snapshot.")
+        }
+        try await runtime.saveSnapshot(session: session, name: name, sdk: sdk)
+    }
+
+    func deleteSnapshot(_ id: UUID, name: String) async throws {
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else {
+            throw OrbitError.message("Start the device before deleting a snapshot.")
+        }
+        try await runtime.deleteSnapshot(session: session, name: name, sdk: sdk)
+    }
+
+    func restoreSnapshot(_ id: UUID, name: String) async throws {
+        guard let session = sessions[id], let sdk = runtimeSDK(for: id), let client = clients[id] else { throw OrbitError.message("Start the device before restoring a snapshot.") }
+        await client.setSessionFence(nil)
+        let restored: RuntimeSession
+        do { restored = try await runtime.loadSnapshot(session: session, name: name, sdk: sdk) }
+        catch {
+            let observation = try? await client.observation()
+            await client.setSessionFence(.init(instanceID: id, sessionEpoch: session.epoch, bootID: observation?.bootID, configRevision: 1))
+            throw error
+        }
+        sessions[id] = restored
+        phases[id] = .booting; progress[id] = "Reconnecting after snapshot restore…"
+        do {
+            try await client.waitUntilBooted()
+            let observation = try await client.observation()
+            observations[id] = observation
+            await client.setSessionFence(.init(instanceID: id, sessionEpoch: restored.epoch, bootID: observation.bootID.isEmpty ? nil : observation.bootID, configRevision: 1))
+            phases[id] = .running; progress[id] = nil
+            monitor(session: restored, client: client)
+        } catch {
+            monitor(session: restored, client: client)
+            throw error
+        }
+    }
+
+    func showData(_ id: UUID) {
+        guard let instance = device(id) else { return }
+        let directory = runtime.dataDirectory(for: instance)
+        if FileManager.default.fileExists(atPath: directory.path) { NSWorkspace.shared.open(directory) }
+        else { NSWorkspace.shared.open(store.baseURL) }
+    }
+
+    func revealRuntimeLog(_ id: UUID) {
+        guard let instance = device(id) else { return }
+        let directory = runtime.dataDirectory(for: instance).appendingPathComponent("runtime", isDirectory: true)
+        let log = directory.appendingPathComponent("emulator.log")
+        if FileManager.default.fileExists(atPath: log.path) { NSWorkspace.shared.open(log) }
+        else if FileManager.default.fileExists(atPath: directory.path) { NSWorkspace.shared.open(directory) }
+        else { showData(id) }
+    }
+
+    func log(_ id: UUID? = nil, _ message: String, level: String = "info") {
+        activity.insert(.init(deviceID: id, level: level, message: message), at: 0)
+        if activity.count > 500 { activity.removeLast(activity.count - 500) }
+    }
+
+    func report(_ error: Error, id: UUID? = nil) { self.error = error.localizedDescription; log(id, error.localizedDescription, level: "error") }
+
+    /// Read only the end of the owned emulator log after a failed launch. The
+    /// engine can emit the actionable reason after `runtime.start` throws, so
+    /// this is deliberately bounded and detached from the main actor.
+    nonisolated private static func readStartupLogTail(at url: URL) async -> String? {
+        let limit = 64 * 1024
+        return await Task.detached(priority: .utility) { () -> String? in
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            do {
+                let end = try handle.seekToEnd()
+                let start = end > UInt64(limit) ? end - UInt64(limit) : 0
+                try handle.seek(toOffset: start)
+                guard let data = try handle.read(upToCount: limit), !data.isEmpty else { return nil }
+                return String(decoding: data, as: UTF8.self)
+            } catch {
+                return nil
+            }
+        }.value
+    }
+
+    /// Convert a known emulator startup failure into an action the user can
+    /// take. Unknown failures intentionally retain their original message.
+    nonisolated static func startupFailureMessage(fallback: String, logTail: String?) -> String {
+        guard fallback == "The Android process exited before it finished starting.",
+              let logTail,
+              let match = diskSpaceFailureMatch(in: logTail)
+        else { return fallback }
+
+        return "Not enough disk space to start Android: \(match.available) MB is available and \(match.required) MB is needed for userdata. Free at least \(match.shortfall) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+    }
+
+    private struct DiskSpaceFailureMatch: Sendable {
+        let available: String
+        let required: String
+        let shortfall: String
+    }
+
+    nonisolated private static func diskSpaceFailureMatch(in logTail: String) -> DiskSpaceFailureMatch? {
+        let pattern = #"(?i)not enough space to create userdata partition[\s\S]*?available:\s*([0-9]+(?:\.[0-9]+)?)\s*MB[\s\S]*?need\s*([0-9]+(?:\.[0-9]+)?)\s*MB"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: logTail, range: NSRange(logTail.startIndex..., in: logTail)),
+              let availableRange = Range(match.range(at: 1), in: logTail),
+              let requiredRange = Range(match.range(at: 2), in: logTail),
+              let availableValue = Double(logTail[availableRange]),
+              let requiredValue = Double(logTail[requiredRange])
+        else { return nil }
+
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        let shortfall = max(0, requiredValue - availableValue)
+        return DiskSpaceFailureMatch(
+            available: String(logTail[availableRange]),
+            required: String(logTail[requiredRange]),
+            shortfall: formatter.string(from: NSNumber(value: shortfall)) ?? String(format: "%.2f", shortfall)
+        )
+    }
+
+    private func finishStop(_ id: UUID) {
+        invalidateAPKInstall(id)
+        cancelManagedRootControl(id)
+        bridges[id]?.stop(); bridges[id] = nil; activeConfigurations[id] = nil; sessions[id] = nil; clients[id] = nil
+        remoteADBSerials[id] = nil; remoteFrameFPS[id] = nil
+        resolvedSDKByDevice[id] = nil
+        verifiedManagedBindingByDevice.remove(id)
+        managedRootStatuses[id] = nil; adbRootStatuses[id] = nil; managedRootSuVerified[id] = nil; managedRootPackages[id] = nil; managedRootMessages[id] = nil
+        monitors[id]?.cancel(); monitors[id] = nil
+        if case .instance = role {
+            instanceAutoStartRequested = false
+            instanceAutoStartSuppressed = false
+        }
+        phases[id] = .stopped; progress[id] = nil
+        publishInstanceStatus(id: id)
+    }
+
+    private func monitor(session: RuntimeSession, client: ADBClient) {
+        monitors[session.deviceID]?.cancel()
+        monitors[session.deviceID] = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, let self, self.sessions[session.deviceID]?.epoch == session.epoch else { return }
+                guard self.runtime.isRunning(session: session) else {
+                    self.cancelManagedRootControl(session.deviceID)
+                    self.invalidateAPKInstall(session.deviceID)
+                    self.bridges[session.deviceID]?.stop(); self.bridges[session.deviceID] = nil
+                    self.sessions[session.deviceID] = nil; self.clients[session.deviceID] = nil
+                    self.resolvedSDKByDevice[session.deviceID] = nil
+                    self.verifiedManagedBindingByDevice.remove(session.deviceID)
+                    self.managedRootStatuses[session.deviceID] = nil; self.adbRootStatuses[session.deviceID] = nil; self.managedRootSuVerified[session.deviceID] = nil; self.managedRootPackages[session.deviceID] = nil; self.managedRootMessages[session.deviceID] = nil
+                    self.activeConfigurations[session.deviceID] = nil
+                    self.phases[session.deviceID] = .failed
+                    self.progress[session.deviceID] = "The Android process exited. Open the runtime log for details."
+                    self.log(session.deviceID, "Android process exited", level: "error")
+                    return
+                }
+                if let observation = try? await client.observation() {
+                    self.observations[session.deviceID] = observation
+                    if self.phase(session.deviceID) == .booting, !observation.bootID.isEmpty {
+                        await client.setSessionFence(.init(runtimeSession: session, bootID: observation.bootID, configRevision: 1))
+                        self.phases[session.deviceID] = .running; self.progress[session.deviceID] = nil
+                    }
+                }
+            }
+        }
+    }
+}

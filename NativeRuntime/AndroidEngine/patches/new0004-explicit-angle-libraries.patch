@@ -1,0 +1,73 @@
+diff --git a/hardware/google/gfxstream/host/gl/glestranslator/egl/egl_os_api_egl.cpp b/hardware/google/gfxstream/host/gl/glestranslator/egl/egl_os_api_egl.cpp
+--- a/hardware/google/gfxstream/host/gl/glestranslator/egl/egl_os_api_egl.cpp
++++ b/hardware/google/gfxstream/host/gl/glestranslator/egl/egl_os_api_egl.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <cstring>
+ #include <memory>
++#include <string>
+ #include <vector>
+ 
+ #include "common/gl_library.h"
+@@ -151,21 +152,26 @@ public:
+     LIST_EGL_FUNCTIONS(DECLARE_EGL_POINTER);
+ 
+     EglOsEglDispatcher() {
+-        D("loading %s\n", kEGLLibName);
++        std::string eglLibName =
++                gfxstream::base::getEnvironmentVariable("ANDROID_EGL_LIB");
++        if (eglLibName.empty()) {
++            eglLibName = kEGLLibName;
++        }
++        D("loading %s\n", eglLibName.c_str());
+         char error[256];
+-        mLib = gfxstream::host::SharedLibrary::open(kEGLLibName, error, sizeof(error));
++        mLib = gfxstream::host::SharedLibrary::open(eglLibName.c_str(), error, sizeof(error));
+         if (!mLib) {
+ #ifdef __linux__
+             GFXSTREAM_ERROR("%s: Could not open EGL library %s [%s]. Trying again with [%s]",
+-                            __FUNCTION__, kEGLLibName, error, kEGLLibNameAlt);
++                            __FUNCTION__, eglLibName.c_str(), error, kEGLLibNameAlt);
+             mLib = gfxstream::host::SharedLibrary::open(kEGLLibNameAlt, error, sizeof(error));
+             if (!mLib) {
+                 GFXSTREAM_ERROR("%s: Could not open EGL library %s [%s]", __FUNCTION__,
+                                 kEGLLibNameAlt, error);
+             }
+ #else
+-            GFXSTREAM_ERROR("%s: Could not open EGL library %s [%s]", __FUNCTION__, kEGLLibName,
+-                            error);
++            GFXSTREAM_ERROR("%s: Could not open EGL library %s [%s]", __FUNCTION__,
++                            eglLibName.c_str(), error);
+ #endif
+         }
+ 
+@@ -195,20 +201,25 @@ private:
+ class EglOsGlLibrary : public GlLibrary {
+ public:
+     EglOsGlLibrary() {
++        std::string gles2LibName =
++                gfxstream::base::getEnvironmentVariable("ANDROID_GLESv2_LIB");
++        if (gles2LibName.empty()) {
++            gles2LibName = kGLES2LibName;
++        }
+         char error[256];
+-        mLib = gfxstream::host::SharedLibrary::open(kGLES2LibName, error, sizeof(error));
++        mLib = gfxstream::host::SharedLibrary::open(gles2LibName.c_str(), error, sizeof(error));
+         if (!mLib) {
+ #ifdef __linux__
+             GFXSTREAM_ERROR("%s: Could not open GL library %s [%s]. Trying again with [%s]",
+-                            __FUNCTION__, kGLES2LibName, error, kGLES2LibNameAlt);
++                            __FUNCTION__, gles2LibName.c_str(), error, kGLES2LibNameAlt);
+             mLib = gfxstream::host::SharedLibrary::open(kGLES2LibNameAlt, error, sizeof(error));
+             if (!mLib) {
+                 GFXSTREAM_ERROR("%s: Could not open GL library %s [%s]", __FUNCTION__,
+                                 kGLES2LibNameAlt, error);
+             }
+ #else
+-            GFXSTREAM_ERROR("%s: Could not open GL library %s [%s]", __FUNCTION__, kGLES2LibName,
+-                            error);
++            GFXSTREAM_ERROR("%s: Could not open GL library %s [%s]", __FUNCTION__,
++                            gles2LibName.c_str(), error);
+ #endif
+         }
+     }

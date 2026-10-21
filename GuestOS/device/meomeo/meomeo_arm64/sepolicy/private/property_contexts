@@ -1,0 +1,2 @@
+persist.meomeo.root.enabled    u:object_r:meomeo_root_prop:s0 exact bool
+persist.meomeo.root.uids       u:object_r:meomeo_root_prop:s0 exact string

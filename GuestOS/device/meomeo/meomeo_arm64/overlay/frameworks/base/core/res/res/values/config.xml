@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     MeoMeoPlayer host controls the Android navigation keys from the native
+     macOS player toolbar. Keep the guest display free of a second software
+     navigation strip or the 12L taskbar. This is a product overlay rather
+     than a runtime setting, so every app sees the same stable display bounds.
+
+     config_showNavigationBar is intentionally false. qemu.hw.mainkeys=1 in
+     the product properties is the emulator-specific compatibility override
+     used by PhoneWindowManager and remains the source of truth for goldfish
+     boots that otherwise force a software bar.
+-->
+<resources>
+    <bool name="config_showNavigationBar">false</bool>
+
+    <!-- Keep any transient fallback in gesture mode; there is no 3-button
+         software navigation surface in the MeoMeoPlayer guest. -->
+    <integer name="config_navBarInteractionMode">2</integer>
+    <bool name="config_navBarCanMove">false</bool>
+
+    <!-- The player presents a rectangular display with no camera notch.
+         Keep framework insets consistent with the native host skin profile. -->
+    <string name="config_mainBuiltInDisplayCutout" translatable="false"></string>
+    <string name="config_mainBuiltInDisplayCutoutRectApproximation" translatable="false">@string/config_mainBuiltInDisplayCutout</string>
+    <bool name="config_fillMainBuiltInDisplayCutout">false</bool>
+    <bool name="config_maskMainBuiltInDisplayCutout">false</bool>
+</resources>

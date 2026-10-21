@@ -1,0 +1,1022 @@
+#!/usr/bin/env bash
+
+# Build the reproducible MeoMeoPlayer AOSP guest definition.
+#
+# This script runs on a Linux builder. macOS runs the native host and the
+# packaged ARM64 guest; the complete Android source checkout/build stays on
+# the explicitly selected x86_64 Linux build host.
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
+
+AOSP_MANIFEST_URL="https://android.googlesource.com/platform/manifest"
+AOSP_TAG="android-16.0.0_r4"
+# Immutable objects published by the official manifest/goldfish tag. Keeping
+# the human-readable tag and the object IDs together makes a later build fail
+# instead of silently following a different tag checkout.
+AOSP_MANIFEST_COMMIT_SHA="15128c9e27cfa599c48d294babd39286ee8f1426"
+AOSP_GOLDFISH_COMMIT_SHA="f3487b53aafe47000f08501243f5924526f1809a"
+DEFAULT_AOSP_ROOT="${REPO_ROOT}/.aosp-android-16"
+
+AOSP_ROOT="${ANDROID_GUEST_AOSP_ROOT:-${DEFAULT_AOSP_ROOT}}"
+JOBS="${ANDROID_GUEST_JOBS:-4}"
+SYNC_JOBS="${ANDROID_GUEST_SYNC_JOBS:-4}"
+# These are the official AOSP build-host headroom defaults. Operators may set
+# them explicitly for a measured build farm, but a normal invocation must not
+# start on the development Mac's 18 GiB/180 GiB envelope.
+MIN_FREE_GIB="${ANDROID_GUEST_MIN_FREE_GIB:-400}"
+MIN_RAM_GIB="${ANDROID_GUEST_MIN_RAM_GIB:-48}"
+# A VM's MemTotal is lower than its nominal allocation because the kernel and
+# firmware reserve a small amount. Keep the bounded 48 GiB builder floor,
+# while allowing the measured value to be at least 95% of that nominal floor.
+# This is intentionally fixed and recorded in provenance; it is not a way to
+# make the 18 GiB development Mac pass the preflight.
+RAM_RESERVE_PERCENT=5
+NO_SYNC=0
+GMS_BUNDLE="${MEOMEOPLAYER_GMS_BUNDLE:-}"
+GMS_MODE="required"
+GMS_MODE_FLAG_SEEN=0
+REQUIRE_GMS=1
+
+die() {
+    printf 'build-android-guest: error: %s\n' "$*" >&2
+    exit 1
+}
+
+log() {
+    printf 'build-android-guest: %s\n' "$*"
+}
+
+# BEGIN AOSP_NOUNSET_COMPAT
+# AOSP's envsetup/build functions read a number of optional variables directly.
+# Keep nounset enabled for this script, but scope the compatibility window to
+# the exact AOSP call. Direct calls are intentional: source/lunch must mutate
+# this shell so their exported build variables remain available afterwards.
+aosp_with_nounset_disabled() {
+    local had_errexit=0
+    local had_nounset=0
+    case "$-" in *e*) had_errexit=1 ;; esac
+    case "$-" in *u*) had_nounset=1 ;; esac
+
+    set +e
+    set +u
+    "$@"
+    local result=$?
+
+    if ((had_nounset)); then
+        set -u
+    else
+        set +u
+    fi
+    if ((had_errexit)); then
+        set -e
+    else
+        set +e
+    fi
+    return "$result"
+}
+# END AOSP_NOUNSET_COMPAT
+
+# BEGIN SELINUX_NEVERALLOW_GATE
+# Check the user-policy neverallow variant and the selected userdebug policy
+# closure before the aggregate image build. These are the pinned Android 16
+# modules from system/sepolicy; both must pass before droid/emu_img_zip.
+run_sepolicy_neverallows() {
+    log "checking SELinux neverallow policy: //system/sepolicy:sepolicy_neverallows for ${TARGET_PRODUCT}/${TARGET_DEVICE}"
+    local result=0
+    if aosp_with_nounset_disabled m -j"$JOBS" sepolicy_neverallows; then
+        log "SELinux neverallow policy passed: //system/sepolicy:sepolicy_neverallows"
+    else
+        result=$?
+        die "AOSP SELinux neverallow policy failed for ${TARGET_PRODUCT}/${TARGET_DEVICE}: //system/sepolicy:sepolicy_neverallows (exit ${result})"
+    fi
+    log "checking complete SELinux policy: //system/sepolicy:selinux_policy for ${TARGET_PRODUCT}/${TARGET_DEVICE}"
+    if aosp_with_nounset_disabled m -j"$JOBS" selinux_policy; then
+        log "complete SELinux policy passed: //system/sepolicy:selinux_policy"
+    else
+        result=$?
+        die "AOSP complete SELinux policy failed for ${TARGET_PRODUCT}/${TARGET_DEVICE}: //system/sepolicy:selinux_policy (exit ${result})"
+    fi
+}
+# END SELINUX_NEVERALLOW_GATE
+
+# BEGIN OWNED_SOURCE_TIMESTAMPS
+# The transport deliberately normalizes source mtimes to epoch for a stable
+# archive. cp -a preserves those times. Ninja uses mtimes for dependencies,
+# so refresh only this product-owned copied tree before using the shared AOSP
+# output cache; changed bytes must not reuse an older generated policy/object.
+refresh_staged_source_timestamps() {
+    find "$1" -type f -exec touch {} +
+}
+# END OWNED_SOURCE_TIMESTAMPS
+
+# BEGIN PRODUCT_OUT_NORMALIZATION
+# AOSP's PRODUCT_OUT is relative to the checkout on Android 16. Normalize both
+# relative and absolute forms, resolve existing symlinks, and accept only the
+# exact selected product output directory. The build must never write through a
+# traversal or an output path that resolves outside this checkout.
+normalize_product_out() {
+    local raw="$1"
+    local aosp_root="$2"
+    local target_device="$3"
+    local root_real candidate candidate_real candidate_is_relative=0
+
+    if [[ -z "$raw" ]]; then
+        printf 'build-android-guest: PRODUCT_OUT is empty\n' >&2
+        return 1
+    fi
+    case "$raw" in
+        *$'\n'*|*$'\r'*)
+            printf 'build-android-guest: PRODUCT_OUT contains a line break\n' >&2
+            return 1
+            ;;
+        ..|../*|*/../*|*/..)
+            printf 'build-android-guest: PRODUCT_OUT contains traversal: %s\n' "$raw" >&2
+            return 1
+            ;;
+        .|./*|*/./*|*/.)
+            printf 'build-android-guest: PRODUCT_OUT contains a dot component: %s\n' "$raw" >&2
+            return 1
+            ;;
+    esac
+
+    root_real="$(realpath -e -- "$aosp_root")" || {
+        printf 'build-android-guest: AOSP root cannot be canonicalized: %s\n' "$aosp_root" >&2
+        return 1
+    }
+    if [[ "$raw" == /* ]]; then
+        candidate="$raw"
+    else
+        candidate="${root_real}/${raw}"
+        candidate_is_relative=1
+    fi
+    local expected_lexical="${root_real}/out/target/product/${target_device}"
+    # Compare before resolving symlinks. If an ancestor such as out/ points
+    # outside the checkout, resolving both strings would make the escape look
+    # identical to the expected path.
+    # Relative AOSP output is required to be the exact lexical path. Absolute
+    # output may use a host alias (macOS commonly exposes /var through
+    # /private/var), so its canonical path is compared below instead.
+    if ((candidate_is_relative)) && [[ "$candidate" != "$expected_lexical" ]]; then
+        printf 'build-android-guest: PRODUCT_OUT is not the exact selected output: %s (expected %s)\n' "$raw" "$expected_lexical" >&2
+        return 1
+    fi
+    candidate_real="$(realpath -m -- "$candidate")" || {
+        printf 'build-android-guest: PRODUCT_OUT cannot be canonicalized: %s\n' "$raw" >&2
+        return 1
+    }
+    if [[ "$candidate_real" != "$expected_lexical" ]]; then
+        printf 'build-android-guest: PRODUCT_OUT resolves through a symlink/traversal: %s -> %s (expected %s)\n' "$raw" "$candidate_real" "$expected_lexical" >&2
+        return 1
+    fi
+    if [[ -L "$candidate" ]]; then
+        printf 'build-android-guest: refusing a symlink as PRODUCT_OUT: %s\n' "$raw" >&2
+        return 1
+    fi
+    printf '%s\n' "$expected_lexical"
+}
+# END PRODUCT_OUT_NORMALIZATION
+
+usage() {
+    cat <<'EOF'
+Usage: Scripts/build-android-guest.sh [options]
+
+Prepare/build the MeoMeoPlayer ARM64 userdebug AOSP guest on Linux.
+The pinned AOSP prebuilts require an x86_64/amd64 Linux builder.
+
+Options:
+  --aosp-root PATH      AOSP checkout/output root (default: .aosp-android-16)
+  --jobs N              bounded build parallelism (default: 4)
+  --sync-jobs N         bounded repo source-sync parallelism (default: 4, capped at --jobs)
+  --min-free-gib N      required free space on AOSP filesystem (default: 400)
+  --min-ram-gib N       nominal physical RAM floor; 5% kernel reserve allowed (default: 48)
+  --gms-bundle PATH     operator-provided signed Play Store/GMS/GSF bundle
+  --require-gms         compatibility spelling; external bundle is required by default
+  --development-without-google
+                        explicitly build a root-only engineering image
+  --no-sync             require an existing checkout at the exact pinned tag
+  -h, --help            show this help
+
+The normal build requires an operator-provided Play Store/GMS/GSF bundle. Use
+--development-without-google only for an explicit root-only engineering image;
+that mode is recorded in provenance and is not a Store-capable user image. The
+script intentionally exits before repo init or any source download on Darwin.
+No Google APK or key material is redistributed by this repository.
+EOF
+}
+
+is_uint() {
+    [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+while (($# > 0)); do
+    case "$1" in
+        --aosp-root)
+            (($# >= 2)) || die "--aosp-root needs a path"
+            AOSP_ROOT="$2"
+            shift 2
+            ;;
+        --jobs)
+            (($# >= 2)) || die "--jobs needs a positive integer"
+            JOBS="$2"
+            shift 2
+            ;;
+        --sync-jobs)
+            (($# >= 2)) || die "--sync-jobs needs a positive integer"
+            SYNC_JOBS="$2"
+            shift 2
+            ;;
+        --min-free-gib)
+            (($# >= 2)) || die "--min-free-gib needs a non-negative integer"
+            MIN_FREE_GIB="$2"
+            shift 2
+            ;;
+        --min-ram-gib)
+            (($# >= 2)) || die "--min-ram-gib needs a non-negative integer"
+            MIN_RAM_GIB="$2"
+            shift 2
+            ;;
+        --gms-bundle)
+            (($# >= 2)) || die "--gms-bundle needs a path"
+            GMS_BUNDLE="$2"
+            shift 2
+            ;;
+        --require-gms)
+            ((GMS_MODE_FLAG_SEEN == 0)) || die "--require-gms and --development-without-google are mutually exclusive"
+            GMS_MODE="required"
+            GMS_MODE_FLAG_SEEN=1
+            shift
+            ;;
+        --development-without-google)
+            ((GMS_MODE_FLAG_SEEN == 0)) || die "--require-gms and --development-without-google are mutually exclusive"
+            GMS_MODE="development"
+            GMS_MODE_FLAG_SEEN=1
+            shift
+            ;;
+        --no-sync)
+            NO_SYNC=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown option: $1 (use --help)"
+            ;;
+    esac
+done
+
+is_uint "$JOBS" || die "--jobs must be a non-negative integer"
+is_uint "$SYNC_JOBS" || die "--sync-jobs must be a positive integer"
+is_uint "$MIN_FREE_GIB" || die "--min-free-gib must be a non-negative integer"
+is_uint "$MIN_RAM_GIB" || die "--min-ram-gib must be a non-negative integer"
+((JOBS > 0)) || die "--jobs must be greater than zero"
+((SYNC_JOBS > 0)) || die "--sync-jobs must be greater than zero"
+if [[ "$GMS_MODE" == "development" ]]; then
+    REQUIRE_GMS=0
+fi
+
+if [[ -n "$GMS_BUNDLE" ]]; then
+    [[ "$GMS_MODE" != "development" ]] || die "--development-without-google cannot be combined with --gms-bundle"
+    [[ "$GMS_BUNDLE" = /* ]] || die "--gms-bundle must be an absolute path"
+    [[ -d "$GMS_BUNDLE" ]] || die "operator-provided GMS bundle directory does not exist: $GMS_BUNDLE"
+    [[ ! -L "$GMS_BUNDLE" ]] || die "refusing a symlink as the GMS bundle root: $GMS_BUNDLE"
+elif [[ "$REQUIRE_GMS" == 1 ]]; then
+    die "this build requires an operator-provided GMS bundle; set MEOMEOPLAYER_GMS_BUNDLE or pass --gms-bundle"
+fi
+
+# This guard intentionally happens before creating an AOSP checkout, invoking
+# repo, or performing any network operation. It keeps the 18 GB macOS host from
+# silently starting a multi-hundred-gigabyte source checkout.
+HOST_OS="$(uname -s)"
+if [[ "$HOST_OS" != "Linux" ]]; then
+    die "Linux is required for the AOSP guest build; detected ${HOST_OS}. No source download was started. Run this script on a Linux builder with the documented RAM/disk headroom."
+fi
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    x86_64|amd64) ;;
+    *)
+        die "the pinned AOSP Linux prebuilts require x86_64/amd64; detected ${HOST_ARCH}. No source download was started. Use an x86_64 Linux builder."
+        ;;
+esac
+
+command -v repo >/dev/null 2>&1 || die "repo is required on Linux; install the official Android repo launcher before running this script"
+command -v git >/dev/null 2>&1 || die "git is required"
+command -v python3 >/dev/null 2>&1 || die "python3 is required by AOSP"
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required for artifact provenance"
+command -v df >/dev/null 2>&1 || die "df is required for disk preflight"
+command -v awk >/dev/null 2>&1 || die "awk is required for resource preflight"
+command -v find >/dev/null 2>&1 || die "find is required for provenance hashing"
+command -v realpath >/dev/null 2>&1 || die "realpath is required to validate AOSP output paths"
+command -v patch >/dev/null 2>&1 || die "patch is required to apply the pinned gfxstream ColorBuffer compatibility patch"
+
+if [[ ! -d "$AOSP_ROOT" ]]; then
+    AOSP_PARENT="$(dirname -- "$AOSP_ROOT")"
+    [[ -d "$AOSP_PARENT" ]] || die "AOSP parent directory does not exist: $AOSP_PARENT"
+    DISK_PATH="$AOSP_PARENT"
+else
+    DISK_PATH="$AOSP_ROOT"
+fi
+
+FREE_KIB="$(df -Pk "$DISK_PATH" | awk 'NR == 2 { print $4 }')"
+is_uint "$FREE_KIB" || die "could not read free space from df for $DISK_PATH"
+FREE_GIB=$((FREE_KIB / 1024 / 1024))
+((FREE_GIB >= MIN_FREE_GIB)) || die "only ${FREE_GIB} GiB is free at ${DISK_PATH}; need at least ${MIN_FREE_GIB} GiB before AOSP sync/build"
+
+MEM_KIB="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo)"
+is_uint "$MEM_KIB" || die "could not read MemTotal from /proc/meminfo"
+RAM_GIB=$((MEM_KIB / 1024 / 1024))
+RAM_MIN_MEASURED_KIB=$((MIN_RAM_GIB * 1024 * 1024 * (100 - RAM_RESERVE_PERCENT) / 100))
+((MEM_KIB >= RAM_MIN_MEASURED_KIB)) || die "only ${MEM_KIB} KiB RAM is measured (${RAM_GIB} GiB whole); need at least ${RAM_MIN_MEASURED_KIB} KiB for the nominal ${MIN_RAM_GIB} GiB floor with a ${RAM_RESERVE_PERCENT}% kernel reserve before AOSP sync/build"
+log "RAM preflight: measured=${MEM_KIB} KiB (${RAM_GIB} GiB whole), nominal_floor=${MIN_RAM_GIB} GiB, accepted_measured_floor=${RAM_MIN_MEASURED_KIB} KiB (${RAM_RESERVE_PERCENT}% kernel reserve)"
+
+CPU_COUNT="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+is_uint "$CPU_COUNT" || die "could not determine online CPU count"
+((CPU_COUNT > 0)) || die "online CPU count is zero"
+if ((JOBS > CPU_COUNT)); then
+    log "capping jobs from ${JOBS} to ${CPU_COUNT} online CPUs"
+    JOBS="$CPU_COUNT"
+fi
+if ((SYNC_JOBS > JOBS)); then
+    log "capping sync jobs from ${SYNC_JOBS} to build jobs ${JOBS}"
+    SYNC_JOBS="$JOBS"
+fi
+
+OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
+GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
+GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
+SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
+ROOT_MANAGER_SRC="${OVERLAY_SRC}/MeoMeoRoot/RootManager"
+GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
+GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
+GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
+GFXSTREAM_BIND_SYNC_BEFORE_HASH_EGL="dad924eb836df784bd01603f1ccb141c18443761f83a1c21598072477240527a"
+GFXSTREAM_BIND_SYNC_AFTER_HASH_EGL="d5a355bfc7b9b1badfe8252bd56b91e023c93693664a77edc23a3746db0d85b6"
+GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES1="3ddde4846c075d05252a543dfd447adea40e7dedc31e6627881408e5eec268b6"
+GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES1="100ec9f9174f0ec7a81862dbf1e4f38925cfa1a1e2c320643e1b085a35763afa"
+GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES2="861e9b962019c1b4e935e5ada0307803c4b89fbc1948c0e248e12f47542af9ab"
+GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2="15152d032e682feddbbac103cc824fe8e619af3fc6eedd3b33a016edc6033d21"
+[[ -f "${OVERLAY_SRC}/AndroidProducts.mk" ]] || die "missing guest overlay: ${OVERLAY_SRC}/AndroidProducts.mk"
+[[ -f "${OVERLAY_SRC}/meomeo_arm64.mk" ]] || die "missing guest product: ${OVERLAY_SRC}/meomeo_arm64.mk"
+[[ -f "${OVERLAY_SRC}/Android.bp" ]] || die "missing guest Soong definition: ${OVERLAY_SRC}/Android.bp"
+[[ -f "${GUEST_HOME_SRC}/AndroidManifest.xml" ]] || die "missing separately owned guest app: ${GUEST_HOME_SRC}/AndroidManifest.xml"
+[[ -d "${GUEST_HOME_SRC}/src" ]] || die "missing separately owned guest app source: ${GUEST_HOME_SRC}/src"
+[[ -f "${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h" ]] || die "missing root protocol: ${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h"
+[[ -f "${ROOT_MANAGER_SRC}/AndroidManifest.xml" ]] || die "missing root manager manifest: ${ROOT_MANAGER_SRC}/AndroidManifest.xml"
+[[ -f "$SAFETY_CENTER_PATCH_SCRIPT" && ! -L "$SAFETY_CENTER_PATCH_SCRIPT" ]] || die "missing guest Safety Center patch helper: ${SAFETY_CENTER_PATCH_SCRIPT}"
+[[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
+GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
+[[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
+
+mkdir -p "$AOSP_ROOT"
+cd "$AOSP_ROOT"
+
+if ((NO_SYNC == 1)); then
+    [[ -d .repo ]] || die "--no-sync requires an existing repo checkout at $AOSP_ROOT"
+else
+    if [[ ! -d .repo ]]; then
+        log "initializing AOSP ${AOSP_TAG} with a partial clone"
+        repo init \
+            -u "$AOSP_MANIFEST_URL" \
+            -b "refs/tags/${AOSP_TAG}" \
+            --partial-clone \
+            --clone-filter=blob:limit=10M \
+            --no-use-superproject
+    else
+        log "using existing repo metadata; exact tag is checked before sync"
+    fi
+fi
+
+[[ -d .repo/manifests ]] || die "repo metadata is missing .repo/manifests"
+MANIFEST_COMMIT_SHA="$(git -C .repo/manifests rev-parse HEAD 2>/dev/null || true)"
+[[ "$MANIFEST_COMMIT_SHA" == "$AOSP_MANIFEST_COMMIT_SHA" ]] || die "manifest checkout is ${MANIFEST_COMMIT_SHA:-unlabelled}; expected ${AOSP_TAG} commit ${AOSP_MANIFEST_COMMIT_SHA}. Remove/recreate only this AOSP checkout or use the correct pinned checkout."
+
+if ((NO_SYNC == 0)); then
+    log "syncing only the pinned manifest at bounded source-sync parallelism ${SYNC_JOBS} (build parallelism ${JOBS})"
+    repo sync -c --no-clone-bundle --no-tags -j"$SYNC_JOBS"
+fi
+
+# Keep the Safety Center registration in the pinned AOSP module source. The
+# helper only accepts the exact Android 16 r4 raw-v36 config and strings, and
+# writes a receipt in the checkout so final provenance binds the modified
+# source bytes. This runs after repo sync and before any Ninja target.
+SAFETY_CENTER_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-safety-center-patch.json"
+log "registering the operator-provided GMS Advanced Protection Safety Center sources"
+python3 "$SAFETY_CENTER_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --report "$SAFETY_CENTER_PATCH_REPORT" \
+    >/dev/null
+[[ -s "$SAFETY_CENTER_PATCH_REPORT" ]] || die "Safety Center patch helper returned without a receipt: ${SAFETY_CENTER_PATCH_REPORT}"
+SAFETY_CENTER_PATCH_REPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SAFETY_CENTER_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch receipt"
+SAFETY_CENTER_PATCH_SCRIPT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch helper"
+
+# Apply the reviewed compatibility fence to the pinned AOSP gfxstream guest
+# producers. A source drift fails before Ninja so an unreviewed GPU binary is
+# never produced. The existing rcBindTexture/rcGetRendererVersion protocol is
+# preserved; no software renderer or new host opcode is introduced.
+GFXSTREAM_BIND_SYNC_REPORT="${AOSP_ROOT}/.meomeoplayer-gfxstream-bind-sync-patch.json"
+GFXSTREAM_BIND_SYNC_INFO="$(python3 - "$AOSP_ROOT" "$GFXSTREAM_BIND_SYNC_PATCH" "$GFXSTREAM_BIND_SYNC_REPORT" "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION" \
+    "$GFXSTREAM_BIND_SYNC_BEFORE_HASH_EGL" "$GFXSTREAM_BIND_SYNC_AFTER_HASH_EGL" \
+    "$GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES1" "$GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES1" \
+    "$GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES2" "$GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1]).resolve()
+patch_path = Path(sys.argv[2]).resolve()
+report_path = Path(sys.argv[3]).resolve()
+expected_patch_sha = sys.argv[4]
+expected_source_revision = sys.argv[5]
+expected = {
+    "hardware/google/gfxstream/guest/egl/egl.cpp": (sys.argv[6], sys.argv[7]),
+    "hardware/google/gfxstream/guest/GLESv1/gl.cpp": (sys.argv[8], sys.argv[9]),
+    "hardware/google/gfxstream/guest/GLESv2/gl2.cpp": (sys.argv[10], sys.argv[11]),
+}
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+def fail(message: str) -> None:
+    raise SystemExit(f"gfxstream-bind-sync: {message}")
+
+if not root.is_dir() or root.is_symlink():
+    fail(f"AOSP root is not a directory: {root}")
+if sha256(patch_path) != expected_patch_sha:
+    fail("patch SHA-256 changed after the shell preflight")
+
+paths = {}
+for relative, (before, after) in expected.items():
+    path = root / relative
+    if path.is_symlink() or not path.is_file():
+        fail(f"expected regular source file is missing or a symlink: {relative}")
+    paths[relative] = path
+
+current = {relative: sha256(path) for relative, path in paths.items()}
+before_hashes = {relative: values[0] for relative, values in expected.items()}
+after_hashes = {relative: values[1] for relative, values in expected.items()}
+if current == before_hashes:
+    command = ["patch", "--batch", "--forward", "--fuzz=0", "--no-backup-if-mismatch", "-p1", "-d", str(root)]
+    dry_run = subprocess.run(command + ["--dry-run"], input=patch_path.read_bytes(), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, check=False)
+    if dry_run.returncode != 0:
+        fail("patch dry-run failed:\n" + dry_run.stdout.decode("utf-8", "replace")[-4000:])
+    applied = subprocess.run(command, input=patch_path.read_bytes(), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, check=False)
+    if applied.returncode != 0:
+        fail("patch application failed:\n" + applied.stdout.decode("utf-8", "replace")[-4000:])
+    status = "applied"
+elif current == after_hashes:
+    status = "already_applied"
+else:
+    details = {relative: {"observed": current[relative], "expected_before": before, "expected_after": after}
+               for relative, (before, after) in expected.items()}
+    fail("source files do not match the reviewed before/after hashes: " + json.dumps(details, sort_keys=True))
+
+final = {relative: sha256(path) for relative, path in paths.items()}
+if final != after_hashes:
+    fail("post-application source hashes do not match the reviewed candidate")
+
+gfxstream_root = root / "hardware/google/gfxstream"
+try:
+    revision = subprocess.check_output(["git", "-C", str(gfxstream_root), "rev-parse", "HEAD"], text=True,
+                                       stderr=subprocess.STDOUT).strip()
+except (OSError, subprocess.CalledProcessError):
+    fail("could not read the gfxstream source revision")
+if revision != expected_source_revision:
+    fail(f"gfxstream source revision drifted: observed {revision}, expected Android 16 r4 {expected_source_revision}")
+
+record = {
+    "schema": "meomeoplayer.gfxstream-colorbuffer-bind-sync-patch.v1",
+    "status": status,
+    "patch": {"path": str(patch_path), "sha256": expected_patch_sha},
+    "source_project": "hardware/google/gfxstream",
+    "source_revision": revision,
+    "expected_source_revision": expected_source_revision,
+    "source_revision_match": True,
+    "changed_files": [
+        {"path": relative, "before_sha256": before_hashes[relative], "after_sha256": after_hashes[relative]}
+        for relative in expected
+    ],
+    "protocol": "existing rcBindTexture followed by synchronous rcGetRendererVersion readback",
+}
+report_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=report_path.parent, delete=False) as stream:
+    json.dump(record, stream, indent=2, sort_keys=True)
+    stream.write("\n")
+    temporary = Path(stream.name)
+os.chmod(temporary, 0o600)
+os.replace(temporary, report_path)
+print(f"status={status}")
+print(f"source_revision={revision}")
+PY
+)" || die "could not apply the reviewed gfxstream ColorBuffer bind-sync patch"
+GFXSTREAM_BIND_SYNC_STATUS=""
+GFXSTREAM_BIND_SYNC_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) GFXSTREAM_BIND_SYNC_STATUS="$value" ;;
+        source_revision) GFXSTREAM_BIND_SYNC_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$GFXSTREAM_BIND_SYNC_INFO"
+[[ "$GFXSTREAM_BIND_SYNC_STATUS" == "applied" || "$GFXSTREAM_BIND_SYNC_STATUS" == "already_applied" ]] || die "gfxstream ColorBuffer patch did not report a verified status"
+GFXSTREAM_BIND_SYNC_REPORT_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_REPORT" | awk '{print $1}')"
+[[ "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the gfxstream ColorBuffer patch receipt"
+
+GOLDFISH_COMMIT_SHA="$(git -C device/generic/goldfish rev-parse HEAD 2>/dev/null || true)"
+[[ "$GOLDFISH_COMMIT_SHA" == "$AOSP_GOLDFISH_COMMIT_SHA" ]] || die "goldfish checkout is ${GOLDFISH_COMMIT_SHA:-missing}; expected ${AOSP_TAG} commit ${AOSP_GOLDFISH_COMMIT_SHA}"
+
+# The pinned goldfish tree intentionally scopes emu_img_zip to sdk_* and
+# gcar_* products. MeoMeoPlayer is a source-built product, so apply one small,
+# auditable product guard extension in the pinned checkout before invoking the
+# canonical AOSP packaging rule. The patch is content-checked against HEAD and
+# is the only dirty path permitted in the goldfish tree. This keeps the zip's
+# NOTICE/source.properties/VerifiedBootParams/advancedFeatures/encryption key,
+# kernel command line, data directory and QEMU composite images generated by
+# the upstream rule instead of hand-copying a partial SDK image.
+GOLDFISH_EMU_IMG_ZIP_RELATIVE="build/tasks.workaround/emu_img_zip.mk"
+GOLDFISH_EMU_IMG_ZIP_PATH="${AOSP_ROOT}/device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}"
+[[ -f "$GOLDFISH_EMU_IMG_ZIP_PATH" ]] || die "pinned goldfish packaging rule is missing: ${GOLDFISH_EMU_IMG_ZIP_RELATIVE}"
+
+GOLDFISH_PATCH_INFO="$(python3 - "$AOSP_ROOT/device/generic/goldfish" "$GOLDFISH_EMU_IMG_ZIP_RELATIVE" <<'PY'
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+relative = sys.argv[2]
+path = repo / relative
+old_guard = b"ifneq ($(filter sdk_% gcar_%, $(TARGET_PRODUCT)),)"
+new_guard = b"ifneq ($(filter sdk_% gcar_% meomeo_%, $(TARGET_PRODUCT)),)"
+
+def fail(message: str) -> None:
+    raise SystemExit(f"build-android-guest: error: {message}")
+
+try:
+    subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "--error-unmatch", relative],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = subprocess.check_output(["git", "-C", str(repo), "show", f"HEAD:{relative}"])
+except subprocess.CalledProcessError:
+    fail(f"{relative} is not the tracked file from the pinned goldfish commit")
+
+current = path.read_bytes()
+if base.count(old_guard) != 1 or base.count(new_guard) != 0:
+    fail("pinned emu_img_zip.mk guard did not match the expected single upstream form; refusing to guess a patch")
+expected = base.replace(old_guard, new_guard, 1)
+if current == base:
+    path.write_bytes(expected)
+    applied = "true"
+elif current == expected:
+    applied = "false"
+else:
+    fail("goldfish emu_img_zip.mk has edits other than the owned product-guard patch")
+
+status = subprocess.check_output(
+    ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
+    text=True,
+)
+for line in status.splitlines():
+    if not line:
+        continue
+    if len(line) < 4 or line[3:] != relative:
+        fail(f"goldfish tree has an unexpected dirty path: {line}")
+
+def digest(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+print(f"base_sha256={digest(base)}")
+print(f"patched_sha256={digest(expected)}")
+print(f"patch_applied={applied}")
+PY
+)"
+while IFS='=' read -r key value; do
+    case "$key" in
+        base_sha256) GOLDFISH_EMU_IMG_ZIP_BASE_SHA256="$value" ;;
+        patched_sha256) GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256="$value" ;;
+        patch_applied) GOLDFISH_EMU_IMG_ZIP_PATCH_APPLIED="$value" ;;
+    esac
+done <<< "$GOLDFISH_PATCH_INFO"
+[[ "${GOLDFISH_EMU_IMG_ZIP_BASE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "goldfish patch did not produce a base hash"
+[[ "${GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "goldfish patch did not produce a patched hash"
+GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256="$(git -C device/generic/goldfish diff HEAD --binary -- "$GOLDFISH_EMU_IMG_ZIP_RELATIVE" | sha256sum | awk '{print $1}')"
+[[ "$GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the owned goldfish patch"
+[[ "$(sha256sum "$GOLDFISH_EMU_IMG_ZIP_PATH" | awk '{print $1}')" == "$GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256" ]] || die "goldfish emu_img_zip.mk hash changed after patching"
+
+# Stage only the files owned by this project. A pre-existing destination must
+# carry the marker created below; otherwise the script refuses to overwrite an
+# unrelated AOSP device tree.
+STAGED_DEVICE_DIR="${AOSP_ROOT}/device/meomeo/meomeo_arm64"
+STAGE_MARKER="${STAGED_DEVICE_DIR}/.meomeoplayer-managed"
+if [[ -e "$STAGED_DEVICE_DIR" && ! -f "$STAGE_MARKER" ]]; then
+    die "refusing to overwrite an unmarked existing path: ${STAGED_DEVICE_DIR}"
+fi
+if [[ -f "$STAGE_MARKER" ]]; then
+    rm -rf "$STAGED_DEVICE_DIR"
+fi
+mkdir -p "$STAGED_DEVICE_DIR"
+cp -a "${OVERLAY_SRC}/." "$STAGED_DEVICE_DIR/"
+cp -a "$GUEST_HOME_SRC" "$STAGED_DEVICE_DIR/MeoMeoHome"
+mkdir -p "$STAGED_DEVICE_DIR/MeoMeoRoot"
+# RootManager is product-overlay-owned because its Android manifest and app
+# policy are reviewed together with the fixed product. GuestTools owns the
+# native broker/client/protocol sources and is copied into the same staged
+# MeoMeoRoot namespace; no second UI tree is accepted.
+cp -a "${GUEST_ROOT_SRC}/." "$STAGED_DEVICE_DIR/MeoMeoRoot"
+printf 'managed-by=MeoMeoPlayer\nsource-tag=%s\n' "$AOSP_TAG" > "$STAGE_MARKER"
+refresh_staged_source_timestamps "$STAGED_DEVICE_DIR"
+
+# These release values select implementations already present in the pinned
+# Android 16 tree. Validate resource/flag names before materializing them; a
+# source mismatch must fail before lunch rather than silently ignore an overlay.
+log "validating product SystemUI resources and staging Expressive release values"
+python3 "${REPO_ROOT}/GuestOS/systemui/validate-overlay.py" --aosp-root "$AOSP_ROOT"
+python3 "${REPO_ROOT}/GuestOS/systemui/stage-releaseflags.py" --aosp-root "$AOSP_ROOT"
+
+STAGED_GMS_DIR="${STAGED_DEVICE_DIR}/gms"
+GMS_REPORT=""
+GMS_BUNDLE_SHA256=""
+AAPT2_PATH=""
+APKSIGNER_PATH=""
+APKSIGNER_JAR=""
+if [[ -n "$GMS_BUNDLE" ]]; then
+    log "validating operator-provided Play Store/GMS/GSF bundle"
+    python3 "${REPO_ROOT}/Scripts/validate-meomeo-gms-bundle.py" \
+        "$GMS_BUNDLE" \
+        "$STAGED_GMS_DIR" \
+        --prepare-only \
+        --report "${STAGED_GMS_DIR}/meomeoplayer-gms-provenance.json"
+    GMS_REPORT="${STAGED_GMS_DIR}/meomeoplayer-gms-provenance.json"
+fi
+
+log "loading AOSP environment and selecting meomeo_arm64 userdebug"
+# AOSP creates this file only inside the pinned checkout; shellcheck cannot
+# resolve it from the project workspace.
+# shellcheck source=/dev/null
+if ! aosp_with_nounset_disabled source build/envsetup.sh; then
+    die "AOSP envsetup.sh failed"
+fi
+if ! aosp_with_nounset_disabled lunch meomeo_arm64 aosp_current userdebug; then
+    die "AOSP lunch failed for meomeo_arm64 aosp_current userdebug"
+fi
+
+if [[ -n "$GMS_BUNDLE" ]]; then
+    # A clean AOSP checkout has no out/host validation tools yet. Build the
+    # exact pinned-tree host modules before invoking the full bundle validator;
+    # do not fall back to an SDK image's apksigner or a host-global binary.
+    # Android 16's java_binary_host installs the wrapper in bin/ and its jar
+    # in framework/, so pass both paths explicitly to the validator.
+    log "building pinned AOSP host validation tools (aapt2, apksigner)"
+    if ! aosp_with_nounset_disabled m -j"$JOBS" aapt2 apksigner; then
+        die "AOSP host validation tools build failed"
+    fi
+    AOSP_HOST_OUT_EXECUTABLES="$(aosp_with_nounset_disabled get_build_var HOST_OUT_EXECUTABLES)" || die "AOSP get_build_var HOST_OUT_EXECUTABLES failed"
+    AOSP_HOST_OUT="$(aosp_with_nounset_disabled get_build_var HOST_OUT)" || die "AOSP get_build_var HOST_OUT failed"
+    AAPT2_PATH="${AOSP_HOST_OUT_EXECUTABLES}/aapt2"
+    APKSIGNER_PATH="${AOSP_HOST_OUT_EXECUTABLES}/apksigner"
+    APKSIGNER_JAR="${AOSP_HOST_OUT}/framework/apksigner.jar"
+    [[ -x "$AAPT2_PATH" ]] || die "AOSP aapt2 is required to validate the external GMS bundle: ${AAPT2_PATH}"
+    [[ -x "$APKSIGNER_PATH" ]] || die "AOSP apksigner wrapper is required to validate the external GMS bundle: ${APKSIGNER_PATH}"
+    [[ -f "$APKSIGNER_JAR" ]] || die "AOSP apksigner.jar is required for signing-lineage validation: ${APKSIGNER_JAR}"
+    command -v java >/dev/null 2>&1 || die "java is required for APK signing-lineage validation"
+    command -v javac >/dev/null 2>&1 || die "javac is required for APK signing-lineage validation"
+    python3 "${REPO_ROOT}/Scripts/validate-meomeo-gms-bundle.py" \
+        "$GMS_BUNDLE" \
+        "$STAGED_GMS_DIR" \
+        --aapt2 "$AAPT2_PATH" \
+        --apksigner "$APKSIGNER_PATH" \
+        --apksigner-jar "$APKSIGNER_JAR" \
+        --java "$(command -v java)" \
+        --javac "$(command -v javac)" \
+        --lineage-source "${REPO_ROOT}/Scripts/inspect-apk-lineage.java" \
+        --report "$GMS_REPORT"
+fi
+
+if [[ -n "$GMS_BUNDLE" ]]; then
+    # The validator emits the same canonical file/tree digest used later by
+    # package-meomeo-system.py. Read it from the final, lineage-validated
+    # report so the guest provenance and the managed package bind to exactly
+    # the operator input that produced the prebaked Google files.
+    GMS_BUNDLE_SHA256="$(python3 - "$GMS_REPORT" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+report_path = Path(sys.argv[1])
+try:
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"cannot read Google bundle provenance report: {error}")
+digest = report.get("source_sha256")
+if not isinstance(digest, str) or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None:
+    raise SystemExit("Google bundle provenance report has no canonical source_sha256")
+if report.get("source_kind") != "directory":
+    raise SystemExit("Google bundle provenance report has an unsupported source_kind")
+if report.get("lineage", {}).get("verified") is not True:
+    raise SystemExit("Google bundle provenance report is not lineage-verified")
+print(digest.lower())
+PY
+)"
+    [[ "$GMS_BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "Google bundle validator returned an invalid canonical hash"
+fi
+
+# The final APK resource gate below is required for both normal and explicit
+# root-only engineering images.  A clean AOSP tree may not have built these
+# host tools yet when no external Google bundle is supplied, so build the
+# pinned-tree validators before the guest image is produced instead of
+# silently accepting a source-only resource check.
+if [[ -z "$AAPT2_PATH" || -z "$APKSIGNER_PATH" ]]; then
+    log "building pinned AOSP APK resource validation tools (aapt2, apksigner)"
+    if ! aosp_with_nounset_disabled m -j"$JOBS" aapt2 apksigner; then
+        die "AOSP APK resource validation tools build failed"
+    fi
+    AOSP_HOST_OUT_EXECUTABLES="$(aosp_with_nounset_disabled get_build_var HOST_OUT_EXECUTABLES)" || die "AOSP get_build_var HOST_OUT_EXECUTABLES failed"
+    AOSP_HOST_OUT="$(aosp_with_nounset_disabled get_build_var HOST_OUT)" || die "AOSP get_build_var HOST_OUT failed"
+    AAPT2_PATH="${AOSP_HOST_OUT_EXECUTABLES}/aapt2"
+    APKSIGNER_PATH="${AOSP_HOST_OUT_EXECUTABLES}/apksigner"
+    APKSIGNER_JAR="${AOSP_HOST_OUT}/framework/apksigner.jar"
+fi
+[[ -x "$AAPT2_PATH" ]] || die "AOSP aapt2 is required for MeoMeo APK resource validation: ${AAPT2_PATH}"
+[[ -x "$APKSIGNER_PATH" ]] || die "AOSP apksigner is required for MeoMeo APK resource validation: ${APKSIGNER_PATH}"
+
+PLATFORM_CERT_PATH="${AOSP_ROOT}/build/make/target/product/security/platform.x509.pem"
+[[ -f "$PLATFORM_CERT_PATH" && ! -L "$PLATFORM_CERT_PATH" ]] || die "AOSP platform certificate is required for MeoMeo APK signer validation: ${PLATFORM_CERT_PATH}"
+command -v openssl >/dev/null 2>&1 || die "openssl is required to bind MeoMeo APKs to the AOSP platform certificate"
+PLATFORM_CERT_SHA256="$(openssl x509 -in "$PLATFORM_CERT_PATH" -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+[[ "$PLATFORM_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not derive the AOSP platform certificate SHA-256 digest"
+
+PRODUCT_OUT_RAW="$(aosp_with_nounset_disabled get_build_var PRODUCT_OUT)" || die "AOSP get_build_var PRODUCT_OUT failed"
+TARGET_PRODUCT="$(aosp_with_nounset_disabled get_build_var TARGET_PRODUCT)" || die "AOSP get_build_var TARGET_PRODUCT failed"
+TARGET_DEVICE="$(aosp_with_nounset_disabled get_build_var TARGET_DEVICE)" || die "AOSP get_build_var TARGET_DEVICE failed"
+[[ "$TARGET_PRODUCT" == "meomeo_arm64" ]] || die "AOSP selected unexpected product: ${TARGET_PRODUCT}"
+[[ "$TARGET_DEVICE" == "emu64a" ]] || die "AOSP selected unexpected device for meomeo_arm64: ${TARGET_DEVICE}"
+PRODUCT_OUT="$(normalize_product_out "$PRODUCT_OUT_RAW" "$AOSP_ROOT" "$TARGET_DEVICE")" || die "AOSP exposed an invalid product output path: ${PRODUCT_OUT_RAW}"
+
+run_sepolicy_neverallows
+
+# `droid` is the official aggregate target: it requests the product's system,
+# vendor, product, userdata, ramdisk, boot and verified-boot outputs together.
+# `emu_img_zip` is the pinned goldfish packaging rule. It emits the canonical
+# emulator package and its complete boot-input directory, including files that
+# are not represented by the five raw images. Parallelism stays bounded by
+# --jobs.
+BUILD_GOALS=(
+    droid
+    emu_img_zip
+)
+
+log "building ${TARGET_PRODUCT}/${TARGET_DEVICE} with ${JOBS} jobs"
+if ! aosp_with_nounset_disabled m -j"$JOBS" "${BUILD_GOALS[@]}"; then
+    die "AOSP guest build failed"
+fi
+
+[[ -d "$PRODUCT_OUT" ]] || die "build returned without creating product output directory: ${PRODUCT_OUT}"
+
+# Keep the exact source-patch receipt beside the exported product evidence.
+# The raw receipt remains in the checkout and is still hashed below; this
+# product copy makes the patch decision survive the bounded guest export.
+SAFETY_CENTER_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-safety-center-patch.json"
+[[ -f "$SAFETY_CENTER_PATCH_REPORT" && ! -L "$SAFETY_CENTER_PATCH_REPORT" ]] || die "Safety Center patch receipt is missing or a symlink: ${SAFETY_CENTER_PATCH_REPORT}"
+[[ ! -L "$SAFETY_CENTER_PATCH_EXPORT" ]] || die "refusing a symlink at the Safety Center patch export path: ${SAFETY_CENTER_PATCH_EXPORT}"
+cp -- "$SAFETY_CENTER_PATCH_REPORT" "$SAFETY_CENTER_PATCH_EXPORT"
+SAFETY_CENTER_PATCH_EXPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SAFETY_CENTER_PATCH_EXPORT_SHA256" == "$SAFETY_CENTER_PATCH_REPORT_SHA256" ]] || die "Safety Center patch export receipt does not match the checkout receipt"
+
+if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
+    GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
+    [[ -f "$GFXSTREAM_BIND_SYNC_REPORT" && ! -L "$GFXSTREAM_BIND_SYNC_REPORT" ]] || die "gfxstream ColorBuffer patch receipt is missing or a symlink: ${GFXSTREAM_BIND_SYNC_REPORT}"
+    [[ ! -L "$GFXSTREAM_BIND_SYNC_EXPORT" ]] || die "refusing a symlink at the gfxstream ColorBuffer patch export path: ${GFXSTREAM_BIND_SYNC_EXPORT}"
+    cp -- "$GFXSTREAM_BIND_SYNC_REPORT" "$GFXSTREAM_BIND_SYNC_EXPORT"
+    GFXSTREAM_BIND_SYNC_EXPORT_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_EXPORT" | awk '{print $1}')"
+    [[ "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" == "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" ]] || die "gfxstream ColorBuffer patch export receipt does not match the checkout receipt"
+fi
+
+# A product-specific android_app is allowed to compile successfully while its
+# resources are absent from the installed APK if the Soong module points at a
+# different resource root.  Locate only final partition install paths and
+# validate those APKs after the aggregate image build.  Intermediate APKs and
+# source-tree copies are deliberately excluded from this gate.
+find_installed_apk() {
+    local module_name="$1"
+    local expected_name="${module_name}.apk"
+    local candidate relative
+    local -a matches=()
+    while IFS= read -r -d '' candidate; do
+        [[ -L "$candidate" ]] && continue
+        relative="${candidate#"$PRODUCT_OUT"/}"
+        case "$relative" in
+            product/app/${module_name}/${expected_name}|\
+            product/priv-app/${module_name}/${expected_name}|\
+            system/app/${module_name}/${expected_name}|\
+            system/priv-app/${module_name}/${expected_name}|\
+            system_ext/app/${module_name}/${expected_name}|\
+            system_ext/priv-app/${module_name}/${expected_name}|\
+            vendor/app/${module_name}/${expected_name}|\
+            vendor/priv-app/${module_name}/${expected_name})
+                matches+=("$candidate")
+                ;;
+        esac
+    done < <(find "$PRODUCT_OUT" -type f -name "$expected_name" -print0)
+    if ((${#matches[@]} != 1)); then
+        die "expected exactly one final installed ${module_name} APK under PRODUCT_OUT; found ${#matches[@]} (${matches[*]-none})"
+    fi
+    printf '%s\n' "${matches[0]}"
+}
+
+HOME_APK_PATH="$(find_installed_apk MeoMeoHome)"
+ROOT_APK_PATH="$(find_installed_apk MeoMeoRoot)"
+APP_RESOURCE_PROOF="${PRODUCT_OUT}/meomeoplayer-app-resources.json"
+log "validating compiled MeoMeoHome/MeoMeoRoot APK resources and platform signer"
+python3 "${REPO_ROOT}/Scripts/validate-meomeo-app-resources.py" \
+    --home-apk "$HOME_APK_PATH" \
+    --root-apk "$ROOT_APK_PATH" \
+    --aapt2 "$AAPT2_PATH" \
+    --apksigner "$APKSIGNER_PATH" \
+    --expected-platform-cert-sha256 "$PLATFORM_CERT_SHA256" \
+    --output "$APP_RESOURCE_PROOF" \
+    >/dev/null
+[[ -s "$APP_RESOURCE_PROOF" ]] || die "APK resource validator returned without a proof: ${APP_RESOURCE_PROOF}"
+
+EMULATOR_PACKAGE_ZIP="${PRODUCT_OUT}/sdk-repo-linux-system-images.zip"
+EMULATOR_PACKAGE_DIR="${PRODUCT_OUT}/emulator"
+EMULATOR_PACKAGE_ABI_DIR="${EMULATOR_PACKAGE_DIR}/arm64-v8a"
+[[ -f "$EMULATOR_PACKAGE_ZIP" ]] || die "emu_img_zip completed without ${EMULATOR_PACKAGE_ZIP}"
+[[ -d "$EMULATOR_PACKAGE_ABI_DIR" ]] || die "emu_img_zip completed without ${EMULATOR_PACKAGE_ABI_DIR}"
+for emulator_input in \
+    NOTICE.txt \
+    source.properties \
+    build.prop \
+    VerifiedBootParams.textproto \
+    advancedFeatures.ini \
+    kernel-ranchu \
+    kernel_cmdline.txt \
+    encryptionkey.img \
+    system.img \
+    ramdisk.img \
+    vendor.img; do
+    [[ -f "${EMULATOR_PACKAGE_ABI_DIR}/${emulator_input}" ]] || die "emu_img_zip is missing emulator/${emulator_input}"
+done
+[[ -d "${EMULATOR_PACKAGE_ABI_DIR}/data" ]] || die "emu_img_zip is missing emulator/data"
+
+PROVENANCE_FILE="${PRODUCT_OUT}/meomeoplayer-provenance.txt"
+MANIFEST_LOCK="${PRODUCT_OUT}/meomeoplayer-manifest.lock.xml"
+ARTIFACT_HASHES="${PRODUCT_OUT}/meomeoplayer-artifacts.sha256"
+OVERLAY_HASHES="${PRODUCT_OUT}/meomeoplayer-source.sha256"
+EMULATOR_INPUT_HASHES="${PRODUCT_OUT}/meomeoplayer-emulator-inputs.sha256"
+SAFETY_CENTER_CONFIG_PATH="${AOSP_ROOT}/packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
+SAFETY_CENTER_STRINGS_PATH="${AOSP_ROOT}/packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
+[[ -f "$SAFETY_CENTER_CONFIG_PATH" && ! -L "$SAFETY_CENTER_CONFIG_PATH" ]] || die "patched Safety Center config is missing: ${SAFETY_CENTER_CONFIG_PATH}"
+[[ -f "$SAFETY_CENTER_STRINGS_PATH" && ! -L "$SAFETY_CENTER_STRINGS_PATH" ]] || die "patched Safety Center strings are missing: ${SAFETY_CENTER_STRINGS_PATH}"
+SAFETY_CENTER_CONFIG_SHA256="$(sha256sum "$SAFETY_CENTER_CONFIG_PATH" | awk '{print $1}')"
+SAFETY_CENTER_STRINGS_SHA256="$(sha256sum "$SAFETY_CENTER_STRINGS_PATH" | awk '{print $1}')"
+[[ "$SAFETY_CENTER_CONFIG_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash patched Safety Center config"
+[[ "$SAFETY_CENTER_STRINGS_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash patched Safety Center strings"
+
+repo manifest -r -o "$MANIFEST_LOCK"
+
+hash_tree() {
+    local tree="$1"
+    find "$tree" -type f -print0 \
+        | sort -z \
+        | xargs -0 sha256sum \
+        | sha256sum \
+        | awk '{ print $1 }'
+}
+
+{
+    printf 'overlay %s  %s\n' "$(hash_tree "$OVERLAY_SRC")" "$OVERLAY_SRC"
+    printf 'guest-home %s  %s\n' "$(hash_tree "$GUEST_HOME_SRC")" "$GUEST_HOME_SRC"
+    printf 'guest-root %s  %s\n' "$(hash_tree "$GUEST_ROOT_SRC")" "$GUEST_ROOT_SRC"
+    printf 'systemui %s  %s\n' "$(hash_tree "${REPO_ROOT}/GuestOS/systemui")" "${REPO_ROOT}/GuestOS/systemui"
+    printf 'safety-center-patch-script %s  %s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" "$SAFETY_CENTER_PATCH_SCRIPT"
+    printf 'safety-center-patch-report %s  %s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256" "$SAFETY_CENTER_PATCH_REPORT"
+    printf 'safety-center-patch-report-export %s  %s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256" "$SAFETY_CENTER_PATCH_EXPORT"
+    printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
+    printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
+    printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
+    printf 'safety-center-config %s  %s\n' "$SAFETY_CENTER_CONFIG_SHA256" "${SAFETY_CENTER_CONFIG_PATH#"$AOSP_ROOT"/}"
+    printf 'safety-center-strings %s  %s\n' "$SAFETY_CENTER_STRINGS_SHA256" "${SAFETY_CENTER_STRINGS_PATH#"$AOSP_ROOT"/}"
+    printf 'goldfish-emu-img-zip-base %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_BASE_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}@HEAD"
+    printf 'goldfish-emu-img-zip-patched %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}"
+    printf 'goldfish-emu-img-zip-patch %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}.meomeoplayer.patch"
+} > "$OVERLAY_HASHES"
+
+(cd "$EMULATOR_PACKAGE_DIR" && find . -type f -print0 | sort -z | while IFS= read -r -d '' emulator_file; do
+    sha256sum "$emulator_file"
+done) > "$EMULATOR_INPUT_HASHES"
+[[ -s "$EMULATOR_INPUT_HASHES" ]] || die "emu_img_zip produced no hashable emulator boot inputs"
+
+: > "$ARTIFACT_HASHES"
+for artifact in \
+    meomeoplayer-safety-center-patch.json \
+    meomeoplayer-gfxstream-bind-sync-patch.json \
+    boot.img \
+    ramdisk.img \
+    system.img \
+    vendor.img \
+    product.img \
+    userdata.img \
+    super.img \
+    vbmeta.img \
+    kernel-ranchu \
+    ramdisk-qemu.img \
+    system-qemu.img \
+    vendor-qemu.img \
+    sdk-repo-linux-system-images.zip; do
+    if [[ -f "${PRODUCT_OUT}/${artifact}" ]]; then
+        sha256sum "${PRODUCT_OUT}/${artifact}" >> "$ARTIFACT_HASHES"
+    fi
+done
+
+[[ -s "$ARTIFACT_HASHES" ]] || die "build completed but no expected image artifact was found in ${PRODUCT_OUT}"
+APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')"
+[[ "$APP_RESOURCE_PROOF_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the MeoMeo APK resource proof"
+
+{
+    printf 'status=BUILT_NOT_BOOT_VERIFIED\n'
+    printf 'source_manifest=%s\n' "$AOSP_MANIFEST_URL"
+    printf 'source_tag=%s\n' "$AOSP_TAG"
+    printf 'manifest_commit=%s\n' "$AOSP_MANIFEST_COMMIT_SHA"
+    printf 'goldfish_commit=%s\n' "$AOSP_GOLDFISH_COMMIT_SHA"
+    printf 'goldfish_emu_img_zip_path=device/generic/goldfish/%s\n' "$GOLDFISH_EMU_IMG_ZIP_RELATIVE"
+    printf 'goldfish_emu_img_zip_base_sha256=%s\n' "$GOLDFISH_EMU_IMG_ZIP_BASE_SHA256"
+    printf 'goldfish_emu_img_zip_patched_sha256=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256"
+    printf 'goldfish_emu_img_zip_patch_sha256=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256"
+    printf 'goldfish_emu_img_zip_patch_applied=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_APPLIED"
+    printf 'safety_center_patch_script=%s\n' "$SAFETY_CENTER_PATCH_SCRIPT"
+    printf 'safety_center_patch_script_sha256=%s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256"
+    printf 'safety_center_patch_report=%s\n' "$SAFETY_CENTER_PATCH_REPORT"
+    printf 'safety_center_patch_report_sha256=%s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256"
+    printf 'safety_center_patch_report_export=%s\n' "$SAFETY_CENTER_PATCH_EXPORT"
+    printf 'safety_center_patch_report_export_sha256=%s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256"
+    printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
+    printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
+    printf 'gfxstream_bind_sync_patch=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH"
+    printf 'gfxstream_bind_sync_patch_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256"
+    printf 'gfxstream_bind_sync_status=%s\n' "$GFXSTREAM_BIND_SYNC_STATUS"
+    printf 'gfxstream_bind_sync_source_revision=%s\n' "$GFXSTREAM_BIND_SYNC_SOURCE_REVISION"
+    printf 'gfxstream_bind_sync_report=%s\n' "$GFXSTREAM_BIND_SYNC_REPORT"
+    printf 'gfxstream_bind_sync_report_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256"
+    printf 'gfxstream_bind_sync_report_export=%s\n' "$GFXSTREAM_BIND_SYNC_EXPORT"
+    printf 'gfxstream_bind_sync_report_export_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256"
+    printf 'manifest_lock=%s\n' "$MANIFEST_LOCK"
+    printf 'product=%s\n' "$TARGET_PRODUCT"
+    printf 'device=%s\n' "$TARGET_DEVICE"
+    printf 'product_out_aosp=%s\n' "$PRODUCT_OUT_RAW"
+    printf 'product_out=%s\n' "$PRODUCT_OUT"
+    printf 'lunch=meomeo_arm64 aosp_current userdebug\n'
+    printf 'selinux_neverallow_module=//system/sepolicy:sepolicy_neverallows\n'
+    printf 'selinux_policy_module=//system/sepolicy:selinux_policy\n'
+    printf 'selinux_policy_status=PASSED\n'
+    printf 'selinux_neverallow_status=PASSED\n'
+    printf 'host_os=%s\n' "$HOST_OS"
+    printf 'host_arch=%s\n' "$HOST_ARCH"
+    printf 'host_memtotal_kib=%s\n' "$MEM_KIB"
+    printf 'host_ram_gib=%s\n' "$RAM_GIB"
+    printf 'host_free_gib=%s\n' "$FREE_GIB"
+    printf 'min_ram_gib=%s\n' "$MIN_RAM_GIB"
+    printf 'min_ram_measured_kib=%s\n' "$RAM_MIN_MEASURED_KIB"
+    printf 'ram_reserve_percent=%s\n' "$RAM_RESERVE_PERCENT"
+    printf 'min_free_gib=%s\n' "$MIN_FREE_GIB"
+    printf 'jobs=%s\n' "$JOBS"
+    printf 'sync_jobs=%s\n' "$SYNC_JOBS"
+    printf 'root=meomeorootd plus app-facing su; consent property persist.meomeo.root.enabled\n'
+    if [[ -n "$GMS_BUNDLE" ]]; then
+        printf 'google_bundle_status=PREBAKED_IN_GUEST\n'
+        printf 'google_bundle_sha256=%s\n' "$GMS_BUNDLE_SHA256"
+        printf 'play_store=operator-provided bundle staged and lineage-validated\n'
+        printf 'gms_bundle_report=%s\n' "$GMS_REPORT"
+    else
+        printf 'google_bundle_status=NOT_PROVIDED\n'
+        printf 'play_store=not included\n'
+    fi
+    printf 'play_integrity=not verified\n'
+    printf 'app_resources=%s\n' "$APP_RESOURCE_PROOF"
+    printf 'app_resources_sha256=%s\n' "$APP_RESOURCE_PROOF_SHA256"
+    printf 'artifact_hashes=%s\n' "$ARTIFACT_HASHES"
+    printf 'source_hashes=%s\n' "$OVERLAY_HASHES"
+    printf 'emulator_inputs=%s\n' "$EMULATOR_INPUT_HASHES"
+    printf 'emulator_package_zip=%s\n' "$EMULATOR_PACKAGE_ZIP"
+} > "$PROVENANCE_FILE"
+
+log "build complete; inspect ${PRODUCT_OUT}"
+log "provenance: ${PROVENANCE_FILE}"
+log "artifact hashes: ${ARTIFACT_HASHES}"

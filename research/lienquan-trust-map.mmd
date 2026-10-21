@@ -1,0 +1,14 @@
+flowchart TD
+    HOST["MuMu local 1.9.2<br/>Host app và model presets"] --> QEMU["QEMU AArch64 / HVF<br/>Bằng chứng tĩnh"]
+    QEMU --> GUEST["Android 12 / API 32 / ARM64<br/>Guest quan sát trực tiếp"]
+    HOST --> RENDER["Renderer có ANGLE / MoltenVK / Metal<br/>Active path chưa trace"]
+    PROPS["Global model và per-app property config<br/>Shipped rules, active values chưa trace"] --> GUEST
+    GUEST --> ADB["ADB UID 0<br/>SELinux Permissive đã quan sát"]
+    GUEST --> GAME["Liên Quân 1.64.1.7<br/>Foreground process đã quan sát"]
+    GAME --> ANO["AnoSdk / libanogs / libanort<br/>Code và loaded modules đã quan sát"]
+    ANO -. "luồng tới quyết định chưa trace" .-> GATE["Cổng sau đăng nhập<br/>User báo pass trên MuMu / lỗi nếu fail"]
+    GAME -. "việc tích hợp chưa xác định" .-> GOOGLE["Google Play Integrity verifier"]
+    READER["Thiết kế đề xuất: root process reader<br/>Cùng guest, đọc theo vùng và có rate limit"] -.-> GUEST
+    READER -.-> MAC["Công cụ bộ nhớ macOS đề xuất"]
+%% Solid relations summarize artifact/runtime observations, not every active call path.
+%% Dashed relations are unresolved paths or unimplemented design.

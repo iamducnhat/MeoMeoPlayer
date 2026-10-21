@@ -1,0 +1,300 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -32,6 +32,7 @@
+ #include "OpenGLESDispatch/EGLDispatch.h"
+ #include "color_buffer_gl.h"
+ #include "gfxstream/common/logging.h"
++#include "gfxstream/host/renderer_operations.h"
+ #include "meomeo_surface_transport.h"
+ 
+ #ifndef EGL_IOSURFACE_USAGE_HINT_ANGLE
+@@ -118,6 +119,11 @@
+     std::chrono::steady_clock::time_point deadline{};
+     bool noFrameReplied = false;
+     bool abandonRequested = false;
++    // EGL_FALSE is a terminal wait failure for this fence.  It does not prove
++    // GPU completion, so the fence and its slot stay quarantined until
++    // transport teardown; repeatedly calling the translator wait entry point
++    // would only spam the log and cannot make the lifetime safe.
++    bool waitFailed = false;
+ };
+ 
+ void SetInteger(CFMutableDictionaryRef dictionary, CFStringRef key, int32_t value) {
+@@ -270,6 +276,7 @@
+ 
+     ~Impl() {
+         stopWorker();
++        destroyWorkerContext();
+         for (Slot& slot : m_slots) {
+             destroySlotStorage(slot);
+         }
+@@ -321,6 +328,58 @@
+         m_textureTarget = config.textureTarget;
+         if (m_config == EGL_NO_CONFIG_KHR || m_textureTarget == 0) {
+             GFXSTREAM_WARNING("No EGL IOSurface-compatible pbuffer config is available");
++            return false;
++        }
++
++        // EGL sync objects are created by the producer's current GLES
++        // context, but the nonblocking wait runs on m_worker.  gfxstream's
++        // translator resolves glClientWaitSync through the thread-local GLES
++        // dispatch, so a worker with no current context reports "null ctx"
++        // even though native EGL permits a client wait without one.  Create a
++        // tiny context in the same share group and with the exact config used
++        // by the producer.  It remains current only on the worker thread;
++        // the producer context is never made current from two threads.
++        int workerGlesMajor = 0;
++        int workerGlesMinor = 0;
++        get_gfxstream_gles_version(&workerGlesMajor, &workerGlesMinor);
++        if (workerGlesMajor < 2) {
++            GFXSTREAM_WARNING("Unsupported GLES version for IOSurface fence worker: %d.%d",
++                              workerGlesMajor, workerGlesMinor);
++            return false;
++        }
++        const EGLint workerContextAttributes[] = {
++            EGL_CONTEXT_MAJOR_VERSION_KHR,
++            workerGlesMajor,
++            EGL_CONTEXT_MINOR_VERSION_KHR,
++            workerGlesMinor,
++            EGL_NONE,
++        };
++        m_workerContext = s_egl.eglCreateContext(
++            m_display, m_config, m_context, workerContextAttributes);
++        if (m_workerContext == EGL_NO_CONTEXT) {
++            GFXSTREAM_WARNING(
++                "Could not create shared EGL IOSurface fence-worker context "
++                "(GLES %d.%d, error 0x%x)",
++                workerGlesMajor, workerGlesMinor,
++                s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
++            return false;
++        }
++
++        const EGLint workerSurfaceAttributes[] = {
++            EGL_WIDTH,
++            1,
++            EGL_HEIGHT,
++            1,
++            EGL_NONE,
++        };
++        m_workerSurface = s_egl.eglCreatePbufferSurface(
++            m_display, m_config, workerSurfaceAttributes);
++        if (m_workerSurface == EGL_NO_SURFACE) {
++            GFXSTREAM_WARNING(
++                "Could not create EGL IOSurface fence-worker pbuffer "
++                "(error 0x%x)",
++                s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
++            destroyWorkerContext();
+             return false;
+         }
+ 
+@@ -344,6 +403,18 @@
+         }
+ 
+         m_worker = std::thread([this] { workerLoop(); });
++        {
++            std::unique_lock<std::mutex> lock(m_mutex);
++            const bool ready = m_workerReadyCondition.wait_for(
++                lock, std::chrono::seconds(1), [this] { return m_workerContextReady; });
++            if (!ready || !m_workerContextUsable) {
++                GFXSTREAM_WARNING(
++                    "EGL IOSurface fence-worker context could not become current");
++                lock.unlock();
++                stopWorker();
++                return false;
++            }
++        }
+         return true;
+     }
+ 
+@@ -460,6 +531,12 @@
+             m_worker.join();
+         }
+ 
++        // The worker normally drains every fence while its shared EGL
++        // context is still current.  Keep this cleanup path free of EGL wait
++        // and destroy calls: after join, no thread owns that context and
++        // making the producer context current here would violate the
++        // producer/worker ownership boundary.  A leftover is therefore held
++        // quarantined and reported once rather than being unsafely recycled.
+         std::deque<PendingFence> fences;
+         std::vector<mm_surface_server_event_t> quarantinedReplies;
+         std::optional<mm_surface_server_event_t> pendingRequest;
+@@ -479,24 +556,70 @@
+             replyNoFrame(event);
+         }
+         for (PendingFence& fence : fences) {
+-            if (fence.fence != EGL_NO_SYNC_KHR && s_egl.eglDestroySyncKHR) {
+-                // The worker has stopped polling, so drain the producer GPU
+-                // fence before releasing the pbuffer/IOSurface below.  A
+-                // bounded timeout would leave the GPU's write lifetime
+-                // unknown and make destruction an unsafe implicit recycle.
+-                // This path runs only during teardown, after the normal
+-                // publish path has already stopped accepting requests.
+-                if (s_egl.eglClientWaitSyncKHR) {
+-                    const EGLint waitResult = s_egl.eglClientWaitSyncKHR(
++            GFXSTREAM_WARNING(
++                "IOSurface fence-worker left slot %zu quarantined during teardown; "
++                "retaining GPU lifetime without a cross-thread EGL wait",
++                fence.slot);
++            replyNoFrame(fence.event);
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_slots[fence.slot].state = SlotState::Quarantined;
++        }
++    }
++
++    void destroyWorkerContext() {
++        if (m_workerSurface != EGL_NO_SURFACE && s_egl.eglDestroySurface) {
++            s_egl.eglDestroySurface(m_display, m_workerSurface);
++            m_workerSurface = EGL_NO_SURFACE;
++        }
++        if (m_workerContext != EGL_NO_CONTEXT && s_egl.eglDestroyContext) {
++            s_egl.eglDestroyContext(m_display, m_workerContext);
++            m_workerContext = EGL_NO_CONTEXT;
++        }
++    }
++
++    // Runs only on the worker thread while m_workerContext is current.  This
++    // is the sole teardown path allowed to wait for or destroy an EGL sync
++    // created by submit(), so slot storage is never released while ANGLE may
++    // still be writing it.
++    void drainFencesForShutdown() {
++        std::deque<PendingFence> fences;
++        std::vector<mm_surface_server_event_t> quarantinedReplies;
++        std::optional<mm_surface_server_event_t> pendingRequest;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            fences.swap(m_fences);
++            quarantinedReplies.swap(m_quarantinedReplies);
++            if (m_pendingRequest.valid) {
++                pendingRequest = m_pendingRequest.event;
++                m_pendingRequest.valid = false;
++                m_slots[m_pendingRequest.slot].state = SlotState::Free;
++                ClearLeaseIdentity(m_slots[m_pendingRequest.slot]);
++            }
++        }
++
++        if (pendingRequest.has_value()) {
++            replyNoFrame(*pendingRequest);
++        }
++        for (mm_surface_server_event_t& event : quarantinedReplies) {
++            replyNoFrame(event);
++        }
++        for (PendingFence& fence : fences) {
++            if (fence.fence != EGL_NO_SYNC_KHR) {
++                EGLint waitResult = EGL_FALSE;
++                if (!fence.waitFailed && s_egl.eglClientWaitSyncKHR) {
++                    waitResult = s_egl.eglClientWaitSyncKHR(
+                         m_display, fence.fence, 0, EGL_FOREVER_KHR);
+-                    if (waitResult != EGL_CONDITION_SATISFIED_KHR) {
+-                        GFXSTREAM_WARNING(
+-                            "EGL fence did not signal while tearing down IOSurface transport: "
+-                            "0x%x",
+-                            waitResult);
+-                    }
+-                }
+-                s_egl.eglDestroySyncKHR(m_display, fence.fence);
++                }
++                if (waitResult != EGL_CONDITION_SATISFIED_KHR && !fence.waitFailed) {
++                    GFXSTREAM_WARNING(
++                        "EGL fence did not signal while tearing down IOSurface transport: "
++                        "0x%x",
++                        waitResult);
++                }
++                if (s_egl.eglDestroySyncKHR) {
++                    s_egl.eglDestroySyncKHR(m_display, fence.fence);
++                }
++                fence.fence = EGL_NO_SYNC_KHR;
+             }
+             replyNoFrame(fence.event);
+             std::lock_guard<std::mutex> lock(m_mutex);
+@@ -729,6 +852,15 @@
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+             for (auto it = m_fences.begin(); it != m_fences.end();) {
++                if (it->waitFailed) {
++                    // GL_WAIT_FAILED cannot establish GPU completion.  Keep
++                    // the sync and its IOSurface quarantined, but do not call
++                    // through the translator every 2 ms forever; a missing
++                    // current context or a permanently invalid handle would
++                    // otherwise produce an unbounded error stream.
++                    ++it;
++                    continue;
++                }
+                 const EGLint result = s_egl.eglClientWaitSyncKHR(
+                     m_display, it->fence, 0, static_cast<EGLTimeKHR>(0));
+                 if (result == EGL_CONDITION_SATISFIED_KHR) {
+@@ -746,7 +878,12 @@
+                         PendingFence& fence = *it;
+                         fence.noFrameReplied = true;
+                         if (result == EGL_FALSE) {
++                            fence.waitFailed = true;
+                             ++m_fenceFailures;
++                            GFXSTREAM_WARNING(
++                                "EGL IOSurface fence wait failed; slot %zu is quarantined "
++                                "until transport teardown",
++                                fence.slot);
+                         }
+                         if (now >= it->deadline) {
+                             ++m_fenceTimeouts;
+@@ -997,6 +1134,23 @@
+     }
+ 
+     void workerLoop() {
++        const bool madeCurrent =
++            s_egl.eglMakeCurrent(m_display, m_workerSurface, m_workerSurface, m_workerContext);
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_workerContextReady = true;
++            m_workerContextUsable = madeCurrent;
++        }
++        m_workerReadyCondition.notify_all();
++
++        if (!madeCurrent) {
++            GFXSTREAM_WARNING(
++                "Could not make shared EGL IOSurface fence-worker context current "
++                "(error 0x%x)",
++                s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
++            return;
++        }
++
+         while (true) {
+             mm_surface_server_event_t event{};
+             if (!m_stopping.load(std::memory_order_acquire)) {
+@@ -1017,6 +1171,16 @@
+             }
+             m_wakeup.wait_for(lock, std::chrono::milliseconds(kReceivePollMs));
+         }
++
++        // Complete or quarantine all in-flight GPU work before releasing the
++        // worker context.  This keeps EGL wait/destroy calls on the same
++        // thread that owns the translator's current GLES dispatch.
++        drainFencesForShutdown();
++        (void)s_egl.eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_workerContextUsable = false;
++        }
+     }
+ 
+     EGLDisplay m_display = EGL_NO_DISPLAY;
+@@ -1026,6 +1190,8 @@
+     std::string m_serviceName;
+     EGLConfig m_config = EGL_NO_CONFIG_KHR;
+     EGLint m_textureTarget = EGL_TEXTURE_RECTANGLE_ANGLE;
++    EGLContext m_workerContext = EGL_NO_CONTEXT;
++    EGLSurface m_workerSurface = EGL_NO_SURFACE;
+     PFNEGLCREATEPBUFFERFROMCLIENTBUFFERPROC m_createPbuffer = nullptr;
+     mm_surface_server_t* m_server = nullptr;
+     std::array<Slot, kSlotCount> m_slots{};
+@@ -1044,8 +1210,11 @@
+     std::chrono::steady_clock::time_point m_nextPeerLivenessCheck{};
+     std::mutex m_mutex;
+     std::condition_variable m_wakeup;
++    std::condition_variable m_workerReadyCondition;
+     std::thread m_worker;
+     std::atomic_bool m_stopping = false;
++    bool m_workerContextReady = false;
++    bool m_workerContextUsable = false;
+     std::vector<mm_surface_server_event_t> m_quarantinedReplies;
+ };
+ 

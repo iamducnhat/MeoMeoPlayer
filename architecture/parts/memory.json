@@ -1,0 +1,1670 @@
+{
+  "sources": [
+    {
+      "id": "apple-hvf-overview",
+      "title": "Hypervisor | Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/hypervisor"
+    },
+    {
+      "id": "apple-hvf-vm-map",
+      "title": "hv_vm_map | Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/hypervisor/hv_vm_map(_:_:_:_:)"
+    },
+    {
+      "id": "linux-proc-filesystem",
+      "title": "The /proc Filesystem | The Linux Kernel documentation",
+      "url": "https://www.kernel.org/doc/html/latest/filesystems/proc.html"
+    },
+    {
+      "id": "linux-process-vm-readv",
+      "title": "process_vm_readv(2) | Linux man-pages",
+      "url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html"
+    },
+    {
+      "id": "linux-pagemap",
+      "title": "Examining Process Page Tables | The Linux Kernel documentation",
+      "url": "https://www.kernel.org/doc/html/latest/admin-guide/mm/pagemap.html"
+    },
+    {
+      "id": "aosp-selinux",
+      "title": "Security-Enhanced Linux in Android | Android Open Source Project",
+      "url": "https://source.android.com/docs/security/features/selinux"
+    },
+    {
+      "id": "aosp-selinux-policy",
+      "title": "Write SELinux policy | Android Open Source Project",
+      "url": "https://source.android.com/docs/security/features/selinux/device-policy"
+    },
+    {
+      "id": "aosp-adb-root",
+      "title": "How does ADB root/unroot work? | Android Open Source Project",
+      "url": "https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/root.md"
+    },
+    {
+      "id": "play-integrity-overview",
+      "title": "Overview of the Play Integrity API | Android Developers",
+      "url": "https://developer.android.com/google/play/integrity/overview"
+    },
+    {
+      "id": "play-integrity-setup",
+      "title": "Setup | Play Integrity | Android Developers",
+      "url": "https://developer.android.com/google/play/integrity/setup"
+    },
+    {
+      "id": "droidscope-usenix-2012",
+      "title": "DroidScope: Seamlessly Reconstructing the OS and Dalvik Semantic Views for Dynamic Android Malware Analysis",
+      "url": "https://www.usenix.org/conference/usenixsecurity12/technical-sessions/presentation/yan"
+    },
+    {
+      "id": "decaf-issta-2014",
+      "title": "Make It Work, Make It Right, Make It Fast: Building a Platform-Neutral Whole-System Dynamic Binary Analysis Platform",
+      "url": "https://doi.org/10.1145/2610384.2610407"
+    },
+    {
+      "id": "sok-semantic-gap-2014",
+      "title": "SoK: Introspections on Trust and the Semantic Gap",
+      "url": "https://www.ieee-security.org/TC/SP2014/papers/SoK_c_IntrospectionsonTrustandtheSemanticGap.pdf"
+    },
+    {
+      "id": "droidunpack-ndss-2018",
+      "title": "Things You May Not Know About Android (Un)Packers: A Systematic Study based on Whole-System Emulation",
+      "url": "https://doi.org/10.14722/ndss.2018.23296"
+    }
+  ],
+  "structures": [
+    {
+      "id": "S13",
+      "key": "root_control",
+      "name_vi": "Điều khiển root và reader daemon",
+      "purpose_vi": "Khởi tạo và giữ capability root trong cùng guest/session trước khi game chạy, tách root ADB khỏi app-facing su, giữ SELinux enforcing với policy hẹp, cấp lease read-only cho process reader và ràng buộc mọi lease vào SessionIdentity. Đây là thiết kế cho guest do ta kiểm soát; root hoặc daemon không có cam kết làm môi trường vô hình hay làm Play Integrity chấp nhận.",
+      "status": "design_only",
+      "record_refs": ["InstanceSpec", "ResolvedConfig", "BootPlan", "DeviceProfile", "IdentityBundle", "SessionIdentity", "AgentEnvelope"],
+      "modules": [
+        {
+          "name": "RootSessionOrchestrator",
+          "side": "host",
+          "proposed_path": "host/orchestrator/root_control",
+          "responsibility_vi": "Đọc InstanceSpec, ResolvedConfig, BootPlan, DeviceProfile và IdentityBundle; tạo SessionIdentity; chuẩn bị image/policy và chờ root reader health trước khi cho target app khởi chạy. Không thay đổi IdentityBundle trong runtime."
+        },
+        {
+          "name": "GuestRootReaderInit",
+          "side": "guest",
+          "proposed_path": "device/<vendor>/<device>/init/root-reader.rc",
+          "responsibility_vi": "Khai báo service root reader từ init để daemon tồn tại trước target process và được restart theo boot policy. Proposed path, chưa phải source hiện có."
+        },
+        {
+          "name": "RootReaderDomainPolicy",
+          "side": "guest",
+          "proposed_path": "device/<vendor>/<device>/sepolicy/root_reader.te",
+          "responsibility_vi": "Định nghĩa SELinux domain root_reader với quyền tối thiểu cho process discovery, maps và read-only remote memory; giữ global enforcing và dùng AVC để hoàn thiện policy. Không cấp quyền ghi memory target."
+        },
+        {
+          "name": "AdbRootChannel",
+          "side": "host_guest",
+          "proposed_path": "host/debug/adb_root_channel + guest/adbd",
+          "responsibility_vi": "Kênh debug host-controlled tương ứng adb root trên eng/userdebug. Kênh này dành cho quản trị/debug, không phải transport mà game hoặc app-facing su dùng."
+        },
+        {
+          "name": "AppSuBroker",
+          "side": "guest",
+          "proposed_path": "guest/root-broker/app-su",
+          "responsibility_vi": "Kênh su riêng cho client được allowlist; tạo RootLease và cấp quyền root theo policy. Memory module chỉ nhận capability đọc, không nhận write/patch/injection."
+        },
+        {
+          "name": "RootAuditStore",
+          "side": "host_guest",
+          "proposed_path": "instances/{instance_id}/root-control/audit",
+          "responsibility_vi": "Ghi lifecycle, policy digest, lease và lỗi theo session; không ghi secret hoặc raw memory mặc định."
+        }
+      ],
+      "records": [
+        {
+          "name": "RootControlState",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "RootSessionOrchestrator",
+              "mutability": "live",
+              "constraints_vi": "instance_id, boot_id và session_epoch bất biến trong state; config_revision có thể cập nhật sau live-apply ack."
+            },
+            {
+              "name": "root_mode",
+              "type": "enum(disabled|debug_adb|guest_reader|debug_adb_and_guest_reader)",
+              "origin": "ResolvedConfig.root_control",
+              "mutability": "reboot_required",
+              "constraints_vi": "guest_reader là mode bắt buộc cho memory read trong cùng session; debug_adb là kênh riêng."
+            },
+            {
+              "name": "adbd_root_state",
+              "type": "enum(unavailable|shell|root|stopped|error)",
+              "origin": "adbd health/status",
+              "mutability": "live",
+              "constraints_vi": "Chỉ root trên eng/userdebug theo AOSP; không dùng state này làm bằng chứng app-facing su đã được cấp."
+            },
+            {
+              "name": "app_su_state",
+              "type": "enum(disabled|ready|degraded|revoked|error)",
+              "origin": "AppSuBroker",
+              "mutability": "live",
+              "constraints_vi": "Tách khỏi adbd; chỉ allowlisted caller mới nhận RootLease."
+            },
+            {
+              "name": "reader_daemon_state",
+              "type": "enum(prepared|starting|ready|degraded|stopped|error)",
+              "origin": "GuestRootReaderInit/health endpoint",
+              "mutability": "live",
+              "constraints_vi": "Target app chỉ được launch sau prepared hoặc ready; daemon phải được giữ trong cùng boot/session."
+            },
+            {
+              "name": "selinux_mode",
+              "type": "enum(enforcing|permissive|unknown)",
+              "origin": "guest SELinux status",
+              "mutability": "live",
+              "constraints_vi": "Thiết kế acceptance yêu cầu enforcing; permissive chỉ là bring-up/debug state và phải đánh dấu degraded."
+            },
+            {
+              "name": "policy_digest",
+              "type": "sha256",
+              "origin": "built sepolicy/root reader artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng để phát hiện policy drift giữa BootPlan và guest đang chạy."
+            },
+            {
+              "name": "target_launch_gate",
+              "type": "bool",
+              "origin": "RootSessionOrchestrator",
+              "mutability": "derived",
+              "constraints_vi": "true chỉ khi boot_id, policy digest, reader health và transport handshake đều hợp lệ."
+            },
+            {
+              "name": "config_revision_ack_state",
+              "type": "enum(acknowledged|pending|rejected)",
+              "origin": "host/guest live-apply handshake",
+              "mutability": "live",
+              "constraints_vi": "config_revision mới chỉ được dùng cho reader/VMI request sau khi cả host và guest ack; policy/identity/boot-affecting change phải bị từ chối hoặc tạo session_epoch mới."
+            }
+          ]
+        },
+        {
+          "name": "RootCredentialProfile",
+          "fields": [
+            {
+              "name": "uid",
+              "type": "uint32",
+              "origin": "guest process credentials",
+              "mutability": "immutable",
+              "constraints_vi": "Reader daemon chạy uid 0 trong guest image do ta kiểm soát; không suy ra rằng mọi app process đều uid 0."
+            },
+            {
+              "name": "gid",
+              "type": "uint32",
+              "origin": "guest process credentials",
+              "mutability": "immutable",
+              "constraints_vi": "Gid phải khớp policy build; supplementary groups chỉ thêm khi policy cần."
+            },
+            {
+              "name": "supplementary_groups",
+              "type": "array<uint32>",
+              "origin": "guest init/service configuration",
+              "mutability": "create_only",
+              "constraints_vi": "Không dùng group broad thay cho SELinux domain allowlist."
+            },
+            {
+              "name": "cap_effective",
+              "type": "set<LinuxCapability>",
+              "origin": "guest capability set",
+              "mutability": "immutable",
+              "constraints_vi": "Tối thiểu CAP_SYS_PTRACE cho remote read/proc mem; CAP_DAC_READ_SEARCH chỉ khi path access cần; không cấp CAP_SYS_ADMIN cho live reader mặc định."
+            },
+            {
+              "name": "cap_permitted",
+              "type": "set<LinuxCapability>",
+              "origin": "guest capability set",
+              "mutability": "immutable",
+              "constraints_vi": "Không được rộng hơn policy đã review; CAP_SYS_ADMIN cho PFN/pagemap diagnostics là optional và phải nằm ngoài live read path."
+            },
+            {
+              "name": "cap_bounding",
+              "type": "set<LinuxCapability>",
+              "origin": "guest capability set",
+              "mutability": "immutable",
+              "constraints_vi": "Giới hạn để daemon không tự nâng sang capability ngoài thiết kế."
+            },
+            {
+              "name": "selinux_domain",
+              "type": "string",
+              "origin": "seapp/file context and init service",
+              "mutability": "immutable",
+              "constraints_vi": "Domain dự kiến root_reader; policy phải cho phép đọc target qua proc interface nhưng cấm ghi memory target và cấm unrelated device access."
+            },
+            {
+              "name": "remote_memory_mode",
+              "type": "enum(read_only|disabled)",
+              "origin": "RootControlPolicy",
+              "mutability": "reboot_required",
+              "constraints_vi": "S13/S14 initial scope chỉ read_only; không có process_vm_writev, /proc/pid/mem write, code injection hoặc patch interface."
+            }
+          ]
+        },
+        {
+          "name": "RootLease",
+          "fields": [
+            {
+              "name": "lease_id",
+              "type": "UUID",
+              "origin": "AppSuBroker",
+              "mutability": "create_only",
+              "constraints_vi": "Unique trong session; lease cũ bị invalid khi boot_id hoặc policy digest đổi."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "RootControlState.session",
+              "mutability": "live",
+              "constraints_vi": "instance_id, boot_id và session_epoch giữ nguyên; config_revision được broker cập nhật atomically sau live-apply ack. Capability/policy-affecting change phải revoke lease hoặc tạo epoch mới."
+            },
+            {
+              "name": "client_id",
+              "type": "string",
+              "origin": "host reader bridge or allowlisted guest UID/domain",
+              "mutability": "create_only",
+              "constraints_vi": "Không nhận caller chưa allowlist; không dùng package name một mình làm xác thực."
+            },
+            {
+              "name": "scope",
+              "type": "enum(process_discovery|memory_read|maps_read|snapshot_read)",
+              "origin": "RootControlPolicy",
+              "mutability": "immutable",
+              "constraints_vi": "Scope mặc định process_discovery + maps_read + memory_read; snapshot_read cần bật riêng. Không có write scope."
+            },
+            {
+              "name": "expires_at",
+              "type": "monotonic_timestamp",
+              "origin": "RootSessionOrchestrator policy",
+              "mutability": "live",
+              "constraints_vi": "Lease hết hạn phải trả unauthorized hoặc lease_expired, không âm thầm cấp lease mới."
+            },
+            {
+              "name": "status",
+              "type": "enum(active|expired|revoked|session_closed)",
+              "origin": "AppSuBroker",
+              "mutability": "live",
+              "constraints_vi": "Mọi read request phải kiểm tra status tại thời điểm xử lý."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "PrepareRootSession",
+          "direction": "host_orchestrator -> guest_init/root_reader",
+          "request": "SessionIdentity + InstanceSpecRef + ResolvedConfigRef + BootPlanRef + DeviceProfileRef + IdentityBundleRef + requested root modes",
+          "response": "RootControlState + RootCredentialProfile + readiness token",
+          "errors": ["SESSION_IDENTITY_INVALID", "IMAGE_PROFILE_MISMATCH", "UNSUPPORTED_BUILD", "SELINUX_POLICY_MISSING", "ROOT_READER_START_FAILED", "TRANSPORT_UNAVAILABLE"],
+          "side_effects_vi": "Chuẩn bị hoặc khởi động root reader trước target app; không sửa memory target và không thay đổi IdentityBundle."
+        },
+        {
+          "name": "PrepareAdbRoot",
+          "direction": "host_debug_channel -> guest_adbd",
+          "request": "SessionIdentity + desired adb root state",
+          "response": "adbd_root_state + capability/status evidence",
+          "errors": ["ADB_ROOT_UNSUPPORTED", "NOT_USERDEBUG_OR_ENG", "ADBD_RESTART_FAILED", "SESSION_MISMATCH"],
+          "side_effects_vi": "Có thể restart adbd và thay đổi quyền shell/debug channel; không cấp quyền app-facing su và không thay đổi process memory."
+        },
+        {
+          "name": "ApplyLiveConfigRevision",
+          "direction": "host_orchestrator -> guest_root_control",
+          "request": "SessionIdentity + new ResolvedConfigRef + change class + affected capability/policy list",
+          "response": "RootControlState with config_revision_ack_state=acknowledged|rejected + active RootLease update/revocations",
+          "errors": ["CONFIG_REVISION_STALE", "LIVE_APPLY_UNSUPPORTED", "CAPABILITY_CHANGE_REQUIRES_REBOOT", "POLICY_CHANGE_REQUIRES_NEW_EPOCH", "GUEST_ACK_TIMEOUT", "SESSION_MISMATCH"],
+          "side_effects_vi": "Cập nhật revision control-plane sau khi guest ack; chỉ giữ lease nếu scope/capability không đổi, nếu không revoke và yêu cầu rebind/reboot. Không thay đổi memory target."
+        },
+        {
+          "name": "OpenAppSuLease",
+          "direction": "allowlisted_app_or_reader_bridge -> guest_app_su_broker",
+          "request": "SessionIdentity + client_id + caller UID/domain proof + requested scope + expiry",
+          "response": "RootLease + RootCredentialProfile summary",
+          "errors": ["UNAUTHORIZED_CALLER", "LEASE_SCOPE_DENIED", "SELINUX_DENIED", "SESSION_MISMATCH", "ROOT_READER_NOT_READY"],
+          "side_effects_vi": "Tạo lease và audit event; app-facing channel tách khỏi adbd. Memory operation vẫn chỉ read-only."
+        },
+        {
+          "name": "GetRootStatus",
+          "direction": "host_orchestrator_or_reader_bridge -> guest_root_control",
+          "request": "SessionIdentity",
+          "response": "RootControlState + RootCredentialProfile + active lease summaries",
+          "errors": ["SESSION_MISMATCH", "STATUS_UNAVAILABLE"],
+          "side_effects_vi": "Read-only status query."
+        },
+        {
+          "name": "RevokeRootLease",
+          "direction": "host_orchestrator -> guest_app_su_broker",
+          "request": "SessionIdentity + lease_id + reason",
+          "response": "revoked RootLease",
+          "errors": ["LEASE_NOT_FOUND", "SESSION_MISMATCH", "BROKER_UNAVAILABLE"],
+          "side_effects_vi": "Ngắt lease; không chạm process memory."
+        },
+        {
+          "name": "CloseRootSession",
+          "direction": "host_orchestrator -> guest_root_control",
+          "request": "SessionIdentity + shutdown reason",
+          "response": "closed RootControlState",
+          "errors": ["SESSION_MISMATCH", "GUEST_UNRESPONSIVE"],
+          "side_effects_vi": "Đóng leases và reader daemon theo shutdown order; boot_id mới sẽ tạo session identity mới."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Boot root và reader trước game",
+          "steps": [
+            "RootSessionOrchestrator tạo SessionIdentity từ InstanceSpec và ResolvedConfig; giữ session_epoch bất biến và theo dõi config_revision qua live-apply acknowledgement.",
+            "BootPlan nạp root reader init service và SELinux policy digest vào guest image trước khi boot.",
+            "Guest init khởi động daemon với uid/gid 0, CAP_SYS_PTRACE tối thiểu và domain root_reader; SELinux vẫn enforcing.",
+            "RootControlState xác nhận boot_id, policy digest, private transport và reader health.",
+            "Chỉ sau readiness gate mới launch target game; reader tồn tại cùng boot_id cho toàn bộ live session."
+          ]
+        },
+        {
+          "name_vi": "Tách root ADB khỏi app-facing su",
+          "steps": [
+            "Host debug channel yêu cầu adb root riêng và nhận trạng thái adbd theo eng/userdebug policy.",
+            "Reader/app client đi qua AppSuBroker và RootLease riêng, không dùng shell token của adbd.",
+            "Mỗi lease có client_id, scope, expiry và SessionIdentity; đổi boot hoặc policy sẽ revoke toàn bộ.",
+            "S14 chỉ được dùng scope đọc; S13 không cung cấp interface ghi memory target."
+          ]
+        },
+        {
+          "name_vi": "Live apply config revision",
+          "steps": [
+            "Host gửi revision mới và phân loại change; guest root control không tự nhận revision chỉ vì file host đã đổi.",
+            "Guest/host ack cùng revision; SessionIdentity giữ instance_id, boot_id và session_epoch, còn config_revision cập nhật atomically.",
+            "Read/watch/VMI request dùng revision mới sau ack; request cũ trả config_revision_stale.",
+            "Nếu thay đổi capability, SELinux policy, root mode, identity hoặc boot artifact, từ chối live apply và yêu cầu reboot/new session_epoch."
+          ]
+        },
+        {
+          "name_vi": "Mất root hoặc đổi session",
+          "steps": [
+            "Nếu boot_id, session_epoch, config_revision acknowledgement, policy digest hoặc daemon health không khớp, RootControlState chuyển degraded/error.",
+            "S13 revoke leases; S14 dừng watch và từ chối request thay vì bám theo PID hoặc daemon mới.",
+            "Host phải tạo session/rebind mới qua BootPlan; không dùng state cũ để tuyên bố cùng live session."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/root-control/session.json",
+          "contents_vi": "SessionIdentity, root modes, policy digest, image/profile references, readiness and close state; không chứa secret hoặc raw memory.",
+          "lifecycle_vi": "Tạo lúc prepare, cập nhật trong session, đóng và giữ audit metadata sau shutdown. Không tái sử dụng qua boot_id khác."
+        },
+        {
+          "path_template": "instances/{instance_id}/root-control/audit/{date}.jsonl",
+          "contents_vi": "Các event prepare, lease, revoke, SELinux denial summary, daemon health và shutdown.",
+          "lifecycle_vi": "Append-only theo session; retention theo host policy."
+        },
+        {
+          "path_template": "guest/data/misc/root-reader/session.json",
+          "contents_vi": "Boot-local identity, policy digest, reader endpoint và bounded-read policy; không lưu lease secret dạng plaintext.",
+          "lifecycle_vi": "Tạo lại mỗi boot; xóa hoặc invalidate khi boot kết thúc."
+        }
+      ],
+      "depends_on": ["S01", "S02", "S03", "S04"],
+      "failure_modes_vi": [
+        "user build không giữ adbd root; đây là expected unsupported state, không được giả mạo thành root.",
+        "uid 0 nhưng SELinux domain không có quyền proc read; trả policy_denied và giữ enforcing thay vì setenforce 0 trong live mode.",
+        "reader daemon khởi động sau game; launch gate fail để tránh tuyên bố cùng-session root reader khi thực tế không có.",
+        "boot_id hoặc session_epoch đổi trong session; revoke leases và yêu cầu rebind. config_revision live-apply phải được ack trước khi request dùng state mới.",
+        "CAP_SYS_PTRACE hoặc ptrace access check bị thiếu; process reader phải báo capability/errno cụ thể.",
+        "app-facing su bị nhầm với adbd root; các channel có endpoint, credential và audit namespace riêng.",
+        "root hoặc reader presence có thể thay đổi hành vi/telemetry của app; thiết kế không có cam kết stealth hoặc anti-cheat evasion.",
+        "IdentityBundle/device attestation không trở nên hợp lệ chỉ vì root daemon chạy; Play Integrity vẫn có thể trả empty hoặc tier thấp."
+      ],
+      "acceptance_vi": [
+        "Trong một test session, target launch chỉ thành công khi RootControlState.ready, selinux_mode=enforcing và reader_daemon_state=ready.",
+        "RootCredentialProfile hiển thị uid/gid/capabilities/domain thực tế; CAP_SYS_PTRACE được kiểm tra cho remote read, còn write memory scope không tồn tại.",
+        "adb root và app-facing su có handshake, lease và lỗi độc lập.",
+        "Đổi boot_id hoặc session_epoch làm mọi lease cũ fail trước khi request chạm process; config_revision mới chỉ có hiệu lực sau ack.",
+        "Live apply revision không làm đổi boot_id/session_epoch khi thay đổi được phép; capability/policy-affecting revision bị reject hoặc buộc epoch mới.",
+        "Mỗi root event có instance_id, boot_id, session_epoch và config_revision để audit; không có raw game memory trong S13 persistence."
+      ],
+      "unknowns_vi": [
+        "Tên domain SELinux, class/allow rules và transport cụ thể phụ thuộc AOSP/kernel/device tree sẽ chọn.",
+        "Target game có thể dùng nhiều process/UID hoặc native helper; S14 phải discover thay vì giả định một PID.",
+        "Exact userdebug/eng image, AVB/vbmeta policy và Play services provisioning chưa được chốt; chúng ảnh hưởng root và integrity nhưng không được giả định pass.",
+        "Các ID S01-S04 cần được nối với master manifest khi các phần architecture khác hoàn thành."
+      ],
+      "source_ids": ["aosp-adb-root", "aosp-selinux", "aosp-selinux-policy", "play-integrity-overview", "play-integrity-setup"]
+    },
+    {
+      "id": "S14",
+      "key": "process_memory",
+      "name_vi": "Đọc memory process trong cùng guest/session",
+      "purpose_vi": "Cung cấp process discovery, maps, bounded read, watch, scan và snapshot read-only qua root reader daemon trong cùng guest đang chạy game. Mọi thao tác bắt đầu bằng SessionIdentity và ProcessHandle gồm session_epoch + per-PID pid/starttime/boot_id + maps_generation; partial/error semantics và snapshot race phải được biểu diễn rõ để không đọc nhầm PID tái sử dụng, snapshot restore hoặc vùng đã đổi.",
+      "status": "design_only",
+      "record_refs": ["ResolvedConfig", "BootPlan", "SessionIdentity", "ProcessIdentity", "MemoryReadResult", "AgentEnvelope"],
+      "modules": [
+        {
+          "name": "ReaderRpcEndpoint",
+          "side": "guest_host_bridge",
+          "proposed_path": "guest/root-reader/rpc + host/reader_bridge",
+          "responsibility_vi": "Nhận request từ host/app client qua private transport, kiểm tra RootLease và SessionIdentity, trả typed result; transport có thể là vsock/virtio-serial tùy hypervisor implementation."
+        },
+        {
+          "name": "ProcessResolver",
+          "side": "guest",
+          "proposed_path": "guest/root-reader/process_resolver",
+          "responsibility_vi": "Tìm target theo package/process criteria, đọc pid/starttime/uid/cmdline và reject PID ambiguity; không cache PID mà thiếu boot_id/starttime."
+        },
+        {
+          "name": "ProcMapsProvider",
+          "side": "guest",
+          "proposed_path": "guest/root-reader/proc_maps_provider",
+          "responsibility_vi": "Đọc /proc/{pid}/maps hoặc provider tương đương, tạo VMA records và maps_generation; chỉ chọn vùng mapped/readable theo request."
+        },
+        {
+          "name": "BoundedReadEngine",
+          "side": "guest",
+          "proposed_path": "guest/root-reader/bounded_read",
+          "responsibility_vi": "Thực hiện read-only process_vm_readv hoặc /proc/pid/mem backend, chia request theo page/VMA, giới hạn byte/range/deadline và trả partial/error chính xác."
+        },
+        {
+          "name": "WatchScanScheduler",
+          "side": "guest",
+          "proposed_path": "guest/root-reader/watch_scan_scheduler",
+          "responsibility_vi": "Điều phối mode watch và scan trên worker, áp budget bytes/tick/Hz/queue, backpressure và drop policy; không hook từng instruction trong live game."
+        },
+        {
+          "name": "ConsistencyCoordinator",
+          "side": "guest",
+          "proposed_path": "guest/root-reader/consistency",
+          "responsibility_vi": "Gắn maps generation, read epoch và double-read/quiesce result; mặc định không stop game, chỉ báo unstable nếu dữ liệu thay đổi."
+        },
+        {
+          "name": "RuntimeDecoderRegistry",
+          "side": "guest_host_bridge",
+          "proposed_path": "guest/root-reader/decoders",
+          "responsibility_vi": "Gắn native/ART decoder profile theo Android API, ABI, kernel/libart build; raw bytes vẫn là output cơ sở, typed object chỉ trả khi profile match."
+        }
+      ],
+      "records": [
+        {
+          "name": "ProcessHandle",
+          "extends": "ProcessIdentity",
+          "fields": [
+            {
+              "name": "handle_id",
+              "type": "UUID",
+              "origin": "ProcessResolver",
+              "mutability": "create_only",
+              "constraints_vi": "Opaque handle cho một ProcessIdentity + maps generation; không được tái sử dụng qua session_epoch."
+            },
+            {
+              "name": "session_epoch",
+              "type": "uint64",
+              "origin": "ProcessIdentity.session_epoch",
+              "mutability": "immutable",
+              "constraints_vi": "Phải match SessionIdentity.session_epoch trong mọi request; khác epoch trả stale_session."
+            },
+            {
+              "name": "config_revision",
+              "type": "int64",
+              "origin": "ProcessIdentity.session.config_revision",
+              "mutability": "live",
+              "constraints_vi": "Reader chỉ dùng revision đã được host/guest ack; live-apply có thể giữ process handle nếu policy không yêu cầu rebind, còn request cũ phải trả config_revision_stale."
+            },
+            {
+              "name": "maps_digest",
+              "type": "sha256",
+              "origin": "MapsGeneration.maps_digest",
+              "mutability": "derived",
+              "constraints_vi": "Dùng cross-check nhanh trước read; không thay thế inherited maps_generation hoặc ProcessIdentity."
+            },
+            {
+              "name": "state",
+              "type": "enum(active|stale_maps|stale_process|stale_session|closed)",
+              "origin": "reader lifecycle",
+              "mutability": "live",
+              "constraints_vi": "Read chỉ nhận active; stale state phải trả lý do cụ thể và không tự bind sang PID mới."
+            }
+          ]
+        },
+        {
+          "name": "MapsGeneration",
+          "fields": [
+            {
+              "name": "generation",
+              "type": "uint64",
+              "origin": "reader monotonic counter per ProcessIdentity",
+              "mutability": "derived",
+              "constraints_vi": "Tăng khi maps digest hoặc VMA boundary thay đổi; không reset trong cùng process identity."
+            },
+            {
+              "name": "maps_digest",
+              "type": "sha256",
+              "origin": "canonicalized /proc/{pid}/maps bytes",
+              "mutability": "derived",
+              "constraints_vi": "Digest phải bao gồm range, permissions, offset, inode và pathname để phát hiện remap."
+            },
+            {
+              "name": "captured_at",
+              "type": "monotonic_timestamp",
+              "origin": "reader clock",
+              "mutability": "derived",
+              "constraints_vi": "Dùng cùng read epoch để giải thích race; không coi là wall-clock proof."
+            },
+            {
+              "name": "source",
+              "type": "enum(proc_maps|guest_kernel_profile|unknown)",
+              "origin": "reader backend",
+              "mutability": "derived",
+              "constraints_vi": "Backend unknown không được dùng cho typed decoder acceptance."
+            }
+          ]
+        },
+        {
+          "name": "VMARecord",
+          "fields": [
+            {
+              "name": "start",
+              "type": "uint64",
+              "origin": "/proc/{pid}/maps address start",
+              "mutability": "derived",
+              "constraints_vi": "Page-aligned theo guest page granule; start < end."
+            },
+            {
+              "name": "end",
+              "type": "uint64",
+              "origin": "/proc/{pid}/maps address end",
+              "mutability": "derived",
+              "constraints_vi": "Không overflow; request vượt end phải split hoặc trả unmapped."
+            },
+            {
+              "name": "permissions",
+              "type": "bitset(r|w|x|s|p)",
+              "origin": "/proc/{pid}/maps perms",
+              "mutability": "derived",
+              "constraints_vi": "Live reader chỉ chấp nhận r; không biến read interface thành write/execute operation."
+            },
+            {
+              "name": "file_offset",
+              "type": "uint64",
+              "origin": "/proc/{pid}/maps offset",
+              "mutability": "derived",
+              "constraints_vi": "Giữ để liên kết module/ELF nhưng không dùng làm address identity một mình."
+            },
+            {
+              "name": "dev_inode_path",
+              "type": "object{dev,inode,pathname}",
+              "origin": "/proc/{pid}/maps",
+              "mutability": "derived",
+              "constraints_vi": "Pathname có thể rỗng cho anonymous/heap; VMA vẫn phải được nhận diện bằng range/generation."
+            },
+            {
+              "name": "maps_generation",
+              "type": "uint64",
+              "origin": "MapsGeneration.generation",
+              "mutability": "derived",
+              "constraints_vi": "Mọi read request có expected generation khác phải trả stale_maps và yêu cầu refresh."
+            }
+          ]
+        },
+        {
+          "name": "MemoryRange",
+          "fields": [
+            {
+              "name": "address",
+              "type": "uint64",
+              "origin": "client request or decoder profile",
+              "mutability": "create_only",
+              "constraints_vi": "Phải nằm trong VMA readable đã xác nhận; overflow address+length bị từ chối."
+            },
+            {
+              "name": "length",
+              "type": "uint64",
+              "origin": "client request",
+              "mutability": "create_only",
+              "constraints_vi": ">0 và không vượt max_bytes_per_request; range lớn phải tách thành chunks bounded."
+            },
+            {
+              "name": "selector",
+              "type": "enum(explicit_address|module|vma_kind|profile_range)",
+              "origin": "client request",
+              "mutability": "create_only",
+              "constraints_vi": "Selector module/profile phải resolve thành VMA cụ thể cùng maps_generation trước khi đọc."
+            }
+          ]
+        },
+        {
+          "name": "ReadBudget",
+          "fields": [
+            {
+              "name": "max_bytes_per_request",
+              "type": "uint64",
+              "origin": "ResolvedConfig.memory_reader_policy",
+              "mutability": "create_only",
+              "constraints_vi": "Hard cap; mọi request vượt cap trả over_budget, không tự truncate im lặng."
+            },
+            {
+              "name": "max_bytes_per_tick",
+              "type": "uint64",
+              "origin": "ResolvedConfig.memory_reader_policy",
+              "mutability": "create_only",
+              "constraints_vi": "Áp cho watch/scan để tránh làm nghẽn frame pacing."
+            },
+            {
+              "name": "max_ticks_per_second",
+              "type": "uint32",
+              "origin": "ResolvedConfig.memory_reader_policy",
+              "mutability": "create_only",
+              "constraints_vi": "Scheduler phải backpressure hoặc drop với status, không chạy vô hạn."
+            },
+            {
+              "name": "max_queue_items",
+              "type": "uint32",
+              "origin": "ResolvedConfig.memory_reader_policy",
+              "mutability": "create_only",
+              "constraints_vi": "Queue đầy phải trả queue_full/drop_notice; không giữ stale work vô hạn."
+            }
+          ]
+        },
+        {
+          "name": "ReadRequest",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S13.RootLease",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc echo instance_id, boot_id, config_revision."
+            },
+            {
+              "name": "lease_id",
+              "type": "UUID",
+              "origin": "S13.RootLease",
+              "mutability": "immutable",
+              "constraints_vi": "Lease phải active và có memory_read scope."
+            },
+            {
+              "name": "target",
+              "type": "ProcessHandle",
+              "origin": "DiscoverProcess result",
+              "mutability": "immutable",
+              "constraints_vi": "session_epoch + maps_generation + pid + start_time_ticks + boot_id phải khớp trước khi đọc."
+            },
+            {
+              "name": "mode",
+              "type": "enum(read_once|watch|scan|snapshot)",
+              "origin": "client request",
+              "mutability": "create_only",
+              "constraints_vi": "Tất cả mode đều read-only; snapshot/quiesce có side effect riêng và không phải default live mode."
+            },
+            {
+              "name": "ranges",
+              "type": "array<MemoryRange>",
+              "origin": "client request",
+              "mutability": "create_only",
+              "constraints_vi": "Số range và tổng byte bị giới hạn bởi ReadBudget; không full-RAM implicit scan."
+            },
+            {
+              "name": "expected_maps_generation",
+              "type": "uint64|null",
+              "origin": "last MapsGeneration",
+              "mutability": "create_only",
+              "constraints_vi": "Nếu có và không khớp, trả stale_maps trước khi đọc bytes."
+            },
+            {
+              "name": "consistency_mode",
+              "type": "enum(best_effort|double_read|quiesce_opt_in)",
+              "origin": "client request/policy",
+              "mutability": "create_only",
+              "constraints_vi": "best_effort là live default; quiesce chỉ được bật explicit vì dừng target ảnh hưởng game."
+            },
+            {
+              "name": "deadline_ms",
+              "type": "uint32",
+              "origin": "client request/policy",
+              "mutability": "create_only",
+              "constraints_vi": "Deadline bounded; hết deadline trả partial/deadline thay vì block game vô hạn."
+            }
+          ]
+        },
+        {
+          "name": "ReadRangeResult",
+          "fields": [
+            {
+              "name": "address",
+              "type": "uint64",
+              "origin": "ReadRequest range",
+              "mutability": "read_only",
+              "constraints_vi": "Địa chỉ bắt đầu của chunk đã kiểm tra VMA/page boundary."
+            },
+            {
+              "name": "requested_bytes",
+              "type": "uint64",
+              "origin": "reader planner",
+              "mutability": "derived",
+              "constraints_vi": "Không lớn hơn bounded request."
+            },
+            {
+              "name": "returned_bytes",
+              "type": "uint64",
+              "origin": "backend return count",
+              "mutability": "derived",
+              "constraints_vi": "Có thể nhỏ hơn requested; caller phải kiểm tra."
+            },
+            {
+              "name": "data",
+              "type": "byte[]",
+              "origin": "guest process address space",
+              "mutability": "read_only",
+              "constraints_vi": "Không bao giờ là write-back buffer; raw bytes chỉ được trả trong bounded result."
+            },
+            {
+              "name": "status",
+              "type": "enum(ok|partial|unmapped|not_present|permission_denied|stale_target|stale_session|config_revision_stale|stale_maps|deadline|backend_error)",
+              "origin": "reader backend",
+              "mutability": "derived",
+              "constraints_vi": "Status phải giải thích returned_bytes và page_error; không biến partial thành ok."
+            },
+            {
+              "name": "page_errors",
+              "type": "array<MemoryPageError>",
+              "origin": "reader backend",
+              "mutability": "derived",
+              "constraints_vi": "Mỗi hole/unmapped/not-present/permission failure gắn địa chỉ và errno/category nếu có."
+            }
+          ]
+        },
+        {
+          "name": "MemoryPageError",
+          "fields": [
+            {
+              "name": "address",
+              "type": "uint64",
+              "origin": "reader backend page boundary",
+              "mutability": "derived",
+              "constraints_vi": "Địa chỉ page/range bắt đầu không đọc được."
+            },
+            {
+              "name": "category",
+              "type": "enum(unmapped|not_present|swapped|permission_denied|process_exited|backend_error)",
+              "origin": "reader backend",
+              "mutability": "derived",
+              "constraints_vi": "Category phải phân biệt address không map, page không resident, quyền, process exit và lỗi transport."
+            },
+            {
+              "name": "errno",
+              "type": "int32|null",
+              "origin": "guest syscall/backend",
+              "mutability": "derived",
+              "constraints_vi": "Giữ errno nếu backend có; không biến errno thiếu thành success."
+            }
+          ]
+        },
+        {
+          "name": "WatchSubscription",
+          "fields": [
+            {
+              "name": "subscription_id",
+              "type": "UUID",
+              "origin": "WatchScanScheduler",
+              "mutability": "create_only",
+              "constraints_vi": "Gắn session + target identity; process restart tự chuyển stale và dừng."
+            },
+            {
+              "name": "target",
+              "type": "ProcessHandle",
+              "origin": "validated target",
+              "mutability": "immutable",
+              "constraints_vi": "Không watch theo package name không có ProcessHandle với session_epoch, PID/starttime và maps_generation."
+            },
+            {
+              "name": "ranges",
+              "type": "array<MemoryRange>",
+              "origin": "client request",
+              "mutability": "live",
+              "constraints_vi": "Update range phải tạo revision mới và revalidate maps."
+            },
+            {
+              "name": "interval_ms",
+              "type": "uint32",
+              "origin": "client request/policy",
+              "mutability": "live",
+              "constraints_vi": "Không nhỏ hơn policy floor; interval và bytes/tick cùng bị budget."
+            },
+            {
+              "name": "budget",
+              "type": "ReadBudget",
+              "origin": "ResolvedConfig + client cap",
+              "mutability": "immutable",
+              "constraints_vi": "Client chỉ được giảm cap so với global policy."
+            },
+            {
+              "name": "state",
+              "type": "enum(active|backpressured|stale_target|stopped|error)",
+              "origin": "WatchScanScheduler",
+              "mutability": "live",
+              "constraints_vi": "Backpressure/drop phải phát event; không âm thầm làm tăng cadence."
+            }
+          ]
+        },
+        {
+          "name": "SnapshotDescriptor",
+          "fields": [
+            {
+              "name": "snapshot_id",
+              "type": "UUID",
+              "origin": "ConsistencyCoordinator",
+              "mutability": "create_only",
+              "constraints_vi": "Snapshot chỉ thuộc một SessionIdentity + ProcessHandle."
+            },
+            {
+              "name": "target",
+              "type": "ProcessHandle",
+              "origin": "validated target",
+              "mutability": "immutable",
+              "constraints_vi": "session_epoch, PID/starttime/boot_id và maps_generation được lưu cùng artifact."
+            },
+            {
+              "name": "ranges",
+              "type": "array<MemoryRange>",
+              "origin": "Snapshot request",
+              "mutability": "immutable",
+              "constraints_vi": "Snapshot bounded; không full RAM implicit."
+            },
+            {
+              "name": "consistency_mode",
+              "type": "enum(double_read|quiesce_opt_in)",
+              "origin": "Snapshot request",
+              "mutability": "create_only",
+              "constraints_vi": "quiesce có thể stop/resume process và không được dùng mặc định trong online game."
+            },
+            {
+              "name": "status",
+              "type": "enum(complete|partial|unstable|expired|error)",
+              "origin": "ConsistencyCoordinator",
+              "mutability": "derived",
+              "constraints_vi": "Artifact incomplete/unstable phải được gắn cờ, không coi là memory truth."
+            }
+          ]
+        },
+        {
+          "name": "DecoderProfileBinding",
+          "fields": [
+            {
+              "name": "profile_id",
+              "type": "string",
+              "origin": "DeviceProfile + runtime profile registry",
+              "mutability": "immutable",
+              "constraints_vi": "Profile phải match API level, ABI, kernel/libart build và image digest."
+            },
+            {
+              "name": "decoder_kind",
+              "type": "enum(raw|native_elf|dvm|art)",
+              "origin": "decoder registry",
+              "mutability": "create_only",
+              "constraints_vi": "Raw luôn available; ART/DVM typed decode chỉ chạy khi offsets/symbol provenance đã verified."
+            },
+            {
+              "name": "status",
+              "type": "enum(match|mismatch|unknown)",
+              "origin": "profile validation",
+              "mutability": "derived",
+              "constraints_vi": "Mismatch trả raw read hoặc decoder_unavailable, không đoán offset."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "DiscoverProcess",
+          "direction": "reader_client -> guest_reader",
+          "request": "SessionIdentity + RootLease + package/process selector + optional UID constraint",
+          "response": "array<ProcessHandle> + selection status",
+          "errors": ["SESSION_MISMATCH", "STALE_SESSION", "CONFIG_REVISION_STALE", "LEASE_EXPIRED", "NO_PROCESS", "AMBIGUOUS_PROCESS", "PERMISSION_DENIED", "READER_NOT_READY"],
+          "side_effects_vi": "Read-only process discovery; không attach, inject hoặc stop target."
+        },
+        {
+          "name": "RefreshMaps",
+          "direction": "reader_client -> guest_reader",
+          "request": "SessionIdentity + RootLease + ProcessHandle",
+          "response": "new ProcessHandle + MapsGeneration + array<VMARecord>",
+          "errors": ["STALE_SESSION", "CONFIG_REVISION_STALE", "STALE_TARGET", "PROCESS_EXITED", "PROC_UNAVAILABLE", "PERMISSION_DENIED", "SESSION_MISMATCH"],
+          "side_effects_vi": "Read-only /proc maps query; cập nhật in-memory generation cache."
+        },
+        {
+          "name": "ReadOnce",
+          "direction": "reader_client -> guest_reader",
+          "request": "ReadRequest(mode=read_once)",
+          "response": "MemoryReadResult + streamed ReadRangeResult records",
+          "errors": ["STALE_SESSION", "CONFIG_REVISION_STALE", "STALE_TARGET", "STALE_MAPS", "UNMAPPED", "NOT_PRESENT", "PARTIAL_READ", "OVER_BUDGET", "DEADLINE", "PERMISSION_DENIED"],
+          "side_effects_vi": "Chỉ đọc bytes; không write-back, không ptrace injection, không thay đổi page permissions."
+        },
+        {
+          "name": "StartWatch",
+          "direction": "reader_client -> guest_reader",
+          "request": "ReadRequest(mode=watch) + interval + ReadBudget",
+          "response": "WatchSubscription + event stream of MemoryReadResult/ReadRangeResult",
+          "errors": ["BUDGET_DENIED", "STALE_SESSION", "CONFIG_REVISION_STALE", "STALE_TARGET", "LEASE_EXPIRED", "QUEUE_FULL", "TRANSPORT_UNAVAILABLE"],
+          "side_effects_vi": "Tạo worker read-only; có thể tiêu thụ CPU/guest memory theo budget nhưng không dừng game mặc định."
+        },
+        {
+          "name": "StartScan",
+          "direction": "reader_client -> guest_reader",
+          "request": "ReadRequest(mode=scan) + bounded selectors/stride + ReadBudget",
+          "response": "scan_id + streamed MemoryReadResult/ReadRangeResult/partial notices",
+          "errors": ["OVER_BUDGET", "STALE_SESSION", "CONFIG_REVISION_STALE", "RANGE_NOT_MAPPED", "STALE_MAPS", "SCAN_QUEUE_FULL", "PERMISSION_DENIED"],
+          "side_effects_vi": "Read-only bounded scan; không cho phép implicit full-RAM scan và không được chạy instruction hook."
+        },
+        {
+          "name": "CaptureSnapshot",
+          "direction": "reader_client -> guest_reader",
+          "request": "ReadRequest(mode=snapshot) + consistency mode + artifact policy",
+          "response": "SnapshotDescriptor + manifest + bounded ReadRangeResult chunks",
+          "errors": ["QUIESCE_NOT_ALLOWED", "STALE_SESSION", "CONFIG_REVISION_STALE", "UNSTABLE_SNAPSHOT", "STALE_TARGET", "OVER_BUDGET", "STORAGE_ERROR"],
+          "side_effects_vi": "double_read chỉ đọc; quiesce_opt_in có thể stop/resume target nên phải explicit, audit và không phải live default."
+        },
+        {
+          "name": "StopWatch",
+          "direction": "reader_client -> guest_reader",
+          "request": "SessionIdentity + subscription_id",
+          "response": "stopped WatchSubscription",
+          "errors": ["SUBSCRIPTION_NOT_FOUND", "SESSION_MISMATCH", "READER_UNAVAILABLE"],
+          "side_effects_vi": "Dừng worker read-only và giải phóng queue."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Attach reader trong cùng live session",
+          "steps": [
+            "S13 chuẩn bị root reader trước target launch và cấp RootLease memory_read.",
+            "Reader discover package rồi trả ProcessHandle gồm session_epoch, pid, start_time_ticks, uid, boot_id và maps_generation.",
+            "Client refresh maps khi generation đổi, nhận ProcessHandle mới và chọn VMA/module/range bounded.",
+            "Mỗi ReadRequest echo SessionIdentity, lease_id và ProcessHandle; reader kiểm tra lại trước khi đọc.",
+            "Target restart, VM restore/reattach hoặc boot đổi làm request fail stale_target/stale_session; client phải discover lại thay vì bám PID."
+          ]
+        },
+        {
+          "name_vi": "Read bounded và partial/error rõ ràng",
+          "steps": [
+            "Planner kiểm tra address overflow, VMA readable, maps generation và ReadBudget.",
+            "Engine split range theo VMA/page boundary và gọi read-only backend.",
+            "Nếu page unmapped/not-present/permission denied, giữ bytes trước lỗi, tạo ReadRangeResult partial và MemoryPageError.",
+            "MemoryReadResult trả requested/returned bytes, status, consistency và ReadRangeResult; caller không được coi partial là complete."
+          ]
+        },
+        {
+          "name_vi": "Watch/scan mà không phá frame pacing",
+          "steps": [
+            "Scheduler nhận range cụ thể, interval và budget nhỏ; không nhận yêu cầu full-RAM implicit.",
+            "Worker đọc bất đồng bộ, giới hạn bytes/tick và queue; nếu quá tải trả backpressure/drop notice.",
+            "Maps digest/generation được kiểm tra định kỳ; mismatch dừng subscription và yêu cầu RefreshMaps.",
+            "Không instrument từng instruction, không pause game trong best_effort live mode."
+          ]
+        },
+        {
+          "name_vi": "Snapshot race handling",
+          "steps": [
+            "double_read đọc bounded ranges hai lần và so sánh map generation/bytes; mismatch trả unstable.",
+            "quiesce_opt_in chỉ dùng khi caller chấp nhận stop/resume side effect; ghi duration vào descriptor/audit.",
+            "Nếu process exit hoặc maps thay đổi giữa các range, artifact complete=false và giữ lỗi theo range.",
+            "Typed ART/native decoder chỉ được chạy khi DecoderProfileBinding match; raw bytes không tự chứng minh semantic state."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/memory/process/{pid}-{start_time_ticks}/maps/{generation}.json",
+          "contents_vi": "ProcessHandle, ProcessIdentity, VMARecord list, maps digest/generation, session_epoch, capture timestamps và source; không chứa raw bytes mặc định.",
+          "lifecycle_vi": "Session-local cache; invalid khi boot_id, session_epoch hoặc process identity đổi; có thể dọn sau shutdown."
+        },
+        {
+          "path_template": "instances/{instance_id}/memory/watch/{subscription_id}.json",
+          "contents_vi": "WatchSubscription, bounded ranges, budget, state và last error/drop counters.",
+          "lifecycle_vi": "Tạo khi start, cập nhật live, đóng khi stop/lease revoke; không tự phục hồi sang PID mới."
+        },
+        {
+          "path_template": "instances/{instance_id}/memory/snapshots/{snapshot_id}/manifest.json",
+          "contents_vi": "SnapshotDescriptor, range chunks, hashes, consistency status và DecoderProfileBinding; raw bytes chỉ lưu khi caller bật artifact policy.",
+          "lifecycle_vi": "Explicit user/debug artifact; retention và encryption do host policy quyết định; không dùng làm live state."
+        },
+        {
+          "path_template": "guest/data/misc/root-reader/reader-policy.json",
+          "contents_vi": "ReadBudget, allowed target package/UID scope, transport endpoint và decoder profile references.",
+          "lifecycle_vi": "Nạp theo BootPlan; đổi policy cần config revision hoặc restart reader, không hot-expand privilege giữa trận."
+        }
+      ],
+      "depends_on": ["S01", "S02", "S03", "S04", "S13"],
+      "failure_modes_vi": [
+        "PID bị reuse sau process restart; start_time_ticks hoặc boot_id mismatch phải trả stale_target.",
+        "VM snapshot restore/reattach giữ nguyên guest boot_id nhưng đổi session_epoch; ProcessHandle cũ phải trả stale_session.",
+        "maps generation thay đổi sau VMA unmap/remap; trả stale_maps và yêu cầu refresh, không đọc theo địa chỉ cũ.",
+        "process_vm_readv hoặc /proc/pid/mem trả partial do page invalid/not resident; returned_bytes và page_errors phải phản ánh đúng.",
+        "CAP_SYS_PTRACE/SELinux từ chối; trả permission_denied với backend evidence, không tự chuyển permissive.",
+        "watch/scan quá tải; scheduler phải drop/backpressure và giữ budget, không tăng latency vô hạn.",
+        "double-read không ổn định do game đang mutate object; trả unstable thay vì chọn một bản ngẫu nhiên.",
+        "ART/libart/kernel profile mismatch; raw read vẫn có thể trả, typed decode phải unavailable/unknown.",
+        "reader hoặc private transport chết; session chuyển degraded và không giả định host VMI đang thay thế thành công.",
+        "Một reader có thể bị app/anti-cheat quan sát qua process, timing hoặc system state; thiết kế không hứa invisibility/anti-cheat bypass."
+      ],
+      "acceptance_vi": [
+        "Target process được đọc trong đúng guest/session đang chơi, với cùng SessionIdentity từ S13; không dùng profile thứ hai để thay thế.",
+        "Mỗi read result ghi session_epoch + pid + start_time_ticks + boot_id, MapsGeneration, requested/returned bytes, consistency và status.",
+        "Request vượt bounded byte/range/deadline hoặc crossing unmapped VMA đều có lỗi/partial rõ ràng.",
+        "Có đủ read_once, watch, scan và snapshot interfaces; tất cả đều read-only và watch/scan có budget/backpressure.",
+        "Process restart, boot restart, VM restore/reattach, lease revoke và maps change đều được test như các negative path.",
+        "Root reader được health-check trước target launch và vẫn sống trong suốt live session; mất reader không bị báo thành successful read.",
+        "Decoder không đoán offset ART/DVM/native khi profile chưa match; raw bytes và confidence được tách khỏi semantic interpretation."
+      ],
+      "unknowns_vi": [
+        "Exact Android kernel version, CONFIG_PROC_PAGE_MONITOR, SELinux allow rules và ptrace policy chưa chốt.",
+        "Target game process topology, UID, secondary native processes và ART mode chưa được xác định cho mọi bản game.",
+        "Transport vsock/virtio-serial/Binder và framing/authentication cần được chốt cùng hypervisor/guest implementation.",
+        "Pause/quiesce API và khả năng đọc nhất quán không thể giả định từ process_vm_readv; syscall không bảo đảm atomic multi-page read.",
+        "Threshold bytes/tick, cadence và memory budget phải đo trên M3 Pro 18 GB với target resolution/FPS thực tế."
+      ],
+      "source_ids": ["linux-proc-filesystem", "linux-process-vm-readv", "linux-pagemap", "droidscope-usenix-2012", "droidunpack-ndss-2018", "sok-semantic-gap-2014", "aosp-selinux"]
+    },
+    {
+      "id": "S15",
+      "key": "host_vmi",
+      "name_vi": "Host VMI tùy chọn cho guest RAM và VA→IPA→host",
+      "purpose_vi": "Thiết kế host-side introspection tùy chọn trên Apple Silicon/HVF, đọc guest RAM mapping và tái dựng process/address space khi guest reader không đủ. VMI chỉ đọc, dùng kernel profile + ARM64 page-table context, có consistency epoch và fallback rõ ràng; không cam kết invisible, không biến host read thành guest root hoặc hardware-backed attestation.",
+      "status": "design_only",
+      "record_refs": ["ResolvedConfig", "BootPlan", "DeviceProfile", "IdentityBundle", "SessionIdentity", "ProcessIdentity", "MemoryReadResult", "AgentEnvelope"],
+      "modules": [
+        {
+          "name": "HVFGuestRamMapper",
+          "side": "host",
+          "proposed_path": "host/hvf/guest_ram_mapper",
+          "responsibility_vi": "Tạo host virtual memory regions và map chúng vào guest IPA bằng hv_vm_map; giữ handle/size/alignment/flags và expose read-only VMI API."
+        },
+        {
+          "name": "Stage2BufferRegistry",
+          "side": "host",
+          "proposed_path": "host/hvf/stage2_buffer_registry",
+          "responsibility_vi": "Theo dõi guest IPA -> host buffer mapping, guest stage-2 granule, host page granule và map alignment; không để VMI write path lọt vào guest RAM."
+        },
+        {
+          "name": "GuestKernelProfileRegistry",
+          "side": "host",
+          "proposed_path": "host/vmi/kernel_profiles",
+          "responsibility_vi": "Lưu profile theo Android API, kernel release/build ID, ABI, page-table granule, VA bits và offsets task/mm/VMA; profile mismatch phải dừng translation."
+        },
+        {
+          "name": "Arm64PageTableWalker",
+          "side": "host",
+          "proposed_path": "host/vmi/arm64_page_table_walker",
+          "responsibility_vi": "Walk guest stage-1 page table từ address-space context, kiểm tra descriptor/permissions/AF và tạo VA->IPA spans; không nhầm host virtual address với guest IPA."
+        },
+        {
+          "name": "VMIProcessResolver",
+          "side": "host",
+          "proposed_path": "host/vmi/process_resolver",
+          "responsibility_vi": "Tái dựng task/process/mm/VMA từ guest kernel profile hoặc cross-check guest reader; trả cùng ProcessHandle/session_epoch để chống PID reuse và snapshot restore."
+        },
+        {
+          "name": "VMIConsistencyCoordinator",
+          "side": "host",
+          "proposed_path": "host/vmi/consistency",
+          "responsibility_vi": "Gắn vCPU/translation epoch, tùy chọn quiesce vCPU cho snapshot và đánh dấu table/data race; live path mặc định không pause."
+        },
+        {
+          "name": "VMIReadService",
+          "side": "host",
+          "proposed_path": "host/vmi/read_service",
+          "responsibility_vi": "Cung cấp read virtual/physical bounded, trả translation result/page holes/consistency và không expose write, register mutation hay instruction hook."
+        },
+        {
+          "name": "GuestReaderCrossCheck",
+          "side": "host_guest_bridge",
+          "proposed_path": "host/vmi/guest_reader_crosscheck",
+          "responsibility_vi": "So sánh ProcessHandle/session_epoch/maps generation/boot_id giữa S14 và VMI; khi một backend không chắc, báo degraded hoặc fallback có nhãn thay vì silent substitution."
+        }
+      ],
+      "records": [
+        {
+          "name": "VMIConfig",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S13.RootControlState.session",
+              "mutability": "immutable",
+              "constraints_vi": "VMI read chỉ hợp lệ trong cùng instance_id, boot_id và config_revision."
+            },
+            {
+              "name": "enabled",
+              "type": "bool",
+              "origin": "ResolvedConfig.host_vmi",
+              "mutability": "create_only",
+              "constraints_vi": "Bật/tắt backend không được làm thay đổi guest identity; disabling phải khiến read trả backend_unavailable."
+            },
+            {
+              "name": "backend",
+              "type": "enum(hvf_guest_ram|none)",
+              "origin": "ResolvedConfig",
+              "mutability": "reboot_required",
+              "constraints_vi": "HVF live path không có giả định DECAF TCG callback từng instruction."
+            },
+            {
+              "name": "read_only",
+              "type": "bool",
+              "origin": "architecture invariant",
+              "mutability": "immutable",
+              "constraints_vi": "Phải true; VMI API không có write guest RAM, write register, code patch hoặc trap-injection operation."
+            },
+            {
+              "name": "guest_stage2_granule_bytes",
+              "type": "uint32",
+              "origin": "HVF/VM validation + BootPlan",
+              "mutability": "reboot_required",
+              "constraints_vi": "Thiết kế baseline 4096 nhưng phải xác nhận runtime; không hardcode nếu VM config dùng granule khác."
+            },
+            {
+              "name": "guest_os_page_granule_bytes",
+              "type": "uint32",
+              "origin": "DeviceProfile/kernel profile",
+              "mutability": "reboot_required",
+              "constraints_vi": "Có thể khác stage-2 granule; page-table walker phải dùng đúng kernel granule."
+            },
+            {
+              "name": "host_page_granule_bytes",
+              "type": "uint32",
+              "origin": "host runtime vm_page_size",
+              "mutability": "immutable",
+              "constraints_vi": "Query runtime trên macOS; không giả định host page là 4 KiB trên mọi Apple Silicon environment."
+            },
+            {
+              "name": "map_alignment_bytes",
+              "type": "uint64",
+              "origin": "derived lcm(stage2 granule, host page granule)",
+              "mutability": "derived",
+              "constraints_vi": "hv_vm_map addr/ipa/size phải page-aligned và mapping không được vượt host VM region."
+            },
+            {
+              "name": "default_consistency",
+              "type": "enum(epoch_check|quiesce_opt_in)",
+              "origin": "ResolvedConfig",
+              "mutability": "create_only",
+              "constraints_vi": "epoch_check là live default; quiesce snapshot phải explicit vì có thể ảnh hưởng frame pacing."
+            },
+            {
+              "name": "max_read_bytes",
+              "type": "uint64",
+              "origin": "ResolvedConfig.memory_reader_policy",
+              "mutability": "create_only",
+              "constraints_vi": "Giới hạn host VMI riêng, không cho phép full-RAM live scan."
+            }
+          ]
+        },
+        {
+          "name": "Stage2BufferMapping",
+          "fields": [
+            {
+              "name": "mapping_id",
+              "type": "UUID",
+              "origin": "HVFGuestRamMapper",
+              "mutability": "create_only",
+              "constraints_vi": "Unique trong VM lifetime; invalid sau hv_vm_unmap hoặc VM shutdown."
+            },
+            {
+              "name": "ipa_start",
+              "type": "uint64",
+              "origin": "BootPlan guest RAM layout",
+              "mutability": "immutable",
+              "constraints_vi": "Intermediate physical address phải aligned theo stage2/map alignment."
+            },
+            {
+              "name": "size_bytes",
+              "type": "uint64",
+              "origin": "guest RAM allocation",
+              "mutability": "immutable",
+              "constraints_vi": "Multiple of required map granule; gaps ngoài mapping trả unmapped_ipa."
+            },
+            {
+              "name": "host_address",
+              "type": "opaque_host_pointer",
+              "origin": "mmap/mach_vm_allocate host buffer",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ valid trong host process lifetime; không persist pointer vào artifact."
+            },
+            {
+              "name": "host_page_granule_bytes",
+              "type": "uint32",
+              "origin": "host runtime vm_page_size",
+              "mutability": "immutable",
+              "constraints_vi": "Phải match VMIConfig và host allocation alignment."
+            },
+            {
+              "name": "guest_stage2_granule_bytes",
+              "type": "uint32",
+              "origin": "HVF VM configuration",
+              "mutability": "immutable",
+              "constraints_vi": "Baseline 4096 only after runtime validation; mismatch invalidates mapping."
+            },
+            {
+              "name": "guest_visible_flags",
+              "type": "bitset(read|write|execute)",
+              "origin": "HVF mapping contract",
+              "mutability": "immutable",
+              "constraints_vi": "Guest may require R/W RAM; VMI service still exposes no host write operation."
+            },
+            {
+              "name": "state",
+              "type": "enum(mapped|degraded|unmapped|invalid)",
+              "origin": "HVFGuestRamMapper",
+              "mutability": "live",
+              "constraints_vi": "Không đọc buffer state degraded/invalid."
+            }
+          ]
+        },
+        {
+          "name": "KernelProfile",
+          "fields": [
+            {
+              "name": "profile_id",
+              "type": "string",
+              "origin": "DeviceProfile/kernel profile registry",
+              "mutability": "immutable",
+              "constraints_vi": "Versioned by API level, kernel release/build ID, ABI, image digest and page-table format."
+            },
+            {
+              "name": "kernel_release",
+              "type": "string",
+              "origin": "guest uname/build metadata",
+              "mutability": "immutable",
+              "constraints_vi": "Mismatch với running guest phải fail closed."
+            },
+            {
+              "name": "build_id",
+              "type": "string",
+              "origin": "guest kernel image/debug metadata",
+              "mutability": "immutable",
+              "constraints_vi": "Không dùng offsets profile khác build chỉ vì cùng API."
+            },
+            {
+              "name": "api_level",
+              "type": "int32",
+              "origin": "DeviceProfile/guest Build.VERSION",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng cùng ART/kernel layout validation; không imply Play Integrity pass."
+            },
+            {
+              "name": "abi",
+              "type": "enum(arm64|arm|unknown)",
+              "origin": "guest runtime",
+              "mutability": "immutable",
+              "constraints_vi": "Host VMI target baseline arm64; unsupported ABI trả profile_mismatch."
+            },
+            {
+              "name": "page_granule_bytes",
+              "type": "uint32",
+              "origin": "kernel config/profile",
+              "mutability": "immutable",
+              "constraints_vi": "Support matrix phải nêu 4096/16384/65536; walker không tự suy đoán từ host page."
+            },
+            {
+              "name": "va_bits",
+              "type": "uint32",
+              "origin": "kernel/TTBR/TCR profile",
+              "mutability": "immutable",
+              "constraints_vi": "Canonical address validation trước khi walk."
+            },
+            {
+              "name": "layout_offsets_digest",
+              "type": "sha256",
+              "origin": "profile artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Bao gồm task/mm/VMA/list offsets và provenance; thiếu digest không được dùng production read."
+            }
+          ]
+        },
+        {
+          "name": "AddressSpaceContext",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S13/S14 cross-check",
+              "mutability": "immutable",
+              "constraints_vi": "Context không được dùng nếu boot_id khác target process."
+            },
+            {
+              "name": "target",
+              "type": "ProcessHandle",
+              "origin": "S14 or guest kernel process resolver",
+              "mutability": "immutable",
+              "constraints_vi": "session_epoch + maps_generation + pid/starttime/boot_id phải cross-check trước translation."
+            },
+            {
+              "name": "ttbr0_el1",
+              "type": "uint64|null",
+              "origin": "guest reader handshake or HVF vCPU system-register state",
+              "mutability": "derived",
+              "constraints_vi": "Có thể unavailable; nếu thiếu context, VMI trả translation_unavailable thay vì đoán."
+            },
+            {
+              "name": "ttbr1_el1",
+              "type": "uint64|null",
+              "origin": "guest reader handshake or HVF vCPU system-register state",
+              "mutability": "derived",
+              "constraints_vi": "Chọn TTBR theo VA/profile; không nhầm kernel/user address space."
+            },
+            {
+              "name": "tcr_el1",
+              "type": "uint64|null",
+              "origin": "guest reader handshake or HVF vCPU system-register state",
+              "mutability": "derived",
+              "constraints_vi": "Cần khi page-table level/VA bits/granule không lấy được chắc chắn từ profile."
+            },
+            {
+              "name": "maps_generation",
+              "type": "uint64",
+              "origin": "S14 MapsGeneration or VMI kernel walk",
+              "mutability": "derived",
+              "constraints_vi": "Cross-backend mismatch làm context stale."
+            },
+            {
+              "name": "captured_at",
+              "type": "monotonic_timestamp",
+              "origin": "VMIConsistencyCoordinator",
+              "mutability": "derived",
+              "constraints_vi": "Cùng consistency epoch với translation result."
+            }
+          ]
+        },
+        {
+          "name": "TranslationResult",
+          "fields": [
+            {
+              "name": "virtual_address",
+              "type": "uint64",
+              "origin": "VMI read request",
+              "mutability": "read_only",
+              "constraints_vi": "Canonical user VA và nằm trong validated VMA."
+            },
+            {
+              "name": "ipa",
+              "type": "uint64|null",
+              "origin": "ARM64 stage-1 page-table walk",
+              "mutability": "derived",
+              "constraints_vi": "Null khi unmapped/swapped/not_present/table walk error."
+            },
+            {
+              "name": "host_buffer_offset",
+              "type": "uint64|null",
+              "origin": "Stage2BufferMapping",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ valid khi IPA nằm trong mapped guest RAM; không persist raw host pointer."
+            },
+            {
+              "name": "page_size_bytes",
+              "type": "uint32",
+              "origin": "KernelProfile/page-table descriptor",
+              "mutability": "derived",
+              "constraints_vi": "Phải phản ánh guest OS page granule/level, không copy host page size."
+            },
+            {
+              "name": "permissions",
+              "type": "bitset(read|write|execute|access_flag)",
+              "origin": "page-table descriptors",
+              "mutability": "derived",
+              "constraints_vi": "VMI read chỉ tiếp tục khi read permission hợp lệ."
+            },
+            {
+              "name": "status",
+              "type": "enum(mapped|unmapped_va|unmapped_ipa|not_present|profile_mismatch|translation_unavailable|permission_denied|stale_context)",
+              "origin": "Arm64PageTableWalker",
+              "mutability": "derived",
+              "constraints_vi": "Status phải phân biệt lỗi stage-1, stage-2, profile và consistency."
+            }
+          ]
+        },
+        {
+          "name": "VMIReadResult",
+          "fields": [
+            {
+              "name": "request_id",
+              "type": "UUID",
+              "origin": "VMIReadService",
+              "mutability": "immutable",
+              "constraints_vi": "Correlate all translated spans and errors."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "VMIConfig",
+              "mutability": "immutable",
+              "constraints_vi": "Must match S13/S14 session exactly."
+            },
+            {
+              "name": "target",
+              "type": "ProcessHandle",
+              "origin": "VMIProcessResolver",
+              "mutability": "immutable",
+              "constraints_vi": "Không trả bytes nếu session_epoch, maps_generation hoặc target identity cross-check thất bại."
+            },
+            {
+              "name": "translations",
+              "type": "array<TranslationResult>",
+              "origin": "Arm64PageTableWalker",
+              "mutability": "derived",
+              "constraints_vi": "Mỗi span gắn IPA/host buffer/status; hole không được lấp bằng zero mà không báo."
+            },
+            {
+              "name": "data",
+              "type": "byte[]",
+              "origin": "mapped host guest-RAM buffers",
+              "mutability": "read_only",
+              "constraints_vi": "Bounded read-only bytes; VMI service không có write operation."
+            },
+            {
+              "name": "consistency",
+              "type": "enum(epoch_match|quiesced|unstable|unknown)",
+              "origin": "VMIConsistencyCoordinator",
+              "mutability": "derived",
+              "constraints_vi": "epoch mismatch phải trả unstable hoặc retry bounded, không silent accept."
+            },
+            {
+              "name": "status",
+              "type": "enum(ok|partial|stale_target|stale_context|profile_mismatch|backend_unavailable|over_budget|unstable)",
+              "origin": "VMIReadService",
+              "mutability": "derived",
+              "constraints_vi": "Caller phải tách raw data đã đọc khỏi spans failed."
+            }
+          ]
+        },
+        {
+          "name": "VMIHealth",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "VMIConfig",
+              "mutability": "immutable",
+              "constraints_vi": "Health của session cụ thể, không phải host global."
+            },
+            {
+              "name": "hvf_mapping_state",
+              "type": "enum(mapped|partial|unmapped|error)",
+              "origin": "HVFGuestRamMapper",
+              "mutability": "live",
+              "constraints_vi": "partial mapping không được báo VMI fully_ready."
+            },
+            {
+              "name": "profile_state",
+              "type": "enum(match|missing|stale|mismatch)",
+              "origin": "GuestKernelProfileRegistry",
+              "mutability": "live",
+              "constraints_vi": "Only match enables VA translation."
+            },
+            {
+              "name": "translation_state",
+              "type": "enum(ready|degraded|unavailable)",
+              "origin": "Arm64PageTableWalker",
+              "mutability": "live",
+              "constraints_vi": "unavailable triggers explicit S14 fallback or error, never silent substitute."
+            },
+            {
+              "name": "last_error",
+              "type": "ErrorCode|null",
+              "origin": "VMI subsystem",
+              "mutability": "live",
+              "constraints_vi": "Must retain stage2/profile/TTBR/consistency category."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "RegisterGuestRam",
+          "direction": "HVF VM orchestrator -> host_vmi",
+          "request": "SessionIdentity + guest RAM host allocation descriptors + guest_stage2_granule + host_page_granule",
+          "response": "array<Stage2BufferMapping> + VMIHealth",
+          "errors": ["HVF_MAP_FAILED", "ALIGNMENT_INVALID", "SIZE_NOT_MULTIPLE_OF_GRANULE", "SESSION_MISMATCH", "HOST_MEMORY_UNAVAILABLE"],
+          "side_effects_vi": "Gọi hv_vm_map hoặc tương đương để map host buffer vào guest IPA; không ghi nội dung guest và không thay đổi guest identity."
+        },
+        {
+          "name": "SelectKernelProfile",
+          "direction": "host_vmi -> kernel_profile_registry",
+          "request": "SessionIdentity + DeviceProfile + guest kernel release/build ID/API/ABI",
+          "response": "KernelProfile + validation status",
+          "errors": ["PROFILE_MISSING", "PROFILE_MISMATCH", "UNSUPPORTED_PAGE_GRANULE", "BUILD_ID_UNKNOWN"],
+          "side_effects_vi": "Read-only profile selection; không patch guest kernel."
+        },
+        {
+          "name": "ResolveAddressSpace",
+          "direction": "host_vmi -> guest_reader_or_kernel_profile",
+          "request": "SessionIdentity + ProcessHandle + maps generation expectation",
+          "response": "AddressSpaceContext + VMIHealth",
+          "errors": ["STALE_TARGET", "TTBR_UNAVAILABLE", "PROFILE_MISMATCH", "KERNEL_WALK_FAILED", "SESSION_MISMATCH"],
+          "side_effects_vi": "Read-only kernel/process inspection; không stop process mặc định."
+        },
+        {
+          "name": "TranslateVirtualAddress",
+          "direction": "vmi_client -> host_vmi",
+          "request": "SessionIdentity + AddressSpaceContext + VA range + expected profile/mapping",
+          "response": "array<TranslationResult>",
+          "errors": ["NONCANONICAL_VA", "STALE_CONTEXT", "UNMAPPED_VA", "UNMAPPED_IPA", "PROFILE_MISMATCH", "PAGE_TABLE_READ_FAILED"],
+          "side_effects_vi": "Read-only page-table walk; no TLB flush, register write or guest page-table mutation."
+        },
+        {
+          "name": "ReadVirtual",
+          "direction": "vmi_client -> host_vmi",
+          "request": "SessionIdentity + ProcessHandle + bounded VA ranges + consistency mode + budget",
+          "response": "VMIReadResult + streamed data/translation spans",
+          "errors": ["STALE_TARGET", "STALE_CONTEXT", "PARTIAL_READ", "OVER_BUDGET", "PROFILE_MISMATCH", "BACKEND_UNAVAILABLE", "UNSTABLE"],
+          "side_effects_vi": "Chỉ đọc mapped host buffers và page tables; không expose write, instruction hook hoặc anti-cheat manipulation."
+        },
+        {
+          "name": "CaptureGuestSnapshot",
+          "direction": "vmi_client -> host_vmi",
+          "request": "SessionIdentity + ProcessHandle/IPA ranges + bounded size + quiesce_opt_in flag",
+          "response": "snapshot manifest + VMIReadResult chunks + consistency status",
+          "errors": ["QUIESCE_NOT_ALLOWED", "VCPU_PAUSE_TIMEOUT", "UNSTABLE", "UNMAPPED_IPA", "STORAGE_ERROR"],
+          "side_effects_vi": "Default epoch_check không pause; quiesce_opt_in có thể pause/resume vCPU hoặc guest target và phải audit."
+        },
+        {
+          "name": "DisableVMI",
+          "direction": "host_orchestrator -> host_vmi",
+          "request": "SessionIdentity + reason",
+          "response": "closed VMIHealth",
+          "errors": ["SESSION_MISMATCH", "HVF_UNMAP_FAILED"],
+          "side_effects_vi": "Dừng service và unmap host/guest RAM mapping sau khi reader consumers đóng; không đổi guest memory content."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Map guest RAM trước boot",
+          "steps": [
+            "HVF VM orchestrator lấy guest RAM host allocation và runtime host_page_granule.",
+            "VMIConfig kiểm tra guest_stage2_granule baseline 4096 hoặc value đã validate, guest OS page granule và lcm alignment.",
+            "RegisterGuestRam gọi hv_vm_map cho từng contiguous buffer, lưu Stage2BufferMapping và kiểm tra map state.",
+            "Host VMI được đánh dấu available trước guest boot nhưng chỉ trả read sau khi SessionIdentity và profile match.",
+            "Nếu mapping partial, S15 báo degraded; S14 guest reader vẫn là fallback có nhãn."
+          ]
+        },
+        {
+          "name_vi": "VA → IPA → host buffer",
+          "steps": [
+            "ResolveAddressSpace lấy ProcessHandle cùng session_epoch/maps_generation và TTBR/TCR context từ guest reader hoặc nguồn vCPU được hỗ trợ.",
+            "Arm64PageTableWalker chọn TTBR theo VA/profile, walk descriptor theo guest page granule và trả từng TranslationResult.",
+            "Stage2BufferRegistry kiểm tra IPA nằm trong mapping, tính host buffer offset và page span.",
+            "Nếu VA unmapped, IPA ngoài stage2, profile stale hoặc TTBR unavailable, trả lỗi cụ thể; không đọc host pointer đoán."
+          ]
+        },
+        {
+          "name_vi": "Live VMI read cùng game",
+          "steps": [
+            "VMIReadService kiểm tra SessionIdentity, ProcessHandle và budget trước mỗi bounded range.",
+            "epoch_check đọc page tables/data và kiểm tra context/maps generation không đổi; mismatch trả unstable/stale_context.",
+            "Không pause vCPU trong default live path và không cài per-instruction callback; host worker đọc contiguous spans.",
+            "Cross-check S14 khi có thể; backend disagreement chuyển degraded/fallback rõ ràng, không trộn bytes không cùng epoch."
+          ]
+        },
+        {
+          "name_vi": "Snapshot có quiesce tùy chọn",
+          "steps": [
+            "Caller chọn bounded IPA/VA ranges và explicit quiesce_opt_in.",
+            "VMI coordinator pause vCPU/guest theo capability đã validate, chụp ranges, ghi pause duration và resume.",
+            "Timeout hoặc context đổi làm snapshot partial/unstable; artifact không được coi là complete.",
+            "Snapshot/replay forensic tách khỏi live online claim; không dùng để nói game đang được đọc như một phiên khác."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/vmi/config.json",
+          "contents_vi": "VMIConfig, selected profile ID, granule/alignment contract, mapping policy và read budget; không lưu host pointer hoặc raw memory.",
+          "lifecycle_vi": "Tạo trước boot từ ResolvedConfig/BootPlan; immutable trong session; đóng sau VM shutdown."
+        },
+        {
+          "path_template": "profiles/android/{profile_id}.json",
+          "contents_vi": "KernelProfile offsets/provenance, API/ABI/page granule/VA bits và validation evidence.",
+          "lifecycle_vi": "Versioned artifact; chỉ thay đổi ngoài live session và phải revalidate với image digest."
+        },
+        {
+          "path_template": "instances/{instance_id}/vmi/mappings/{mapping_id}.json",
+          "contents_vi": "IPA range, size, granules, alignment, flags, mapping state; host address chỉ lưu opaque runtime handle hoặc không lưu.",
+          "lifecycle_vi": "Ephemeral theo VM lifetime; invalid sau unmap/shutdown."
+        },
+        {
+          "path_template": "instances/{instance_id}/vmi/snapshots/{snapshot_id}/manifest.json",
+          "contents_vi": "SessionIdentity, ProcessHandle, TranslationResult hashes, consistency epoch, pause duration và partial/error status; raw data chỉ khi explicit artifact policy.",
+          "lifecycle_vi": "Forensic artifact bounded; không feed ngược thành live identity/profile."
+        }
+      ],
+      "depends_on": ["S01", "S02", "S03", "S04", "S13", "S14"],
+      "failure_modes_vi": [
+        "hv_vm_map yêu cầu host address/IPA/size alignment; lỗi alignment hoặc host region không contiguous làm mapping fail.",
+        "Guest stage-2 granule, guest OS page granule và macOS host page granule có thể khác; không hardcode 4 KiB cho mọi layer.",
+        "HVF runtime/API có thể không expose TTBR/TCR vCPU state; VMI phải dùng guest reader cross-check hoặc trả translation_unavailable.",
+        "Kernel profile stale do API/kernel/build/layout drift; fail closed trước page-table walk.",
+        "Page-table update hoặc VMA remap trong lúc đọc làm stale_context/unstable; bounded retry hoặc fallback S14 có nhãn.",
+        "Guest RAM không được map đầy đủ hoặc IPA nằm ngoài stage2; trả unmapped_ipa, không đọc host process memory tùy ý.",
+        "Pause/quiesce có thể gây hitch/frame drop; chỉ explicit snapshot mode, không mặc định live Liên Quân.",
+        "Host VMI có thể thay đổi timing/resource footprint và không có cam kết app không phát hiện; không dùng làm stealth/anti-cheat bypass.",
+        "VMI read không tạo guest root, hardware-backed key hoặc Play Integrity verdict; verifier vẫn có thể nhận emulator/root/compromised state.",
+        "Nếu S15 đọc được nhưng S14 identity khác, phải báo disagreement và dừng semantic interpretation, không chọn backend thuận tiện."
+      ],
+      "acceptance_vi": [
+        "HVF guest RAM mapping được đăng ký trước boot với granule/alignment runtime evidence; host_page_granule lấy từ host runtime, không hardcode.",
+        "Mỗi VMI read chứng minh SessionIdentity/session_epoch, ProcessHandle, KernelProfile và Stage2BufferMapping cùng session.",
+        "VA→IPA→host translation trả page spans và lỗi riêng cho unmapped VA, unmapped IPA, stale context, profile mismatch và permission denied.",
+        "VMI public surface chỉ có read/translate/snapshot; không có write memory, register mutation, code patch hoặc per-instruction hook.",
+        "Live default không pause vCPU; snapshot quiesce được audit và bounded, có timeout/partial semantics.",
+        "Mất profile/TTBR/stage2 mapping làm VMI degraded/unavailable và có fallback S14 hoặc lỗi rõ ràng, không silent success.",
+        "Play Integrity/attestation status không được ghi là guaranteed pass trong VMIHealth hoặc acceptance report."
+      ],
+      "unknowns_vi": [
+        "Apple HVF public API cần được kiểm tra trên SDK/macOS target để xác định guest stage-2 granule, vCPU system-register access và pause semantics cụ thể.",
+        "macOS Apple Silicon host page size và khả năng hv_vm_map với guest 4 KiB IPA phải validate bằng host probe; lcm contract là thiết kế an toàn, chưa phải measured result.",
+        "Exact AArch64 guest page-table format, 4/16/64 KiB kernel build và stage-2 configuration chưa chốt.",
+        "Kernel profile offsets/task list source cần build artifact/debug metadata đúng image; không thể lấy từ paper cũ rồi áp vào Android hiện đại.",
+        "GPU/shared-memory buffers và MMIO không được coi là guest RAM; VMI scope hiện chỉ mapped guest RAM/page tables."
+      ],
+      "source_ids": ["apple-hvf-overview", "apple-hvf-vm-map", "decaf-issta-2014", "sok-semantic-gap-2014", "droidscope-usenix-2012", "linux-pagemap", "play-integrity-overview", "play-integrity-setup"]
+    }
+  ]
+}

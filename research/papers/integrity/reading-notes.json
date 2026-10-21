@@ -1,0 +1,199 @@
+{
+  "research_date": "2026-10-15",
+  "scope_vi": "Play Integrity, Android remote attestation, hardware-backed trust, AVF/pKVM/DICE, and the feasibility boundary for an Apple-Silicon Android emulator that requires guest root and unrestricted process-memory reading during the same play session.",
+  "papers": [
+    {
+      "id": "aldoseri-android-attestation-symbolic-2023",
+      "title": "Symbolic Modelling of Remote Attestation Protocols for Device and App Integrity on Android",
+      "authors": ["Abdulla Aldoseri", "Tom Chothia", "José Moreira-Sanchez", "David Oswald"],
+      "year": 2023,
+      "venue": "ASIA CCS '23: Proceedings of the 2023 ACM Asia Conference on Computer and Communications Security, pp. 218-231",
+      "publication_type": "peer-reviewed conference paper; accessible author version",
+      "doi": "10.1145/3579856.3582812",
+      "landing_url": "https://research.birmingham.ac.uk/en/publications/symbolic-modelling-of-remote-attestation-protocols-for-device-and/",
+      "pdf_url": "https://research.birmingham.ac.uk/files/187057937/Symbolic_verification_for_device_and_application_integrity_remote_attestation_protocols_on_Android.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/symbolic-android-attestation-2023.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/symbolic-android-attestation-2023.txt",
+      "sections_read": ["abstract and introduction", "§2 Android architecture, rooting, verified boot and remote attestation", "§3 related work", "§4 attacker model", "§5 Tamarin/SAPiC models for Samsung Knox V2/V3, SafetyNet and Android Key Attestation", "§5.4-§5.5 measurements and security properties", "§6 discussion/results", "§7 code protection", "§8 attested key exchange", "§9 conclusion"],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Software root checks và heuristic dễ bị bypass. Mô hình Tamarin tìm relay weakness trong Knox V2 và lỗi freshness trong cách dùng Android Key Attestation nếu thiếu challenge mới. Hardware-backed SafetyNet/Knox V3 chỉ đạt thuộc tính dưới giả định trusted hardware, boot chain và verifier. Attacker model không bao gồm runtime rooting/kernel compromise/key extraction; tác giả nói runtime compromise có thể phá bảo đảm.",
+      "limits_vi": "Paper mô hình hóa các giao thức cũ, không phải Play Integrity hiện tại; các kết quả là conditional formal modelling, không phải định lý bất khả thi tổng quát và không phải bypass recipe.",
+      "design_implication_vi": "Backend phải tạo challenge fresh, bind request và xác minh từ xa. Root/debug/memory reader trong guest là capability của attacker theo threat model; không thể coi là clean attested state chỉ vì đổi model/fingerprint."
+    },
+    {
+      "id": "prunster-fides-2019",
+      "title": "Fides: Unleashing the Full Potential of Remote Attestation",
+      "authors": ["Bernd Prünster", "Gerald Palfinger", "Christian Paul Kollmann"],
+      "year": 2019,
+      "venue": "Proceedings of the 16th International Joint Conference on e-Business and Telecommunications, Vol. 2: SECRYPT, pp. 314-321",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.5220/0008121003140321",
+      "landing_url": "https://tugraz.elsevierpure.com/en/publications/fides-unleashing-the-full-potential-of-remote-attestation/",
+      "pdf_url": "https://www.scitepress.org/Papers/2019/81210/81210.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/fides-2019.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/fides-2019.txt",
+      "sections_read": ["abstract and introduction", "§2 Android security model, Keystore, StrongBox and root", "§3 Android Key Attestation", "§4 Fides security model, workflow, architecture and trust establishment", "§5 related work", "§6 conclusion"],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Fides dùng hardware-backed Key Attestation và mTLS: server gửi challenge mới, client tạo key non-exportable, certificate ràng buộc package/signature, boot state, OS/patch và security level. Mô hình có thể phát hiện modified/unverified physical device dưới giả định TEE, secure boot và Google attestation chain.",
+      "limits_vi": "Đây là thiết kế năm 2019, trước Play Integrity; giả định physical hardware và không có runtime kernel/memory compromise. Ngôn ngữ mạnh của paper là claim trong model, không phải bằng chứng emulator software có Google root.",
+      "design_implication_vi": "Có thể dùng Fides-like protocol cho backend riêng với own root-of-trust. Không thể dùng nó để biến emulator thành Google-certified device hoặc giữ root/memory reader mà vẫn hứa Play Integrity."
+    },
+    {
+      "id": "ibrahim-safetynot-2021",
+      "title": "SafetyNOT: On the usage of the SafetyNet Attestation API in Android",
+      "authors": ["Muhammad Ibrahim", "Abdullah Imran", "Antonio Bianchi"],
+      "year": 2021,
+      "venue": "MobiSys '21: The 19th Annual International Conference on Mobile Systems, Applications, and Services, pp. 150-162",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3458864.3466627",
+      "landing_url": "https://doi.org/10.1145/3458864.3466627",
+      "pdf_url": "https://www.cs.umd.edu/~mwh/papers/safetynot.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/safetynot-2021.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/safetynot-2021.txt",
+      "sections_read": ["abstract and introduction", "§2 background and attacker model", "§3 SafetyNet flow", "§4 misuse classes", "§5 methodology", "§6 results", "§7 case studies", "§8 limitations", "§9 related work", "§11 conclusion"],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Phân tích 163.773 APK cho thấy 62 app gọi SafetyNet, 21 app dùng verdict để đổi hành vi và không app nào dùng đầy đủ đúng quy trình; 16/19 app enforcement bị bypass trong nghiên cứu. Lỗi phổ biến là local validation, local nonce, partial JWS, launch-only checks và xử lý lỗi sai.",
+      "limits_vi": "SafetyNet đã cũ/deprecated và paper không phân tích hardware signals của Play Integrity. Giá trị hiện tại là bài học integration và server verification, không phải hướng bypass hiện đại.",
+      "design_implication_vi": "Control plane của ta phải verify ở server, bind challenge/request và không cache verdict. Một token local hoặc UI báo pass không chứng minh game backend sẽ chấp nhận emulator."
+    },
+    {
+      "id": "samper-remote-attestation-image-sharing-2024-2057",
+      "title": "Leveraging remote attestation APIs for secure image sharing in messaging apps",
+      "authors": ["Joel Samper", "Bernardo Ferreira"],
+      "year": 2024,
+      "venue": "Cryptology ePrint Archive Report 2024/2057, extended version; peer-reviewed short version in EDCC 2025, pp. 86-92",
+      "publication_type": "preprint/extended version plus peer-reviewed conference version",
+      "doi": "10.1109/EDCC66201.2025.00023",
+      "landing_url": "https://eprint.iacr.org/2024/2057",
+      "pdf_url": "https://eprint.iacr.org/2024/2057.pdf",
+      "sections_read": ["abstract", "introduction and rooted-device threat motivation", "threat model", "§II background on Play Integrity Classic/Standard and Apple DeviceCheck", "architecture/workflow", "implementation and latency experiment excerpts", "conclusion"],
+      "reading_depth": "Section-focused indexed full-text reading; the ePrint PDF endpoint returned 403, so no complete local-PDF read is claimed.",
+      "findings_vi": "Paper dùng Play Integrity/DeviceCheck để middleware server chỉ release ảnh sau khi endpoint được attested; overhead trung bình khoảng 3,8 giây gửi và 4,5 giây nhận. Rooted Magisk/LSPosed/SnapEnhance là motivation cho threat model, không chứng minh emulator tùy ý có thể tạo verdict Google-accepted.",
+      "limits_vi": "Kết quả phụ thuộc trusted remote verifier, request freshness và assumptions về app/server. Không nghiên cứu cách che root hoặc biến emulator thành physical device; không được dùng như bypass recipe.",
+      "design_implication_vi": "Backend có thể dùng attestation làm authorization gate, nhưng emulator builder không kiểm soát acceptance. Chỉ nên dùng paper để thiết kế verifier và ước lượng latency."
+    },
+    {
+      "id": "macdonald-attestlens-2026",
+      "title": "AttestLens: A Large-Scale Measurement of Play Integrity Adoption in Android Apps",
+      "authors": ["Collin MacDonald", "Stephen Herwig"],
+      "year": 2026,
+      "venue": "Proceedings of the 19th ACM Conference on Security and Privacy in Wireless and Mobile Networks (WiSec '26), pp. 151-162",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3765613.3811674",
+      "landing_url": "https://doi.org/10.1145/3765613.3811674",
+      "pdf_url": "https://vsgc.odu.edu/wp-content/uploads/2026/04/MacDonald_Collin_Paper.pdf",
+      "author_metadata_url": "https://collin-macdonald.com/",
+      "version_read": "Full available 10-page VSGC-formatted abbreviated author report; full published WiSec version not read.",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/attestlens-2026.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/attestlens-2026.txt",
+      "sections_read": ["abstract and introduction", "§2 SafetyNet and Play Integrity background", "§3 dataset/static-marker methodology", "§4 adoption by category and factors", "§4.4 longitudinal government migration", "§5 code-level usage", "§6 conclusion"],
+      "reading_depth": "Full available 10-page VSGC-formatted abbreviated author report downloaded and read locally; full published WiSec version not read. The report states that related work, defence-in-depth, implications and future-work sections are omitted.",
+      "findings_vi": "Trên 125.421 APK AndroZoo tháng 4/2025, khoảng 90% app mỗi category không tham chiếu SafetyNet hoặc Play Integrity; gaming dưới 5% trong sample có reference. Trong 6.281 app gọi Play Integrity, third-party usage chiếm đa số và Classic áp đảo Standard-only.",
+      "limits_vi": "Đây là static Play-oriented sample; reference không chứng minh runtime enforcement. Không có bằng chứng riêng cho Liên Quân Mobile VN dùng Play Integrity. Game vẫn có thể dùng anti-cheat, telemetry hoặc policy khác.",
+      "design_implication_vi": "Không nên giả định mọi game cần Play Integrity, nhưng cũng không dùng adoption thấp để suy ra root emulator an toàn. Cần quan sát runtime/static riêng của target app nếu được phép."
+    },
+    {
+      "id": "niemi-platform-attestation-consumer-devices-2023",
+      "title": "Platform Attestation in Consumer Devices",
+      "authors": ["Arto Niemi", "Vijayanand Nayani", "Mariam Moustafa", "Jan-Erik Ekberg"],
+      "year": 2023,
+      "venue": "33rd Conference on Open Innovations Association (FRUCT), pp. 198-209",
+      "publication_type": "peer-reviewed conference survey",
+      "doi": "10.23919/FRUCT58615.2023.10142995",
+      "landing_url": "https://doi.org/10.23919/FRUCT58615.2023.10142995",
+      "pdf_url": null,
+      "sections_read": ["trust-model definitions", "Android Play Integrity survey", "Samsung Knox, Windows DHA, Huawei SysIntegrity and Apple App Attest/DeviceCheck comparisons", "comparison tables", "conclusion"],
+      "reading_depth": "Relevant sections read from indexed full text; FRUCT PDF URL returned 404, so no complete local-PDF read is claimed.",
+      "findings_vi": "Survey mô tả Play Integrity là trust chain có TEE/secure-storage-backed material, runtime/REE evidence và verifier Google ở ngoài thiết bị. Internal verifier details không public; attestation evidence và acceptance decision do platform/OEM/cloud trust anchors chi phối.",
+      "limits_vi": "Survey không phải proof hay runtime measurement cho emulator cụ thể; một số mô tả có thể thay đổi theo phiên bản platform.",
+      "design_implication_vi": "Phân biệt rõ substrate/VM attestation của ta với Google Play Integrity. Model profile chỉ mô phỏng compatibility, không tạo được external credential."
+    }
+  ],
+  "official_sources": [
+    {
+      "id": "google-play-integrity-overview",
+      "title": "Overview of the Play Integrity API",
+      "url": "https://developer.android.com/google/play/integrity/overview",
+      "findings_vi": "Google nói API kiểm tra genuine app, Google Play installation, genuine certified Android device hoặc genuine Google Play Games PC instance; API dùng hardware-backed signals và thêm risk signals như root/compromise, overlays, malware và token hyperactivity."
+    },
+    {
+      "id": "google-play-integrity-verdicts",
+      "title": "Integrity verdicts",
+      "url": "https://developer.android.com/google/play/integrity/verdicts",
+      "findings_vi": "`MEETS_DEVICE_INTEGRITY` yêu cầu genuine certified device; Android 13+ cần hardware-backed proof bootloader locked và certified manufacturer image. Root/system compromise hoặc emulator fail check cho verdict trống. `MEETS_STRONG_INTEGRITY` thêm recent updates; `MEETS_VIRTUAL_INTEGRITY` chỉ cho Play Games PC."
+    },
+    {
+      "id": "google-play-integrity-setup",
+      "title": "Play Integrity setup",
+      "url": "https://developer.android.com/google/play/integrity/setup",
+      "findings_vi": "Library hiện tài liệu hóa là 1.6.0; app cần Cloud project; quota mặc định 10.000 requests/ngày và quota/features tăng phụ thuộc eligibility, Play availability và Console configuration."
+    },
+    {
+      "id": "google-play-integrity-standard",
+      "title": "Make a standard API request",
+      "url": "https://developer.android.com/google/play/integrity/standard",
+      "findings_vi": "Standard flow warm-up provider, requestHash bind exact server action, gửi encrypted token về backend, rồi backend gọi Google decode/verify. Google tự động chống replay và làm verdict rỗng/UNEVALUATED khi token bị dùng lại nhiều lần."
+    },
+    {
+      "id": "google-play-integrity-terms",
+      "title": "Terms of Service and data safety",
+      "url": "https://developer.android.com/google/play/integrity/terms",
+      "findings_vi": "Eligibility có thể thay đổi; Google có quyền giảm quota hoặc bỏ feature. Dữ liệu xử lý gồm requestHash/nonce, package/certificate, Play license, key-attestation certificate và device-attestation token từ Google Play Services."
+    },
+    {
+      "id": "google-play-games-integrity",
+      "title": "Integrity protection for Google Play Games on PC",
+      "url": "https://developer.android.com/games/playgames/integrity",
+      "findings_vi": "`MEETS_VIRTUAL_INTEGRITY` hiện được giới hạn cho virtual Android environment của Google Play Games on PC; blank verdict gồm rooted/compromised environment và emulator không pass Google checks."
+    },
+    {
+      "id": "google-play-games-developer-emulator",
+      "title": "Download the Google Play Games on PC Developer Emulator",
+      "url": "https://developer.android.com/games/playgames/emulator",
+      "findings_vi": "Developer emulator có graphics/aspect/input/debug/sideload controls nhưng tài liệu nói rõ không trả `MEETS_VIRTUAL_INTEGRITY`; yêu cầu Hyper-V. Đây là tooling Windows cho Play Games PC, không phải generic Mac entitlement."
+    },
+    {
+      "id": "google-play-games-pc-requirements",
+      "title": "Check if your PC can run Google Play Games on PC",
+      "url": "https://support.google.com/googleplay/answer/11358071",
+      "findings_vi": "Consumer Google Play Games on PC hiện yêu cầu Windows 10, hardware virtualization, SSD và Windows admin account. Không có public macOS Apple-Silicon consumer route trong requirements này."
+    },
+    {
+      "id": "google-play-protect-certification",
+      "title": "Check & fix Play Protect certification status",
+      "url": "https://support.google.com/googleplay/answer/7165974",
+      "findings_vi": "Google liệt kê unlocked bootloader, rooted device và modified OS là nguyên nhân fail certification; hướng dẫn là unroot, flash original manufacturer-signed build, factory reset và lock bootloader."
+    },
+    {
+      "id": "google-key-attestation",
+      "title": "Verify hardware-backed key pairs with key attestation",
+      "url": "https://developer.android.com/privacy-and-security/security-key-attestation",
+      "findings_vi": "Production verifier phải kiểm tra certificate chain tới Google attestation root và revocation. Nếu chain không có Google root, Google không tuyên bố hardware secure; software emulator không thể tạo manufacturer credential bằng model/fingerprint."
+    },
+    {
+      "id": "aosp-key-id-attestation",
+      "title": "Key and ID attestation",
+      "url": "https://source.android.com/docs/security/features/keystore/attestation",
+      "findings_vi": "AOSP định nghĩa `RootOfTrust` gồm verifiedBootKey, deviceLocked, verifiedBootState và verifiedBootHash, cùng security level Software/TEE/StrongBox. Đây là output của boot/KeyMint trust chain, không phải cosmetic properties."
+    },
+    {
+      "id": "aosp-avf-overview",
+      "title": "Android Virtualization Framework (AVF) overview",
+      "url": "https://source.android.com/docs/core/virtualization",
+      "findings_vi": "AVF là Android secure/private execution framework dùng GKI, pKVM, pvmfw và Microdroid; reference implementation được tài liệu hóa cho ARM64 Android devices. M3 ARM64 không tự cung cấp Android OEM/Google root-of-trust."
+    },
+    {
+      "id": "aosp-avf-security",
+      "title": "AVF security",
+      "url": "https://source.android.com/docs/core/virtualization/security",
+      "findings_vi": "pKVM bảo vệ confidentiality/integrity bằng page ownership và giữ pVM memory private khỏi host/VM khác; protected images phải được verify; DICE chain/CDI gắn với từng pVM instance. Host unrestricted memory read đi ngược property này."
+    },
+    {
+      "id": "aosp-microdroid",
+      "title": "Microdroid",
+      "url": "https://source.android.com/docs/core/virtualization/microdroid",
+      "findings_vi": "Microdroid/pVM có sealing key ổn định và attestation key để ký evidence do pVM tạo; nó chứng minh boot chain cho verifier tin AVF/DICE trust root, không tự chuyển thành Google Play Integrity verdict."
+    }
+  ],
+  "combined_requirement_finding_vi": "Có thể xây controlled Apple-Silicon Android VM với root, process-memory reading, VMI, device/model profiles và own-service attestation. Không có public supported route để cùng lúc bảo đảm guest root + unrestricted memory reader và Google `MEETS_DEVICE_INTEGRITY`/`MEETS_STRONG_INTEGRITY`; `MEETS_VIRTUAL_INTEGRITY` bị giới hạn vào Google Play Games on PC. DICE/AVF là trust chain khác và pKVM cố ý ngăn host đọc protected-VM memory."
+}

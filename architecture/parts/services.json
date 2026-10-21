@@ -1,0 +1,3878 @@
+{
+  "sources": [
+    {
+      "id": "mumu_runtime_static",
+      "title": "MuMuPlayer Pro macOS installed-bundle static inspection",
+      "url": "research/mumu-inspection/runtime-static.json"
+    },
+    {
+      "id": "mumu_guest_readonly",
+      "title": "Selected MuMu Android guest read-only state",
+      "url": "research/mumu-inspection/guest-readonly-state.json"
+    },
+    {
+      "id": "mumu_google_static",
+      "title": "MuMuPlayer Google and identity static inspection",
+      "url": "research/mumu-inspection/google-static.json"
+    },
+    {
+      "id": "mumu_developer_support",
+      "title": "MuMuPlayer for Mac developer support function",
+      "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html"
+    },
+    {
+      "id": "mumu_connect_adb",
+      "title": "MuMuPlayer for Mac ADB connection",
+      "url": "https://www.mumuplayer.com/help/mac/connect-adb.html"
+    },
+    {
+      "id": "mumu_certificates",
+      "title": "MuMuPlayer for Mac certificates and packet capture",
+      "url": "https://www.mumuplayer.com/help/mac/certificates-and-packet-capture.html"
+    },
+    {
+      "id": "mumu_multi_instance",
+      "title": "MuMuPlayer for Mac multi-instance guide",
+      "url": "https://www.mumuplayer.com/help/mac/multi-instance.html"
+    },
+    {
+      "id": "mumu_file_transfer",
+      "title": "MuMuPlayer for Mac file transfer",
+      "url": "https://www.mumuplayer.com/help/mac/transfer-files.html"
+    },
+    {
+      "id": "mumu_storage_directory",
+      "title": "MuMuPlayer for Mac custom device storage directory",
+      "url": "https://www.mumuplayer.com/help/mac/customize-your-device-storage-directory.html"
+    },
+    {
+      "id": "mumu_release_notes",
+      "title": "MuMuPlayer macOS release notes",
+      "url": "https://www.mumuplayer.com/update/mac/"
+    },
+    {
+      "id": "mumu_download",
+      "title": "MuMuPlayer official download requirements",
+      "url": "https://www.mumuplayer.com/download/?v=0000"
+    },
+    {
+      "id": "android_adb",
+      "title": "Android Debug Bridge official documentation",
+      "url": "https://developer.android.com/tools/adb"
+    },
+    {
+      "id": "android_emulator_network_address",
+      "title": "Android Emulator network address space",
+      "url": "https://developer.android.com/studio/run/emulator-networking-address"
+    },
+    {
+      "id": "android_emulator_networking",
+      "title": "Android Emulator networking",
+      "url": "https://developer.android.com/studio/run/emulator-networking"
+    },
+    {
+      "id": "android_emulator_acceleration",
+      "title": "Android Emulator acceleration",
+      "url": "https://developer.android.com/studio/run/emulator-acceleration"
+    },
+    {
+      "id": "android_emulator_commandline",
+      "title": "Android Emulator command-line startup",
+      "url": "https://developer.android.com/studio/run/emulator-commandline"
+    },
+    {
+      "id": "android_ota",
+      "title": "Android Open Source Project OTA updates",
+      "url": "https://source.android.com/docs/core/ota"
+    },
+    {
+      "id": "android_snapshots",
+      "title": "Android Emulator snapshots",
+      "url": "https://developer.android.com/studio/run/emulator-snapshots"
+    },
+    {
+      "id": "apple_hypervisor",
+      "title": "Apple Hypervisor framework",
+      "url": "https://developer.apple.com/documentation/hypervisor"
+    },
+    {
+      "id": "apple_virtualization",
+      "title": "Apple Virtualization framework",
+      "url": "https://developer.apple.com/documentation/virtualization"
+    },
+    {
+      "id": "apple_vmnet",
+      "title": "Apple vmnet framework",
+      "url": "https://developer.apple.com/documentation/vmnet"
+    },
+    {
+      "id": "apple_notarization",
+      "title": "Apple macOS notarization before distribution",
+      "url": "https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution"
+    },
+    {
+      "id": "qemu_qmp",
+      "title": "QEMU Machine Protocol specification",
+      "url": "https://www.qemu.org/docs/master/interop/qmp-spec.html"
+    },
+    {
+      "id": "qemu_qmp_reference",
+      "title": "QEMU QMP reference manual",
+      "url": "https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html"
+    }
+  ],
+  "structures": [
+    {
+      "id": "S16",
+      "key": "network_connectivity",
+      "name_vi": "Kết nối mạng và biên mạng theo instance",
+      "purpose_vi": "Biến cấu hình mạng của một Android instance thành vmnic, MAC, NAT, DNS, IPv4/IPv6, proxy và host forwarding có vòng đời, có kiểm soát rò rỉ và không mở socket ra LAN nếu chưa được cấp quyền.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "NetworkSpecResolver",
+          "side": "control_plane",
+          "proposed_path": "controlplane/network/spec_resolver",
+          "responsibility_vi": "Đọc InstanceSpec, DeviceProfile và IdentityBundleRef, dereference source được S11 cấp theo policy, kiểm tra invariant rồi tạo ResolvedConfig.network; mặc định chọn NAT per-instance và fail closed khi chính sách không rõ."
+        },
+        {
+          "name": "NetworkIdentityBinder",
+          "side": "control_plane",
+          "proposed_path": "controlplane/network/identity_binder",
+          "responsibility_vi": "Liên kết MAC của vmnic với IdentityBundleRef/S11; xác nhận MAC unicast, locally-administered, ổn định theo instance và chỉ đổi khi instance dừng hoặc config_revision tăng."
+        },
+        {
+          "name": "VmnicBackend",
+          "side": "host",
+          "proposed_path": "host/network/vmnic_backend",
+          "responsibility_vi": "Tạo và hủy backend vmnet shared/bridged hoặc QEMU user-mode slirp theo policy; static evidence chỉ chứng minh bundle có vmnet.framework và libslirp, không chọn trước backend runtime của MuMu."
+        },
+        {
+          "name": "NatDnsService",
+          "side": "host",
+          "proposed_path": "host/network/nat_dns",
+          "responsibility_vi": "Cấp DHCP, gateway, DNS và NAT/IPv6 prefix riêng cho từng instance; không cho instance tự nhìn thấy instance khác trừ khi policy cho phép."
+        },
+        {
+          "name": "GuestNetworkProjector",
+          "side": "guest",
+          "proposed_path": "guest/network/projector",
+          "responsibility_vi": "Áp dụng interface, route, DNS và trạng thái offline vào guest thông qua boot arguments hoặc guest agent; không tự ý đổi identity đang chạy."
+        },
+        {
+          "name": "ProxyForwarder",
+          "side": "host",
+          "proposed_path": "host/network/proxy_forwarder",
+          "responsibility_vi": "Định tuyến egress của một instance qua HTTP/HTTPS/SOCKS5 proxy; secret chỉ tham chiếu Keychain, không nằm trong JSON hoặc log."
+        },
+        {
+          "name": "HostForwardingRegistry",
+          "side": "host",
+          "proposed_path": "host/network/host_forwarding",
+          "responsibility_vi": "Đặt và thu hồi các port forward explicit giữa loopback host và guest; mặc định bind 127.0.0.1/::1, không bind 0.0.0.0."
+        },
+        {
+          "name": "ConnectivityObserver",
+          "side": "control_plane",
+          "proposed_path": "controlplane/network/observer",
+          "responsibility_vi": "Đọc trạng thái link, lease, route, DNS, proxy và egress health; phân biệt healthy, degraded và blocked, không báo healthy chỉ vì QEMU process còn sống."
+        },
+        {
+          "name": "NetworkKillSwitch",
+          "side": "host",
+          "proposed_path": "host/network/kill_switch",
+          "responsibility_vi": "Cắt egress, đóng forward và detach vmnic khi stop, crash, policy violation hoặc proxy bắt buộc bị mất; giữ guest data nguyên vẹn."
+        }
+      ],
+      "records": [
+        {
+          "name": "NetworkSpec",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "NetworkSpec không được dùng cho instance khác."
+            },
+            {
+              "name": "mode",
+              "type": "enum[nat,offline,bridged]",
+              "origin": "user_or_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "NAT là mặc định; bridged phải có explicit consent/entitlement; offline không được tạo egress."
+            },
+            {
+              "name": "backend",
+              "type": "enum[slirp,vmnet_shared,vmnet_bridged,none]",
+              "origin": "resolver",
+              "mutability": "reboot_required",
+              "constraints_vi": "Không cho caller tự chèn argv; resolver tạo backend từ enum đã kiểm tra."
+            },
+            {
+              "name": "mac_address",
+              "type": "MAC",
+              "origin": "IdentityBundle",
+              "mutability": "stopped_only",
+              "constraints_vi": "Phải khớp NetworkIdentityLink và BootPlan; không đổi live."
+            },
+            {
+              "name": "ipv4_cidr",
+              "type": "CIDR",
+              "origin": "allocator",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không trùng subnet của instance khác."
+            },
+            {
+              "name": "ipv6_prefix",
+              "type": "IPv6Prefix|null",
+              "origin": "allocator_or_host",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nếu bật IPv6 phải có route/DNS health check; không giả vờ connected khi không có egress."
+            },
+            {
+              "name": "dns_config_ref",
+              "type": "DNSConfigRef",
+              "origin": "control_plane",
+              "mutability": "stopped_only",
+              "constraints_vi": "Resolver không được đọc host resolv.conf trực tiếp sau khi policy đã pin DNS."
+            },
+            {
+              "name": "proxy_config_ref",
+              "type": "ProxyConfigRef|null",
+              "origin": "user_or_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Credentials chỉ ở Keychain; proxy bắt buộc mất kết nối thì kill switch chạy."
+            },
+            {
+              "name": "host_forward_refs",
+              "type": "array<HostForwardRef>",
+              "origin": "control_plane",
+              "mutability": "stopped_only",
+              "constraints_vi": "Chỉ bind loopback và port đã reserve."
+            },
+            {
+              "name": "allow_lan",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "false mặc định; bridged/allow_lan phải hiện rõ trong UI và audit."
+            }
+          ]
+        },
+        {
+          "name": "VmNicLease",
+          "fields": [
+            {
+              "name": "vmnic_id",
+              "type": "UUID",
+              "origin": "host_backend",
+              "mutability": "immutable",
+              "constraints_vi": "Lease mới cho mỗi boot hoặc mỗi backend recreation."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Lease cũ không được attach vào boot_id mới."
+            },
+            {
+              "name": "backend_handle",
+              "type": "opaque_handle",
+              "origin": "vmnet_or_slirp",
+              "mutability": "live",
+              "constraints_vi": "Opaque handle chỉ lưu metadata; không serialize capability/raw socket."
+            },
+            {
+              "name": "host_ifname",
+              "type": "string|null",
+              "origin": "host_backend",
+              "mutability": "derived",
+              "constraints_vi": "Có thể không tồn tại với user-mode slirp."
+            },
+            {
+              "name": "guest_ifname",
+              "type": "string",
+              "origin": "guest_observation",
+              "mutability": "derived",
+              "constraints_vi": "Không hardcode wlan0/eth0; lấy từ guest metadata."
+            },
+            {
+              "name": "mac_address",
+              "type": "MAC",
+              "origin": "NetworkIdentityLink",
+              "mutability": "immutable",
+              "constraints_vi": "Đối chiếu trước khi link; mismatch thì fail closed."
+            },
+            {
+              "name": "addresses",
+              "type": "array<IPPrefix>",
+              "origin": "DHCP_or_static_allocator",
+              "mutability": "live",
+              "constraints_vi": "Mọi địa chỉ phải nằm trong lease/subnet đã cấp."
+            },
+            {
+              "name": "state",
+              "type": "enum[provisioning,ready,degraded,blocked,released]",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "released không được dùng cho command mới."
+            }
+          ]
+        },
+        {
+          "name": "DNSConfig",
+          "fields": [
+            {
+              "name": "servers",
+              "type": "array<IP>",
+              "origin": "policy_or_host_observer",
+              "mutability": "stopped_only",
+              "constraints_vi": "Tối đa 4 server, validate địa chỉ trước khi boot."
+            },
+            {
+              "name": "search_domains",
+              "type": "array<string>",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không chứa domain ngoài policy nếu egress bị pin."
+            },
+            {
+              "name": "split_rules",
+              "type": "array<DNSRule>",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Rule ordering deterministic và có default deny/forward rõ ràng."
+            },
+            {
+              "name": "required",
+              "type": "bool",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nếu true, DNS không healthy thì instance không được đánh dấu online."
+            }
+          ]
+        },
+        {
+          "name": "ProxyConfig",
+          "fields": [
+            {
+              "name": "kind",
+              "type": "enum[http,https,socks5]",
+              "origin": "user",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không nhận scheme tùy ý."
+            },
+            {
+              "name": "host",
+              "type": "hostname_or_IP",
+              "origin": "user",
+              "mutability": "stopped_only",
+              "constraints_vi": "Resolve và pin theo policy; không tự follow redirect sang host khác."
+            },
+            {
+              "name": "port",
+              "type": "uint16",
+              "origin": "user",
+              "mutability": "stopped_only",
+              "constraints_vi": "1..65535."
+            },
+            {
+              "name": "credential_ref",
+              "type": "KeychainRef|null",
+              "origin": "macos_keychain",
+              "mutability": "read_only",
+              "constraints_vi": "Không persist username/password plaintext."
+            },
+            {
+              "name": "no_proxy",
+              "type": "array<hostname_or_CIDR>",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không cho bypass proxy bắt buộc nếu policy không cho phép."
+            }
+          ]
+        },
+        {
+          "name": "HostForward",
+          "fields": [
+            {
+              "name": "forward_id",
+              "type": "UUID",
+              "origin": "control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Định danh reservation."
+            },
+            {
+              "name": "protocol",
+              "type": "enum[tcp,udp]",
+              "origin": "user_or_service",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không hỗ trợ protocol không được policy khai báo."
+            },
+            {
+              "name": "bind_address",
+              "type": "IP",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Chỉ 127.0.0.1 hoặc ::1 trừ khi người dùng bật exposure explicit."
+            },
+            {
+              "name": "host_port",
+              "type": "uint16",
+              "origin": "allocator_or_user",
+              "mutability": "stopped_only",
+              "constraints_vi": "Reserve trước boot; collision không được tự cướp port."
+            },
+            {
+              "name": "guest_address",
+              "type": "IP|null",
+              "origin": "lease",
+              "mutability": "derived",
+              "constraints_vi": "Nếu null thì resolve theo vmnic duy nhất."
+            },
+            {
+              "name": "guest_port",
+              "type": "uint16",
+              "origin": "user_or_service",
+              "mutability": "stopped_only",
+              "constraints_vi": "1..65535."
+            },
+            {
+              "name": "exposure",
+              "type": "enum[loopback,lan,public]",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "public luôn bị từ chối ở bản đầu; lan cần explicit permission."
+            },
+            {
+              "name": "state",
+              "type": "enum[pending,active,released,blocked]",
+              "origin": "registry",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ active khi socket và firewall rule đã kiểm tra."
+            }
+          ]
+        },
+        {
+          "name": "NetworkIdentityLink",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "Một instance có một link active cho mỗi config_revision."
+            },
+            {
+              "name": "identity_bundle_id",
+              "type": "UUID",
+              "origin": "IdentityBundleRef.bundle_id",
+              "mutability": "stopped_only",
+              "constraints_vi": "Scalar alias của canonical IdentityBundleRef.bundle_id; phải bằng identity_bundle_ref.bundle_id. Không phải identity source độc lập và không copy IMEI/Android ID vào record mạng."
+            },
+            {
+              "name": "identity_bundle_ref",
+              "type": "IdentityBundleRef",
+              "origin": "S11_identity_graph",
+              "mutability": "stopped_only",
+              "constraints_vi": "Canonical typed reference gồm bundle_id, instance_id, identity_epoch, config_revision và artifact_ref; dùng để correlate/audit nguồn S11. Không nhúng hoặc flat-copy IdentityBundle."
+            },
+            {
+              "name": "mac_source",
+              "type": "enum[identity_bundle,generated,custom]",
+              "origin": "resolver",
+              "mutability": "stopped_only",
+              "constraints_vi": "custom phải được validate và audit."
+            },
+            {
+              "name": "mac_address",
+              "type": "MAC",
+              "origin": "IdentityBundle_or_generated",
+              "mutability": "stopped_only",
+              "constraints_vi": "Giá trị phải khớp NetworkSpec và VmNicLease."
+            },
+            {
+              "name": "config_revision",
+              "type": "int",
+              "origin": "resolver",
+              "mutability": "derived",
+              "constraints_vi": "Mismatch làm session không hợp lệ."
+            }
+          ]
+        },
+        {
+          "name": "ConnectivityState",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "observer",
+              "mutability": "immutable",
+              "constraints_vi": "State của boot cũ không cập nhật boot mới."
+            },
+            {
+              "name": "link_state",
+              "type": "enum[down,provisioning,up,degraded,blocked]",
+              "origin": "host_and_guest",
+              "mutability": "derived",
+              "constraints_vi": "up cần link + address + route tối thiểu."
+            },
+            {
+              "name": "addresses",
+              "type": "array<IPPrefix>",
+              "origin": "guest_observation",
+              "mutability": "derived",
+              "constraints_vi": "Không log secret proxy hoặc payload app."
+            },
+            {
+              "name": "dns_state",
+              "type": "enum[unknown,ok,failed,blocked]",
+              "origin": "probe",
+              "mutability": "derived",
+              "constraints_vi": "Probe có timeout và giới hạn domain."
+            },
+            {
+              "name": "proxy_state",
+              "type": "enum[disabled,ok,failed,required_blocked]",
+              "origin": "proxy_forwarder",
+              "mutability": "derived",
+              "constraints_vi": "required_blocked kích hoạt kill switch."
+            },
+            {
+              "name": "last_error",
+              "type": "ErrorRef|null",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "ErrorRef không chứa credential hoặc URL query nhạy cảm."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "derived",
+              "constraints_vi": "UTC hoặc offset rõ ràng."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "ResolveNetworkPlan",
+          "direction": "S02->S16",
+          "request": "InstanceSpec + DeviceProfile + IdentityBundleRef + host_capabilities",
+          "response": "ResolvedConfig.network + NetworkIdentityLink + BootPlan.network_attachments",
+          "errors": [
+            "invalid_mac",
+            "subnet_exhausted",
+            "unsupported_backend",
+            "identity_revision_conflict"
+          ],
+          "side_effects_vi": "Chỉ ghi resolved plan và reservation; không khởi động guest hoặc mở egress."
+        },
+        {
+          "name": "PrepareVmnic",
+          "direction": "S03->S16",
+          "request": "SessionIdentity + ResolvedConfig.network",
+          "response": "VmNicLease",
+          "errors": [
+            "vmnet_permission_denied",
+            "port_collision",
+            "backend_start_failed"
+          ],
+          "side_effects_vi": "Tạo backend và lease ở trạng thái provisioning; chưa đánh dấu online trước health check."
+        },
+        {
+          "name": "ApplyNetwork",
+          "direction": "S06->S16",
+          "request": "BootPlan + VmNicLease",
+          "response": "NetworkReady + ConnectivityState",
+          "errors": [
+            "guest_interface_missing",
+            "dhcp_timeout",
+            "dns_required_failed"
+          ],
+          "side_effects_vi": "Project interface/route/DNS vào guest; chỉ bật egress sau khi policy gate pass."
+        },
+        {
+          "name": "SetConnectivity",
+          "direction": "S02->S16",
+          "request": "SessionIdentity + action[enable,disable,offline]",
+          "response": "ConnectivityState",
+          "errors": [
+            "stale_boot_id",
+            "unknown_session"
+          ],
+          "side_effects_vi": "disable/offline đóng egress, port forward và proxy route mà không xóa guest disk."
+        },
+        {
+          "name": "RegisterHostForward",
+          "direction": "S02->S16",
+          "request": "SessionIdentity + HostForward",
+          "response": "HostForward(active|blocked)",
+          "errors": [
+            "non_loopback_denied",
+            "port_in_use",
+            "guest_not_ready"
+          ],
+          "side_effects_vi": "Chỉ bind sau khi policy và ownership kiểm tra xong; tự thu hồi theo boot_id."
+        },
+        {
+          "name": "ConfigureProxy",
+          "direction": "S02->S16",
+          "request": "SessionIdentity + ProxyConfig",
+          "response": "ConnectivityState",
+          "errors": [
+            "credential_unavailable",
+            "proxy_unreachable",
+            "unsupported_scheme"
+          ],
+          "side_effects_vi": "Không trả credential; nếu proxy required thất bại thì giữ instance blocked."
+        },
+        {
+          "name": "ProbeConnectivity",
+          "direction": "S20->S16",
+          "request": "SessionIdentity + probe_policy",
+          "response": "ConnectivityState",
+          "errors": [
+            "probe_timeout",
+            "stale_lease"
+          ],
+          "side_effects_vi": "Chỉ đọc/probe; không tự đổi network policy hoặc sửa identity."
+        },
+        {
+          "name": "ReleaseNetwork",
+          "direction": "S03->S16",
+          "request": "SessionIdentity + stop_reason",
+          "response": "ReleasedNetworkSummary",
+          "errors": [
+            "reaper_timeout"
+          ],
+          "side_effects_vi": "Kill switch trước, rồi đóng forwards, release lease và xóa socket runtime; subnet reservation persistent chỉ trả lại sau reconcile."
+        },
+        {
+          "name": "IdentityChanged",
+          "direction": "S11->S16",
+          "request": "IdentityBundleRef + new_config_revision",
+          "response": "NetworkRestartRequired",
+          "errors": [
+            "live_change_rejected",
+            "mac_collision"
+          ],
+          "side_effects_vi": "Không đổi MAC live; yêu cầu stop/reboot và tạo lease mới."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Resolve và reserve network trước boot",
+          "steps": [
+            "Đọc InstanceSpec và profile/IdentityBundleRef theo revision; dereference IdentityBundle chỉ qua S11 source graph.",
+            "Validate mode, backend, MAC, CIDR, DNS, IPv6, proxy và forward allowlist.",
+            "Allocate subnet/ports bằng lock của control plane.",
+            "Tạo ResolvedConfig.network, NetworkIdentityLink và BootPlan attachment.",
+            "Persist desired/resolved state atomic; chưa cho egress."
+          ]
+        },
+        {
+          "name_vi": "Boot instance với NAT isolated",
+          "steps": [
+            "S03 tạo SessionIdentity với boot_id mới.",
+            "S16 tạo VmNicLease gắn đúng instance_id/boot_id/config_revision.",
+            "VmnicBackend khởi tạo slirp hoặc vmnet shared theo policy đã resolve.",
+            "NatDnsService dựng gateway/DHCP/DNS/IPv6 nếu bật.",
+            "S06 truyền attachment vào boot; GuestNetworkProjector chờ interface.",
+            "ConnectivityObserver kiểm tra address, route, DNS và policy; pass mới enable egress."
+          ]
+        },
+        {
+          "name_vi": "Đổi MAC hoặc identity bundle",
+          "steps": [
+            "Nhận IdentityBundleRef change request từ S11 và so sánh identity_epoch/config_revision.",
+            "Nếu session đang chạy, trả live_change_rejected/reboot_required.",
+            "Khi instance đã dừng, release lease cũ, validate MAC mới và bump revision.",
+            "Tạo NetworkIdentityLink/BootPlan mới; giữ audit fingerprint, không log IMEI."
+          ]
+        },
+        {
+          "name_vi": "Proxy bắt buộc và kill switch",
+          "steps": [
+            "Resolve ProxyConfig chỉ với KeychainRef.",
+            "Probe proxy và xác nhận no_proxy không bypass policy.",
+            "Route egress qua proxy; đặt state ok hoặc required_blocked.",
+            "Nếu health fail, NetworkKillSwitch đóng route/forward và báo degraded/blocked."
+          ]
+        },
+        {
+          "name_vi": "Stop hoặc crash reconcile",
+          "steps": [
+            "Nhận stop/crash với boot_id.",
+            "Cắt egress trước khi kill process/guest.",
+            "Đóng host forwards, proxy sockets, DHCP/DNS lease và vmnic handle.",
+            "Kiểm tra PID/boot token để không giết instance khác.",
+            "Persist ReleasedNetworkSummary; giữ disk/profile, giải phóng subnet sau reconcile."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/network/spec.json",
+          "contents_vi": "NetworkSpec mong muốn, không chứa proxy secret; JSON versioned và atomic rename.",
+          "lifecycle_vi": "Tồn tại cùng instance; chỉ sửa khi stopped_only policy cho phép."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/network/resolved-{config_revision}.json",
+          "contents_vi": "ResolvedConfig.network, NetworkIdentityLink và hash policy.",
+          "lifecycle_vi": "Immutable sau resolve; giữ để audit và xóa theo retention."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{boot_id}/network-lease.json",
+          "contents_vi": "VmNicLease, addresses, forward IDs và state; không lưu raw socket/capability.",
+          "lifecycle_vi": "Ephemeral theo boot; chuyển sang summary rồi xóa khi release thành công."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/network/subnet-allocator.json",
+          "contents_vi": "Danh sách subnet/port reservation có lock và revision.",
+          "lifecycle_vi": "Global; recover stale reservations sau khi kiểm tra process/session."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/network/forwards.json",
+          "contents_vi": "HostForward registry chỉ chứa loopback policy, owner và state.",
+          "lifecycle_vi": "Forward active chỉ tồn tại trong boot; release khi stop/crash reaper."
+        },
+        {
+          "path_template": "macOS Keychain item com.androidemulator.proxy.{instance_id}",
+          "contents_vi": "Proxy credential hoặc client certificate reference; không nằm trong filesystem JSON.",
+          "lifecycle_vi": "Do người dùng xóa hoặc instance xóa; audit chỉ lưu key reference."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/logs/network/{instance_id}/{boot_id}.jsonl",
+          "contents_vi": "State transition và error code đã redact địa chỉ/credential nhạy cảm.",
+          "lifecycle_vi": "Append-only, retention có giới hạn; không ghi payload ứng dụng."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S05",
+        "S06",
+        "S10",
+        "S11",
+        "S15",
+        "S24"
+      ],
+      "failure_modes_vi": [
+        "vmnet entitlement hoặc permission không có: thử backend slirp chỉ khi policy cho phép, nếu không thì fail closed và không mở egress.",
+        "MAC collision hoặc MAC không hợp lệ: từ chối trước boot, không tự đổi identity đã lưu và không khởi động guest với giá trị khác.",
+        "DHCP/DNS/IPv6 không lên: trạng thái degraded hoặc blocked; không báo online chỉ vì QEMU còn chạy.",
+        "Proxy required mất kết nối: bật kill switch, đóng forward và giữ guest data; không âm thầm bypass proxy.",
+        "Host port đã bị chiếm: không cướp port; trả lỗi collision hoặc cấp port khác theo policy đã được người dùng cho phép.",
+        "Request bind ra LAN/public: reject trước bind, audit policy violation và chỉ cho phép khi có capability riêng.",
+        "QEMU hoặc backend chết: detach vmnic, close forwards, release lease sau khi xác minh boot_id; không xóa disk.",
+        "Host network đổi: re-probe/resolved DNS theo policy; giữ MAC/guest identity và đánh dấu degraded trong lúc chuyển tiếp."
+      ],
+      "acceptance_vi": [
+        "Hai instance chạy đồng thời có instance_id, boot_id, MAC, subnet và forward namespace riêng; không thấy nhau qua NAT mặc định.",
+        "NAT mode có DHCP/DNS/IPv4 health rõ ràng; IPv6 chỉ báo enabled khi route và probe thực sự thành công.",
+        "Mọi ADB/guest-agent/host forward mặc định chỉ bind loopback; test bind 0.0.0.0 bị từ chối.",
+        "MAC lấy từ IdentityBundle ổn định qua reboot; đổi bundle khi đang chạy luôn trả reboot_required và không đổi live.",
+        "Proxy credential không xuất hiện trong JSON/log; proxy required lỗi thì egress bị chặn.",
+        "Stop, crash và power-loss recovery không để lại forward/socket có thể trỏ nhầm sang boot_id mới; guest disks vẫn mở được sau reconcile."
+      ],
+      "unknowns_vi": [
+        "Static inspection chỉ thấy QEMU có vmnet.framework và libslirp; chưa biết MuMu chọn vmnet hay slirp ở runtime.",
+        "Tên interface guest, thứ tự NIC, DHCP implementation và exact QEMU argv chưa được bắt từ live launch.",
+        "IPv6, bridge mode, proxy routing và DNS leak behavior của MuMu Mac chưa có runtime evidence.",
+        "Chưa biết MuMu có cho đổi MAC/port/identity khi guest đang chạy hay luôn yêu cầu restart.",
+        "Không nên suy ra từ subnet 10.0.2.0/24 của Android Emulator reference rằng MuMu dùng cùng layout; đó chỉ là design baseline.",
+        "CA certificate cài cho proxy/packet capture là trust material của proxy, không phải Google Play Protect/device certification; implementation phải hiển thị hai trạng thái riêng."
+      ],
+      "source_ids": [
+        "mumu_runtime_static",
+        "mumu_developer_support",
+        "mumu_certificates",
+        "mumu_multi_instance",
+        "mumu_connect_adb",
+        "android_emulator_network_address",
+        "android_emulator_networking",
+        "apple_vmnet",
+        "apple_hypervisor"
+      ],
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "SessionIdentity",
+        "DeviceProfile",
+        "IdentityBundle",
+        "IdentityBundleRef"
+      ]
+    },
+    {
+      "id": "S20",
+      "key": "adb_diagnostics",
+      "name_vi": "ADB, guest-agent và chẩn đoán an toàn",
+      "purpose_vi": "Quản lý ADB theo từng session epoch, xác thực client, handshake guestagent v1 có framing/version, cài APK split/session và thu thập metadata chẩn đoán theo allowlist mà không biến kênh debug thành socket công khai hoặc shell tùy ý.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "AdbServerSupervisor",
+          "side": "host",
+          "proposed_path": "host/adb/server_supervisor",
+          "responsibility_vi": "Chạy adb client/server có scope trong workspace, tránh phụ thuộc server toàn cục hoặc port 5037 của người dùng; ghi binary digest và version."
+        },
+        {
+          "name": "AdbEndpointRegistry",
+          "side": "control_plane",
+          "proposed_path": "controlplane/adb/endpoint_registry",
+          "responsibility_vi": "Cấp serial/loopback endpoint riêng cho mỗi SessionIdentity, kiểm tra session_epoch/boot_id/config_revision và thu hồi endpoint stale."
+        },
+        {
+          "name": "AdbAuthBroker",
+          "side": "host",
+          "proposed_path": "host/adb/auth_broker",
+          "responsibility_vi": "Quản lý public-key authorization và approval; private key chỉ ở macOS Keychain, không ghi vào diagnostic bundle."
+        },
+        {
+          "name": "GuestAdbdPolicy",
+          "side": "guest",
+          "proposed_path": "guest/adb/adbd_policy",
+          "responsibility_vi": "Điều khiển adbd normal/root theo image policy, trả trạng thái uid/context/SELinux thực tế và không giả lập root status."
+        },
+        {
+          "name": "GuestAgentV1",
+          "side": "guest",
+          "proposed_path": "guest/agent/v1",
+          "responsibility_vi": "Cung cấp kênh framed request/response version 1; AgentEnvelope dùng SessionIdentity canonical để fence epoch/boot/active revision và reject stream cũ sau restore/reattach."
+        },
+        {
+          "name": "AdbTransportAdapter",
+          "side": "host",
+          "proposed_path": "host/adb/transport_adapter",
+          "responsibility_vi": "Ghép ADB port/Unix socket với guest agent hoặc adb shell; mọi handle gắn SessionIdentity canonical và boot identity."
+        },
+        {
+          "name": "SplitInstallSession",
+          "side": "host_guest",
+          "proposed_path": "host/adb/install_session",
+          "responsibility_vi": "Tạo session cài base APK và split APK, push có hash/size, commit atomically và abort sạch nếu một part lỗi."
+        },
+        {
+          "name": "SafeDiagnosticsCollector",
+          "side": "host_guest",
+          "proposed_path": "controlplane/diagnostics/collector",
+          "responsibility_vi": "Thu thập getprop, id, SELinux, kernel, page size, ABI, package metadata, renderer summary và health bằng allowlist; redact token/path/user data."
+        },
+        {
+          "name": "LogcatReader",
+          "side": "host_guest",
+          "proposed_path": "controlplane/diagnostics/logcat",
+          "responsibility_vi": "Đọc logcat có giới hạn thời gian/kích thước và filter; không tự động kéo app data, credential hoặc full memory."
+        },
+        {
+          "name": "CommandPolicyGuard",
+          "side": "control_plane",
+          "proposed_path": "controlplane/adb/command_policy",
+          "responsibility_vi": "Phân loại read_only, install_session, root_status và privileged command; reject shell tùy ý trong API diagnostics."
+        },
+        {
+          "name": "DiagnosticArtifactExporter",
+          "side": "host",
+          "proposed_path": "host/diagnostics/exporter",
+          "responsibility_vi": "Đóng gói snapshot JSON/log đã redact, gắn source session và hash; không đưa secret vào file export."
+        }
+      ],
+      "records": [
+        {
+          "name": "AdbEndpoint",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S03",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ hợp lệ cho instance_id, session_epoch, boot_id và config_revision đúng."
+            },
+            {
+              "name": "serial",
+              "type": "string",
+              "origin": "adb_server",
+              "mutability": "immutable",
+              "constraints_vi": "Unique trong workspace; caller phải chọn serial rõ ràng khi có nhiều instance."
+            },
+            {
+              "name": "transport",
+              "type": "enum[loopback_tcp,unix_socket,guest_channel]",
+              "origin": "resolver",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không dùng public TCP; đổi transport cần restart."
+            },
+            {
+              "name": "bind_address",
+              "type": "IP_or_path",
+              "origin": "host_policy",
+              "mutability": "immutable",
+              "constraints_vi": "TCP chỉ 127.0.0.1/::1; Unix socket mode 0700."
+            },
+            {
+              "name": "host_port",
+              "type": "uint16|null",
+              "origin": "allocator",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ tồn tại trong boot/epoch và phải reserve trước adb connect."
+            },
+            {
+              "name": "auth_mode",
+              "type": "enum[public_key,local_capability,disabled_for_test]",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "disabled_for_test chỉ cho isolated test profile."
+            },
+            {
+              "name": "state",
+              "type": "enum[created,unauthorized,online,offline,stale,closed]",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "stale/closed không nhận command mới."
+            }
+          ]
+        },
+        {
+          "name": "AdbAuthState",
+          "fields": [
+            {
+              "name": "key_id",
+              "type": "UUID",
+              "origin": "keychain_or_control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Không dùng private key làm ID."
+            },
+            {
+              "name": "public_key_fingerprint",
+              "type": "SHA256",
+              "origin": "public_key",
+              "mutability": "immutable",
+              "constraints_vi": "Fingerprint dùng trong audit thay cho key material."
+            },
+            {
+              "name": "authorized",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "live",
+              "constraints_vi": "Revocation có hiệu lực cho command mới và reconnect."
+            },
+            {
+              "name": "keychain_ref",
+              "type": "KeychainRef|null",
+              "origin": "macos_keychain",
+              "mutability": "read_only",
+              "constraints_vi": "Không export private key vào bundle hoặc log."
+            },
+            {
+              "name": "last_seen",
+              "type": "timestamp|null",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "Không ghi remote address nếu endpoint loopback-only."
+            }
+          ]
+        },
+        {
+          "name": "GuestAgentHandshake",
+          "fields": [
+            {
+              "name": "protocol_name",
+              "type": "string",
+              "origin": "guest_agent",
+              "mutability": "immutable",
+              "constraints_vi": "Giá trị kỳ vọng là guestagent."
+            },
+            {
+              "name": "protocol_version",
+              "type": "int",
+              "origin": "guest_agent",
+              "mutability": "immutable",
+              "constraints_vi": "Bản đầu bắt buộc là 1; version khác fail closed."
+            },
+            {
+              "name": "frame_version",
+              "type": "int",
+              "origin": "guest_agent",
+              "mutability": "immutable",
+              "constraints_vi": "Framing version tách khỏi capability version."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S03_lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Canonical fence duy nhất cho instance_id, session_epoch, boot_id và active config_revision; không định nghĩa lại các field này trong handshake."
+            },
+            {
+              "name": "boot_config_revision",
+              "type": "int",
+              "origin": "BootPlan.session.config_revision captured at boot",
+              "mutability": "immutable",
+              "constraints_vi": "Revision đã dùng để boot session; phải khớp BootPlan/SessionIdentity lúc handshake và không bị rewrite bởi live apply hoặc re-ack."
+            },
+            {
+              "name": "active_config_revision_ack",
+              "type": "int|null",
+              "origin": "guest_agent_ack",
+              "mutability": "live",
+              "constraints_vi": "Null/ack_pending cho tới khi guest xác nhận apply; chỉ nhận target revision đã được policy cho phép và thuộc đúng canonical session. Không suy ra ack từ host desired config; epoch/boot mismatch giữ ack cũ invalid và yêu cầu re-ack."
+            },
+            {
+              "name": "nonce",
+              "type": "bytes",
+              "origin": "host_random",
+              "mutability": "immutable",
+              "constraints_vi": "Chống replay trong epoch; không log plaintext."
+            },
+            {
+              "name": "capabilities",
+              "type": "array<string>",
+              "origin": "guest_agent",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ gọi capability đã negotiate."
+            },
+            {
+              "name": "max_frame_bytes",
+              "type": "uint32",
+              "origin": "guest_agent_policy",
+              "mutability": "read_only",
+              "constraints_vi": "Giới hạn cứng chống memory exhaustion."
+            },
+            {
+              "name": "state",
+              "type": "enum[offered,accepted,ack_pending,active,rejected,closed]",
+              "origin": "transport",
+              "mutability": "derived",
+              "constraints_vi": "active chỉ sau khi active_config_revision_ack hợp lệ; rejected không fallback sang protocol không framing."
+            }
+          ]
+        },
+        {
+          "name": "GuestAgentFrame",
+          "fields": [
+            {
+              "name": "envelope",
+              "type": "AgentEnvelope",
+              "origin": "common_contracts",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc dùng envelope canonical v1; session fence gồm instance_id, session_epoch, boot_id và config_revision; không copy hoặc sửa các field fence tại frame local."
+            },
+            {
+              "name": "frame_type",
+              "type": "enum[request,response,event,stream_chunk,stream_end]",
+              "origin": "guestagent_v1",
+              "mutability": "immutable",
+              "constraints_vi": "Frame type phải được protocol v1 thương lượng; loại không biết thì reject và ghi audit."
+            },
+            {
+              "name": "payload_length",
+              "type": "uint32",
+              "origin": "guestagent_v1",
+              "mutability": "immutable",
+              "constraints_vi": "Bounded theo AgentEnvelope.payload_limit; vượt giới hạn thì đóng stream."
+            },
+            {
+              "name": "flags",
+              "type": "uint32",
+              "origin": "guestagent_v1",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ bit đã thương lượng; bit chưa biết không được bỏ qua âm thầm."
+            },
+            {
+              "name": "checksum",
+              "type": "bytes[32]",
+              "origin": "guestagent_v1",
+              "mutability": "immutable",
+              "constraints_vi": "Digest payload đã nhận; mismatch là lỗi transport và không giao payload cho caller."
+            },
+            {
+              "name": "payload_ref",
+              "type": "bounded_bytes_or_artifact_ref",
+              "origin": "guestagent_v1",
+              "mutability": "immutable",
+              "constraints_vi": "Payload binary/text được giới hạn kích thước và lifecycle theo stream; không log raw secret hoặc APK bytes."
+            }
+          ]
+        },
+        {
+          "name": "AdbCommand",
+          "fields": [
+            {
+              "name": "command_id",
+              "type": "UUID",
+              "origin": "control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng cho idempotency/audit."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Stale epoch/boot/config bị từ chối trước khi spawn."
+            },
+            {
+              "name": "kind",
+              "type": "enum[getprop,id,selinux_status,packages,renderer_info,logcat,root_status,install_session,health]",
+              "origin": "allowlist",
+              "mutability": "immutable",
+              "constraints_vi": "Safe API không có arbitrary_shell."
+            },
+            {
+              "name": "arguments",
+              "type": "typed_object",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Schema validate; cấm shell metacharacter và path escape."
+            },
+            {
+              "name": "timeout_ms",
+              "type": "uint32",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "Có upper bound; timeout kill child và close stream."
+            },
+            {
+              "name": "output_limit_bytes",
+              "type": "uint64",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "Quá giới hạn phải đánh dấu truncated."
+            },
+            {
+              "name": "requires_root",
+              "type": "bool",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "S13 cấp root capability; không nâng host privilege."
+            }
+          ]
+        },
+        {
+          "name": "AdbResult",
+          "fields": [
+            {
+              "name": "command_id",
+              "type": "UUID",
+              "origin": "AdbCommand",
+              "mutability": "immutable",
+              "constraints_vi": "Khớp request."
+            },
+            {
+              "name": "status",
+              "type": "enum[ok,failed,timeout,unauthorized,stale_session,truncated]",
+              "origin": "executor",
+              "mutability": "derived",
+              "constraints_vi": "Phân biệt command fail với transport fail."
+            },
+            {
+              "name": "exit_code",
+              "type": "int|null",
+              "origin": "guest",
+              "mutability": "derived",
+              "constraints_vi": "null nếu chưa tới process exit."
+            },
+            {
+              "name": "stdout_ref",
+              "type": "ArtifactRef|null",
+              "origin": "collector",
+              "mutability": "derived",
+              "constraints_vi": "Output lớn lưu artifact có retention."
+            },
+            {
+              "name": "stderr_ref",
+              "type": "ArtifactRef|null",
+              "origin": "collector",
+              "mutability": "derived",
+              "constraints_vi": "Redact path/secret trước persist."
+            },
+            {
+              "name": "truncated",
+              "type": "bool",
+              "origin": "collector",
+              "mutability": "derived",
+              "constraints_vi": "true khi hit output_limit_bytes."
+            },
+            {
+              "name": "duration_ms",
+              "type": "uint64",
+              "origin": "host_clock",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ là diagnostic timing."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "executor",
+              "mutability": "immutable",
+              "constraints_vi": "Không gắn nhầm epoch hoặc boot."
+            }
+          ]
+        },
+        {
+          "name": "InstallPart",
+          "fields": [
+            {
+              "name": "part_name",
+              "type": "string",
+              "origin": "package_manifest",
+              "mutability": "immutable",
+              "constraints_vi": "base hoặc split hợp lệ; không path separator."
+            },
+            {
+              "name": "local_path",
+              "type": "path",
+              "origin": "user_or_downloader",
+              "mutability": "read_only",
+              "constraints_vi": "Nằm trong allowed staging root; symlink escape bị từ chối."
+            },
+            {
+              "name": "size_bytes",
+              "type": "uint64",
+              "origin": "host_stat",
+              "mutability": "derived",
+              "constraints_vi": "Khớp size trong manifest."
+            },
+            {
+              "name": "sha256",
+              "type": "SHA256",
+              "origin": "host_hash",
+              "mutability": "derived",
+              "constraints_vi": "Mismatch abort session."
+            },
+            {
+              "name": "split_name",
+              "type": "string|null",
+              "origin": "APK_manifest",
+              "mutability": "immutable",
+              "constraints_vi": "base null; split phải match package/session."
+            }
+          ]
+        },
+        {
+          "name": "InstallSession",
+          "fields": [
+            {
+              "name": "adb_install_session_id",
+              "type": "string",
+              "origin": "guest_package_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Không nhầm control-plane UUID."
+            },
+            {
+              "name": "control_id",
+              "type": "UUID",
+              "origin": "control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng audit/retry idempotent."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Epoch mất hoặc reattach thì abort, không reconnect mù."
+            },
+            {
+              "name": "package_name",
+              "type": "AndroidPackageName",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Validate package syntax và signing metadata nếu có."
+            },
+            {
+              "name": "parts",
+              "type": "array<InstallPart>",
+              "origin": "host",
+              "mutability": "immutable",
+              "constraints_vi": "Base + split set đầy đủ trước commit."
+            },
+            {
+              "name": "staging_root",
+              "type": "path",
+              "origin": "sandbox",
+              "mutability": "immutable",
+              "constraints_vi": "Nằm trong S24 sandbox, không dùng /tmp chung."
+            },
+            {
+              "name": "state",
+              "type": "enum[created,pushing,ready,committing,committed,aborted,failed]",
+              "origin": "executor",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ committed sau package metadata verification."
+            }
+          ]
+        },
+        {
+          "name": "GuestMetadataSnapshot",
+          "fields": [
+            {
+              "name": "snapshot_id",
+              "type": "UUID",
+              "origin": "collector",
+              "mutability": "immutable",
+              "constraints_vi": "Unique per collection."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "collector",
+              "mutability": "immutable",
+              "constraints_vi": "Stale snapshot không overwrite boot mới."
+            },
+            {
+              "name": "properties",
+              "type": "allowlisted_ro_properties",
+              "origin": "guest_getprop",
+              "mutability": "read_only",
+              "constraints_vi": "Không dump toàn bộ property chứa token/path."
+            },
+            {
+              "name": "identity_summary",
+              "type": "redacted_identity_summary",
+              "origin": "guest",
+              "mutability": "read_only",
+              "constraints_vi": "IMEI/MAC/Android ID masked hoặc fingerprint."
+            },
+            {
+              "name": "abi_and_kernel",
+              "type": "object",
+              "origin": "guest",
+              "mutability": "read_only",
+              "constraints_vi": "ABI, SDK, kernel release, page size, build type."
+            },
+            {
+              "name": "root_and_selinux",
+              "type": "object",
+              "origin": "guest",
+              "mutability": "read_only",
+              "constraints_vi": "UID/context/SELinux state thực tế, không suy ra từ config."
+            },
+            {
+              "name": "packages_summary",
+              "type": "allowlisted_package_summary",
+              "origin": "guest_pm",
+              "mutability": "read_only",
+              "constraints_vi": "Không kéo userdata."
+            },
+            {
+              "name": "renderer_summary",
+              "type": "object|null",
+              "origin": "guest_or_host",
+              "mutability": "read_only",
+              "constraints_vi": "Phân biệt guest query với static host inference."
+            }
+          ]
+        },
+        {
+          "name": "DiagnosticBundle",
+          "fields": [
+            {
+              "name": "bundle_id",
+              "type": "UUID",
+              "origin": "exporter",
+              "mutability": "immutable",
+              "constraints_vi": "Bundle không sửa sau hash."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "collector",
+              "mutability": "immutable",
+              "constraints_vi": "Artifact phải cùng epoch/boot hoặc ghi cross_session."
+            },
+            {
+              "name": "checks",
+              "type": "array<DiagnosticCheck>",
+              "origin": "allowlist",
+              "mutability": "immutable",
+              "constraints_vi": "Mỗi check có status, timeout, output_ref và redaction version."
+            },
+            {
+              "name": "redaction_version",
+              "type": "string",
+              "origin": "collector",
+              "mutability": "immutable",
+              "constraints_vi": "Bump khi đổi rule."
+            },
+            {
+              "name": "artifact_sha256",
+              "type": "SHA256",
+              "origin": "exporter",
+              "mutability": "derived",
+              "constraints_vi": "Hash sau redact; không chứng minh runtime authenticity."
+            }
+          ]
+        },
+        {
+          "name": "AdbCommandAudit",
+          "fields": [
+            {
+              "name": "audit_id",
+              "type": "UUID",
+              "origin": "control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Không dùng request body làm primary key."
+            },
+            {
+              "name": "actor",
+              "type": "enum[ui,cli,update_service,diagnostics]",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Actor phải allowlisted."
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "origin": "AdbCommand",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ log command kind và redacted argument summary."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "request",
+              "mutability": "immutable",
+              "constraints_vi": "Audit dùng điều tra stale handle."
+            },
+            {
+              "name": "result_status",
+              "type": "string",
+              "origin": "AdbResult",
+              "mutability": "derived",
+              "constraints_vi": "Không lưu stdout đầy đủ mặc định."
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "immutable",
+              "constraints_vi": "Append-only và retention hữu hạn."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "RegisterEndpoint",
+          "direction": "S03->S20",
+          "request": "SessionIdentity + BootPlan + AdbPolicy",
+          "response": "AdbEndpoint",
+          "errors": [
+            "stale_config_revision",
+            "port_collision",
+            "adb_binary_invalid"
+          ],
+          "side_effects_vi": "Tạo loopback endpoint và registry lease; không mở public listener."
+        },
+        {
+          "name": "AuthorizeClient",
+          "direction": "S02->S20",
+          "request": "AdbEndpoint + public_key_fingerprint + approval",
+          "response": "AdbAuthState",
+          "errors": [
+            "key_rejected",
+            "endpoint_stale",
+            "keychain_unavailable"
+          ],
+          "side_effects_vi": "Chỉ cập nhật authorization; không tự cấp guest root."
+        },
+        {
+          "name": "OpenGuestAgentV1",
+          "direction": "S06->S20",
+          "request": "SessionIdentity + BootPlan.session.config_revision captured at boot + AdbEndpoint + nonce",
+          "response": "GuestAgentHandshake",
+          "errors": [
+            "protocol_mismatch",
+            "frame_too_large",
+            "session_fence_mismatch",
+            "boot_revision_mismatch",
+            "channel_timeout"
+          ],
+          "side_effects_vi": "Handshake thành công mới tạo stream handle; canonical session fence hoặc boot revision mismatch đóng channel."
+        },
+        {
+          "name": "ApplyConfigRevisionAck",
+          "direction": "S06_or_S02->S20",
+          "request": "SessionIdentity + target_config_revision + GuestAgentFrame(ack)",
+          "response": "GuestAgentHandshake(active_config_revision_ack)",
+          "errors": [
+            "stale_session",
+            "revision_not_booted",
+            "ack_mismatch",
+            "reack_required",
+            "channel_timeout"
+          ],
+          "side_effects_vi": "Chỉ cập nhật active_config_revision_ack live sau khi guest xác nhận apply thành công; không sửa boot_config_revision hoặc canonical SessionIdentity fence. Ack sai epoch/boot/config bị reject và đóng stream."
+        },
+        {
+          "name": "ExecuteSafeCommand",
+          "direction": "S02_or_S23->S20",
+          "request": "AdbCommand",
+          "response": "AdbResult",
+          "errors": [
+            "unauthorized",
+            "stale_session",
+            "policy_denied",
+            "timeout"
+          ],
+          "side_effects_vi": "Chỉ chạy allowlisted command, cap output/time và audit."
+        },
+        {
+          "name": "InstallSplitSession",
+          "direction": "S02->S20",
+          "request": "InstallSession + verified InstallPart[]",
+          "response": "InstallSession(committed|failed)",
+          "errors": [
+            "hash_mismatch",
+            "abi_mismatch",
+            "package_session_aborted",
+            "disk_full"
+          ],
+          "side_effects_vi": "Push staging và commit package manager atomically; lỗi thì abort."
+        },
+        {
+          "name": "CollectMetadata",
+          "direction": "S02_or_S23->S20",
+          "request": "SessionIdentity + diagnostic_profile",
+          "response": "GuestMetadataSnapshot + DiagnosticBundle",
+          "errors": [
+            "guest_not_ready",
+            "output_limit",
+            "redaction_failed"
+          ],
+          "side_effects_vi": "Read-only snapshot; không lấy userdata/token."
+        },
+        {
+          "name": "ReadLogs",
+          "direction": "S02->S20",
+          "request": "SessionIdentity + filter + bounded_window",
+          "response": "ArtifactRef",
+          "errors": [
+            "logcat_timeout",
+            "stale_stream",
+            "artifact_write_failed"
+          ],
+          "side_effects_vi": "Giới hạn dòng/bytes; đóng stream khi epoch đổi."
+        },
+        {
+          "name": "CloseEndpoint",
+          "direction": "S03->S20",
+          "request": "SessionIdentity + reason",
+          "response": "EndpointClosed",
+          "errors": [
+            "reaper_timeout"
+          ],
+          "side_effects_vi": "Invalidate command/stream handles trước khi đóng port/socket."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Đăng ký ADB endpoint theo epoch",
+          "steps": [
+            "S03 tạo SessionIdentity canonical với session_epoch tăng; SessionIdentity.boot_id có thể mới hoặc được khôi phục.",
+            "S20 reserve loopback port/Unix socket và ghi endpoint lease.",
+            "AdbServerSupervisor khởi chạy binary đã verify; endpoint chỉ visible trong S24 sandbox.",
+            "AdbAuthBroker kiểm tra key/capability.",
+            "AdbEndpointRegistry đợi serial online rồi trả endpoint."
+          ]
+        },
+        {
+          "name_vi": "Handshake guestagent v1 có fence",
+          "steps": [
+            "Host gửi hello chứa protocol_version=1, frame_version, canonical SessionIdentity, boot_config_revision và nonce.",
+            "Guest trả capabilities/max_frame_bytes; host validate length, nonce, session fence và boot revision.",
+            "Nếu guest đang apply live revision, giữ handshake ở ack_pending; chỉ chuyển active sau ApplyConfigRevisionAck xác nhận target.",
+            "Mismatch ở bất kỳ fence/revision nào đóng stream, invalidate port handle và yêu cầu reattach/re-ack.",
+            "Mọi request/response sau đó đều mang AgentEnvelope.session canonical, không dựa riêng vào serial."
+          ]
+        },
+        {
+          "name_vi": "Apply và re-ack config revision live",
+          "steps": [
+            "S02/S06 gửi target_config_revision cùng SessionIdentity canonical; boot_config_revision vẫn immutable.",
+            "GuestAgentV1 kiểm tra target thuộc live-apply allowlist và không thấp hơn revision active theo policy.",
+            "Guest áp dụng runtime config rồi trả GuestAgentFrame ack qua đúng epoch/boot; chưa ack thì giữ ack_pending.",
+            "ApplyConfigRevisionAck xác minh target, nonce và AgentEnvelope.session; mismatch không đổi active_config_revision_ack.",
+            "Khi xác nhận thành công, cập nhật active_config_revision_ack live và chuyển handshake sang active; restore/reattach bắt buộc re-ack."
+          ]
+        },
+        {
+          "name_vi": "Cài base và split APK atomically",
+          "steps": [
+            "Kiểm tra package manifest, ABI, size/path và SHA-256 trong staging root.",
+            "Tạo Android package install session qua ADB; push base và split theo thứ tự deterministic.",
+            "Hash/size verify sau push; thiếu part hoặc session epoch đổi thì abort.",
+            "Commit package manager; chỉ báo committed sau khi package/version metadata đọc lại thành công.",
+            "Xóa staging partial và ghi audit nếu failed."
+          ]
+        },
+        {
+          "name_vi": "Thu thập safe diagnostics",
+          "steps": [
+            "Chọn diagnostic_profile allowlist: getprop subset, id, SELinux, kernel/page size, ABI, package summary, renderer info và health.",
+            "Chạy từng check với timeout/output cap; redact identifiers/token/path.",
+            "Đóng DiagnosticBundle cùng session epoch/boot/config và hash artifact.",
+            "Nếu restore/reattach giữa chừng, tách bundle theo session thay vì trộn kết quả."
+          ]
+        },
+        {
+          "name_vi": "Reattach hoặc crash recovery",
+          "steps": [
+            "Nhận event từ lifecycle hoặc socket close.",
+            "Invalidate handles theo SessionIdentity.session_epoch cũ ngay cả khi SessionIdentity.boot_id không đổi.",
+            "Probe endpoint mới, handshake lại với boot_config_revision và tạo live revision ack mới nếu cần.",
+            "Giữ diagnostic artifact cũ immutable; không replay command đã có side effect."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/adb/endpoint.json",
+          "contents_vi": "AdbEndpoint, auth mode, boot_config_revision, active_config_revision_ack và endpoint lease; không private key.",
+          "lifecycle_vi": "Ephemeral theo epoch/boot; closed rồi xóa socket/port sau reaper."
+        },
+        {
+          "path_template": "macOS Keychain item com.androidemulator.adb.{key_id}",
+          "contents_vi": "Private key hoặc secure credential cho ADB auth; filesystem chỉ giữ fingerprint/ref.",
+          "lifecycle_vi": "Revoked khi người dùng xóa hoặc reset policy."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/adb/install/{control_id}/manifest.json",
+          "contents_vi": "InstallSession, part hashes/sizes, package name và state; không nhúng APK bytes.",
+          "lifecycle_vi": "Giữ committed summary; xóa staging sau success, giữ failed manifest theo retention."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/{bundle_id}.json",
+          "contents_vi": "GuestMetadataSnapshot/DiagnosticBundle đã redact và có artifact hashes.",
+          "lifecycle_vi": "Immutable; không overwrite khi boot mới."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/logs/adb/{date}.jsonl",
+          "contents_vi": "AdbCommandAudit append-only, command kind/status/fingerprint và session fence.",
+          "lifecycle_vi": "Retention hữu hạn; không ghi stdout/stderr đầy đủ."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/adb/staging/{control_id}/",
+          "contents_vi": "APK base/split tạm trước push; permission 0700 và path allowlist.",
+          "lifecycle_vi": "Xóa sau commit/abort; startup reaper xóa staging epoch không còn active."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S05",
+        "S06",
+        "S13",
+        "S15",
+        "S16",
+        "S24"
+      ],
+      "failure_modes_vi": [
+        "ADB binary thiếu, hash sai hoặc server không start: không fallback binary tùy ý; endpoint failed và báo remediation.",
+        "Public-key authorization thất bại: giữ endpoint unauthorized, không thử shell/root bằng đường khác.",
+        "Handshake protocol/version/frame/session fence/boot revision mismatch hoặc live revision ack sai: đóng stream, invalidate handle và yêu cầu re-ack; không downgrade mù.",
+        "SessionIdentity.boot_id có thể giữ nguyên sau snapshot restore nhưng session_epoch đã đổi: stream/port/file handle cũ stale và bắt handshake/re-ack mới.",
+        "Command timeout hoặc output quá lớn: kill child/close stream, trả timeout/truncated và không coi partial stdout là thành công.",
+        "ADB root không có hoặc SELinux context không đúng: báo root_unavailable/denied; không nâng host privilege để bù.",
+        "Split APK hash/ABI/package mismatch, disk full hoặc package session abort: abort transaction, xóa staging partial, giữ app cũ.",
+        "Diagnostic redaction thất bại: không export bundle; không bỏ qua redaction.",
+        "ADB/QEMU crash: đóng registry lease và re-register theo epoch mới; không replay install commit."
+      ],
+      "acceptance_vi": [
+        "Mỗi endpoint chỉ bind loopback/Unix socket 0700, có serial và session_epoch riêng; hai instance không dùng chung command stream.",
+        "Guestagent v1 reject frame sai magic/version/length/checksum hoặc sai AgentEnvelope.session fence/boot_config_revision; active_config_revision_ack chỉ đổi sau ack hợp lệ, kể cả khi restore giữ nguyên boot_id.",
+        "ADB safe diagnostics chỉ chạy allowlist, có timeout/output cap và bundle redact; arbitrary_shell bị policy reject.",
+        "Root status phản ánh uid/context/SELinux thực tế của guest; image không root thì API báo rõ thay vì giả success.",
+        "Base + split APK commit thành công khi toàn bộ hash/ABI hợp lệ; failure để package cũ unchanged và không còn staging orphan.",
+        "Endpoint/diagnostic/install handle cũ không hoạt động sau stop/restore/reattach; audit thể hiện reason và fence đã invalidate."
+      ],
+      "unknowns_vi": [
+        "MuMu bundle có adb arm64+x86_64 và tài liệu Open ADB, nhưng exact port allocation, auth key policy và adbd root persistence chưa được runtime-audit.",
+        "guestagent v1 là protocol thiết kế cho sản phẩm mới; không phải claim rằng MuMu dùng cùng framing hoặc có public guest agent.",
+        "Một guest snapshot có uid=0 và SELinux Permissive, nhưng không chứng minh mọi image/profile đều root hoặc process memory đọc được.",
+        "Exact package-manager flags, signing policy và Play Store split behavior cần kiểm thử trên image được chọn.",
+        "Renderer string, logcat schema và metadata keys có thể đổi theo image; allowlist phải version hóa."
+      ],
+      "source_ids": [
+        "mumu_runtime_static",
+        "mumu_guest_readonly",
+        "mumu_developer_support",
+        "mumu_connect_adb",
+        "android_adb",
+        "android_emulator_commandline",
+        "android_emulator_acceleration"
+      ],
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "SessionIdentity",
+        "AgentEnvelope"
+      ]
+    },
+    {
+      "id": "S23",
+      "key": "updates_distribution",
+      "name_vi": "Phân phối, cập nhật runtime và rollback",
+      "purpose_vi": "Quản lý source pinning, release/build manifest, host runtime, guest image và profile updates bằng transaction riêng có compatibility gate, slot an toàn, migration journal và rollback; không trộn profile update với đổi Android image.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "UpdateChannelPolicy",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/channel_policy",
+          "responsibility_vi": "Chọn stable/beta/local channel, allowlist nguồn và trust key; không cho manifest tùy ý đổi source hoặc signer."
+        },
+        {
+          "name": "ReleaseManifestVerifier",
+          "side": "host",
+          "proposed_path": "host/update/manifest_verifier",
+          "responsibility_vi": "Verify signature/key/fingerprint, version/schema và artifact hashes trước trust."
+        },
+        {
+          "name": "ArtifactDownloader",
+          "side": "host",
+          "proposed_path": "host/update/artifact_downloader",
+          "responsibility_vi": "Tải staged/resumable vào thư mục tạm, giới hạn size/hash và không execute file chưa verify."
+        },
+        {
+          "name": "BuildImageCatalog",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/build_image_catalog",
+          "responsibility_vi": "Theo dõi build/runtime ABI, QEMU/renderer, kernel/initrd/system image, guestagent protocol và profile schema."
+        },
+        {
+          "name": "CompatibilityGate",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/compatibility_gate",
+          "responsibility_vi": "So Apple Silicon/macOS, ABI, page size, storage/profile schema, GPU requirement và migration support."
+        },
+        {
+          "name": "UpdatePlanner",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/planner",
+          "responsibility_vi": "Tách host_runtime, guest_image và profile transaction; tính drain, backup, migration và rollback."
+        },
+        {
+          "name": "RuntimeSlotManager",
+          "side": "host",
+          "proposed_path": "host/update/runtime_slots",
+          "responsibility_vi": "Giữ active/previous/staged/quarantined slot, atomic pointer và journal chống power loss."
+        },
+        {
+          "name": "ProfileMigrator",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/profile_migrator",
+          "responsibility_vi": "Migrate DeviceProfile/IdentityBundle idempotently; giữ desired_revision và active_revision tách biệt."
+        },
+        {
+          "name": "GuestImageTransaction",
+          "side": "host_guest",
+          "proposed_path": "controlplane/update/guest_image_transaction",
+          "responsibility_vi": "Thay kernel/initrd/system/template khi instance đã dừng và gate pass; không overwrite user data trực tiếp."
+        },
+        {
+          "name": "CanaryHealthRunner",
+          "side": "host_guest",
+          "proposed_path": "controlplane/update/canary_health",
+          "responsibility_vi": "Boot canary, kiểm tra QEMU/renderer/ADB/guestagent/network metadata/storage và root policy; không login game."
+        },
+        {
+          "name": "RollbackManager",
+          "side": "control_plane",
+          "proposed_path": "controlplane/update/rollback",
+          "responsibility_vi": "Khôi phục active slot/profile metadata theo journal, quarantine artifact lỗi, giữ guest data."
+        },
+        {
+          "name": "DistributionAuditLogger",
+          "side": "host",
+          "proposed_path": "host/update/audit",
+          "responsibility_vi": "Ghi source, signer, hashes, plan, transaction và rollback reason; redact secret."
+        }
+      ],
+      "records": [
+        {
+          "name": "UpdateChannel",
+          "fields": [
+            {
+              "name": "channel_id",
+              "type": "string",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "stable/beta/local; không cho URL tự do."
+            },
+            {
+              "name": "source_url",
+              "type": "URL",
+              "origin": "bundled_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "HTTPS source allowlist; đổi source cần policy revision."
+            },
+            {
+              "name": "allowed_signers",
+              "type": "array<KeyFingerprint>",
+              "origin": "bundled_trust",
+              "mutability": "read_only",
+              "constraints_vi": "Signer không allowlist thì reject."
+            },
+            {
+              "name": "min_macos",
+              "type": "Version",
+              "origin": "manifest",
+              "mutability": "read_only",
+              "constraints_vi": "So host trước stage."
+            },
+            {
+              "name": "enabled",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "live",
+              "constraints_vi": "Tắt channel không xóa runtime active."
+            }
+          ]
+        },
+        {
+          "name": "ReleaseManifest",
+          "fields": [
+            {
+              "name": "manifest_id",
+              "type": "UUID",
+              "origin": "source",
+              "mutability": "immutable",
+              "constraints_vi": "Content-addressed identity."
+            },
+            {
+              "name": "channel_id",
+              "type": "string",
+              "origin": "UpdateChannel",
+              "mutability": "immutable",
+              "constraints_vi": "Phải khớp channel request."
+            },
+            {
+              "name": "version",
+              "type": "SemVer",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Không activate version parse lỗi."
+            },
+            {
+              "name": "build_id",
+              "type": "string",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Khớp BuildManifest."
+            },
+            {
+              "name": "runtime_abi",
+              "type": "string",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Host/QEMU/renderer ABI."
+            },
+            {
+              "name": "guest_image_ids",
+              "type": "array<UUID>",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Image refs explicit, không implicit latest."
+            },
+            {
+              "name": "profile_schema_version",
+              "type": "string",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Gate migration profile riêng."
+            },
+            {
+              "name": "guestagent_protocol",
+              "type": "string",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Phải tương thích S20 hoặc có migration."
+            },
+            {
+              "name": "artifacts",
+              "type": "array<ArtifactRef>",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Mỗi artifact có size/hash/signature/role."
+            },
+            {
+              "name": "signature",
+              "type": "bytes",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Verify trước trust."
+            },
+            {
+              "name": "signer_key_id",
+              "type": "KeyFingerprint",
+              "origin": "trust_store",
+              "mutability": "immutable",
+              "constraints_vi": "Pin vào UpdateChannel."
+            },
+            {
+              "name": "rollback_floor",
+              "type": "string|null",
+              "origin": "policy",
+              "mutability": "read_only",
+              "constraints_vi": "Không rollback thấp hơn floor nếu bị cấm."
+            }
+          ]
+        },
+        {
+          "name": "ArtifactRef",
+          "fields": [
+            {
+              "name": "artifact_id",
+              "type": "UUID",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Unique trong manifest."
+            },
+            {
+              "name": "role",
+              "type": "enum[host_app,qemu,renderer,adb,guest_kernel,guest_initrd,guest_system,guest_data_template,profile_schema]",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Role quyết định transaction class."
+            },
+            {
+              "name": "uri",
+              "type": "URL_or_staged_path",
+              "origin": "manifest",
+              "mutability": "read_only",
+              "constraints_vi": "Không execute URI trực tiếp."
+            },
+            {
+              "name": "size_bytes",
+              "type": "uint64",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Download size limit."
+            },
+            {
+              "name": "sha256",
+              "type": "SHA256",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Hash bắt buộc trước activate."
+            },
+            {
+              "name": "target_arch",
+              "type": "enum[arm64,universal,any]",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Apple Silicon không nhận x86-only."
+            },
+            {
+              "name": "min_macos",
+              "type": "Version",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Compatibility gate."
+            },
+            {
+              "name": "state",
+              "type": "enum[declared,staged,verified,quarantined,active]",
+              "origin": "transaction",
+              "mutability": "derived",
+              "constraints_vi": "Quarantined không được dùng."
+            }
+          ]
+        },
+        {
+          "name": "BuildManifest",
+          "fields": [
+            {
+              "name": "build_id",
+              "type": "string",
+              "origin": "ReleaseManifest",
+              "mutability": "immutable",
+              "constraints_vi": "Build ID host/runtime."
+            },
+            {
+              "name": "host_app_version",
+              "type": "SemVer",
+              "origin": "publisher",
+              "mutability": "immutable",
+              "constraints_vi": "Không suy ra từ file name."
+            },
+            {
+              "name": "qemu_version",
+              "type": "string",
+              "origin": "artifact_metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Own build ghi exact version; static MuMu evidence ghi 8.0.4."
+            },
+            {
+              "name": "renderer_abi",
+              "type": "string",
+              "origin": "artifact_metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Mismatch có thể làm image/graphics incompatible."
+            },
+            {
+              "name": "guestagent_protocol",
+              "type": "string",
+              "origin": "artifact_metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Version pin với S20."
+            },
+            {
+              "name": "profile_schema_version",
+              "type": "string",
+              "origin": "artifact_metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Version pin với ProfileMigrator."
+            },
+            {
+              "name": "image_manifest_ids",
+              "type": "array<UUID>",
+              "origin": "artifact_metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Mỗi image có digest."
+            },
+            {
+              "name": "code_signature_fingerprint",
+              "type": "KeyFingerprint",
+              "origin": "verifier",
+              "mutability": "derived",
+              "constraints_vi": "Signer observed không đồng nghĩa vendor provenance."
+            }
+          ]
+        },
+        {
+          "name": "ImageManifest",
+          "fields": [
+            {
+              "name": "image_id",
+              "type": "UUID",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Content-addressed guest image set."
+            },
+            {
+              "name": "kernel_ref",
+              "type": "ArtifactRef",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "ARM64 kernel."
+            },
+            {
+              "name": "initrd_ref",
+              "type": "ArtifactRef",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Initrd."
+            },
+            {
+              "name": "system_ref",
+              "type": "ArtifactRef",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "System image/QCOW2 và digest."
+            },
+            {
+              "name": "data_template_ref",
+              "type": "ArtifactRef|null",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Không ghi đè instance data."
+            },
+            {
+              "name": "android_sdk",
+              "type": "int",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Compatibility metadata, không tự đảm bảo certification."
+            },
+            {
+              "name": "abis",
+              "type": "array<string>",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Guest ABI set."
+            },
+            {
+              "name": "page_size",
+              "type": "int",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Phải match policy."
+            },
+            {
+              "name": "root_policy",
+              "type": "enum[rooted,debuggable,user,unknown]",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Verify runtime qua S20."
+            },
+            {
+              "name": "gms_policy",
+              "type": "enum[none,open_source,licensed_image,unknown]",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Có package không đồng nghĩa Google certification."
+            },
+            {
+              "name": "storage_format",
+              "type": "string",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Gate migration với S07."
+            }
+          ]
+        },
+        {
+          "name": "CompatibilityResult",
+          "fields": [
+            {
+              "name": "check_id",
+              "type": "UUID",
+              "origin": "gate",
+              "mutability": "immutable",
+              "constraints_vi": "Một kết quả cho một plan."
+            },
+            {
+              "name": "target_kind",
+              "type": "enum[host_runtime,guest_image,profile]",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Không trộn check classes."
+            },
+            {
+              "name": "status",
+              "type": "enum[pass,fail,warn,unknown]",
+              "origin": "gate",
+              "mutability": "derived",
+              "constraints_vi": "unknown không tự pass."
+            },
+            {
+              "name": "host_arch_ok",
+              "type": "bool",
+              "origin": "host_probe",
+              "mutability": "derived",
+              "constraints_vi": "Apple Silicon/arm64."
+            },
+            {
+              "name": "macos_ok",
+              "type": "bool",
+              "origin": "host_probe",
+              "mutability": "derived",
+              "constraints_vi": "Minimum version."
+            },
+            {
+              "name": "runtime_abi_ok",
+              "type": "bool",
+              "origin": "build_catalog",
+              "mutability": "derived",
+              "constraints_vi": "QEMU/renderer/ADB/guestagent."
+            },
+            {
+              "name": "profile_migration_ok",
+              "type": "bool",
+              "origin": "migrator",
+              "mutability": "derived",
+              "constraints_vi": "Schema có migration/rollback."
+            },
+            {
+              "name": "image_storage_ok",
+              "type": "bool",
+              "origin": "storage_probe",
+              "mutability": "derived",
+              "constraints_vi": "Image/data format hỗ trợ."
+            },
+            {
+              "name": "reason_codes",
+              "type": "array<string>",
+              "origin": "gate",
+              "mutability": "derived",
+              "constraints_vi": "Không nhúng secret."
+            },
+            {
+              "name": "checked_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "derived",
+              "constraints_vi": "Timestamp."
+            }
+          ]
+        },
+        {
+          "name": "UpdatePlan",
+          "fields": [
+            {
+              "name": "plan_id",
+              "type": "UUID",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Plan immutable."
+            },
+            {
+              "name": "target_kind",
+              "type": "enum[host_runtime,guest_image,profile]",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Một plan một class."
+            },
+            {
+              "name": "from_build_or_schema",
+              "type": "string",
+              "origin": "current_state",
+              "mutability": "immutable",
+              "constraints_vi": "Active state snapshot."
+            },
+            {
+              "name": "to_manifest_id",
+              "type": "UUID",
+              "origin": "ReleaseManifest",
+              "mutability": "immutable",
+              "constraints_vi": "Target pinned."
+            },
+            {
+              "name": "affected_instances",
+              "type": "array<UUID>",
+              "origin": "control_plane",
+              "mutability": "immutable",
+              "constraints_vi": "Drain/freeze explicit."
+            },
+            {
+              "name": "required_state",
+              "type": "enum[stopped,drained,none]",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "Guest image cần stopped."
+            },
+            {
+              "name": "migration_ids",
+              "type": "array<UUID>",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Journal/backup path."
+            },
+            {
+              "name": "backup_refs",
+              "type": "array<ArtifactRef>",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Backup đã verify."
+            },
+            {
+              "name": "compatibility",
+              "type": "CompatibilityResult",
+              "origin": "gate",
+              "mutability": "immutable",
+              "constraints_vi": "Fail/unknown không commit."
+            },
+            {
+              "name": "rollback_slot",
+              "type": "string|null",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Prior slot/profile backup."
+            },
+            {
+              "name": "expires_at",
+              "type": "timestamp",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Plan cũ không apply."
+            }
+          ]
+        },
+        {
+          "name": "UpdateTransaction",
+          "fields": [
+            {
+              "name": "transaction_id",
+              "type": "UUID",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Idempotency key."
+            },
+            {
+              "name": "plan_id",
+              "type": "UUID",
+              "origin": "UpdatePlan",
+              "mutability": "immutable",
+              "constraints_vi": "Plan không mutate sau start."
+            },
+            {
+              "name": "target_kind",
+              "type": "enum[host_runtime,guest_image,profile]",
+              "origin": "plan",
+              "mutability": "immutable",
+              "constraints_vi": "Runtime/image/profile tách."
+            },
+            {
+              "name": "state",
+              "type": "enum[planned,staged,verified,draining,applying,canary,committed,rolled_back,quarantined,failed]",
+              "origin": "journal",
+              "mutability": "derived",
+              "constraints_vi": "State chuyển monotonic."
+            },
+            {
+              "name": "active_slot_before",
+              "type": "string|null",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Recovery sau power loss."
+            },
+            {
+              "name": "staged_slot",
+              "type": "string|null",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Target artifact set."
+            },
+            {
+              "name": "profile_desired_revision_before",
+              "type": "int|null",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Giữ desired riêng active."
+            },
+            {
+              "name": "profile_active_revision_before",
+              "type": "int|null",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Rollback đúng active."
+            },
+            {
+              "name": "started_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "immutable",
+              "constraints_vi": "Journal timestamp."
+            },
+            {
+              "name": "completed_at",
+              "type": "timestamp|null",
+              "origin": "host_clock",
+              "mutability": "derived",
+              "constraints_vi": "Terminal state mới set."
+            }
+          ]
+        },
+        {
+          "name": "RuntimeSlot",
+          "fields": [
+            {
+              "name": "slot_id",
+              "type": "enum[A,B,staging,quarantine]",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Staging/quarantine không boot."
+            },
+            {
+              "name": "build_id",
+              "type": "string",
+              "origin": "BuildManifest",
+              "mutability": "immutable",
+              "constraints_vi": "Khớp artifact set."
+            },
+            {
+              "name": "root_path",
+              "type": "path",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Không user-writable download path."
+            },
+            {
+              "name": "manifest_sha256",
+              "type": "SHA256",
+              "origin": "verifier",
+              "mutability": "immutable",
+              "constraints_vi": "Verify trước pointer switch."
+            },
+            {
+              "name": "code_signature_fingerprint",
+              "type": "KeyFingerprint",
+              "origin": "verifier",
+              "mutability": "read_only",
+              "constraints_vi": "Signer checked trước activate."
+            },
+            {
+              "name": "state",
+              "type": "enum[active,previous,staged,quarantined,invalid]",
+              "origin": "slot_manager",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ active slot boot."
+            }
+          ]
+        },
+        {
+          "name": "ProfileRevisionState",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "Theo từng instance."
+            },
+            {
+              "name": "desired_revision",
+              "type": "int",
+              "origin": "user_or_profile_service",
+              "mutability": "live",
+              "constraints_vi": "Revision người dùng muốn dùng."
+            },
+            {
+              "name": "active_revision",
+              "type": "int",
+              "origin": "lifecycle",
+              "mutability": "derived",
+              "constraints_vi": "Revision đang được guest dùng."
+            },
+            {
+              "name": "pending_migration_id",
+              "type": "UUID|null",
+              "origin": "ProfileMigrator",
+              "mutability": "derived",
+              "constraints_vi": "Không active khi pending."
+            },
+            {
+              "name": "active_profile_hash",
+              "type": "SHA256|null",
+              "origin": "profile_store",
+              "mutability": "derived",
+              "constraints_vi": "Không log identity plaintext."
+            },
+            {
+              "name": "last_applied_session_epoch",
+              "type": "uint64|null",
+              "origin": "lifecycle",
+              "mutability": "derived",
+              "constraints_vi": "Epoch apply gần nhất."
+            },
+            {
+              "name": "state",
+              "type": "enum[in_sync,pending,blocked,unknown]",
+              "origin": "profile_store",
+              "mutability": "derived",
+              "constraints_vi": "desired != active luôn pending/blocked."
+            }
+          ]
+        },
+        {
+          "name": "ProfileMigration",
+          "fields": [
+            {
+              "name": "migration_id",
+              "type": "UUID",
+              "origin": "planner",
+              "mutability": "immutable",
+              "constraints_vi": "Idempotent identity."
+            },
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Không migrate chéo instance."
+            },
+            {
+              "name": "from_schema",
+              "type": "string",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Schema cũ."
+            },
+            {
+              "name": "to_schema",
+              "type": "string",
+              "origin": "manifest",
+              "mutability": "immutable",
+              "constraints_vi": "Schema target."
+            },
+            {
+              "name": "desired_revision_before",
+              "type": "int",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Giữ riêng active."
+            },
+            {
+              "name": "active_revision_before",
+              "type": "int",
+              "origin": "profile_store",
+              "mutability": "immutable",
+              "constraints_vi": "Rollback đúng active."
+            },
+            {
+              "name": "backup_path",
+              "type": "path",
+              "origin": "transaction",
+              "mutability": "immutable",
+              "constraints_vi": "Backup metadata atomic."
+            },
+            {
+              "name": "state",
+              "type": "enum[planned,backed_up,applied,verified,rolled_back,failed]",
+              "origin": "journal",
+              "mutability": "derived",
+              "constraints_vi": "Idempotent."
+            },
+            {
+              "name": "reversible",
+              "type": "bool",
+              "origin": "migration_impl",
+              "mutability": "read_only",
+              "constraints_vi": "false cần explicit data-loss gate."
+            }
+          ]
+        },
+        {
+          "name": "UpdateHealth",
+          "fields": [
+            {
+              "name": "health_id",
+              "type": "UUID",
+              "origin": "canary",
+              "mutability": "immutable",
+              "constraints_vi": "Một lần canary."
+            },
+            {
+              "name": "transaction_id",
+              "type": "UUID",
+              "origin": "transaction",
+              "mutability": "immutable",
+              "constraints_vi": "Không dùng health build khác."
+            },
+            {
+              "name": "qemu_started",
+              "type": "bool",
+              "origin": "canary",
+              "mutability": "derived",
+              "constraints_vi": "Process + exit monitor."
+            },
+            {
+              "name": "renderer_ready",
+              "type": "bool",
+              "origin": "canary",
+              "mutability": "derived",
+              "constraints_vi": "Renderer init, không game benchmark."
+            },
+            {
+              "name": "adb_handshake_ok",
+              "type": "bool",
+              "origin": "S20",
+              "mutability": "derived",
+              "constraints_vi": "Guestagent/ADB fence."
+            },
+            {
+              "name": "metadata_ok",
+              "type": "bool",
+              "origin": "S20",
+              "mutability": "derived",
+              "constraints_vi": "SDK/ABI/root policy."
+            },
+            {
+              "name": "network_policy_ok",
+              "type": "bool",
+              "origin": "S16",
+              "mutability": "derived",
+              "constraints_vi": "Policy check, không login."
+            },
+            {
+              "name": "storage_mount_ok",
+              "type": "bool",
+              "origin": "S07",
+              "mutability": "derived",
+              "constraints_vi": "Image/data mở được."
+            },
+            {
+              "name": "status",
+              "type": "enum[pass,fail,warn]",
+              "origin": "canary",
+              "mutability": "derived",
+              "constraints_vi": "fail không commit."
+            },
+            {
+              "name": "reason_codes",
+              "type": "array<string>",
+              "origin": "canary",
+              "mutability": "derived",
+              "constraints_vi": "Machine-readable."
+            }
+          ]
+        },
+        {
+          "name": "RollbackRecord",
+          "fields": [
+            {
+              "name": "rollback_id",
+              "type": "UUID",
+              "origin": "rollback_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Một lần rollback."
+            },
+            {
+              "name": "transaction_id",
+              "type": "UUID",
+              "origin": "transaction",
+              "mutability": "immutable",
+              "constraints_vi": "Transaction target."
+            },
+            {
+              "name": "from_state",
+              "type": "string",
+              "origin": "journal",
+              "mutability": "immutable",
+              "constraints_vi": "State trước rollback."
+            },
+            {
+              "name": "to_slot_or_revision",
+              "type": "string",
+              "origin": "slot_manager_or_profile",
+              "mutability": "immutable",
+              "constraints_vi": "Slot/profile phục hồi."
+            },
+            {
+              "name": "reason_codes",
+              "type": "array<string>",
+              "origin": "observer",
+              "mutability": "immutable",
+              "constraints_vi": "Machine-readable."
+            },
+            {
+              "name": "data_preserved",
+              "type": "bool",
+              "origin": "storage_probe",
+              "mutability": "derived",
+              "constraints_vi": "Không true nếu migration irreversible."
+            },
+            {
+              "name": "quarantine_refs",
+              "type": "array<ArtifactRef>",
+              "origin": "slot_manager",
+              "mutability": "immutable",
+              "constraints_vi": "Artifact lỗi không tái activate."
+            },
+            {
+              "name": "completed_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "immutable",
+              "constraints_vi": "Terminal timestamp."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "CheckForUpdate",
+          "direction": "S01_or_S02->S23",
+          "request": "UpdateChannel + current BuildManifest/profile schema",
+          "response": "ReleaseManifest|null",
+          "errors": [
+            "source_unreachable",
+            "manifest_signature_invalid",
+            "unknown_signer",
+            "schema_invalid"
+          ],
+          "side_effects_vi": "Chỉ đọc source/stage metadata; không thay active state."
+        },
+        {
+          "name": "StageArtifacts",
+          "direction": "S02->S23",
+          "request": "ReleaseManifest + ArtifactRef[]",
+          "response": "ArtifactRef[](verified|quarantined)",
+          "errors": [
+            "hash_mismatch",
+            "size_limit",
+            "disk_full",
+            "download_timeout"
+          ],
+          "side_effects_vi": "Tải staging atomic; artifact chưa verify không execute."
+        },
+        {
+          "name": "PlanUpdate",
+          "direction": "S02->S23",
+          "request": "BuildManifest + ResolvedConfig + ProfileRevisionState + ReleaseManifest",
+          "response": "UpdatePlan",
+          "errors": [
+            "compatibility_failed",
+            "migration_missing",
+            "active_instance_blocked",
+            "rollback_unavailable"
+          ],
+          "side_effects_vi": "Không stop hoặc mutate profile; chỉ tạo plan immutable."
+        },
+        {
+          "name": "ApplyUpdate",
+          "direction": "S03->S23",
+          "request": "UpdatePlan + drain_confirmation",
+          "response": "UpdateTransaction",
+          "errors": [
+            "instance_not_stopped",
+            "lock_conflict",
+            "migration_failed",
+            "canary_failed"
+          ],
+          "side_effects_vi": "Journal và drain theo target_kind; không trộn transaction."
+        },
+        {
+          "name": "MigrateProfiles",
+          "direction": "S10_S11->S23",
+          "request": "ProfileMigration[] + backup policy",
+          "response": "ProfileRevisionState[]",
+          "errors": [
+            "schema_unknown",
+            "backup_failed",
+            "identity_conflict"
+          ],
+          "side_effects_vi": "Cập nhật desired trước; active chỉ promote sau verify/lifecycle boundary."
+        },
+        {
+          "name": "RunCanary",
+          "direction": "S03_S06_S08_S20->S23",
+          "request": "staged RuntimeSlot/ImageManifest + canary profile",
+          "response": "UpdateHealth",
+          "errors": [
+            "qemu_start_failed",
+            "adb_handshake_failed",
+            "renderer_failed",
+            "storage_incompatible"
+          ],
+          "side_effects_vi": "Canary isolated; không dùng login để suy ra certification."
+        },
+        {
+          "name": "CommitSlot",
+          "direction": "S01->S23",
+          "request": "UpdateTransaction + UpdateHealth(pass)",
+          "response": "RuntimeSlot(active)",
+          "errors": [
+            "pointer_write_failed",
+            "signature_recheck_failed"
+          ],
+          "side_effects_vi": "Atomic pointer switch; previous slot giữ rollback."
+        },
+        {
+          "name": "Rollback",
+          "direction": "S03->S23",
+          "request": "UpdateTransaction + reason",
+          "response": "RollbackRecord",
+          "errors": [
+            "rollback_floor_violation",
+            "backup_missing",
+            "active_slot_corrupt"
+          ],
+          "side_effects_vi": "Khôi phục slot/profile metadata, quarantine target, không xóa guest data."
+        },
+        {
+          "name": "QueryUpdateState",
+          "direction": "S02->S23",
+          "request": "instance_id|transaction_id",
+          "response": "UpdateTransaction + ProfileRevisionState + RuntimeSlot",
+          "errors": [
+            "unknown_transaction"
+          ],
+          "side_effects_vi": "Read-only; không tự retry apply."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Kiểm tra và stage manifest có pin source",
+          "steps": [
+            "Chọn UpdateChannel pin source URL/signer.",
+            "Verify manifest signature/key/channel/build/schema.",
+            "Resolve artifact size/arch/min macOS và hash sau download.",
+            "Mismatch vào quarantine; active runtime không đổi."
+          ]
+        },
+        {
+          "name_vi": "Host runtime update riêng guest image/profile",
+          "steps": [
+            "Tạo target_kind=host_runtime và snapshot BuildManifest.",
+            "Drain/stop instance; giữ guest data/profile active.",
+            "Stage slot A/B, verify signature/hash, canary QEMU/renderer/ADB/metadata.",
+            "Atomic switch pointer; giữ previous slot."
+          ]
+        },
+        {
+          "name_vi": "Guest image update transactional",
+          "steps": [
+            "Gate ImageManifest với BootPlan, storage schema, ABI/page size/root policy/profile.",
+            "Stop instance affected; backup metadata và verify data strategy.",
+            "Stage kernel/initrd/system/template content-addressed, không ghi thẳng user data.",
+            "Boot canary image, chạy S20/S16/storage checks.",
+            "Pass mới commit image pointer; fail rollback image, không chạm profile active."
+          ]
+        },
+        {
+          "name_vi": "Profile update với desired/active revision",
+          "steps": [
+            "Ghi desired_revision và tạo ProfileMigration backup.",
+            "Validate DeviceProfile/IdentityBundle schema/collision/resolver.",
+            "Apply staged profile, giữ active_revision cũ khi pending.",
+            "Verify rồi promote active_revision; config_revision/session_epoch phản ánh boot mới nếu cần.",
+            "Fail thì rollback staged profile và giữ desired pending/blocked."
+          ]
+        },
+        {
+          "name_vi": "Power loss hoặc canary failure",
+          "steps": [
+            "Startup đọc journal/active pointer.",
+            "Switch chưa commit thì giữ active slot cũ và quarantine staging.",
+            "Canary fail thì RollbackRecord và restore previous slot/profile active.",
+            "Chỉ resume bước idempotent sau verify manifest/hash/signature."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/updates/channels.json",
+          "contents_vi": "Channel policy, pinned source URL, signer fingerprints, min host requirements.",
+          "lifecycle_vi": "Versioned; thay đổi cần update-policy transaction."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/updates/manifests/{channel}/{manifest_id}.json",
+          "contents_vi": "ReleaseManifest verified hoặc rejected reason.",
+          "lifecycle_vi": "Trusted immutable; rejected retention hữu hạn."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/updates/staging/{transaction_id}/",
+          "contents_vi": "Artifact tạm và per-file hash/size journal.",
+          "lifecycle_vi": "Xóa commit/rollback; quarantine nếu verify fail."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/runtime/slots/{slot_id}/",
+          "contents_vi": "Host app/QEMU/renderer/ADB artifact set content-addressed.",
+          "lifecycle_vi": "A/B active/previous; staging/quarantine không boot."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/runtime/active-slot.json",
+          "contents_vi": "Atomic pointer tới active slot, build_id, manifest hash, journal generation.",
+          "lifecycle_vi": "fsync+rename; recovery chọn pointer hash hợp lệ."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/images/{image_id}/manifest.json",
+          "contents_vi": "ImageManifest và verified kernel/initrd/system/data-template refs.",
+          "lifecycle_vi": "Immutable; image update không sửa in-place."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/profiles/revisions.json",
+          "contents_vi": "ProfileRevisionState: desired_revision, active_revision, pending migration, hashes.",
+          "lifecycle_vi": "desired pending; active chỉ promote sau commit."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/updates/transactions/{transaction_id}.jsonl",
+          "contents_vi": "Journal state transitions, locks, compatibility, canary, commit/rollback reason.",
+          "lifecycle_vi": "Append-only; replay idempotent sau crash."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/updates/backups/{transaction_id}/",
+          "contents_vi": "Profile/identity metadata và image pointer backup đã hash; không credential plaintext.",
+          "lifecycle_vi": "Giữ tới transaction+retention; thiếu backup thì data-loss gate."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/logs/update/{date}.jsonl",
+          "contents_vi": "Audit source/signer/hash/build/transaction, redact path/token.",
+          "lifecycle_vi": "Append-only, retention; không log APK/user payload."
+        }
+      ],
+      "depends_on": [
+        "S01",
+        "S02",
+        "S03",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S10",
+        "S11",
+        "S15",
+        "S20",
+        "S24"
+      ],
+      "failure_modes_vi": [
+        "Manifest/source/signature/hash sai: reject/quarantine, không đổi active runtime hoặc tự chuyển URL.",
+        "Host arch/macOS/runtime ABI không tương thích: fail trước stop.",
+        "Instance còn chạy khi guest image cần stopped: defer/fail, không overwrite QCOW2/kernel.",
+        "Profile migration thiếu implementation/backup: desired pending/blocked, active unchanged.",
+        "Canary QEMU/renderer/ADB/storage fail: không commit, rollback pointer và quarantine target.",
+        "Power loss giữa stage/apply/pointer switch: journal chọn active slot có manifest/hash hợp lệ.",
+        "Disk full: dọn staging/quarantine theo policy, giữ active state.",
+        "Code signature/notarization hoặc signer recheck fail: không execute artifact.",
+        "Rollback data migration không đảo ngược: dừng, giữ data, báo manual recovery.",
+        "Rollback floor/security policy cấm version cũ: blocked, không bypass."
+      ],
+      "acceptance_vi": [
+        "Chỉ manifest pinned channel/signer allowlist được trust; artifact activate sau verify size/hash/signature/arch.",
+        "Host runtime, guest image và profile là ba target_kind riêng; không rewrite chéo.",
+        "Active slot luôn bootable; power-loss test khôi phục active/previous.",
+        "Guest image update bị chặn khi instance chạy hoặc schema không tương thích; user data không ghi đè in-place.",
+        "desired_revision khác active_revision hiển thị pending/blocked; active chỉ đổi sau migration/journal commit.",
+        "Canary kiểm tra QEMU/renderer/ADB/guest metadata/network/storage, không tuyên bố game compatibility/Play certification.",
+        "Rollback đưa host/image/profile về trước transaction, quarantine artifact lỗi và giữ audit trail."
+      ],
+      "unknowns_vi": [
+        "MuMu public release page không cung cấp manifest schema, signer key, CDN pinning hoặc rollback contract; record là design mới.",
+        "Static bundle cho thấy QEMU/kernel/initrd/QCOW2 nhưng chưa chứng minh MuMu có A/B slot hay image update độc lập.",
+        "Exact code-signing/notarization policy và updater replace flow của vendor chưa runtime-audit.",
+        "Profile schema migration, .gmad/data.qcow2 compatibility và snapshot validity sau image update cần test dữ liệu thật.",
+        "Canary pass không chứng minh Play Integrity, device certification, anti-cheat hoặc publisher acceptance."
+      ],
+      "source_ids": [
+        "mumu_runtime_static",
+        "mumu_guest_readonly",
+        "mumu_release_notes",
+        "mumu_download",
+        "android_ota",
+        "android_snapshots",
+        "android_adb",
+        "apple_notarization",
+        "qemu_qmp",
+        "qemu_qmp_reference"
+      ],
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "SessionIdentity",
+        "DeviceProfile",
+        "IdentityBundle",
+        "AgentEnvelope"
+      ]
+    },
+    {
+      "id": "S24",
+      "key": "host_isolation",
+      "name_vi": "Cô lập filesystem, process, port và service phía host",
+      "purpose_vi": "Tạo boundary host per-instance cho filesystem, process, socket, port, QMP, shared folder và capability broker, đồng thời giữ root và process-memory reader ở bên trong Android guest; host controller chỉ proxy các request đã allowlist.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "SandboxRootManager",
+          "side": "host",
+          "proposed_path": "host/isolation/sandbox_root",
+          "responsibility_vi": "Tạo instance root, canonicalize path, đặt permission/ownership, atomic lock và kiểm tra symlink/hardlink escape."
+        },
+        {
+          "name": "InstanceNamespace",
+          "side": "host",
+          "proposed_path": "host/isolation/instance_namespace",
+          "responsibility_vi": "Tách runtime/data/log/staging/socket cho từng instance và session_epoch; không dùng /tmp hoặc port registry chung không có owner."
+        },
+        {
+          "name": "RuntimeProcessSupervisor",
+          "side": "host",
+          "proposed_path": "host/isolation/process_supervisor",
+          "responsibility_vi": "Spawn QEMU/renderer/ADB theo executable digest, env allowlist, process group, start token và lifecycle state."
+        },
+        {
+          "name": "SocketBroker",
+          "side": "host",
+          "proposed_path": "host/isolation/socket_broker",
+          "responsibility_vi": "Mở endpoint loopback/Unix 0700 có auth/capability; ADB/guestagent/device broker không lộ ra LAN."
+        },
+        {
+          "name": "QmpControlBroker",
+          "side": "host",
+          "proposed_path": "host/isolation/qmp_broker",
+          "responsibility_vi": "Đặt QMP trong secret per-session socket, chỉ expose command allowlist và handshake; không cho UI gửi raw QMP."
+        },
+        {
+          "name": "HostFileBroker",
+          "side": "host",
+          "proposed_path": "host/isolation/file_broker",
+          "responsibility_vi": "Cấp shared folder theo root allowlist, read-only mặc định, chống symlink/hardlink escape; có thể project qua virtfs/9P hoặc service."
+        },
+        {
+          "name": "DeviceCapabilityBroker",
+          "side": "host",
+          "proposed_path": "host/isolation/device_broker",
+          "responsibility_vi": "Cấp camera/microphone/location theo macOS consent và capability token; không đưa raw host descriptors cho guest tùy ý."
+        },
+        {
+          "name": "GuestRootBoundaryEnforcer",
+          "side": "host_guest",
+          "proposed_path": "controlplane/isolation/guest_root_boundary",
+          "responsibility_vi": "Giữ root adbd và memory reader trong guest; host chỉ gửi typed request qua S20/S13 và nhận bounded result."
+        },
+        {
+          "name": "ResourceGuard",
+          "side": "host",
+          "proposed_path": "host/isolation/resource_guard",
+          "responsibility_vi": "Áp CPU/RAM/FD/process/IO quota theo instance; không để một guest chiếm host hoặc instance khác."
+        },
+        {
+          "name": "CrashReaper",
+          "side": "host",
+          "proposed_path": "host/isolation/crash_reaper",
+          "responsibility_vi": "Reap process group/socket/mount/lease stale bằng pid start_token và session_epoch; không kill nhầm PID reuse."
+        },
+        {
+          "name": "IsolationAudit",
+          "side": "control_plane",
+          "proposed_path": "controlplane/isolation/audit",
+          "responsibility_vi": "Ghi allow/deny/reap/block cho file, socket, process, capability và guest-root boundary, redact path/token."
+        }
+      ],
+      "records": [
+        {
+          "name": "HostIsolationPolicy",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "Policy riêng per instance."
+            },
+            {
+              "name": "data_root",
+              "type": "path",
+              "origin": "control_plane",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nằm trong application support root đã kiểm tra ownership/perms."
+            },
+            {
+              "name": "allow_shared_folder",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "false mặc định; true cần mount allowlist."
+            },
+            {
+              "name": "allow_camera",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "live",
+              "constraints_vi": "Chỉ cấp sau macOS consent và capability token."
+            },
+            {
+              "name": "allow_microphone",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "live",
+              "constraints_vi": "Chỉ cấp sau macOS consent và capability token."
+            },
+            {
+              "name": "allow_location",
+              "type": "bool",
+              "origin": "user_or_policy",
+              "mutability": "live",
+              "constraints_vi": "Chỉ cấp location projection, không cấp arbitrary host file."
+            },
+            {
+              "name": "network_exposure",
+              "type": "enum[loopback,lan,none]",
+              "origin": "S16_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "public luôn bị từ chối ở bản đầu."
+            },
+            {
+              "name": "qmp_enabled",
+              "type": "bool",
+              "origin": "control_plane",
+              "mutability": "stopped_only",
+              "constraints_vi": "QMP chỉ qua broker/secret socket."
+            },
+            {
+              "name": "host_privilege",
+              "type": "enum[unprivileged,explicit_helper]",
+              "origin": "host_policy",
+              "mutability": "read_only",
+              "constraints_vi": "Normal boot không yêu cầu host root."
+            },
+            {
+              "name": "resource_limits",
+              "type": "ResourceLimits",
+              "origin": "S14_S15",
+              "mutability": "stopped_only",
+              "constraints_vi": "CPU/RAM/FD/IO limits không vượt host policy."
+            }
+          ]
+        },
+        {
+          "name": "InstanceSandbox",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "Một root namespace cho một instance."
+            },
+            {
+              "name": "root_path",
+              "type": "path",
+              "origin": "SandboxRootManager",
+              "mutability": "immutable",
+              "constraints_vi": "Path canonicalized, mode 0700."
+            },
+            {
+              "name": "owner_uid",
+              "type": "uint32",
+              "origin": "host_os",
+              "mutability": "read_only",
+              "constraints_vi": "Phải là user sở hữu workspace."
+            },
+            {
+              "name": "permissions",
+              "type": "string",
+              "origin": "filesystem_probe",
+              "mutability": "derived",
+              "constraints_vi": "Không rộng hơn 0700 cho private state."
+            },
+            {
+              "name": "active_session",
+              "type": "SessionIdentity|null",
+              "origin": "lifecycle",
+              "mutability": "derived",
+              "constraints_vi": "Session epoch fence runtime resources."
+            },
+            {
+              "name": "state",
+              "type": "enum[provisioning,ready,running,draining,crashed,reaped,blocked]",
+              "origin": "reaper",
+              "mutability": "derived",
+              "constraints_vi": "blocked không spawn process mới."
+            },
+            {
+              "name": "path_hash",
+              "type": "SHA256",
+              "origin": "audit",
+              "mutability": "derived",
+              "constraints_vi": "Detect root path metadata thay đổi."
+            }
+          ]
+        },
+        {
+          "name": "HostProcess",
+          "fields": [
+            {
+              "name": "process_id",
+              "type": "UUID",
+              "origin": "supervisor",
+              "mutability": "immutable",
+              "constraints_vi": "Logical process ID khác PID."
+            },
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "SessionIdentity",
+              "mutability": "immutable",
+              "constraints_vi": "Không dùng process cho instance khác."
+            },
+            {
+              "name": "pid",
+              "type": "int",
+              "origin": "host_os",
+              "mutability": "derived",
+              "constraints_vi": "Kết hợp start token để tránh PID reuse."
+            },
+            {
+              "name": "pgid",
+              "type": "int",
+              "origin": "host_os",
+              "mutability": "derived",
+              "constraints_vi": "Kill/reap theo process group."
+            },
+            {
+              "name": "role",
+              "type": "enum[qemu,renderer,adb,agent_broker,network,canary]",
+              "origin": "supervisor",
+              "mutability": "immutable",
+              "constraints_vi": "Role allowlist."
+            },
+            {
+              "name": "executable_digest",
+              "type": "SHA256",
+              "origin": "runtime_slot",
+              "mutability": "read_only",
+              "constraints_vi": "Binary phải thuộc active/staged verified slot."
+            },
+            {
+              "name": "cwd",
+              "type": "path",
+              "origin": "sandbox",
+              "mutability": "immutable",
+              "constraints_vi": "Nằm trong allowed root hoặc readonly runtime."
+            },
+            {
+              "name": "env_hash",
+              "type": "SHA256",
+              "origin": "supervisor",
+              "mutability": "derived",
+              "constraints_vi": "Env allowlist hash, không log secret."
+            },
+            {
+              "name": "start_token",
+              "type": "UUID",
+              "origin": "supervisor",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng xác nhận PID không bị reuse."
+            },
+            {
+              "name": "state",
+              "type": "enum[starting,running,stopping,exited,unknown]",
+              "origin": "supervisor",
+              "mutability": "derived",
+              "constraints_vi": "unknown không được kill mù."
+            }
+          ]
+        },
+        {
+          "name": "SocketEndpoint",
+          "fields": [
+            {
+              "name": "endpoint_id",
+              "type": "UUID",
+              "origin": "broker",
+              "mutability": "immutable",
+              "constraints_vi": "Endpoint logical ID."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Epoch/boot/config fence."
+            },
+            {
+              "name": "kind",
+              "type": "enum[adb,guestagent,qmp,port_forward,shared_folder,device_broker]",
+              "origin": "service",
+              "mutability": "immutable",
+              "constraints_vi": "QMP/device broker không public."
+            },
+            {
+              "name": "path_or_port",
+              "type": "path_or_uint16",
+              "origin": "allocator",
+              "mutability": "immutable",
+              "constraints_vi": "Unix socket path 0700 hoặc loopback port."
+            },
+            {
+              "name": "bind_address",
+              "type": "IP_or_null",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "TCP chỉ loopback; Unix socket không có bind IP."
+            },
+            {
+              "name": "auth_ref",
+              "type": "KeychainRef_or_capability",
+              "origin": "broker",
+              "mutability": "read_only",
+              "constraints_vi": "Không serialize raw token/private key."
+            },
+            {
+              "name": "state",
+              "type": "enum[reserved,open,closed,stale,blocked]",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "stale bị reject."
+            }
+          ]
+        },
+        {
+          "name": "HostMount",
+          "fields": [
+            {
+              "name": "mount_id",
+              "type": "UUID",
+              "origin": "S07_or_policy",
+              "mutability": "immutable",
+              "constraints_vi": "Một mount per session."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Mount handle cũ stale sau epoch đổi."
+            },
+            {
+              "name": "source_path",
+              "type": "path",
+              "origin": "user_or_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Canonical path và nằm trong approved roots."
+            },
+            {
+              "name": "guest_tag",
+              "type": "string",
+              "origin": "boot_plan",
+              "mutability": "immutable",
+              "constraints_vi": "Không chứa path escape hoặc control chars."
+            },
+            {
+              "name": "access",
+              "type": "enum[ro,rw]",
+              "origin": "policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "ro mặc định; rw cần explicit consent."
+            },
+            {
+              "name": "symlink_policy",
+              "type": "enum[deny_escape,resolve_inside_root]",
+              "origin": "security",
+              "mutability": "read_only",
+              "constraints_vi": "Không follow symlink/hardlink ra ngoài allowed root."
+            },
+            {
+              "name": "backend",
+              "type": "enum[virtfs_9p,shared_folder_service,none]",
+              "origin": "resolver",
+              "mutability": "reboot_required",
+              "constraints_vi": "Runtime static chỉ thấy virtfs strings; chọn backend phải là design decision."
+            },
+            {
+              "name": "state",
+              "type": "enum[planned,mounted,unmounted,blocked]",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "blocked không retry loop."
+            }
+          ]
+        },
+        {
+          "name": "ServiceLease",
+          "fields": [
+            {
+              "name": "lease_id",
+              "type": "UUID",
+              "origin": "service_registry",
+              "mutability": "immutable",
+              "constraints_vi": "Lease ID."
+            },
+            {
+              "name": "service",
+              "type": "enum[qemu,adb,guestagent,qmp,network,shared_folder,device]",
+              "origin": "registry",
+              "mutability": "immutable",
+              "constraints_vi": "Service role."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Không chuyển lease sang boot khác."
+            },
+            {
+              "name": "owner_process_id",
+              "type": "UUID",
+              "origin": "supervisor",
+              "mutability": "immutable",
+              "constraints_vi": "Gắn host process logical ID."
+            },
+            {
+              "name": "heartbeat_deadline",
+              "type": "timestamp",
+              "origin": "registry",
+              "mutability": "live",
+              "constraints_vi": "Quá deadline triggers reconcile."
+            },
+            {
+              "name": "capability_ref",
+              "type": "KeychainRef_or_opaque",
+              "origin": "broker",
+              "mutability": "read_only",
+              "constraints_vi": "Không persist raw descriptor/token."
+            },
+            {
+              "name": "state",
+              "type": "enum[active,expired,released,blocked]",
+              "origin": "registry",
+              "mutability": "derived",
+              "constraints_vi": "expired không cấp request mới."
+            }
+          ]
+        },
+        {
+          "name": "GuestRootBoundary",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "S13",
+              "mutability": "immutable",
+              "constraints_vi": "Boundary riêng per instance."
+            },
+            {
+              "name": "guest_root_allowed",
+              "type": "bool",
+              "origin": "image_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Cho phép root trong guest image theo profile."
+            },
+            {
+              "name": "guest_root_context",
+              "type": "string|null",
+              "origin": "guest_observation",
+              "mutability": "read_only",
+              "constraints_vi": "Ví dụ context u:r:su:s0 từ metadata; không hardcode success."
+            },
+            {
+              "name": "memory_reader_endpoint",
+              "type": "SocketEndpointRef|null",
+              "origin": "S13_S20",
+              "mutability": "stopped_only",
+              "constraints_vi": "Kênh reader nằm trong guest, host chỉ proxy request."
+            },
+            {
+              "name": "allowed_operations",
+              "type": "array[string]",
+              "origin": "S13_policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Enumerate/maps/read/dump/scan/watch theo capability."
+            },
+            {
+              "name": "host_privilege_requirement",
+              "type": "enum[none,explicit_helper]",
+              "origin": "host_policy",
+              "mutability": "read_only",
+              "constraints_vi": "Root guest không được kéo theo host root."
+            },
+            {
+              "name": "data_boundary",
+              "type": "enum[guest_process_memory_only,guest_physical_memory,unknown]",
+              "origin": "design",
+              "mutability": "read_only",
+              "constraints_vi": "Mặc định ordinary guest process memory; physical memory là feature khác."
+            },
+            {
+              "name": "state",
+              "type": "enum[declared,verified,denied,unknown]",
+              "origin": "observer",
+              "mutability": "derived",
+              "constraints_vi": "unknown không được hiển thị như verified."
+            }
+          ]
+        },
+        {
+          "name": "ResourceLimits",
+          "fields": [
+            {
+              "name": "cpu_cores",
+              "type": "uint32",
+              "origin": "S14",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không vượt host capacity."
+            },
+            {
+              "name": "memory_mb",
+              "type": "uint64",
+              "origin": "S14",
+              "mutability": "stopped_only",
+              "constraints_vi": "Có headroom cho host renderer/network."
+            },
+            {
+              "name": "disk_bytes",
+              "type": "uint64",
+              "origin": "S07",
+              "mutability": "stopped_only",
+              "constraints_vi": "Quota logical; không truncate QCOW2 đang chạy."
+            },
+            {
+              "name": "file_descriptors",
+              "type": "uint32",
+              "origin": "S15",
+              "mutability": "stopped_only",
+              "constraints_vi": "Giới hạn broker/QEMU child."
+            },
+            {
+              "name": "process_count",
+              "type": "uint32",
+              "origin": "S15",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không cho fork storm trong sandbox."
+            },
+            {
+              "name": "io_priority",
+              "type": "enum[normal,low]",
+              "origin": "S15",
+              "mutability": "live",
+              "constraints_vi": "Không dùng host-wide priority khi chưa consent."
+            }
+          ]
+        },
+        {
+          "name": "HostAuditEvent",
+          "fields": [
+            {
+              "name": "event_id",
+              "type": "UUID",
+              "origin": "audit",
+              "mutability": "immutable",
+              "constraints_vi": "Một event audit."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity|null",
+              "origin": "lifecycle",
+              "mutability": "immutable",
+              "constraints_vi": "Null chỉ cho pre-boot policy event."
+            },
+            {
+              "name": "actor",
+              "type": "enum[ui,cli,supervisor,guest_agent,update]",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Actor allowlist."
+            },
+            {
+              "name": "action",
+              "type": "string",
+              "origin": "broker",
+              "mutability": "immutable",
+              "constraints_vi": "Tên action, không log raw command."
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "origin": "broker",
+              "mutability": "immutable",
+              "constraints_vi": "Logical resource ID, không raw secret/path ngoài policy."
+            },
+            {
+              "name": "decision",
+              "type": "enum[allow,deny,reap,block]",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "Quyết định machine-readable."
+            },
+            {
+              "name": "reason_code",
+              "type": "string",
+              "origin": "policy",
+              "mutability": "immutable",
+              "constraints_vi": "Không nhúng token."
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp",
+              "origin": "host_clock",
+              "mutability": "immutable",
+              "constraints_vi": "Append-only."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "CreateSandbox",
+          "direction": "S03->S24",
+          "request": "InstanceSpec + ResolvedConfig + HostIsolationPolicy",
+          "response": "InstanceSandbox",
+          "errors": [
+            "path_not_private",
+            "permission_denied",
+            "root_collision",
+            "policy_invalid"
+          ],
+          "side_effects_vi": "Tạo private directories/lock; không spawn QEMU hoặc cấp host device."
+        },
+        {
+          "name": "SpawnRuntime",
+          "direction": "S06->S24",
+          "request": "SessionIdentity + BootPlan + verified RuntimeSlot + InstanceSandbox",
+          "response": "HostProcess[] + ServiceLease[] + SocketEndpoint[]",
+          "errors": [
+            "binary_digest_mismatch",
+            "env_policy_failed",
+            "socket_collision",
+            "resource_denied"
+          ],
+          "side_effects_vi": "Spawn process group với minimal env/fds và loopback sockets; không host root mặc định."
+        },
+        {
+          "name": "OpenLoopbackEndpoint",
+          "direction": "S16_or_S20->S24",
+          "request": "SessionIdentity + endpoint policy + auth capability",
+          "response": "SocketEndpoint",
+          "errors": [
+            "non_loopback_denied",
+            "stale_epoch",
+            "port_collision",
+            "auth_unavailable"
+          ],
+          "side_effects_vi": "Endpoint chỉ active sau bind/auth/ownership checks; close theo epoch."
+        },
+        {
+          "name": "MountSharedFolder",
+          "direction": "S07->S24",
+          "request": "SessionIdentity + HostMount",
+          "response": "HostMount(mounted|blocked)",
+          "errors": [
+            "path_escape",
+            "permission_denied",
+            "backend_unavailable",
+            "mount_required_failed"
+          ],
+          "side_effects_vi": "Mount read-only mặc định; source path không vượt approved root."
+        },
+        {
+          "name": "GrantHostDevice",
+          "direction": "S17_S18_S19->S24",
+          "request": "SessionIdentity + device_kind + user_consent",
+          "response": "capability_ref + SocketEndpoint",
+          "errors": [
+            "privacy_denied",
+            "unsupported_device",
+            "stale_session"
+          ],
+          "side_effects_vi": "MacOS consent và scoped broker; không trả raw camera/mic/location handle."
+        },
+        {
+          "name": "SetResourceLimits",
+          "direction": "S14_S15->S24",
+          "request": "SessionIdentity + ResourceLimits",
+          "response": "ResourceLimits(applied|rejected)",
+          "errors": [
+            "limit_exceeded",
+            "runtime_live_change_denied"
+          ],
+          "side_effects_vi": "Apply per-process/instance limits; không sửa host-wide limits ngoài scope."
+        },
+        {
+          "name": "QmpCommand",
+          "direction": "S03->S24",
+          "request": "SessionIdentity + allowlisted_qmp_command",
+          "response": "typed_QmpResult",
+          "errors": [
+            "qmp_not_ready",
+            "command_denied",
+            "stale_epoch",
+            "malformed_response"
+          ],
+          "side_effects_vi": "QMP greeting/capabilities và command allowlist qua broker; raw monitor không lộ UI."
+        },
+        {
+          "name": "GuestRootBoundary",
+          "direction": "S13_S20->S24",
+          "request": "SessionIdentity + typed_memory_or_root_request",
+          "response": "bounded_guest_result",
+          "errors": [
+            "guest_root_unavailable",
+            "reader_denied",
+            "payload_limit",
+            "stale_epoch"
+          ],
+          "side_effects_vi": "Host broker forward request tới guest root service; không đọc host process memory và không nâng host privilege."
+        },
+        {
+          "name": "StopAndReap",
+          "direction": "S03->S24",
+          "request": "SessionIdentity + stop_reason",
+          "response": "ReapSummary",
+          "errors": [
+            "process_stuck",
+            "pid_reuse_uncertain",
+            "mount_busy"
+          ],
+          "side_effects_vi": "Kill switch/close sockets/reap process group trước release lease; guest data giữ lại."
+        },
+        {
+          "name": "InspectHostResources",
+          "direction": "S20->S24",
+          "request": "SessionIdentity + read_only_profile",
+          "response": "HostResourceSnapshot",
+          "errors": [
+            "unknown_process",
+            "access_denied"
+          ],
+          "side_effects_vi": "Chỉ trả PID/resource metadata của own instance, không dump host user data."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Provision sandbox per instance",
+          "steps": [
+            "Canonicalize application-support root và verify owner/mode.",
+            "Tạo runtime/data/log/staging/shared/socket directories với permission 0700 hoặc policy ro.",
+            "Ghi HostIsolationPolicy/InstanceSandbox atomic và lock instance_id.",
+            "Không tạo global public listener; mọi endpoint chờ session_epoch."
+          ]
+        },
+        {
+          "name_vi": "Boot isolated runtime",
+          "steps": [
+            "Verify RuntimeSlot/build digest, BootPlan revision và path allowlist.",
+            "Tạo SessionIdentity/epoch-bound socket paths, process group và ServiceLease.",
+            "Spawn QEMU/renderer/ADB với env allowlist, cwd hợp lệ, no raw user shell.",
+            "QmpControlBroker negotiate greeting/capabilities rồi expose typed commands.",
+            "S16/S20 nhận endpoint qua broker; S24 theo dõi PID/start_token/heartbeat."
+          ]
+        },
+        {
+          "name_vi": "Giữ root và memory reader trong guest",
+          "steps": [
+            "S13/S20 khai báo GuestRootBoundary theo image policy và capability.",
+            "macOS CLI gọi S24 broker bằng typed request, gắn session_epoch/boot/config.",
+            "Broker chuyển request qua S20 ADB/guestagent tới service root trong guest.",
+            "Guest đọc maps/process memory trong guest scope, giới hạn address/bytes và trả bounded result.",
+            "Host chỉ giữ result/artifact đã policy cho phép; không dùng ptrace/process_vm_readv lên process macOS."
+          ]
+        },
+        {
+          "name_vi": "Shared folder an toàn",
+          "steps": [
+            "S07 đưa source path đã canonicalize vào HostMount.",
+            "HostFileBroker reject symlink/hardlink escape và source ngoài approved root.",
+            "Mount virtfs/9P hoặc service backend với tag per instance/epoch, ro mặc định.",
+            "On stop/epoch change unmount và invalidate guest file handles; không tái dùng mount cũ."
+          ]
+        },
+        {
+          "name_vi": "Camera, microphone và location capability",
+          "steps": [
+            "UI xin macOS consent riêng theo device kind.",
+            "DeviceCapabilityBroker tạo scoped capability/socket, không giao raw descriptor cho guest.",
+            "Guest nhận stream/location projection theo policy; deny thì guest vẫn boot nếu feature optional.",
+            "Thu hồi capability khi epoch đổi, stop hoặc consent revoke."
+          ]
+        },
+        {
+          "name_vi": "QMP/port/socket isolation",
+          "steps": [
+            "Reserve socket path/loopback port theo instance+epoch và check owner.",
+            "Broker xác thực capability, QMP greeting và allowlisted command.",
+            "S16/S20 chỉ nhận typed endpoint; public bind bị reject.",
+            "CrashReaper đóng endpoint cũ trước khi cấp endpoint mới."
+          ]
+        },
+        {
+          "name_vi": "Crash, stop và update recovery",
+          "steps": [
+            "Nhận lifecycle/crash event; mark sandbox draining và block command mới.",
+            "Kill switch network rồi terminate process group theo start_token.",
+            "Close QMP/ADB/agent/device sockets, unmount shared folder, release ServiceLease.",
+            "Persist ReapSummary; giữ guest disks/profile, không xóa data để che lỗi.",
+            "S23 chỉ thay slot sau sandbox clean hoặc explicit recovery policy."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/sandbox/policy.json",
+          "contents_vi": "HostIsolationPolicy và policy revision; không credential.",
+          "lifecycle_vi": "Tồn tại theo instance; thay đổi nhạy cảm cần stopped_only hoặc consent."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/sandbox/manifest.json",
+          "contents_vi": "InstanceSandbox paths, owner/mode hashes, active session/epoch và schema.",
+          "lifecycle_vi": "Atomic update; startup reconcile nếu process/socket không còn."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/processes.json",
+          "contents_vi": "HostProcess logical IDs, pid/pgid/start_token, executable digest, ServiceLease.",
+          "lifecycle_vi": "Ephemeral theo epoch; giữ reap summary sau stop."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/sockets/",
+          "contents_vi": "QMP/ADB/guestagent/device socket paths mode 0700; không chứa raw auth token.",
+          "lifecycle_vi": "Xóa sau close/reap; stale socket không reuse."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/shared/",
+          "contents_vi": "Host/guest shared root nếu user bật; files chịu HostFileBroker policy.",
+          "lifecycle_vi": "Tồn tại theo instance; mount handle không tồn tại sau epoch đổi."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/mounts/{session_epoch}-{boot_id}.json",
+          "contents_vi": "HostMount source/tag/access/backend/state; không follow path ngoài allowlist.",
+          "lifecycle_vi": "Unmount rồi immutable summary; xóa handle runtime."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/capabilities/{session_epoch}.json",
+          "contents_vi": "Capability refs/device consent state đã redact.",
+          "lifecycle_vi": "Expire khi stop/consent revoke; secret/raw descriptors ở OS broker."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/logs/isolation/{date}.jsonl",
+          "contents_vi": "HostAuditEvent append-only cho allow/deny/reap/block.",
+          "lifecycle_vi": "Retention hữu hạn; không log raw path/token/payload."
+        },
+        {
+          "path_template": "macOS Keychain item com.androidemulator.isolation.{instance_id}",
+          "contents_vi": "Scoped auth refs/bookmarks/capability secrets nếu cần; không filesystem plaintext.",
+          "lifecycle_vi": "Revoked khi instance remove hoặc policy reset."
+        }
+      ],
+      "depends_on": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S13",
+        "S14",
+        "S15",
+        "S16",
+        "S17",
+        "S18",
+        "S19",
+        "S20",
+        "S23"
+      ],
+      "failure_modes_vi": [
+        "Sandbox path không private, owner/mode sai hoặc root collision: block boot, không tự chmod/chown sang quyền rộng.",
+        "Executable digest/signature không khớp active slot: không spawn; báo S23 quarantine.",
+        "Socket/port bind không loopback, auth thiếu hoặc epoch stale: reject và audit, không expose LAN/public.",
+        "Symlink/hardlink/path escape trong shared folder: deny operation, unmount nếu cần, giữ audit; không resolve mù.",
+        "QMP command không allowlist hoặc response malformed: close broker/request, không pass raw monitor.",
+        "Guest root/reader unavailable: báo guest_root_unavailable/reader_denied; không nâng host root và không đọc host process memory.",
+        "PID reuse không chắc chắn hoặc process group stuck: không kill PID mù; xác minh start_token rồi escalate/reap an toàn.",
+        "Shared mount/device broker lỗi: guest tiếp tục boot chỉ khi feature optional; feature required thì transaction fail rõ.",
+        "macOS privacy consent bị từ chối: revoke capability; không giả camera/mic/location data.",
+        "QEMU crash/power loss: kill switch, close/reap, mark sandbox crashed và giữ disks; startup reconcile trước reattach."
+      ],
+      "acceptance_vi": [
+        "Hai instance không đọc filesystem, socket, QMP, port hoặc shared mount của nhau; path/FD/handle có instance_id+session_epoch fence.",
+        "Normal boot không cần host root; mọi helper đặc quyền nếu có là explicit, signed, scoped và không thay thế guest root.",
+        "ADB/guestagent/QMP/device broker chỉ loopback/Unix 0700, auth per session; public bind test bị reject.",
+        "Root và memory reader chạy trong Android guest; fixture test đọc process memory guest được qua broker trong giới hạn, còn host process memory luôn bị chặn.",
+        "Symlink/hardlink traversal, PID reuse, stale epoch, crash cleanup và port collision đều có test chứng minh không escape boundary.",
+        "Camera/mic/location chỉ cấp sau consent; revoke/stop làm capability expire và guest không giữ raw host descriptor.",
+        "QEMU/renderer/ADB process đều nằm process group riêng, có executable digest/env allowlist/resource limits và được reaped không giết nhầm process khác."
+      ],
+      "unknowns_vi": [
+        "Static MuMu evidence cho hypervisor entitlement, vmnet/libslirp, virtfs tags, QMP strings và camera/mic/location entitlements; chưa chứng minh runtime chọn đường nào.",
+        "macOS App Sandbox, vmnet entitlement/helper và quy trình distribution thực tế của sản phẩm mới cần spike; Hypervisor entitlement không tự cung cấp Android.",
+        "QEMU 9P mapped-xattr có semantics khác backend shared-folder service; cần test symlink, permission, performance và crash consistency.",
+        "Host renderer Metal/IOSurface có thể cần shared memory/FD ngoài policy filesystem; exact handle ownership chưa được runtime-trace.",
+        "Guest root service và process-memory reader là design requirement; static MuMu root strings/selected guest uid=0 không chứng minh implementation này hoặc mọi profile.",
+        "Camera/microphone/location permission declarations của artifact là static evidence, không phải proof passthrough hoạt động."
+      ],
+      "source_ids": [
+        "mumu_runtime_static",
+        "mumu_guest_readonly",
+        "mumu_file_transfer",
+        "mumu_storage_directory",
+        "mumu_connect_adb",
+        "apple_hypervisor",
+        "apple_virtualization",
+        "apple_vmnet",
+        "apple_notarization",
+        "qemu_qmp",
+        "qemu_qmp_reference",
+        "android_adb"
+      ],
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "SessionIdentity",
+        "IdentityBundle",
+        "AgentEnvelope"
+      ]
+    }
+  ]
+}

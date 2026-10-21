@@ -1,0 +1,13 @@
+# The daemon is part of the fixed MeoMeoPlayer userdebug product. It stays in
+# the same Android guest as Play Store/GMS when an operator-provided signed
+# bundle is installed; enabling root never selects another image or reboots.
+on post-fs-data
+    mkdir /data/misc/meomeorootd 0700 root root
+    restorecon_recursive /data/misc/meomeorootd
+
+service meomeorootd /system/bin/meomeorootd
+    class late_start
+    user root
+    group root system
+    socket meomeorootd stream+listen 0666 root root
+    seclabel u:r:meomeorootd:s0

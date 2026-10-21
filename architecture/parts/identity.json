@@ -1,0 +1,2487 @@
+{
+  "schema_version": "0.1.0",
+  "date": "2026-10-15",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "status": "architecture_design_only",
+  "canonical_record_refs": [
+    {
+      "name": "DeviceProfile",
+      "ref": "this_file#/structures/S10/records/DeviceProfile",
+      "owner_structure_id": "S10",
+      "use_vi": "Canonical chi tiết của profile thiết bị; các part khác chỉ tham chiếu profile_id và effective values."
+    },
+    {
+      "name": "IdentityBundle",
+      "ref": "architecture/common-contracts.json#/shared_records/IdentityBundle",
+      "extension_records": [
+        "this_file#/structures/S11/records/HardwareIdentity",
+        "this_file#/structures/S11/records/VirtualModemIdentity",
+        "this_file#/structures/S11/records/SimSlot",
+        "this_file#/structures/S11/records/VirtualSimProfile",
+        "this_file#/structures/S11/records/SubscriptionRecord",
+        "this_file#/structures/S11/records/LinkIdentity"
+      ],
+      "use_vi": "Giữ graph hardware/logical_modems/sim_slots/sim_profiles/links/app_scope_policy của common contract; các record extension định nghĩa kiểu và quan hệ, không flatten thành hai trường IMEI1/IMEI2."
+    },
+    {
+      "name": "IdentifierObservation",
+      "ref": "architecture/common-contracts.json#/shared_records/IdentifierObservation",
+      "use_vi": "Base observation dùng chung cho S05/S11/S12; local records chỉ thêm fields authority-specific, không lặp session/value/result semantics."
+    },
+    {
+      "name": "InstanceSpec",
+      "ref": "architecture/common-contracts.json#/shared_records/InstanceSpec",
+      "use_vi": "Chỉ tham chiếu; identity dùng profile_refs, identity_seed_ref và configuration của canonical contract."
+    },
+    {
+      "name": "ResolvedConfig",
+      "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+      "use_vi": "Chỉ tham chiếu; S10/S11/S12/S21 thêm extension diagnostics, không tạo active_revision/config_revision thứ hai."
+    },
+    {
+      "name": "BootPlan",
+      "ref": "architecture/common-contracts.json#/shared_records/BootPlan",
+      "use_vi": "Chỉ tham chiếu; profile compiler bổ sung artifact extension và identity_bundle_ref theo cùng session."
+    },
+    {
+      "name": "SessionIdentity",
+      "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+      "use_vi": "Chỉ tham chiếu; boot_id là UUID do guest kernel báo, session_epoch do host tăng sau start/restore/reattach, config_revision là active acknowledgement."
+    },
+    {
+      "name": "GoogleTrustObservation",
+      "ref": "this_file#/structures/S21/records/GoogleTrustObservation",
+      "owner_structure_id": "S21",
+      "use_vi": "Aggregate typed references tới các Google observations cùng SessionIdentity/timestamp/provenance; không có synthetic trusted boolean."
+    }
+  ],
+  "sources": [
+    {
+      "id": "local_mumu_google_static",
+      "title": "Read-only static inspection of MuMuPlayer Pro Google, profile and runtime artifacts",
+      "url": "research/mumu-inspection/google-static.json"
+    },
+    {
+      "id": "local_mumu_guest_property_configs",
+      "title": "Read-only inspection of MuMu guest property and per-application configuration files",
+      "url": "research/mumu-inspection/guest-property-configs.json"
+    },
+    {
+      "id": "android_build_api",
+      "title": "Android Build API",
+      "url": "https://developer.android.com/reference/android/os/Build"
+    },
+    {
+      "id": "android12_device_properties_attestation",
+      "title": "Android 12 device-properties attestation",
+      "url": "https://developer.android.com/about/versions/12/features"
+    },
+    {
+      "id": "aosp_configuration",
+      "title": "AOSP configuration overview",
+      "url": "https://source.android.com/docs/core/architecture/configuration"
+    },
+    {
+      "id": "aosp_system_properties",
+      "title": "AOSP system properties and property contexts",
+      "url": "https://source.android.com/docs/core/architecture/configuration/add-system-properties"
+    },
+    {
+      "id": "aosp_sysprop_apis",
+      "title": "AOSP system property APIs",
+      "url": "https://source.android.com/docs/core/architecture/configuration/sysprops-apis"
+    },
+    {
+      "id": "aosp_device_identifiers",
+      "title": "AOSP device identifier access restrictions",
+      "url": "https://source.android.com/docs/core/connect/device-identifiers"
+    },
+    {
+      "id": "telephony_manager_api",
+      "title": "Android TelephonyManager API",
+      "url": "https://developer.android.com/reference/android/telephony/TelephonyManager"
+    },
+    {
+      "id": "subscription_manager_api",
+      "title": "Android SubscriptionManager API",
+      "url": "https://developer.android.com/reference/android/telephony/SubscriptionManager"
+    },
+    {
+      "id": "subscription_info_api",
+      "title": "Android SubscriptionInfo API",
+      "url": "https://developer.android.com/reference/android/telephony/SubscriptionInfo"
+    },
+    {
+      "id": "aosp_telephony_architecture",
+      "title": "AOSP frameworks/opt/telephony architecture notes",
+      "url": "https://android.googlesource.com/platform/frameworks/opt/telephony/+/76580f91a7f09c5805a42439338e0c1164c40570/README.txt"
+    },
+    {
+      "id": "aosp_radio_hal_1_6",
+      "title": "AOSP Radio HAL 1.6 IRadio interface",
+      "url": "https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/radio/1.6/IRadio.hal"
+    },
+    {
+      "id": "android12_cdd",
+      "title": "Android 12 Compatibility Definition Document",
+      "url": "https://source.android.com/docs/compatibility/12/android-12-cdd"
+    },
+    {
+      "id": "gsma_device_identifier_api",
+      "title": "GSMA Open Gateway device identifier API reference",
+      "url": "https://open-gateway.gsma.com/docs/device-identifier/api-reference"
+    },
+    {
+      "id": "gsma_ts06_current",
+      "title": "GSMA TS.06 IMEI allocation and approval process landing page",
+      "url": "https://www.gsma.com/get-involved/working-groups/gsma_resources/ts-06/"
+    },
+    {
+      "id": "gsma_imei_database",
+      "title": "GSMA IMEI Database and TAC allocation",
+      "url": "https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/"
+    },
+    {
+      "id": "gsma_eid_sgp02",
+      "title": "GSMA SGP.02 eUICC technical specification",
+      "url": "https://www.gsma.com/esim/wp-content/uploads/2023/02/SGP.02-v4.3.pdf"
+    },
+    {
+      "id": "settings_secure_api",
+      "title": "Settings.Secure API and ANDROID_ID",
+      "url": "https://developer.android.com/reference/android/provider/Settings.Secure"
+    },
+    {
+      "id": "android_identifier_guidance",
+      "title": "Android best practices for unique identifiers",
+      "url": "https://developer.android.com/identity/user-data-ids"
+    },
+    {
+      "id": "android_app_set_id",
+      "title": "Android App Set ID guidance",
+      "url": "https://developer.android.com/identity/app-set-id"
+    },
+    {
+      "id": "gms_advertising_id_client",
+      "title": "Google Play services AdvertisingIdClient API",
+      "url": "https://developers.google.com/android/reference/com/google/android/gms/ads/identifier/AdvertisingIdClient"
+    },
+    {
+      "id": "gms_app_set_id_client",
+      "title": "Google Play services AppSetIdClient API",
+      "url": "https://developers.google.com/android/reference/com/google/android/gms/appset/AppSetIdClient"
+    },
+    {
+      "id": "wifi_info_api",
+      "title": "Android WifiInfo API",
+      "url": "https://developer.android.com/reference/android/net/wifi/WifiInfo"
+    },
+    {
+      "id": "bluetooth_adapter_api",
+      "title": "Android BluetoothAdapter API",
+      "url": "https://developer.android.com/reference/android/bluetooth/BluetoothAdapter"
+    },
+    {
+      "id": "android12_bluetooth_permissions",
+      "title": "Android 12 Bluetooth permission changes",
+      "url": "https://developer.android.com/about/versions/12/behavior-changes-12"
+    },
+    {
+      "id": "play_integrity_verdicts",
+      "title": "Play Integrity verdicts",
+      "url": "https://developer.android.com/google/play/integrity/verdicts"
+    },
+    {
+      "id": "play_integrity_setup",
+      "title": "Play Integrity setup",
+      "url": "https://developer.android.com/google/play/integrity/setup"
+    },
+    {
+      "id": "key_attestation",
+      "title": "Android key and ID attestation",
+      "url": "https://developer.android.com/privacy-and-security/security-key-attestation"
+    },
+    {
+      "id": "widevine_overview",
+      "title": "Widevine DRM overview",
+      "url": "https://developers.google.com/widevine/drm/overview"
+    },
+    {
+      "id": "google_uncertified_warning",
+      "title": "Google warning for uncertified Android devices",
+      "url": "https://www.google.com/android/uncertified/warningauto"
+    },
+    {
+      "id": "android_sdk_terms",
+      "title": "Android Studio and SDK terms",
+      "url": "https://developer.android.com/studio/terms"
+    }
+  ],
+  "structures": [
+    {
+      "id": "S10",
+      "key": "device_profile",
+      "name_vi": "Hồ sơ thiết bị và profile hiệu lực",
+      "purpose_vi": "Mô tả bộ giá trị build/model/capability mà framework và app nhìn thấy, rồi biên dịch chúng cùng HAL/backend tương ứng. Profile không tự tạo OEM identity, GSMA TAC, modem thật, Google certification, KeyMint attestation hoặc Play Integrity verdict.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "ProfileCatalog",
+          "side": "host",
+          "proposed_path": "Profiles/models/DeviceProfileCatalog",
+          "responsibility_vi": "Lưu DeviceProfile theo profile_id/profile_revision, model, brand, manufacturer, device, product, ABI, SoC description, display và capability. Evidence MuMu cho thấy model catalogue và các profile Samsung/Xiaomi/Pixel dạng này tồn tại; đó chỉ là static evidence."
+        },
+        {
+          "name": "ProfileValidator",
+          "side": "host",
+          "proposed_path": "Tools/ProfileCompiler/ProfileValidator",
+          "responsibility_vi": "Kiểm tra quan hệ nội bộ giữa model, brand, manufacturer, device, product, fingerprint, release, SDK, ABI, security patch và capability; phân biệt format/coherence với external certification."
+        },
+        {
+          "name": "VersionedPropertyCompiler",
+          "side": "host",
+          "proposed_path": "Tools/ProfileCompiler/VersionedPropertyCompiler",
+          "responsibility_vi": "Biên dịch DeviceProfile, InstanceSpec canonical và app rule thành ResolvedConfig extension, BootPlan extension, sysprop seed, framework profile context và HAL bindings có compiler_version/provenance."
+        },
+        {
+          "name": "BuildIdentityProvider",
+          "side": "guest_system",
+          "proposed_path": "Android/system/profile-service và guest/frameworks/base/core/java/android/os",
+          "responsibility_vi": "Cung cấp Build/system-property values từ boot artifact và sysprop API. Không cho app sửa trực tiếp ro.*; property context/SELinux và partition ownership phải cùng revision."
+        },
+        {
+          "name": "HardwareAndHalProfileBridge",
+          "side": "guest_hal",
+          "proposed_path": "Android/system/profile-service/hal-bridge",
+          "responsibility_vi": "Đưa capability/profile values đến HAL và service có authority phần cứng ảo. Serial, modem, Wi-Fi/Bluetooth và KeyMint evidence vẫn thuộc module riêng, không được suy ra chỉ từ DeviceProfile."
+        },
+        {
+          "name": "PerAppProfileResolver",
+          "side": "host_guest",
+          "proposed_path": "HostServices/ControlPlane/AppProfileResolver và guest/system_server/profile-context",
+          "responsibility_vi": "Giải quyết requested/effective profile theo package, signing certificate, installer, user và rule revision. Evidence MuMu có app-specific property maps; design phải ghi exact match/provenance và không dùng rule để đổi modem hoặc attestation."
+        },
+        {
+          "name": "EffectiveConfigDiagnostics",
+          "side": "host_guest",
+          "proposed_path": "HostServices/Diagnostics/EffectiveProfile",
+          "responsibility_vi": "Trả requested value, effective value, source, compiler version, config_revision, app scope, lifecycle và mismatch. Diagnostics là read-only observation."
+        }
+      ],
+      "record_refs": [
+        {
+          "name": "InstanceSpec",
+          "ref": "architecture/common-contracts.json#/shared_records/InstanceSpec",
+          "use_vi": "Đọc profile_refs, configuration và identity_seed_ref; không định nghĩa lại fields."
+        },
+        {
+          "name": "ResolvedConfig",
+          "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+          "use_vi": "Dùng active_revision, effective_values, provenance, capabilities và pending_changes canonical. Live apply có thể đổi active_revision mà không reboot nếu field cho phép."
+        },
+        {
+          "name": "BootPlan",
+          "ref": "architecture/common-contracts.json#/shared_records/BootPlan",
+          "use_vi": "Profile compiler chỉ bổ sung extension; BootPlan canonical giữ session, artifact_lock, machine và identity_bundle_ref."
+        },
+        {
+          "name": "SessionIdentity",
+          "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+          "use_vi": "Không tạo boot_id host mới; guest kernel báo boot_id. session_epoch tăng khi host start/restore/reattach."
+        }
+      ],
+      "records": [
+        {
+          "name": "DeviceProfile",
+          "canonical_owner": "S10",
+          "fields": [
+            {
+              "name": "profile_id",
+              "type": "UUID_or_stable_string",
+              "origin": "ProfileCatalog",
+              "mutability": "immutable",
+              "constraints_vi": "Định danh profile; đổi nội dung phải tạo profile_revision mới. Không chứa IMEI, private key hoặc Google credential."
+            },
+            {
+              "name": "profile_revision",
+              "type": "integer >= 1",
+              "origin": "ProfileCatalog",
+              "mutability": "immutable",
+              "constraints_vi": "Pin vào InstanceSpec.profile_refs và compiler output; không đổi âm thầm trong một active revision."
+            },
+            {
+              "name": "brand",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Giá trị app-visible tương ứng Build.BRAND; phải kiểm tra chéo với manufacturer/model/fingerprint. Không phải bằng chứng OEM."
+            },
+            {
+              "name": "manufacturer",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Tương ứng Build.MANUFACTURER; không tự chứng minh thiết bị được hãng sản xuất hoặc đăng ký."
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Tương ứng Build.MODEL; tên model thương mại chỉ là profile metadata."
+            },
+            {
+              "name": "device",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Tương ứng Build.DEVICE; phải nhất quán với product/fingerprint của image."
+            },
+            {
+              "name": "product",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Tương ứng Build.PRODUCT và product partition surface nếu image dùng field này."
+            },
+            {
+              "name": "build_fingerprint",
+              "type": "string",
+              "origin": "VersionedPropertyCompiler",
+              "mutability": "reboot_required",
+              "constraints_vi": "Chuỗi nhận diện build được tạo từ image/profile metadata; framework/app phải coi là opaque. release-keys không đồng nghĩa Google certification."
+            },
+            {
+              "name": "build_id",
+              "type": "string",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Phải khớp build thực được đóng gói."
+            },
+            {
+              "name": "build_type",
+              "type": "enum(user,userdebug,eng,other)",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Phải khớp image/debug policy; không sửa live để thay đổi trust boundary."
+            },
+            {
+              "name": "build_tags",
+              "type": "string",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Provenance của build; không phải chứng nhận Google."
+            },
+            {
+              "name": "release",
+              "type": "string",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Android release mà framework thật sự chạy."
+            },
+            {
+              "name": "sdk_int",
+              "type": "integer",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Phải khớp framework API level; target baseline của map này là Android 12/API 32."
+            },
+            {
+              "name": "security_patch",
+              "type": "date_string_or_null",
+              "origin": "BuildMetadata",
+              "mutability": "reboot_required",
+              "constraints_vi": "Phải phản ánh image patch; ngày khai báo không chứng minh patch đã được áp dụng trên phần cứng."
+            },
+            {
+              "name": "abi_list",
+              "type": "array<string>",
+              "origin": "GuestRuntimeAndImage",
+              "mutability": "reboot_required",
+              "constraints_vi": "Phải khớp binary/runtime đã cài, đặc biệt arm64-v8a và compatibility ABI."
+            },
+            {
+              "name": "hardware",
+              "type": "string",
+              "origin": "VirtualHardwareBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "Mô tả virtual hardware; không được khai báo như chip vật lý nếu chỉ có QEMU/HVF."
+            },
+            {
+              "name": "soc_manufacturer",
+              "type": "string_or_null",
+              "origin": "VirtualHardwareBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "Chỉ điền khi backend có mô hình tương ứng; không bịa từ model catalogue."
+            },
+            {
+              "name": "soc_model",
+              "type": "string_or_null",
+              "origin": "VirtualHardwareBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "Tên mô hình virtual SoC; không tự tạo KeyMint/OEMCrypto capability."
+            },
+            {
+              "name": "display_profile",
+              "type": "object",
+              "origin": "ProfileCatalog",
+              "mutability": "reboot_required",
+              "constraints_vi": "Resolution/density/rotation phải khớp display HAL và renderer; app overlay không được đổi global display giữa phiên."
+            },
+            {
+              "name": "telephony_capability_ref",
+              "type": "CapabilityRef_or_null",
+              "origin": "S11.VirtualModemBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "Profile chỉ tham chiếu capability; S11 vẫn là nguồn sự thật của modem/slot/subscription."
+            },
+            {
+              "name": "property_compiler_ref",
+              "type": "VersionedArtifactRef",
+              "origin": "VersionedPropertyCompiler",
+              "mutability": "immutable",
+              "constraints_vi": "Pin compiler version/digest để reproducible; không dùng ad-hoc build.prop edits."
+            },
+            {
+              "name": "external_status_ref",
+              "type": "ObservationRef_or_null",
+              "origin": "S21.GoogleDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ trỏ tới status quan sát được; DeviceProfile không nhận field certified=true làm input."
+            }
+          ]
+        },
+        {
+          "name": "AppProfileRule",
+          "fields": [
+            {
+              "name": "rule_id",
+              "type": "string",
+              "origin": "ProfileCatalog",
+              "mutability": "immutable",
+              "constraints_vi": "Rule versioned; không sửa nội dung trong active revision."
+            },
+            {
+              "name": "package_match",
+              "type": "exact_package_or_bounded_pattern",
+              "origin": "UserOrProfileCatalog",
+              "mutability": "stopped_only",
+              "constraints_vi": "Phải ghi rõ exact/pattern scope; ưu tiên exact package và signing certificate để tránh áp dụng nhầm app."
+            },
+            {
+              "name": "signing_certificate_digest",
+              "type": "sha256_or_null",
+              "origin": "PackageManagerObservation",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nếu có thì bắt buộc match; không coi package name một mình là authority identity."
+            },
+            {
+              "name": "requested_profile_ref",
+              "type": "VersionedArtifactRef",
+              "origin": "ProfileCatalog",
+              "mutability": "stopped_only",
+              "constraints_vi": "Chỉ profile surface được phép overlay; S11 modem, S21 attestation và provider IDs giữ authority riêng."
+            },
+            {
+              "name": "scope",
+              "type": "enum(build_surface_only,framework_context,diagnostic_only)",
+              "origin": "Policy",
+              "mutability": "immutable",
+              "constraints_vi": "Không có scope rewrite_key_attestation hoặc rewrite_virtual_modem."
+            }
+          ]
+        },
+        {
+          "name": "ProfileEffectiveObservation",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "CanonicalSessionIdentity",
+              "mutability": "read_only",
+              "constraints_vi": "Observation phải gắn instance_id, session_epoch, guest-kernel boot_id và active config_revision."
+            },
+            {
+              "name": "package_name",
+              "type": "string_or_null",
+              "origin": "PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Null nếu observation là global framework value."
+            },
+            {
+              "name": "requested_values",
+              "type": "map<string,JSONValue>",
+              "origin": "InstanceSpecOrAppProfileRule",
+              "mutability": "read_only",
+              "constraints_vi": "Giữ nguyên yêu cầu đầu vào để so sánh."
+            },
+            {
+              "name": "effective_values",
+              "type": "map<string,JSONValue>",
+              "origin": "GuestFrameworkAndHALObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Giá trị app/framework thật sự quan sát được; không lấy compiler output làm proof."
+            },
+            {
+              "name": "provenance",
+              "type": "map<string,ValueOrigin>",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Mỗi field nêu profile_catalog, boot_seed, framework, HAL, virtual_modem, GMS hoặc unknown."
+            },
+            {
+              "name": "mismatches",
+              "type": "array<string>",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Mismatch phải báo, không tự sửa bằng live property write."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "resolve_device_profile",
+          "direction": "S02_control_plane_to_S10_profile_compiler",
+          "request": "canonical InstanceSpec, profile_id/profile_revision, host_guest capabilities, package context optional",
+          "response": "DeviceProfile, ResolvedConfig extension, provenance and pending_changes",
+          "errors": [
+            "profile_not_found",
+            "profile_revision_not_found",
+            "coherence_conflict",
+            "unsupported_capability",
+            "package_rule_certificate_mismatch"
+          ],
+          "side_effects_vi": "Chỉ tạo resolved artifact; không đổi Build values của VM đang chạy."
+        },
+        {
+          "name": "compile_profile_boot_extension",
+          "direction": "S10_to_S03_boot_plan_compiler",
+          "request": "DeviceProfile, canonical ResolvedConfig, canonical IdentityBundle reference, compiler version",
+          "response": "profile boot extension, property seed reference, HAL bindings, diagnostics digest",
+          "errors": [
+            "identity_bundle_missing",
+            "property_context_missing",
+            "hal_binding_missing",
+            "stale_active_revision"
+          ],
+          "side_effects_vi": "Artifact có hiệu lực lần boot mới; không patch raw build.prop đang chạy."
+        },
+        {
+          "name": "apply_live_profile_config",
+          "direction": "S10_to_S02_S03_runtime",
+          "request": "canonical ChangeSet với field mutability=live, expected active_revision, session",
+          "response": "updated ResolvedConfig.active_revision and updated SessionIdentity.config_revision",
+          "errors": [
+            "stale_revision",
+            "field_requires_reboot",
+            "session_mismatch",
+            "framework_ack_timeout"
+          ],
+          "side_effects_vi": "Có thể tăng config_revision mà không đổi boot_id/session_epoch; chỉ áp dụng field live được platform xác nhận."
+        },
+        {
+          "name": "resolve_per_app_profile",
+          "direction": "S10_package_context_to_profile_resolver",
+          "request": "package_name, signing_certificate_digest, installer, user_id, base profile",
+          "response": "effective profile context, matched rule, diagnostics and restricted fields",
+          "errors": [
+            "package_not_installed",
+            "certificate_mismatch",
+            "ambiguous_rule",
+            "identity_surface_forbidden"
+          ],
+          "side_effects_vi": "Không đổi global modem identity, SIM/subscription, KeyMint evidence hoặc Google state."
+        },
+        {
+          "name": "observe_effective_profile",
+          "direction": "diagnostic_client_to_S10_guest_probe",
+          "request": "SessionIdentity, package context optional, requested field set",
+          "response": "ProfileEffectiveObservation",
+          "errors": [
+            "unknown_boot",
+            "permission_redacted",
+            "provider_unavailable"
+          ],
+          "side_effects_vi": "Read-only observation."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Resolve và compile profile",
+          "steps": [
+            "Đọc DeviceProfile pinned trong InstanceSpec.profile_refs.",
+            "Validate brand, manufacturer, model, device, product, fingerprint, release, SDK, ABI và security patch.",
+            "Đọc canonical IdentityBundle reference để biết modem/HAL/link capability; không copy IMEI vào profile.",
+            "Tạo ResolvedConfig extension với compiler version, source map và pending changes.",
+            "Nếu field boot-time, tạo BootPlan extension chứa sysprop seed và HAL bindings; nếu field live, dùng apply_live_profile_config.",
+            "Sau boot, đọc lại Build/framework/HAL values và ghi ProfileEffectiveObservation.",
+            "Nếu effective value khác requested hoặc source backend, báo mismatch; không tự sửa live."
+          ]
+        },
+        {
+          "name_vi": "Per-app effective profile",
+          "steps": [
+            "Resolve package, signing certificate, installer và user context.",
+            "Match AppProfileRule có priority/provenance rõ ràng.",
+            "Áp dụng profile surface được cho phép ở framework context hoặc app diagnostic.",
+            "Giữ S11 modem/subscription và S21 attestation/provider result ở authority riêng.",
+            "Ghi requested/effective/source cho app để có thể giải thích vì sao app nhìn thấy giá trị đó."
+          ]
+        },
+        {
+          "name_vi": "Đổi profile trong khi giữ session",
+          "steps": [
+            "Tạo ChangeSet với expected active_revision canonical.",
+            "Nếu tất cả fields là live, runtime ack revision mới mà không reboot; session_epoch và guest kernel boot_id giữ nguyên.",
+            "Nếu có field reboot_required, ghi pending_changes và chờ VM stopped/reboot.",
+            "Không coi config_revision mới là boot_id mới."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/config/revisions/{revision}/device-profile.json",
+          "contents_vi": "DeviceProfile pinned, compiler version, profile source/digest và validation report.",
+          "lifecycle_vi": "Immutable theo revision; không sửa tại chỗ."
+        },
+        {
+          "path_template": "instances/{instance_id}/config/revisions/{revision}/profile-compiler-output.json",
+          "contents_vi": "Property seed reference, HAL bindings, app rule digest, provenance và pending changes.",
+          "lifecycle_vi": "Immutable artifact; được tham chiếu bởi canonical BootPlan/ResolvedConfig."
+        },
+        {
+          "path_template": "instances/{instance_id}/config/app-profile-rules/{revision}.json",
+          "contents_vi": "Package/signing certificate/installer rules, requested profile refs, scope và priority.",
+          "lifecycle_vi": "Versioned; đổi rule tạo revision mới."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/effective-profile.jsonl",
+          "contents_vi": "ProfileEffectiveObservation theo package/caller, source, permission và mismatch.",
+          "lifecycle_vi": "Append-only theo session; config live apply ghi config_revision mới trong cùng boot."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S05",
+        "S06"
+      ],
+      "failure_modes_vi": [
+        "Model/brand/fingerprint nhìn hợp lệ nhưng không cùng image; validator phải reject hoặc đánh dấu mismatch.",
+        "Chỉ sửa build.prop làm Build thay đổi nhưng HAL, framework cache, modem hoặc attestation vẫn giữ giá trị cũ.",
+        "App-specific rule broad hơn expected và áp dụng nhầm package; exact package/signing certificate diagnostics phải bắt được.",
+        "Profile có release-keys hoặc tên OEM nhưng bị hiểu nhầm là Play Protect certified.",
+        "config_revision live apply bị dùng thay boot_id/session_epoch, làm stale handle không bị fencing.",
+        "Effective Build values khác profile compiler output nhưng không có observation/provenance."
+      ],
+      "acceptance_vi": [
+        "DeviceProfile được pin bằng profile_id/profile_revision và coherence-check được brand/model/build/ABI.",
+        "Mọi field reboot_required đều đi qua canonical pending_changes và BootPlan mới; field live chỉ đổi sau runtime ack.",
+        "Không có raw build.prop mutation làm đường chính; framework/HAL/backend nhận cùng một versioned plan.",
+        "Per-app rule có package/signing scope và effective diagnostics.",
+        "S10 không có cờ hoặc API đặt được Google certification, Play Integrity hoặc KeyMint validity.",
+        "SessionIdentity dùng boot_id guest kernel và session_epoch host đúng common contract."
+      ],
+      "unknowns_vi": [
+        "Static MuMu evidence chứng minh catalogue/profile rules và guest properties tồn tại, không chứng minh rule nào đang active trong mọi runtime.",
+        "Profile model thương mại không cung cấp OEM hardware identity, Google-issued credential hoặc hardware-backed KeyMint.",
+        "Property context/partition layout cụ thể phụ thuộc Android 12 image fork và vendor implementation chưa được chốt.",
+        "Cơ chế app-visible profile overlay an toàn cần được thử nghiệm trên framework fork; thiết kế hiện tại chỉ quy định authority và diagnostics."
+      ],
+      "source_ids": [
+        "local_mumu_google_static",
+        "local_mumu_guest_property_configs",
+        "android_build_api",
+        "android12_device_properties_attestation",
+        "aosp_configuration",
+        "aosp_system_properties",
+        "aosp_sysprop_apis"
+      ]
+    },
+    {
+      "id": "S11",
+      "key": "identity_telephony",
+      "name_vi": "Danh tính hardware, modem, SIM, slot và subscription",
+      "purpose_vi": "Cung cấp graph identity có authority rõ: hardware serial → logical modem/IMEI → SIM slot → virtual UICC profile → framework subscription. Android 12/API 32 phải đi qua TelephonyManager/SubscriptionManager → Binder/com.android.phone/RIL → Radio HAL 1.6 → virtual modem; không chỉ sửa build.prop.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "IdentityCoordinator",
+          "side": "host_control_plane",
+          "proposed_path": "HostServices/ControlPlane/IdentityCoordinator",
+          "responsibility_vi": "Đọc canonical InstanceSpec.identity_seed_ref, tạo/lưu IdentityBundle theo identity_epoch, validate uniqueness/provenance và dựng explicit IdentityChangePlan."
+        },
+        {
+          "name": "VirtualModemBackend",
+          "side": "host_guest",
+          "proposed_path": "Android/vendor/virtual-radio và Runtime/VirtualModem",
+          "responsibility_vi": "Nguồn sự thật của logical modems, IMEI/IMEISV/MEID capability, radio state, registration state và modem-to-slot mapping; không giả vờ có cellular hardware/network."
+        },
+        {
+          "name": "RadioHalAdapter",
+          "side": "guest_vendor",
+          "proposed_path": "Android/vendor/virtual-radio/RadioHalAdapter",
+          "responsibility_vi": "Đưa request/response/indication qua Radio HAL 1.6 phù hợp Android 12; giữ request serial và modem context."
+        },
+        {
+          "name": "RilTelephonyBridge",
+          "side": "guest_system",
+          "proposed_path": "Android/vendor/virtual-radio/RilTelephonyBridge và frameworks/opt/telephony integration",
+          "responsibility_vi": "Nối rild/RIL, PhoneInterfaceManager, SubscriptionManagerService và virtual modem qua Binder/framework path."
+        },
+        {
+          "name": "UiccProfileProvider",
+          "side": "host_guest",
+          "proposed_path": "Runtime/VirtualModem/UiccProfileProvider",
+          "responsibility_vi": "Cấp physical-SIM-like hoặc eUICC-like profile; ICCID/IMSI/MSISDN/MCC/MNC thuộc profile này, EID chỉ khi eUICC được model hóa."
+        },
+        {
+          "name": "SubscriptionStore",
+          "side": "guest_privileged",
+          "proposed_path": "guest/com.android.phone/SubscriptionManagerService boundary",
+          "responsibility_vi": "Framework tạo subscriptionId, active list, slot association, default data/SMS state và permission-shaped view; subscriptionId là read-only framework output."
+        },
+        {
+          "name": "IdentityValidator",
+          "side": "host_diagnostics",
+          "proposed_path": "Tools/ProfileCompiler/IdentityValidator",
+          "responsibility_vi": "Kiểm tra shape/checksum/Luhn/SVN/TAC evidence, uniqueness, graph coherence và source provenance; không biến format-valid thành GSMA allocation verified."
+        },
+        {
+          "name": "TelephonyProbe",
+          "side": "guest_test_host",
+          "proposed_path": "Tests/TelephonyProbe và HostServices/Diagnostics/Telephony",
+          "responsibility_vi": "Gọi getter trong caller context API 32 và ghi raw/null/empty/SecurityException, permission, source và lifecycle."
+        }
+      ],
+      "record_refs": [
+        {
+          "name": "IdentityBundle",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentityBundle",
+          "use_vi": "Canonical graph; local records bên dưới là type/detail của hardware, logical_modems, sim_slots, sim_profiles, links và provenance."
+        },
+        {
+          "name": "InstanceSpec",
+          "ref": "architecture/common-contracts.json#/shared_records/InstanceSpec",
+          "use_vi": "identity_seed_ref và profile_refs là input; không thêm identity_id global ngoài common contract."
+        },
+        {
+          "name": "ResolvedConfig",
+          "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+          "use_vi": "Identity compilation ghi effective_values/provenance/capabilities/pending_changes theo canonical active_revision."
+        },
+        {
+          "name": "BootPlan",
+          "ref": "architecture/common-contracts.json#/shared_records/BootPlan",
+          "use_vi": "identity_bundle_ref là canonical field; modem boot extension chỉ tham chiếu bundle artifact."
+        },
+        {
+          "name": "SessionIdentity",
+          "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+          "use_vi": "Subscription observations gắn boot_id guest kernel, session_epoch host và config_revision active."
+        },
+        {
+          "name": "IdentifierObservation",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentifierObservation",
+          "use_vi": "Local observation record extends base; session/observed_at/value/result_kind/caller/authority/scope/permission semantics come from common contract."
+        }
+      ],
+      "records": [
+        {
+          "name": "HardwareIdentity",
+          "fields": [
+            {
+              "name": "serial",
+              "type": "string",
+              "origin": "virtual_bootloader_identity_store",
+              "mutability": "create_only",
+              "constraints_vi": "Nguồn authoritative cho ro.serialno/Build.getSerial surface trong VM. Ổn định qua reboot; đổi chỉ trong New Device Identity flow. App access vẫn bị hạn chế theo Android API/permission."
+            },
+            {
+              "name": "serial_aliases",
+              "type": "array<string>",
+              "origin": "framework_boot_identity",
+              "mutability": "derived",
+              "constraints_vi": "Ví dụ Build.getSerial, ro.serialno và ro.boot.serialno là views/aliases cần coherence; không lưu thành ba serial độc lập."
+            },
+            {
+              "name": "hardware_identity_epoch",
+              "type": "integer >= 1",
+              "origin": "IdentityCoordinator",
+              "mutability": "create_only",
+              "constraints_vi": "Đổi khi New Device Identity; normal reboot, app reset và snapshot restore same-device giữ nguyên."
+            },
+            {
+              "name": "source_status",
+              "type": "enum(virtual,physical_backed,unknown)",
+              "origin": "IdentityCoordinator",
+              "mutability": "read_only",
+              "constraints_vi": "Apple host/QEMU virtual serial phải ghi virtual; không tự ghi physical_backed."
+            }
+          ]
+        },
+        {
+          "name": "VirtualModemIdentity",
+          "fields": [
+            {
+              "name": "modem_id",
+              "type": "string",
+              "origin": "VirtualModemBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Định danh logical modem trong IdentityBundle; không phải IMEI và không gắn intrinsically với SIM slot."
+            },
+            {
+              "name": "imei",
+              "type": "string_or_null",
+              "origin": "virtual_modem_identity_store",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nếu có: 15 chữ số gồm TAC 8 + serial 6 + check digit 1 theo GSMA/Luhn. Người dùng chỉ đổi qua explicit IdentityChangePlan với VM stopped, identity_epoch mới và reboot; bình thường stable. Checksum/format đúng không chứng minh TAC được GSMA cấp, modem thật hoặc network acceptance."
+            },
+            {
+              "name": "ui_alias",
+              "type": "enum(IMEI1,IMEI2,none)",
+              "origin": "IdentityCoordinator_ordered_modem_view",
+              "mutability": "derived",
+              "constraints_vi": "IMEI1/IMEI2 là aliases theo thứ tự logical_modems của UI; không đồng nhất intrinsic với sim_slots hoặc subscriptionId."
+            },
+            {
+              "name": "imeisv",
+              "type": "string_or_null",
+              "origin": "virtual_modem_identity_store",
+              "mutability": "stopped_only",
+              "constraints_vi": "Nếu có: 16 chữ số, 14 số đầu từ IMEI base và 2 số SVN; SVN 00–98, 99 reserved theo GSMA. Đổi theo software-version policy, không tính tùy ý từ model."
+            },
+            {
+              "name": "meid",
+              "type": "string_or_null",
+              "origin": "virtual_modem_identity_store",
+              "mutability": "stopped_only",
+              "constraints_vi": "Chỉ capability-gated cho CDMA backend; không tạo MEID chỉ vì app hỏi nếu modem không expose CDMA. Không coi là alias của IMEI."
+            },
+            {
+              "name": "tac_evidence",
+              "type": "object_or_null",
+              "origin": "GSMA_dataset_or_unknown",
+              "mutability": "read_only",
+              "constraints_vi": "Tách tac_format_valid, tac_allocation_verified và dataset_ref; unknown là trạng thái hợp lệ. Không nhập TAC chưa kiểm chứng như official."
+            },
+            {
+              "name": "radio_firmware_version",
+              "type": "string_or_null",
+              "origin": "VirtualModemBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "Version của virtual radio; getter có thể null khi radio unavailable."
+            },
+            {
+              "name": "radio_capabilities",
+              "type": "object",
+              "origin": "VirtualModemBackend",
+              "mutability": "reboot_required",
+              "constraints_vi": "GSM/LTE/5G/CDMA/voice/SMS/IMS flags chỉ bật nếu RIL/HAL/backend thực sự xử lý."
+            },
+            {
+              "name": "identity_provenance",
+              "type": "enum(generated_virtual,user_supplied,verified_allocation,unknown)",
+              "origin": "IdentityValidator",
+              "mutability": "read_only",
+              "constraints_vi": "generated_virtual/user_supplied không được label verified_allocation."
+            }
+          ]
+        },
+        {
+          "name": "SimSlot",
+          "fields": [
+            {
+              "name": "slot_id",
+              "type": "string",
+              "origin": "VirtualModemBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Slot identity ổn định trong instance; không đồng nhất với modem_id, IMEI hoặc framework subscriptionId."
+            },
+            {
+              "name": "slot_index",
+              "type": "integer >= 0",
+              "origin": "VirtualModemBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ số slot nguyên API 32 dùng trực tiếp trong TelephonyManager/SubscriptionManager; phải >= 0 và unique trong instance. Adapter không được parse slot_id dạng slot0 để lấy chỉ số."
+            },
+            {
+              "name": "modem_ref",
+              "type": "string",
+              "origin": "VirtualModemBackend",
+              "mutability": "stopped_only",
+              "constraints_vi": "Tham chiếu logical modem; một modem có thể quản lý nhiều profile/port theo backend, không giả định IMEI1=slot0."
+            },
+            {
+              "name": "port_index",
+              "type": "integer_or_null",
+              "origin": "VirtualUiccBackend",
+              "mutability": "stopped_only",
+              "constraints_vi": "Optional eUICC/port detail; API 32 không được giả định các API port mới hơn."
+            },
+            {
+              "name": "inserted",
+              "type": "boolean",
+              "origin": "VirtualUiccBackend",
+              "mutability": "live",
+              "constraints_vi": "Thay đổi tạo subscription lifecycle event; không đổi IMEI của logical modem."
+            },
+            {
+              "name": "uicc_profile_ref",
+              "type": "string_or_null",
+              "origin": "UiccProfileProvider",
+              "mutability": "stopped_only",
+              "constraints_vi": "Có thể null khi slot empty; profile chứa ICCID/IMSI/MSISDN/MCC/MNC."
+            },
+            {
+              "name": "subscription_ref",
+              "type": "integer_or_null",
+              "origin": "SubscriptionManagerService",
+              "mutability": "derived",
+              "constraints_vi": "Framework-assigned subscriptionId; read-only đối với UI identity editor và có thể thay đổi theo active lifecycle."
+            },
+            {
+              "name": "slot_state",
+              "type": "enum(empty,ready,locked,disabled,unknown)",
+              "origin": "VirtualUiccBackend_and_framework",
+              "mutability": "live",
+              "constraints_vi": "App-visible state phải đi qua framework; không set state bằng build.prop."
+            }
+          ]
+        },
+        {
+          "name": "VirtualSimProfile",
+          "fields": [
+            {
+              "name": "sim_profile_id",
+              "type": "string",
+              "origin": "UiccProfileProvider",
+              "mutability": "immutable",
+              "constraints_vi": "Profile record identity; không phải ICCID/IMSI."
+            },
+            {
+              "name": "profile_type",
+              "type": "enum(physical_sim_like,euicc_profile)",
+              "origin": "UiccProfileProvider",
+              "mutability": "immutable",
+              "constraints_vi": "EID chỉ được dùng với euicc_profile."
+            },
+            {
+              "name": "iccid",
+              "type": "string_or_null",
+              "origin": "virtual_uicc_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "Mã UICC/SIM profile; format/visibility theo UICC profile và Android permission. API có thể trả empty/redacted cho caller không đủ quyền."
+            },
+            {
+              "name": "imsi",
+              "type": "string_or_null",
+              "origin": "virtual_uicc_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "Subscriber identity thuộc UICC/carrier profile, thường gồm MCC/MNC + MSIN; sensitive và có thể unavailable."
+            },
+            {
+              "name": "msisdn",
+              "type": "string_or_null",
+              "origin": "virtual_subscription_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "Line number có thể null/empty; không bịa số để làm getter có dữ liệu."
+            },
+            {
+              "name": "mcc",
+              "type": "string_or_null",
+              "origin": "virtual_uicc_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "MCC 3 chữ số; phải khớp operator profile nếu có."
+            },
+            {
+              "name": "mnc",
+              "type": "string_or_null",
+              "origin": "virtual_uicc_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "MNC 2 hoặc 3 chữ số; giữ leading zero."
+            },
+            {
+              "name": "operator_name",
+              "type": "string_or_null",
+              "origin": "virtual_uicc_profile",
+              "mutability": "stopped_only",
+              "constraints_vi": "Label display; không chứng minh SIM đăng ký mạng thật."
+            },
+            {
+              "name": "eid",
+              "type": "string_or_null",
+              "origin": "virtual_euicc_provider",
+              "mutability": "derived",
+              "constraints_vi": "Read-only alias từ eUICC provider/hardware binding; các profile trên cùng một eUICC chia sẻ EID đó. 32 chữ số theo specification khi có backend; physical SIM trả null. Không cấp EID riêng ngẫu nhiên cho mỗi SIM profile."
+            },
+            {
+              "name": "profile_provenance",
+              "type": "enum(generated_virtual,user_supplied,carrier_profile,unknown)",
+              "origin": "UiccProfileProvider",
+              "mutability": "read_only",
+              "constraints_vi": "carrier_profile chỉ dùng khi có source; không suy ra từ MCC/MNC string."
+            }
+          ]
+        },
+        {
+          "name": "SubscriptionRecord",
+          "fields": [
+            {
+              "name": "subscription_id",
+              "type": "integer",
+              "origin": "Android_SubscriptionManagerService",
+              "mutability": "read_only",
+              "constraints_vi": "Framework-assigned runtime ID; có thể thay đổi khi subscription active list thay đổi. UI không được edit hoặc dùng làm device identity."
+            },
+            {
+              "name": "slot_ref",
+              "type": "string",
+              "origin": "SubscriptionManagerService",
+              "mutability": "derived",
+              "constraints_vi": "Quan hệ tới SimSlot; không suy ra IMEI1/2 từ subscription_id."
+            },
+            {
+              "name": "sim_profile_ref",
+              "type": "string",
+              "origin": "SubscriptionManagerService",
+              "mutability": "derived",
+              "constraints_vi": "Quan hệ tới VirtualSimProfile; profile removal có thể làm record inactive."
+            },
+            {
+              "name": "active",
+              "type": "boolean",
+              "origin": "SubscriptionManagerService",
+              "mutability": "live",
+              "constraints_vi": "Được framework cập nhật theo UICC/radio state."
+            },
+            {
+              "name": "sim_operator_mccmnc",
+              "type": "string_or_null",
+              "origin": "SubscriptionManagerService",
+              "mutability": "derived",
+              "constraints_vi": "MCC+MNC của SIM provider; khác network_operator_mccmnc hiện tại."
+            },
+            {
+              "name": "network_operator_mccmnc",
+              "type": "string_or_null",
+              "origin": "VirtualModemRegistrationState",
+              "mutability": "live",
+              "constraints_vi": "MCC+MNC của network đang registered; null/empty khi radio off/unregistered."
+            },
+            {
+              "name": "default_data_or_sms",
+              "type": "object",
+              "origin": "SubscriptionManagerService",
+              "mutability": "live",
+              "constraints_vi": "Default data/SMS subscription là framework policy, không phải modem hardware identity."
+            }
+          ]
+        },
+        {
+          "name": "LinkIdentity",
+          "fields": [
+            {
+              "name": "link_id",
+              "type": "string",
+              "origin": "VirtualDeviceBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Logical guest link identity; khác host NIC identity."
+            },
+            {
+              "name": "interface_kind",
+              "type": "enum(wifi,bluetooth,ethernet,other)",
+              "origin": "VirtualDeviceBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Ghi rõ interface; không gộp MAC Wi-Fi và Bluetooth vào một field."
+            },
+            {
+              "name": "guest_mac",
+              "type": "mac_string",
+              "origin": "VirtualWifiOrBluetoothAdapter",
+              "mutability": "stopped_only",
+              "constraints_vi": "MAC guest theo interface; app có thể không được đọc raw do Android privacy/permission."
+            },
+            {
+              "name": "randomization_policy",
+              "type": "enum(stable_instance,per_network,per_session,provider_defined)",
+              "origin": "VirtualDevicePolicy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không dùng host MAC làm mặc định; đổi policy phải diagnostics rõ."
+            },
+            {
+              "name": "host_mac_exposure",
+              "type": "enum(never,diagnostic_only)",
+              "origin": "IsolationPolicy",
+              "mutability": "immutable",
+              "constraints_vi": "Host NIC MAC không được expose cho guest app."
+            }
+          ]
+        },
+        {
+          "name": "IdentityChangePlan",
+          "fields": [
+            {
+              "name": "change_set_ref",
+              "type": "ChangeSetRef",
+              "origin": "ControlPlane",
+              "mutability": "create_only",
+              "constraints_vi": "Tham chiếu tới canonical ChangeSet của S02; không copy payload ChangeSet thành authority riêng trong IdentityChangePlan."
+            },
+            {
+              "name": "operation_id",
+              "type": "string",
+              "origin": "ControlPlane",
+              "mutability": "create_only",
+              "constraints_vi": "ID operation dùng correlate apply/retry/audit của ChangeSet; cùng operation không được áp dụng hai lần sau khi đã commit."
+            },
+            {
+              "name": "base_revision",
+              "type": "integer >= 1",
+              "origin": "ControlPlane",
+              "mutability": "create_only",
+              "constraints_vi": "Phải bằng ChangeSet.expected_revision tại thời điểm apply; mismatch bị reject theo compare-and-swap, không tạo approval flow riêng cho IMEI edit."
+            },
+            {
+              "name": "requested_identity_epoch",
+              "type": "integer",
+              "origin": "IdentityCoordinator",
+              "mutability": "create_only",
+              "constraints_vi": "Phải lớn hơn identity_epoch hiện tại."
+            },
+            {
+              "name": "changed_modem_refs",
+              "type": "array<string>",
+              "origin": "UserOrIdentityCoordinator",
+              "mutability": "create_only",
+              "constraints_vi": "IMEI/IMEISV edit gắn logical modem cụ thể; không edit một global imei1/imei2 ngoài graph."
+            },
+            {
+              "name": "requires_vm_stopped",
+              "type": "boolean",
+              "origin": "LifecyclePolicy",
+              "mutability": "immutable",
+              "constraints_vi": "Luôn true cho IMEI/IMEISV/serial identity edit."
+            },
+            {
+              "name": "requires_reboot",
+              "type": "boolean",
+              "origin": "LifecyclePolicy",
+              "mutability": "immutable",
+              "constraints_vi": "Luôn true trước khi framework/RIL được phép công bố identity mới."
+            }
+          ]
+        },
+        {
+          "name": "TelephonyEffectiveObservation",
+          "extends_canonical_ref": "architecture/common-contracts.json#/shared_records/IdentifierObservation",
+          "fields": [
+            {
+              "name": "api_method",
+              "type": "string",
+              "origin": "TelephonyProbe",
+              "mutability": "read_only",
+              "constraints_vi": "Ví dụ TelephonyManager.getImei(slot), getDeviceSoftwareVersion, getSimSerialNumber, getSubscriberId, getLine1Number hoặc SubscriptionInfo getter; base IdentifierObservation giữ value/result/session/caller semantics."
+            },
+            {
+              "name": "telephony_subject_ref",
+              "type": "object_or_null",
+              "origin": "TelephonyProbe",
+              "mutability": "read_only",
+              "constraints_vi": "Tham chiếu modem_id, slot_id, sim_profile_id hoặc subscription_id; không suy ra IMEI1/2 từ subscription id."
+            },
+            {
+              "name": "source_path",
+              "type": "string",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi app → Binder → com.android.phone → RIL/Radio HAL → virtual modem hoặc SubscriptionManager path."
+            },
+            {
+              "name": "framework_result_detail",
+              "type": "enum(value_returned,null_returned,empty_returned,redacted,security_exception,unsupported,unavailable)",
+              "origin": "FrameworkObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Chi tiết API 32 được map vào result_kind canonical; không tạo result_kind local cạnh tranh."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "provision_identity_bundle",
+          "direction": "S02_control_plane_to_S11_identity_coordinator",
+          "request": "canonical InstanceSpec, DeviceProfile ref, identity_seed_ref, desired identity graph, optional IdentityChangePlan",
+          "response": "canonical IdentityBundle ref plus local graph records and validation report",
+          "errors": [
+            "identity_seed_missing",
+            "invalid_imei_shape",
+            "luhn_failure",
+            "duplicate_virtual_imei",
+            "tac_evidence_unknown",
+            "sim_slot_graph_invalid",
+            "eid_without_euicc",
+            "running_vm_requires_stop"
+          ],
+          "side_effects_vi": "Tạo hoặc rotate identity store theo identity_epoch; không lấy/dump identifier từ thiết bị thật và không tạo hardware private key."
+        },
+        {
+          "name": "apply_identity_change_plan",
+          "direction": "S11_identity_coordinator_to_S03_lifecycle",
+          "request": "IdentityChangePlan(change_set_ref, operation_id, base_revision), expected identity_epoch, VM stopped proof",
+          "response": "new IdentityBundle artifact, new canonical config revision pending reboot",
+          "errors": [
+            "vm_not_stopped",
+            "stale_identity_epoch",
+            "invalid_tac_evidence",
+            "modem_ref_not_found",
+            "reboot_required"
+          ],
+          "side_effects_vi": "Chỉ commit khi canonical ChangeSet operation còn hiệu lực, base_revision khớp và VM stopped; identity mới có hiệu lực sau reboot và framework/RIL handshake."
+        },
+        {
+          "name": "radio_hal_request",
+          "direction": "com.android.phone_RIL_to_RadioHal_1_6_to_virtual_modem",
+          "request": "IRadio 1.6 request, request serial, modem/slot context",
+          "response": "radio response, indication hoặc RadioError",
+          "errors": [
+            "radio_unavailable",
+            "request_not_supported",
+            "radio_off",
+            "identity_not_provisioned",
+            "subscription_inactive"
+          ],
+          "side_effects_vi": "Có thể đổi live radio/subscription state; không đổi create/stopped_only identity field."
+        },
+        {
+          "name": "telephony_query",
+          "direction": "app_or_system_to_TelephonyManager_or_SubscriptionManager",
+          "request": "API method, slotIndex/subscriptionId, caller UID/package/targetSdk/permissions",
+          "response": "raw value, null, empty, redacted value hoặc SecurityException",
+          "errors": [
+            "SecurityException",
+            "null_unavailable",
+            "empty_redacted",
+            "unsupported_feature"
+          ],
+          "side_effects_vi": "Framework/provider có thể lazy-load state; không grant privileged access cho app."
+        },
+        {
+          "name": "subscription_changed",
+          "direction": "virtual_uicc_or_radio_to_SubscriptionManagerService",
+          "request": "slot state, UICC profile, MCC/MNC, radio registration state",
+          "response": "active subscription list, framework-assigned subscriptionId, listener callbacks",
+          "errors": [
+            "invalid_slot",
+            "stale_subscription",
+            "uicc_not_ready"
+          ],
+          "side_effects_vi": "Có thể tạo/hủy/đổi subscriptionId; không đổi IMEI/serial."
+        },
+        {
+          "name": "observe_telephony_effective_value",
+          "direction": "diagnostic_client_to_S11_probe",
+          "request": "SessionIdentity, caller matrix, API method and slot/subscription selector",
+          "response": "TelephonyEffectiveObservation",
+          "errors": [
+            "unknown_session",
+            "probe_not_installed",
+            "permission_matrix_invalid"
+          ],
+          "side_effects_vi": "Read-only; không sửa modem hoặc subscription."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Cấp graph identity khi tạo instance",
+          "steps": [
+            "IdentityCoordinator đọc canonical InstanceSpec.identity_seed_ref và DeviceProfile reference.",
+            "Tạo HardwareIdentity và một hoặc nhiều VirtualModemIdentity; IMEI1/IMEI2 chỉ là UI aliases theo thứ tự logical_modems.",
+            "Validate IMEI 15 digits/Luhn, IMEISV 16 digits/SVN, optional CDMA MEID capability và TAC evidence.",
+            "Tạo SimSlot records rồi bind từng slot tới VirtualSimProfile nếu có UICC profile; không bind IMEI intrinsically với SIM slot.",
+            "Persist canonical IdentityBundle graph và compile modem/RIL/HAL bindings.",
+            "Boot guest, để Radio HAL/RIL/com.android.phone/SubscriptionManagerService xây app-visible state."
+          ]
+        },
+        {
+          "name_vi": "Getter API 32 và permission-shaped view",
+          "steps": [
+            "App gọi TelephonyManager hoặc SubscriptionManager với slotIndex/subscriptionId.",
+            "Framework kiểm tra targetSdk, READ_PHONE_STATE/READ_PHONE_NUMBERS/READ_PRIVILEGED_PHONE_STATE, carrier privilege, owner/default-SMS role và API-specific conditions.",
+            "Binder chuyển request tới com.android.phone/PhoneInterfaceManager hoặc SubscriptionManagerService.",
+            "Phone/RIL gọi virtual modem qua Radio HAL 1.6 hoặc đọc subscription framework state.",
+            "Framework trả raw/null/empty/redacted/SecurityException đúng caller; diagnostics ghi path và result_kind.",
+            "Không cho getter đọc trực tiếp file host IdentityBundle để bypass Android permission semantics."
+          ]
+        },
+        {
+          "name_vi": "Multi-SIM lifecycle",
+          "steps": [
+            "Mỗi logical modem có identity riêng; SimSlot chỉ là mapping card/port/profile tới modem.",
+            "Virtual UICC profile active tạo SubscriptionRecord do framework cấp subscriptionId.",
+            "Active subscription list, default data/SMS và operator values thay đổi theo state.",
+            "Tắt radio, tháo profile hoặc đổi UICC tạo callback/subscription lifecycle; IMEI/serial không đổi.",
+            "Diagnostics giữ modem_id, slot_id, subscription_id và sim_profile_id riêng để không gộp chúng thành device_id."
+          ]
+        },
+        {
+          "name_vi": "Đổi IMEI explicit và reset/clone",
+          "steps": [
+            "User chọn logical modem cần đổi; control plane tạo IdentityChangePlan gắn canonical ChangeSet, operation_id, base_revision và requested_identity_epoch mới.",
+            "Control plane buộc VM stopped và validate shape/provenance; không cho live edit.",
+            "Commit bundle mới, mark reboot_required và invalidate BootPlan identity extension cũ.",
+            "Reboot tạo boot_id guest mới; host session_epoch tăng theo S03.",
+            "Clone new device tạo identity_epoch/IdentityBundle và fresh userdata mới; snapshot restore same device giữ IdentityBundle và userdata snapshot.",
+            "Factory reset same device giữ hardware/modem identity theo default policy; chỉ reset app/provider data."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/identity/bundles/{identity_epoch}/identity-bundle.json.enc",
+          "contents_vi": "Canonical IdentityBundle reference plus HardwareIdentity, VirtualModemIdentity, SimSlot, VirtualSimProfile, LinkIdentity, provenance and change plan metadata.",
+          "lifecycle_vi": "Immutable per identity_epoch; normal reboot/snapshot restore same device giữ bundle. New Device Identity tạo epoch mới; raw secrets/seed không log."
+        },
+        {
+          "path_template": "instances/{instance_id}/config/revisions/{revision}/identity-graph.json",
+          "contents_vi": "Resolved graph references, modem-to-slot mapping, UICC profile refs, TAC evidence status và compiler digest; không copy canonical fields thành authority thứ hai.",
+          "lifecycle_vi": "Immutable artifact theo config revision; active pointer canonical control plane quản lý."
+        },
+        {
+          "path_template": "instances/{instance_id}/runtime/{session_epoch}-{boot_id}/radio-state.json",
+          "contents_vi": "Radio state, registration state, Radio HAL/backend version, active subscription observations và errors.",
+          "lifecycle_vi": "Runtime state; rebuild được từ backend và framework sau reboot/reattach."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/telephony.jsonl",
+          "contents_vi": "TelephonyEffectiveObservation, caller permission matrix, getter result_kind, source path và coherence report.",
+          "lifecycle_vi": "Append-only per session; sensitive values phải redact theo diagnostics policy."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S05",
+        "S06",
+        "S10"
+      ],
+      "failure_modes_vi": [
+        "IMEI đúng shape/Luhn nhưng TAC chưa verify, bị trùng hoặc không có network/modem authority; report phải tách format_valid và tac_verified.",
+        "IMEI1/IMEI2 bị hiểu là slot0/slot1 cố định; graph phải giữ logical modem, SIM slot và subscription độc lập.",
+        "IMEISV tính từ model name thay vì modem software-version policy.",
+        "ICCID/IMSI/MSISDN/MCC/MNC thuộc các profile khác nhau nhưng framework vẫn trả như một subscription.",
+        "SubscriptionId bị lưu như immutable hardware identity dù framework có thể cấp lại khi active list đổi.",
+        "Virtual modem có identity nhưng Radio HAL/RIL/com.android.phone không chạy; app thấy telephony capability nhưng getter unavailable.",
+        "Caller không đủ quyền thấy null/empty/SecurityException và bị nhầm là identity store mất dữ liệu.",
+        "EID xuất hiện khi không có eUICC provider hoặc MEID xuất hiện khi CDMA capability chưa bật.",
+        "Đổi IMEI live hoặc đổi không tăng identity_epoch làm framework/RIL cache và attestation context stale.",
+        "Snapshot restore giữ boot_id nhưng host session_epoch mới; diagnostics/handles cũ bị dùng lại."
+      ],
+      "acceptance_vi": [
+        "IdentityBundle giữ graph hardware → logical_modems → sim_slots → sim_profiles → framework subscriptions → links; không flatten thành global imei1/imei2.",
+        "IMEI1/2 là UI aliases theo logical_modems order; mỗi IMEI được kiểm tra 15 digits/Luhn và provenance TAC riêng.",
+        "IMEISV có 16 digits và SVN constraints; MEID chỉ capability-gated cho CDMA backend.",
+        "IMEI/serial edits chỉ qua VM stopped + new identity epoch + reboot; normal reboot, same-device snapshot restore và app reset giữ stable identity.",
+        "subscriptionId framework-assigned/read-only; active/default/operator state có lifecycle riêng.",
+        "Android 12/API 32 getter path đi qua TelephonyManager/SubscriptionManager, Binder/com.android.phone, RIL/Radio HAL 1.6 và virtual modem.",
+        "Caller matrix nhận đúng raw/null/empty/SecurityException và diagnostics ghi source path.",
+        "No-network/no-real-modem state không bị label network_registered hoặc device_certified."
+      ],
+      "unknowns_vi": [
+        "Không có real cellular modem/carrier thì không chứng minh được IMSI/MSISDN đăng ký trên mạng; virtual backend chỉ mô phỏng framework surface.",
+        "GSMA TAC allocation và carrier acceptance là external authority; local validator chỉ chứng minh format/checksum khi không có dataset verify.",
+        "Một số permission details thay đổi theo Android 12 patch level và targetSdk; phải test trên branch API 32 thực tế.",
+        "EID/eUICC behavior phụ thuộc implementation/profile specification được chọn; Android 12 không nên giả định API port của release mới hơn.",
+        "KeyMint/DRM identifiers không thuộc UI-edit identity fields; S21 chỉ quan sát evidence, không provision hoặc sao chép chúng."
+      ],
+      "source_ids": [
+        "local_mumu_google_static",
+        "local_mumu_guest_property_configs",
+        "android_build_api",
+        "aosp_device_identifiers",
+        "telephony_manager_api",
+        "subscription_manager_api",
+        "subscription_info_api",
+        "aosp_telephony_architecture",
+        "aosp_radio_hal_1_6",
+        "android12_cdd",
+        "gsma_device_identifier_api",
+        "gsma_ts06_current",
+        "gsma_imei_database",
+        "gsma_eid_sgp02"
+      ]
+    },
+    {
+      "id": "S12",
+      "key": "app_identity",
+      "name_vi": "Danh tính theo app, user và provider",
+      "purpose_vi": "Mô hình hóa đúng authority và lifecycle của Settings.Secure.ANDROID_ID/SSAID, GSF Android ID, GMS Advertising ID, GMS App Set ID, Wi-Fi MAC và Bluetooth MAC. Các identifier này không phải một global property mà host được ghi tùy ý; Android 12/API 32 dùng GMS AdvertisingIdClient/AppSetIdClient, không giả định Privacy Sandbox AdServices identifier APIs của API mới hơn.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "SsaidProvider",
+          "side": "guest_framework",
+          "proposed_path": "Android/system/profile-service/SettingsProviderAdapter và actual guest userdata SettingsProvider",
+          "responsibility_vi": "Để framework/SettingsProvider sở hữu SSAID theo user + signing key + device scope; không tạo host sqlite làm authority thứ hai."
+        },
+        {
+          "name": "PackageScopeResolver",
+          "side": "guest_framework",
+          "proposed_path": "guest/frameworks/base/services/core/java/com/android/server/pm",
+          "responsibility_vi": "Xác định package, UID, user/profile, signing certificate digest và installer cho scope decisions."
+        },
+        {
+          "name": "GmsAdvertisingIdAdapter",
+          "side": "guest_gms",
+          "proposed_path": "guest Google Play services AdvertisingIdClient boundary",
+          "responsibility_vi": "Gọi baseline Android 12 Google Play services API, trả GAID/privacy state theo provider/user policy; host chỉ quan sát."
+        },
+        {
+          "name": "GmsAppSetIdAdapter",
+          "side": "guest_gms",
+          "proposed_path": "guest Google Play services AppSetIdClient boundary",
+          "responsibility_vi": "Gọi GMS AppSetIdClient và giữ scope APP/DEVELOPER; không dùng Privacy Sandbox AdServices API làm baseline API 32."
+        },
+        {
+          "name": "GsfIdObserver",
+          "side": "guest_gms_diagnostics",
+          "proposed_path": "guest GMS/GSF provider observation boundary",
+          "responsibility_vi": "Ghi riêng GSF Android ID nếu provider/API surface expose; không đồng nhất với Settings.Secure.ANDROID_ID và không cho UI edit."
+        },
+        {
+          "name": "VirtualLinkIdentityBroker",
+          "side": "guest_hal_host_network",
+          "proposed_path": "Android/vendor/virtual-links và Runtime/NetworkIdentity",
+          "responsibility_vi": "Tách guest Wi-Fi/Bluetooth interface MAC khỏi host NIC MAC, randomization và permission-shaped app view."
+        },
+        {
+          "name": "AppIdentityDiagnostics",
+          "side": "guest_test_host",
+          "proposed_path": "Tests/AppIdentityProbe và HostServices/Diagnostics/AppIdentity",
+          "responsibility_vi": "Đọc từng identifier dưới caller context thật, ghi source/provider/scope/redaction/reset trigger và session."
+        }
+      ],
+      "record_refs": [
+        {
+          "name": "IdentityBundle",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentityBundle",
+          "use_vi": "Dùng links/app_scope_policy canonical; app values không được copy ngược thành hardware fields."
+        },
+        {
+          "name": "InstanceSpec",
+          "ref": "architecture/common-contracts.json#/shared_records/InstanceSpec",
+          "use_vi": "Đọc identity_seed_ref và configuration policy; không tự thêm global app ID field."
+        },
+        {
+          "name": "ResolvedConfig",
+          "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+          "use_vi": "Provider state/observation đi trong diagnostics và capabilities, không thay canonical effective_values authority."
+        },
+        {
+          "name": "SessionIdentity",
+          "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+          "use_vi": "Mọi observation gắn session_epoch host và guest-kernel boot_id."
+        },
+        {
+          "name": "IdentifierObservation",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentifierObservation",
+          "use_vi": "Local observation record extends base; session/observed_at/value/result_kind/caller/authority/scope/permission semantics come from common contract."
+        }
+      ],
+      "records": [
+        {
+          "name": "AppScopeKey",
+          "fields": [
+            {
+              "name": "user_id",
+              "type": "integer",
+              "origin": "AndroidMultiUserFramework",
+              "mutability": "immutable",
+              "constraints_vi": "SSAID/provider scopes phải phân biệt user/profile."
+            },
+            {
+              "name": "package_name",
+              "type": "string",
+              "origin": "PackageManager",
+              "mutability": "immutable",
+              "constraints_vi": "Không đổi bằng DeviceProfile."
+            },
+            {
+              "name": "uid",
+              "type": "integer",
+              "origin": "PackageManager",
+              "mutability": "derived",
+              "constraints_vi": "UID có thể thay đổi khi reinstall/user; không dùng làm permanent device ID."
+            },
+            {
+              "name": "signing_certificate_digest",
+              "type": "sha256_or_null",
+              "origin": "APKPackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Dùng cho SSAID scope và GMS developer scope; không lấy từ model profile."
+            },
+            {
+              "name": "installer",
+              "type": "string_or_null",
+              "origin": "PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Giúp giải thích Play/sideload provider scope; không tự chứng minh Play license."
+            }
+          ]
+        },
+        {
+          "name": "SsaidRecord",
+          "fields": [
+            {
+              "name": "scope_key",
+              "type": "AppScopeKey",
+              "origin": "SettingsProviderFramework",
+              "mutability": "derived",
+              "constraints_vi": "Android 8+ SSAID scope gồm app signing key + user + device; không global cho mọi app."
+            },
+            {
+              "name": "android_id_ssaid",
+              "type": "lowercase_hex_64_bit_string",
+              "origin": "actual_guest_SettingsProvider_userdata",
+              "mutability": "derived",
+              "constraints_vi": "Đọc qua Settings.Secure.ANDROID_ID. Factory reset/signing-key scope change có thể đổi; cùng signing key reinstall thường giữ scope. Host không làm authority sqlite thay SettingsProvider."
+            },
+            {
+              "name": "storage_authority",
+              "type": "enum(guest_settings_provider_userdata,unknown)",
+              "origin": "SsaidProvider",
+              "mutability": "read_only",
+              "constraints_vi": "Phải là actual guest userdata SettingsProvider path trong implementation; host snapshot chỉ là backup/diagnostic."
+            },
+            {
+              "name": "reset_triggers",
+              "type": "array<string>",
+              "origin": "AndroidFrameworkPolicy",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi factory reset/user/signing-key semantics; không reset khi đổi model profile nếu Android không quy định."
+            }
+          ]
+        },
+        {
+          "name": "GsfAndroidIdObservation",
+          "fields": [
+            {
+              "name": "value",
+              "type": "string_or_null",
+              "origin": "GMS_or_GSF_provider",
+              "mutability": "read_only",
+              "constraints_vi": "GSF Android ID là provider-owned observation, tách khỏi Settings.Secure.ANDROID_ID; không tạo/edit từ host."
+            },
+            {
+              "name": "availability",
+              "type": "enum(observed,unavailable,not_exposed,unknown)",
+              "origin": "GsfIdObserver",
+              "mutability": "read_only",
+              "constraints_vi": "Không coi missing GSF ID là SSAID failure."
+            },
+            {
+              "name": "scope_and_reset_policy",
+              "type": "string_or_null",
+              "origin": "ProviderObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ ghi khi provider document/observation xác định; không bịa scope."
+            }
+          ]
+        },
+        {
+          "name": "GmsAdvertisingIdObservation",
+          "fields": [
+            {
+              "name": "api_surface",
+              "type": "string",
+              "origin": "API32_GMS_AdvertisingIdClient",
+              "mutability": "immutable",
+              "constraints_vi": "Android 12 baseline dùng Google Play services AdvertisingIdClient; không dùng Privacy Sandbox AdServices as-if API 32."
+            },
+            {
+              "name": "gaid",
+              "type": "uuid_string_or_zero_or_null",
+              "origin": "Google_Play_services_provider",
+              "mutability": "live",
+              "constraints_vi": "User-resettable/provider-owned; zero/limited/null là outcome hợp lệ của policy/availability. Không phải hardware ID và không ghi vào build.prop."
+            },
+            {
+              "name": "privacy_state",
+              "type": "object",
+              "origin": "Google_Play_services_provider",
+              "mutability": "live",
+              "constraints_vi": "Ghi limit/permission/provider status cùng GAID."
+            },
+            {
+              "name": "profile_scope",
+              "type": "string_or_null",
+              "origin": "GMSProviderObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Phải ghi profile/user context; không gộp với SSAID/App Set ID."
+            }
+          ]
+        },
+        {
+          "name": "GmsAppSetIdObservation",
+          "fields": [
+            {
+              "name": "api_surface",
+              "type": "string",
+              "origin": "API32_GMS_AppSetIdClient",
+              "mutability": "immutable",
+              "constraints_vi": "Baseline API 32 là Google Play services AppSetIdClient; Privacy Sandbox adservices AppSetId không được giả định có trên Android 12."
+            },
+            {
+              "name": "app_set_id",
+              "type": "uuid_v4_string_or_null",
+              "origin": "Google_Play_services_provider",
+              "mutability": "live",
+              "constraints_vi": "Provider-owned UUID; không mặc định device-wide."
+            },
+            {
+              "name": "scope",
+              "type": "enum(APP,DEVELOPER,unknown)",
+              "origin": "Google_Play_services_provider",
+              "mutability": "derived",
+              "constraints_vi": "Sideload/no Play/no developer relationship có thể là APP scope; không ép DEVELOPER bằng config."
+            },
+            {
+              "name": "reset_triggers",
+              "type": "array<string>",
+              "origin": "GMSProviderPolicy",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi provider-documented inactivity/uninstall/factory reset/scope changes khi observed; không cache làm hardware identity."
+            }
+          ]
+        },
+        {
+          "name": "LinkIdentityObservation",
+          "fields": [
+            {
+              "name": "link_ref",
+              "type": "string",
+              "origin": "S11.LinkIdentity",
+              "mutability": "read_only",
+              "constraints_vi": "Tham chiếu guest link; không copy host NIC value vào record."
+            },
+            {
+              "name": "interface_kind",
+              "type": "enum(wifi,bluetooth)",
+              "origin": "GuestFramework",
+              "mutability": "read_only",
+              "constraints_vi": "Wi-Fi MAC và Bluetooth MAC là hai surface riêng."
+            },
+            {
+              "name": "app_visible_value",
+              "type": "mac_string_or_redacted_or_default",
+              "origin": "WifiInfo_or_BluetoothAdapter",
+              "mutability": "read_only",
+              "constraints_vi": "App có thể nhận raw guest MAC, redacted hoặc 02:00:00:00:00:00 tùy permission/targetSdk; không được đọc host NIC MAC."
+            },
+            {
+              "name": "caller_context",
+              "type": "object",
+              "origin": "AppIdentityDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Wi-Fi location/MAC access và Android 12 BLUETOOTH_SCAN/ADVERTISE/CONNECT semantics phải được ghi cùng result."
+            },
+            {
+              "name": "randomization_state",
+              "type": "enum(stable,changed_on_network,changed_on_session,unknown)",
+              "origin": "VirtualLinkIdentityBroker",
+              "mutability": "read_only",
+              "constraints_vi": "Không suy luận host adapter identity từ app value."
+            }
+          ]
+        },
+        {
+          "name": "AppIdentifierObservation",
+          "extends_canonical_ref": "architecture/common-contracts.json#/shared_records/IdentifierObservation",
+          "fields": [
+            {
+              "name": "scope_key",
+              "type": "AppScopeKey",
+              "origin": "PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Gồm user/package/UID/signing certificate/installer để tái hiện scope; base IdentifierObservation giữ scope authority và caller context."
+            },
+            {
+              "name": "identifier_kind",
+              "type": "enum(ssaid,gsf_android_id,gaid,app_set_id,wifi_mac,bluetooth_mac,app_sdk_id)",
+              "origin": "Diagnostics",
+              "mutability": "immutable",
+              "constraints_vi": "GSF Android ID, SSAID, GAID và App Set ID luôn tách kind; không gộp thành một device ID."
+            },
+            {
+              "name": "provider_api_surface",
+              "type": "string_or_null",
+              "origin": "FrameworkOrGmsProvider",
+              "mutability": "read_only",
+              "constraints_vi": "Ví dụ Settings.Secure.ANDROID_ID, GMS AdvertisingIdClient hoặc GMS AppSetIdClient trên API 32; AdServices surface mới hơn phải version-gate riêng."
+            },
+            {
+              "name": "storage_or_provider_ref",
+              "type": "string_or_null",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ là reference tới actual guest SettingsProvider/GMS/app provider; không cho host trở thành authority."
+            },
+            {
+              "name": "reset_trigger",
+              "type": "string_or_null",
+              "origin": "FrameworkOrProviderObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi factory reset, user reset, signing-key, provider policy, uninstall hoặc network/session trigger khi biết; không suy diễn unknown."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "read_ssaid",
+          "direction": "app_to_SettingsSecure_SettingsProvider",
+          "request": "AppScopeKey, Settings.Secure.ANDROID_ID read",
+          "response": "SsaidRecord or permission/provider error",
+          "errors": [
+            "user_not_found",
+            "settings_provider_unavailable",
+            "not_observed"
+          ],
+          "side_effects_vi": "Provider có thể lazy-create SSAID trong actual guest userdata; host không ghi trực tiếp."
+        },
+        {
+          "name": "read_gsf_android_id",
+          "direction": "diagnostic_app_to_GMS_or_GSF_provider",
+          "request": "caller package/user/provider query",
+          "response": "GsfAndroidIdObservation",
+          "errors": [
+            "gms_absent",
+            "provider_not_exposed",
+            "permission_denied",
+            "unknown_scope"
+          ],
+          "side_effects_vi": "Read-only observation; không đồng nhất với SSAID."
+        },
+        {
+          "name": "read_advertising_id_api32",
+          "direction": "app_to_GMS_AdvertisingIdClient",
+          "request": "API32 caller/profile context and privacy state",
+          "response": "GmsAdvertisingIdObservation",
+          "errors": [
+            "gms_absent",
+            "provider_unavailable",
+            "privacy_restricted",
+            "network_or_account_error"
+          ],
+          "side_effects_vi": "GMS/provider interaction; host không set/reset GAID."
+        },
+        {
+          "name": "read_app_set_id_api32",
+          "direction": "app_to_GMS_AppSetIdClient",
+          "request": "package, signing certificate, installer, user/profile context",
+          "response": "GmsAppSetIdObservation",
+          "errors": [
+            "gms_absent",
+            "provider_unavailable",
+            "scope_unknown"
+          ],
+          "side_effects_vi": "Provider có thể lazy-create value; không cache thành host hardware identity."
+        },
+        {
+          "name": "read_link_identifier",
+          "direction": "app_to_WifiInfo_or_BluetoothAdapter",
+          "request": "interface, caller permissions, targetSdk",
+          "response": "LinkIdentityObservation",
+          "errors": [
+            "permission_denied",
+            "adapter_off",
+            "interface_unavailable",
+            "redacted_value"
+          ],
+          "side_effects_vi": "Không expose host NIC MAC; framework quyết định redaction/default."
+        },
+        {
+          "name": "diagnose_app_identifiers",
+          "direction": "host_diagnostics_to_guest_probe",
+          "request": "SessionIdentity, package/cert/user, caller permission matrix, identifier kinds",
+          "response": "AppIdentifierObservation[]",
+          "errors": [
+            "stale_session",
+            "probe_not_installed",
+            "invalid_caller_context"
+          ],
+          "side_effects_vi": "Read-only; reset tests phải là explicit test operation."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "SSAID và GSF Android ID",
+          "steps": [
+            "PackageManager cung cấp user/package/UID/signing certificate.",
+            "SettingsProvider actual guest userdata lookup Android 8+ SSAID theo signing key + user + device scope.",
+            "App đọc Settings.Secure.ANDROID_ID; diagnostics ghi SsaidRecord.",
+            "Nếu GMS/GSF provider expose GSF Android ID, ghi GsfAndroidIdObservation riêng.",
+            "Không đặt hai giá trị này trong cùng field hoặc sửa chúng bằng DeviceProfile."
+          ]
+        },
+        {
+          "name_vi": "GMS Advertising ID và App Set ID trên API 32",
+          "steps": [
+            "App dùng GMS AdvertisingIdClient hoặc AppSetIdClient, không dùng Privacy Sandbox AdServices identifier API làm baseline Android 12.",
+            "Provider kiểm tra GMS presence, installer, user/privacy state và developer relationship.",
+            "GAID có thể reset/zero/limited; App Set ID trả UUID kèm APP/DEVELOPER scope.",
+            "Diagnostics ghi provider, API surface, scope và reset trigger; không ghi ngược vào build properties hoặc IdentityBundle hardware.",
+            "Nếu GMS absent/unavailable, trả unavailable/unknown thay vì tự sinh giá trị có label Google."
+          ]
+        },
+        {
+          "name_vi": "Wi-Fi/Bluetooth MAC app view",
+          "steps": [
+            "S11.LinkIdentity cung cấp guest interface identity, tách host NIC.",
+            "WifiInfo/BluetoothAdapter nhận request với caller permission và targetSdk.",
+            "Framework trả raw guest MAC, randomized/redacted hoặc default 02:00:00:00:00:00.",
+            "Diagnostics ghi caller/result; host MAC không xuất hiện trong app view.",
+            "Network/session reset theo policy có thể đổi guest MAC, không đổi IMEI/serial."
+          ]
+        },
+        {
+          "name_vi": "Reset, clone và snapshot",
+          "steps": [
+            "App uninstall/reinstall không tự rotate IMEI/serial; SSAID/provider semantics do framework/GMS quản lý.",
+            "Factory reset same device reset guest userdata/provider state theo Android semantics nhưng giữ IdentityBundle mặc định.",
+            "Clone new device tạo fresh userdata và provider state cùng IdentityBundle mới; không copy host provider IDs làm authority.",
+            "Snapshot restore same device khôi phục cùng guest provider state/IdentityBundle; host session_epoch mới làm observation/handles cũ stale."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "guest_userdata/{user_id}/data/system/users/{user_id}/settings_secure.xml_or_provider_store",
+          "contents_vi": "Actual guest SettingsProvider state bao gồm SSAID scope; path/format tùy Android image, không thay bằng host sqlite.",
+          "lifecycle_vi": "Tồn tại theo guest userdata/snapshot; factory reset tạo lifecycle mới; host chỉ backup/restore theo S07 policy."
+        },
+        {
+          "path_template": "guest_userdata/{user_id}/gms-provider-data/",
+          "contents_vi": "Provider-owned GAID/App Set/GSF data nếu GMS image thực sự có; implementation không coi host JSON là source.",
+          "lifecycle_vi": "Theo GMS/provider policy, user reset, uninstall, factory reset và image/version behavior."
+        },
+        {
+          "path_template": "instances/{instance_id}/identity/links.json",
+          "contents_vi": "Guest Wi-Fi/Bluetooth link identity policy và host-interface separation; không ghi host NIC MAC vào app identity.",
+          "lifecycle_vi": "Ổn định theo S11 identity/link policy; randomization state có thể thay theo network/session."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/app-identifiers.jsonl",
+          "contents_vi": "AppIdentifierObservation, caller context, authority, result_kind, scope, provider/API version và reset reason.",
+          "lifecycle_vi": "Append-only per session; raw sensitive values phải redact theo diagnostics policy."
+        }
+      ],
+      "depends_on": [
+        "S05",
+        "S10",
+        "S11",
+        "S21"
+      ],
+      "dependency_mode": "S21 collaboration only; S12 boot path must work with GMS unavailable and must not bootstrap on Google verdict",
+      "failure_modes_vi": [
+        "Host sqlite được coi là SSAID authority và lệch actual guest SettingsProvider userdata sau snapshot/clone.",
+        "GSF Android ID bị gộp với Settings.Secure.ANDROID_ID dù hai authority/lifecycle khác nhau.",
+        "Android 12 implementation gọi Privacy Sandbox AdServices AppSetId/AdId APIs như thể chúng có sẵn trong API 32 thay vì dùng GMS clients.",
+        "GAID zero/limited/null do privacy/permission/provider state bị hiểu nhầm là hardware identity mất.",
+        "App Set ID APP scope do sideload/no Play bị ép thành DEVELOPER scope bằng config.",
+        "Host NIC MAC bị sao chép thành guest Wi-Fi/Bluetooth MAC.",
+        "App không quyền thấy redacted/default MAC nhưng diagnostics ghi là raw MAC.",
+        "Per-app profile overlay ghi đè provider-owned IDs hoặc signing scope.",
+        "Snapshot restore với boot_id giữ nguyên nhưng diagnostics dùng observation/handles của session_epoch cũ."
+      ],
+      "acceptance_vi": [
+        "SSAID được lưu và đọc từ actual guest SettingsProvider userdata; không có host sqlite authority cạnh tranh.",
+        "GSF Android ID, Settings.Secure.ANDROID_ID, GAID và App Set ID có record/authority/scope riêng.",
+        "API 32 dùng GMS AdvertisingIdClient/AppSetIdClient khi GMS có mặt; GMS absent trả unavailable/unknown, không giả Google ID.",
+        "GAID có reset/zero/limited semantics; App Set ID có APP/DEVELOPER scope và diagnostics reset trigger.",
+        "Wi-Fi/Bluetooth MAC tách interface, guest/host và caller permission; host MAC không app-visible.",
+        "Clone new device fresh userdata/provider state và IdentityBundle mới; snapshot restore same device giữ state nhưng host session_epoch mới.",
+        "Không có UI/config field edit trực tiếp keystore/DRM/provider-owned identifiers."
+      ],
+      "unknowns_vi": [
+        "GMS provider behavior phụ thuộc Play services version, account, server policy và image licensing; static package presence không đủ kết luận.",
+        "GSF ID availability/permission surface không được giả định nếu image không có provider expose tương ứng.",
+        "MAC raw access phụ thuộc API level, targetSdk, permission và caller privilege; phải test trên branch API 32 thực.",
+        "App SDK có thể tạo FID/GUID riêng ngoài các identifier ở đây; authority thuộc SDK/app, không thuộc emulator profile.",
+        "Keystore/KeyMint và Widevine identifiers không thuộc app identity editor; evidence được quan sát riêng ở S21."
+      ],
+      "source_ids": [
+        "settings_secure_api",
+        "android_identifier_guidance",
+        "android_app_set_id",
+        "gms_advertising_id_client",
+        "gms_app_set_id_client",
+        "wifi_info_api",
+        "bluetooth_adapter_api",
+        "android12_bluetooth_permissions",
+        "android_build_api",
+        "aosp_device_identifiers"
+      ]
+    },
+    {
+      "id": "S21",
+      "key": "google_integration",
+      "name_vi": "Google integration, certification và attestation boundary",
+      "purpose_vi": "Tách package/API presence khỏi Play Protect certification, Play Integrity, KeyMint attestation, Widevine và licensing/registration evidence. S21 chỉ quan sát hoặc verify authority bên ngoài; không cho profile compiler đặt certified/verdict/private key.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "GmsCapabilityDetector",
+          "side": "guest",
+          "proposed_path": "Android/system/profile-service/GoogleCapabilityProbe",
+          "responsibility_vi": "Kiểm tra com.google.android.gms, com.android.vending, versions và API presence; evidence MuMu cho thấy các package/KeyMint/Play artifacts có trong static bundle nhưng không chứng minh runtime verdict."
+        },
+        {
+          "name": "PlayProtectStatusProbe",
+          "side": "guest",
+          "proposed_path": "Tests/GoogleProbe/PlayProtectStatus",
+          "responsibility_vi": "Ghi status certified/not_certified/unavailable chỉ khi Play source trả response/UI authoritative."
+        },
+        {
+          "name": "PlayIntegrityClient",
+          "side": "guest_backend",
+          "proposed_path": "Tests/GoogleProbe/PlayIntegrityClient và trusted backend verifier",
+          "responsibility_vi": "Gửi nonce/request hash qua GMS, verify signed token backend và giữ verdict live/nonce-bound; không hardcode verdict."
+        },
+        {
+          "name": "KeyAttestationVerifier",
+          "side": "guest_trusted_backend",
+          "proposed_path": "guest Keystore/KeyMint và HostServices/GoogleDiagnostics/KeyAttestationVerifier",
+          "responsibility_vi": "Verify chain/root/security level/boot state/attested properties; không provision hoặc copy private hardware keys."
+        },
+        {
+          "name": "WidevineCapabilityProbe",
+          "side": "guest",
+          "proposed_path": "Tests/GoogleProbe/MediaDrmProbe",
+          "responsibility_vi": "Quan sát Widevine scheme/security level L1/L3/unknown riêng với Play certification và Integrity."
+        },
+        {
+          "name": "GoogleContractBoundary",
+          "side": "host_contract",
+          "proposed_path": "HostServices/GoogleIntegration/ContractBoundary",
+          "responsibility_vi": "Lưu evidence hợp đồng/registration nếu có tài liệu authoritative; không coi Google Play image hoặc GMS package là quyền redistrib/license."
+        },
+        {
+          "name": "GoogleDiagnostics",
+          "side": "host_guest",
+          "proposed_path": "HostServices/Diagnostics/GoogleIntegration",
+          "responsibility_vi": "Hiển thị riêng api_present, Play Protect state, Integrity verdict, KeyMint evidence, Widevine, contract/registration state và mismatch với S10/S11."
+        }
+      ],
+      "record_refs": [
+        {
+          "name": "DeviceProfile",
+          "ref": "this_file#/structures/S10/records/DeviceProfile",
+          "use_vi": "So sánh effective Build fields với attested properties; không để S21 sửa profile."
+        },
+        {
+          "name": "IdentityBundle",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentityBundle",
+          "use_vi": "So sánh serial/modem/link evidence; không đưa attestation/private key vào bundle."
+        },
+        {
+          "name": "ResolvedConfig",
+          "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+          "use_vi": "Google state là observation/capability/pending diagnostic, không phải arbitrary effective setting."
+        },
+        {
+          "name": "SessionIdentity",
+          "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+          "use_vi": "Mọi probe gắn guest-kernel boot_id, host session_epoch và active config_revision."
+        }
+      ],
+      "records": [
+        {
+          "name": "GoogleCapabilityObservation",
+          "fields": [
+            {
+              "name": "gms_present",
+              "type": "boolean",
+              "origin": "guest_PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ package/API presence; không phải license/certification."
+            },
+            {
+              "name": "gms_version",
+              "type": "string_or_null",
+              "origin": "guest_PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "Version quan sát được theo boot; không dùng để đặt verdict."
+            },
+            {
+              "name": "play_store_present",
+              "type": "boolean",
+              "origin": "guest_PackageManager",
+              "mutability": "read_only",
+              "constraints_vi": "com.android.vending có mặt không đồng nghĩa Play Protect certified."
+            },
+            {
+              "name": "google_api_profile",
+              "type": "enum(aosp,google_apis,play_store,unknown)",
+              "origin": "image_metadata_and_package_observation",
+              "mutability": "immutable",
+              "constraints_vi": "Mô tả image surface; không phải quyền phân phối, partner registration hoặc certification."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Capability state gắn thời điểm."
+            }
+          ]
+        },
+        {
+          "name": "PlayProtectObservation",
+          "fields": [
+            {
+              "name": "status",
+              "type": "enum(unknown,certified,not_certified,unavailable)",
+              "origin": "Google_Play_or_observed_device_status",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ certified khi response/UI authoritative; không map từ GMS presence, model, release-keys hoặc Android Studio image."
+            },
+            {
+              "name": "evidence_ref",
+              "type": "string_or_null",
+              "origin": "GoogleDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Reference tới evidence/token đã redact; không log account secret."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Status không phải static field của DeviceProfile."
+            }
+          ]
+        },
+        {
+          "name": "PlayIntegrityObservation",
+          "fields": [
+            {
+              "name": "package_name",
+              "type": "string",
+              "origin": "CallerRequest",
+              "mutability": "immutable",
+              "constraints_vi": "Gắn đúng package/request context."
+            },
+            {
+              "name": "nonce_or_request_hash_digest",
+              "type": "string",
+              "origin": "CallerBackend",
+              "mutability": "immutable",
+              "constraints_vi": "Lưu digest/reference cần verify; không thay nonce bằng static profile field."
+            },
+            {
+              "name": "verdicts",
+              "type": "object",
+              "origin": "Google_Play_Integrity_signed_response",
+              "mutability": "read_only",
+              "constraints_vi": "Có thể gồm MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY, MEETS_VIRTUAL_INTEGRITY hoặc blank/unsupported tùy response/policy."
+            },
+            {
+              "name": "verification_state",
+              "type": "enum(verified,invalid_signature,nonce_mismatch,expired,blank,unsupported,unavailable)",
+              "origin": "TrustedBackendVerifier",
+              "mutability": "read_only",
+              "constraints_vi": "Backend verification khác với app-local token parse."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "Diagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Verdict live/nonce-bound, không phải property vĩnh viễn của VM."
+            }
+          ]
+        },
+        {
+          "name": "KeyAttestationObservation",
+          "fields": [
+            {
+              "name": "chain_summary",
+              "type": "object",
+              "origin": "Android_Keystore_KeyMint",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ metadata/chain evidence; không lưu private key."
+            },
+            {
+              "name": "root_verification",
+              "type": "enum(verified,unknown_root,invalid,rejected,unavailable)",
+              "origin": "TrustedBackendVerifier",
+              "mutability": "read_only",
+              "constraints_vi": "Phải kiểm tra trusted attestation root/revocation theo verifier policy."
+            },
+            {
+              "name": "security_level",
+              "type": "enum(trusted_environment,strongbox,software,unknown)",
+              "origin": "KeyMintAttestation",
+              "mutability": "read_only",
+              "constraints_vi": "Apple host/QEMU không tự biến thành Android TEE/StrongBox."
+            },
+            {
+              "name": "boot_state",
+              "type": "string_or_null",
+              "origin": "KeyMintAttestation",
+              "mutability": "read_only",
+              "constraints_vi": "Attested boot state evidence, không nhận từ DeviceProfile input."
+            },
+            {
+              "name": "attested_build_properties",
+              "type": "object_or_null",
+              "origin": "KeyMint_device_properties_attestation",
+              "mutability": "read_only",
+              "constraints_vi": "API 31+ có thể gồm BRAND/DEVICE/MANUFACTURER/MODEL/PRODUCT; so sánh với S10 effective values."
+            },
+            {
+              "name": "identity_mismatch",
+              "type": "array<string>",
+              "origin": "GoogleDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Mismatch giữa framework identifiers và attested IDs phải giữ nguyên report; không tự remediation/spoof."
+            }
+          ]
+        },
+        {
+          "name": "WidevineObservation",
+          "fields": [
+            {
+              "name": "scheme",
+              "type": "string_or_null",
+              "origin": "guest_MediaDrm",
+              "mutability": "read_only",
+              "constraints_vi": "Scheme/provider observation; không phải Play certificate."
+            },
+            {
+              "name": "security_level",
+              "type": "enum(L1,L3,unknown,unsupported)",
+              "origin": "Widevine_MediaDrm",
+              "mutability": "read_only",
+              "constraints_vi": "L1 phụ thuộc OEMCrypto/chipset/provider licensing; không tự tạo bằng property."
+            },
+            {
+              "name": "provisioning_state",
+              "type": "enum(provisioned,not_provisioned,failed,unknown)",
+              "origin": "WidevineProvider",
+              "mutability": "read_only",
+              "constraints_vi": "Tách provisioning/DRM result khỏi GMS/Play Integrity."
+            }
+          ]
+        },
+        {
+          "name": "GoogleTrustObservation",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "CanonicalSessionIdentity",
+              "mutability": "read_only",
+              "constraints_vi": "Gắn instance_id, host session_epoch, guest-kernel boot_id và active config_revision của cùng observation session."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "GoogleDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Timestamp của aggregate; các child observations có thể có timestamp/evidence riêng."
+            },
+            {
+              "name": "google_capability_ref",
+              "type": "GoogleCapabilityObservationRef",
+              "origin": "S21.GoogleCapabilityObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Typed reference; package/API presence không được diễn giải thành certification."
+            },
+            {
+              "name": "play_protect_ref",
+              "type": "PlayProtectObservationRef",
+              "origin": "S21.PlayProtectObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Có thể unknown/unavailable; không tạo certified state khi child evidence không có."
+            },
+            {
+              "name": "play_integrity_ref",
+              "type": "PlayIntegrityObservationRef",
+              "origin": "S21.PlayIntegrityObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Giữ nonce/hash/package-bound verdict và verification state; aggregate không flatten thành trusted boolean."
+            },
+            {
+              "name": "key_attestation_ref",
+              "type": "KeyAttestationObservationRef",
+              "origin": "S21.KeyAttestationObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Typed evidence chain/root/security level/property comparison; private key không nằm trong aggregate."
+            },
+            {
+              "name": "widevine_ref",
+              "type": "WidevineObservationRef",
+              "origin": "S21.WidevineObservation",
+              "mutability": "read_only",
+              "constraints_vi": "DRM observation riêng, không thay cho Play Protect hoặc Play Integrity."
+            },
+            {
+              "name": "google_contract_ref",
+              "type": "GoogleContractObservationRef",
+              "origin": "S21.GoogleContractObservation",
+              "mutability": "read_only",
+              "constraints_vi": "Typed external evidence; không có contract evidence thì reference là unknown/null theo provider policy."
+            },
+            {
+              "name": "provenance",
+              "type": "array<ObservationProvenance>",
+              "origin": "GoogleDiagnostics",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi source, evidence reference, verifier, timestamp và status cho từng child; không sinh tổng hợp trust claim."
+            }
+          ]
+        },
+        {
+          "name": "GoogleContractObservation",
+          "fields": [
+            {
+              "name": "license_state",
+              "type": "enum(unknown,documented,active,expired,unavailable)",
+              "origin": "ExplicitContractOrAuthoritativeEvidence",
+              "mutability": "read_only",
+              "constraints_vi": "Không default active chỉ vì image có Google packages."
+            },
+            {
+              "name": "registration_state",
+              "type": "enum(unknown,registered,not_registered,unavailable)",
+              "origin": "ExplicitPartnerOrRegistrationEvidence",
+              "mutability": "read_only",
+              "constraints_vi": "Không suy ra partner registration từ model/TAC/GMS presence."
+            },
+            {
+              "name": "evidence_ref",
+              "type": "string_or_null",
+              "origin": "ContractBoundary",
+              "mutability": "read_only",
+              "constraints_vi": "Evidence external; không chứa credential/secret trong identity bundle."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "detect_gms_capabilities",
+          "direction": "S21_diagnostics_to_guest",
+          "request": "SessionIdentity, package/API probe set",
+          "response": "GoogleCapabilityObservation",
+          "errors": [
+            "guest_unavailable",
+            "package_query_denied",
+            "api_not_present"
+          ],
+          "side_effects_vi": "Read-only package/API observation; không set certification."
+        },
+        {
+          "name": "probe_play_protect_status",
+          "direction": "guest_to_Google_Play_status_source",
+          "request": "account/device status query context nếu provider yêu cầu",
+          "response": "PlayProtectObservation",
+          "errors": [
+            "network_unavailable",
+            "account_required",
+            "not_certified",
+            "service_unavailable"
+          ],
+          "side_effects_vi": "Remote observation; không ghi certified vào S10/S02 config."
+        },
+        {
+          "name": "request_play_integrity",
+          "direction": "guest_app_to_GMS_to_trusted_backend",
+          "request": "package_name, nonce, request_hash, provider/cloud context",
+          "response": "PlayIntegrityObservation sau token verification",
+          "errors": [
+            "nonce_invalid",
+            "token_invalid",
+            "nonce_mismatch",
+            "blank_verdict",
+            "unsupported_virtual_environment",
+            "network_error"
+          ],
+          "side_effects_vi": "Tạo remote request; kết quả không trở thành static profile field."
+        },
+        {
+          "name": "verify_key_attestation",
+          "direction": "guest_KeyMint_to_trusted_backend",
+          "request": "certificate chain, challenge, requested attested properties",
+          "response": "KeyAttestationObservation",
+          "errors": [
+            "invalid_chain",
+            "unknown_root",
+            "revoked",
+            "software_only",
+            "challenge_mismatch",
+            "property_mismatch"
+          ],
+          "side_effects_vi": "Chỉ verify/log metadata; không provision khóa hoặc sửa identifier."
+        },
+        {
+          "name": "probe_widevine",
+          "direction": "guest_MediaDrm_to_Widevine_provider",
+          "request": "DRM scheme/security-level query",
+          "response": "WidevineObservation",
+          "errors": [
+            "plugin_missing",
+            "provisioning_unavailable",
+            "scheme_unsupported"
+          ],
+          "side_effects_vi": "Có thể gọi provider/provisioning; evidence giữ riêng với Play status."
+        },
+        {
+          "name": "collect_google_trust_observation",
+          "direction": "S21_diagnostics_to_child_probes_and_trusted_verifiers",
+          "request": "SessionIdentity, package/request context, enabled child probes and evidence policy",
+          "response": "GoogleTrustObservation with typed child references and provenance",
+          "errors": [
+            "stale_session",
+            "child_observation_unavailable",
+            "evidence_reference_invalid",
+            "verifier_unavailable"
+          ],
+          "side_effects_vi": "Chỉ gom read-only observations; không tạo synthetic trusted/certified boolean và không sửa S10/S11/S12 state."
+        },
+        {
+          "name": "compare_effective_identity",
+          "direction": "S21_diagnostics_to_S10_S11_and_external_evidence",
+          "request": "DeviceProfile, IdentityBundle observations, KeyAttestationObservation, PlayIntegrityObservation",
+          "response": "field-level match/mismatch/unknown report",
+          "errors": [
+            "evidence_missing",
+            "evidence_expired",
+            "stale_session"
+          ],
+          "side_effects_vi": "Không tự sửa profile/identity hoặc retry theo bypass policy."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Phân biệt GMS/API presence và certification",
+          "steps": [
+            "GmsCapabilityDetector đọc package/version/API presence trong guest.",
+            "Diagnostics lưu GoogleCapabilityObservation riêng với PlayProtectObservation. Khi cần trả cross-part state, S21 tạo GoogleTrustObservation.",
+            "Không đặt certified từ com.google.android.gms/com.android.vending, model name, release-keys hoặc Google Play image label.",
+            "Nếu Play source trả status, lưu evidence/time; nếu unavailable, giữ unknown/unavailable."
+          ]
+        },
+        {
+          "name_vi": "Play Integrity",
+          "steps": [
+            "App/backend tạo nonce/request hash.",
+            "GMS gọi Google và trả signed token; trusted backend verify package, nonce, signature và timestamp.",
+            "Lưu verdict riêng: MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY, MEETS_VIRTUAL_INTEGRITY hoặc blank/unsupported.",
+            "MEETS_VIRTUAL_INTEGRITY được giữ đúng nghĩa virtual Android policy; không chuyển thành device certification.",
+            "Không có token hoặc response blank thì ghi unknown/blank, không fallback sang S10 profile."
+          ]
+        },
+        {
+          "name_vi": "KeyMint device-properties/ID attestation",
+          "steps": [
+            "Guest Keystore tạo key/challenge qua KeyMint nếu provider hỗ trợ.",
+            "Trusted verifier kiểm tra chain/root/revocation/security level/boot state.",
+            "Đối chiếu attested BRAND/DEVICE/MANUFACTURER/MODEL/PRODUCT với S10 effective values và serial/modem evidence S11.",
+            "Nếu framework IDs thay đổi hoặc không có hardware-backed chain, ghi mismatch/rejected/software/unknown; không cố ép pass."
+          ]
+        },
+        {
+          "name_vi": "Widevine và provider identities",
+          "steps": [
+            "MediaDrm probe ghi scheme, provisioning và L1/L3/unknown.",
+            "GMS provider observations từ S12 ghi GAID/App Set/GSF authority riêng.",
+            "GoogleDiagnostics không gộp Widevine, provider IDs, Play Protect và Integrity thành một cờ cert. GoogleTrustObservation chỉ là aggregate typed references/provenance, không phải verdict tổng hợp."
+          ]
+        },
+        {
+          "name_vi": "Per-app effective diagnostics",
+          "steps": [
+            "S10 report requested/effective profile theo package.",
+            "S12 report SSAID/GSF/GAID/App Set/MAC theo caller/provider.",
+            "S21 report GMS/Play/Integrity/KeyMint/Widevine evidence cùng SessionIdentity.",
+            "Mismatches được hiển thị field-level; không chạy remediation bằng spoofing hoặc key sourcing."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/google-capabilities.json",
+          "contents_vi": "Package/API presence, versions, image profile, Play status observation và errors. Có thể kèm GoogleTrustObservation reference set của cùng session.",
+          "lifecycle_vi": "Observed per session; không phải config authority."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/{package}/play-integrity.json",
+          "contents_vi": "Nonce/request hash digest, verdict, verification state, timestamp và evidence reference; token raw redacted.",
+          "lifecycle_vi": "Append-only per request; verdict không coi là permanent device property."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/key-attestation.json",
+          "contents_vi": "Chain metadata, root/revocation/security level/boot state/attested properties/mismatch; không private key.",
+          "lifecycle_vi": "Per probe/key reference; retention theo security policy."
+        },
+        {
+          "path_template": "instances/{instance_id}/diagnostics/{session_epoch}-{boot_id}/widevine.json",
+          "contents_vi": "DRM scheme/security level/provisioning state/provider version.",
+          "lifecycle_vi": "Observed per boot; không feed ngược property compiler."
+        },
+        {
+          "path_template": "instances/{instance_id}/google/contract-evidence.json",
+          "contents_vi": "Explicit documented licensing/registration evidence only; no copied Google credential/private key.",
+          "lifecycle_vi": "Expiry/verification chuyển state thành unknown/expired; không default active."
+        }
+      ],
+      "depends_on": [
+        "S10",
+        "S11",
+        "S12"
+      ],
+      "dependency_mode": "S12 and S21 collaborate on provider observations; neither may make the other a boot blocker",
+      "failure_modes_vi": [
+        "GMS/Play Store packages có mặt nhưng Play Protect trả not_certified hoặc unavailable.",
+        "Google Play image/API access bị hiểu là redistribution right, partner registration hoặc certification.",
+        "Play Integrity blank/unsupported/virtual verdict bị hardcode thành MEETS_DEVICE_INTEGRITY.",
+        "Build profile khác attested properties; KeyMint mismatch bị che bằng property rewrite.",
+        "QEMU/HVF không có Android TEE/StrongBox/OEMCrypto nhưng diagnostics ghi hardware-backed attestation hoặc Widevine L1.",
+        "Nonce/token invalid hoặc expired được lưu như static device status.",
+        "S12 GMS provider IDs bị gộp vào S21 certification state.",
+        "MuMu static evidence bị dùng để kết luận MuMu macOS certified dù chưa có official status/runtime verdict."
+      ],
+      "acceptance_vi": [
+        "Diagnostics tách api_present, play_protect_status, play_integrity_verdict, key_attestation, widevine, license/registration evidence.",
+        "Không có config field đặt được certified, Play Integrity verdict, KeyMint valid hoặc Widevine level.",
+        "Play Integrity observation gắn package, nonce/hash digest, timestamp và SessionIdentity.",
+        "Key attestation chỉ valid sau chain/root/challenge/security-level verification; profile model không thay thế evidence.",
+        "S10 profile change tạo field-level comparison/mismatch nếu external attestation khác.",
+        "S21 hoạt động khi GMS unavailable và chỉ báo unknown/unavailable; không bootstrap emulator trên Google verdict.",
+        "Private attestation keys, Google credentials và DRM secrets không được lưu trong IdentityBundle/config."
+      ],
+      "unknowns_vi": [
+        "Static MuMu evidence có Google packages, KeyMint/remote provisioning artifacts và desktop OAuth metadata nhưng không đủ chứng minh Play Protect certification hoặc verdict runtime.",
+        "Play Integrity/Play Protect response phụ thuộc Google server policy, account, package, nonce và network; có thể thay đổi.",
+        "Android Studio Google Play image có Play access trong môi trường được Google cung cấp không tự chứng minh quyền redistrib image/GMS cho emulator độc lập.",
+        "Apple Secure Enclave/HVF không tự cung cấp Android KeyMint TEE, Google attestation root, OEMCrypto hoặc Widevine L1.",
+        "Contract/registration với Google chưa được xác định trong architecture này; S21 chỉ giữ evidence boundary, không suy luận trạng thái."
+      ],
+      "source_ids": [
+        "local_mumu_google_static",
+        "local_mumu_guest_property_configs",
+        "android12_device_properties_attestation",
+        "play_integrity_verdicts",
+        "play_integrity_setup",
+        "key_attestation",
+        "widevine_overview",
+        "google_uncertified_warning",
+        "android_sdk_terms"
+      ]
+    }
+  ]
+}

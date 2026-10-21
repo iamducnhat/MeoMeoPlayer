@@ -1,0 +1,1688 @@
+--- a/hardware/google/gfxstream/host/frame_buffer.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer.cpp
+@@ -23,7 +23,10 @@
+ #endif
+ #include <time.h>
+ 
++#include <atomic>
++#include <condition_variable>
+ #include <iomanip>
++#include <mutex>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+@@ -123,6 +126,177 @@
+ 
+ static FrameBuffer* sFrameBuffer = NULL;
+ 
++static bool asyncCaptureEnabledByEnvironment(const std::string& value) {
++    return value.empty() || value == "1";
++}
++
++// |sInitialized| caches the initialized framebuffer state - this way
++// happy path doesn't need to lock the mutex. It is declared before the
++// callback lease because the lease destructor may publish a deferred
++// teardown before the rest of this translation unit is defined.
++static std::atomic<bool> sInitialized{false};
++
++// Renderer callbacks are exported as C-style function pointers and may run
++// from the GpuFrameBridge timer while FrameBuffer::finalize() is tearing down
++// the global instance. A raw getFB() followed by a later method call leaves a
++// use-after-free window. Keep a small lease around the complete callback call:
++// finalize blocks new leases, waits for existing leases to leave, then clears
++// and destroys the instance.
++static std::mutex sFrameBufferCallbackLifetimeMutex;
++static std::condition_variable sFrameBufferCallbackLifetimeCv;
++static uint32_t sFrameBufferCallbackLeases = 0;
++static bool sFrameBufferCallbackFinalizing = false;
++static bool sFrameBufferCallbackFinalizeDeferred = false;
++static FrameBuffer* sFrameBufferCallbackDeferredTarget = nullptr;
++static uint64_t sFrameBufferCallbackDeferredGeneration = 0;
++static bool sFrameBufferCallbackFinalizeReady = false;
++static uint32_t sFrameBufferLockedOperationCount = 0;
++static uint64_t sFrameBufferGeneration = 0;
++thread_local uint32_t sFrameBufferCallbackLeaseDepth = 0;
++
++// postImpl() and flushReadPipeline() invoke recorder callbacks while holding
++// the FrameBuffer::Impl lock. VideoFrameSharer can synchronously call the
++// read-pixels callback from that recorder callback, so getPixels() must use
++// the already-held lock only for that exact same-thread callback scope. A
++// public/external getPixels() call has no scope and continues to acquire the
++// lock normally.
++thread_local const void* sFrameBufferLockedPostCallbackOwner = nullptr;
++thread_local uint32_t sFrameBufferLockedPostCallbackDepth = 0;
++
++class FrameBufferLockedPostCallbackScope {
++   public:
++    explicit FrameBufferLockedPostCallbackScope(const void* owner)
++        : m_previousOwner(sFrameBufferLockedPostCallbackOwner),
++          m_previousDepth(sFrameBufferLockedPostCallbackDepth) {
++        sFrameBufferLockedPostCallbackOwner = owner;
++        ++sFrameBufferLockedPostCallbackDepth;
++    }
++
++    FrameBufferLockedPostCallbackScope(const FrameBufferLockedPostCallbackScope&) = delete;
++    FrameBufferLockedPostCallbackScope& operator=(
++            const FrameBufferLockedPostCallbackScope&) = delete;
++
++    ~FrameBufferLockedPostCallbackScope() {
++        sFrameBufferLockedPostCallbackOwner = m_previousOwner;
++        sFrameBufferLockedPostCallbackDepth = m_previousDepth;
++    }
++
++   private:
++    const void* m_previousOwner;
++    uint32_t m_previousDepth;
++};
++
++static void finishFrameBufferFinalize(FrameBuffer* framebuffer);
++static void drainDeferredFrameBufferFinalize();
++
++// A deferred finalize requested from a recorder callback must wait until the
++// outer operation releases FrameBuffer::Impl::m_lock. The exported callback
++// lease ends inside doPostCallback(), while postImpl()/flushReadPipeline()
++// still have work to finish. Count those outer locked operations separately
++// so the lease destructor cannot delete the framebuffer too early.
++class FrameBufferLockedOperationScope {
++   public:
++    explicit FrameBufferLockedOperationScope(bool active) : m_active(active) {
++        if (!m_active) {
++            return;
++        }
++        std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
++        ++sFrameBufferLockedOperationCount;
++    }
++
++    FrameBufferLockedOperationScope(const FrameBufferLockedOperationScope&) = delete;
++    FrameBufferLockedOperationScope& operator=(const FrameBufferLockedOperationScope&) = delete;
++
++    ~FrameBufferLockedOperationScope() {
++        if (!m_active) {
++            return;
++        }
++        {
++            std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
++            assert(sFrameBufferLockedOperationCount > 0);
++            --sFrameBufferLockedOperationCount;
++            // A normal finalizer may be waiting for the outer operation to
++            // release FrameBuffer::Impl::m_lock. Wake it after publishing the
++            // count transition under the same lifetime mutex.
++            sFrameBufferCallbackLifetimeCv.notify_all();
++        }
++        drainDeferredFrameBufferFinalize();
++    }
++
++   private:
++    bool m_active;
++};
++
++class FrameBufferCallbackLease {
++   public:
++    FrameBufferCallbackLease() {
++        std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
++        if (sFrameBufferCallbackFinalizing || !sFrameBuffer) {
++            return;
++        }
++        m_framebuffer = sFrameBuffer;
++        m_generation = sFrameBufferGeneration;
++        ++sFrameBufferCallbackLeases;
++        ++sFrameBufferCallbackLeaseDepth;
++    }
++
++    FrameBufferCallbackLease(const FrameBufferCallbackLease&) = delete;
++    FrameBufferCallbackLease& operator=(const FrameBufferCallbackLease&) = delete;
++
++    ~FrameBufferCallbackLease() {
++        if (!m_framebuffer) {
++            return;
++        }
++        FrameBuffer* deferredTarget = nullptr;
++        {
++            std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
++            FrameBuffer* leasedFrameBuffer = m_framebuffer;
++            const uint64_t leasedGeneration = m_generation;
++            m_framebuffer = nullptr;
++            --sFrameBufferCallbackLeases;
++            --sFrameBufferCallbackLeaseDepth;
++            if (sFrameBufferCallbackLeases == 0) {
++                sFrameBufferCallbackLifetimeCv.notify_all();
++                if (sFrameBufferCallbackFinalizeDeferred && sFrameBufferCallbackFinalizing &&
++                    sFrameBufferCallbackDeferredTarget == leasedFrameBuffer &&
++                    sFrameBufferCallbackDeferredGeneration == leasedGeneration &&
++                    sFrameBuffer == leasedFrameBuffer &&
++                    sFrameBufferGeneration == leasedGeneration) {
++                    sFrameBuffer = nullptr;
++                    sInitialized.store(false, std::memory_order_relaxed);
++                    if (sFrameBufferLockedOperationCount == 0) {
++                        sFrameBufferCallbackFinalizeDeferred = false;
++                        sFrameBufferCallbackDeferredTarget = nullptr;
++                        sFrameBufferCallbackDeferredGeneration = 0;
++                        deferredTarget = leasedFrameBuffer;
++                    } else {
++                        // The exported lease ends inside doPostCallback(),
++                        // before postImpl()/flushReadPipeline() releases
++                        // m_lock. Leave the exact target claimed until the
++                        // outer locked operation drains it.
++                        sFrameBufferCallbackFinalizeReady = true;
++                    }
++                }
++            }
++        }
++        if (deferredTarget) {
++            // The callback method and its FrameBuffer::Impl lock have both
++            // returned before teardown starts, so a reentrant finalize from a
++            // recorder callback cannot wait on its own lease or m_lock. The
++            // target and generation were claimed while the lifetime gate was
++            // still closed, so this cannot delete a later singleton instance.
++            finishFrameBufferFinalize(deferredTarget);
++        }
++    }
++
++    FrameBuffer* get() const { return m_framebuffer; }
++
++   private:
++    // The lease is used synchronously by the callback and is never moved.
++    FrameBuffer* m_framebuffer = nullptr;
++    uint64_t m_generation = 0;
++};
++
+ // Limit number of resources for validation and consistency checks
+ static constexpr uint32_t kNumMaxProcessResources = 5000;
+ static constexpr uint32_t kNumMaxColorBuffers = 16000;
+@@ -139,9 +313,66 @@
+     gfxstream::base::ConditionVariable condVar;
+ };
+ 
+-// |sInitialized| caches the initialized framebuffer state - this way
+-// happy path doesn't need to lock the mutex.
+-static std::atomic<bool> sInitialized{false};
++static void finishFrameBufferFinalize(FrameBuffer* framebuffer) {
++    if (framebuffer) {
++        delete framebuffer;
++    }
++
++    std::lock_guard<std::mutex> callbackLifetimeLock(sFrameBufferCallbackLifetimeMutex);
++    // Keep the stopped-state publication before reopening the lifetime gate.
++    sInitialized.store(false, std::memory_order_relaxed);
++    sFrameBufferCallbackFinalizeReady = false;
++    sFrameBufferCallbackFinalizeDeferred = false;
++    sFrameBufferCallbackDeferredTarget = nullptr;
++    sFrameBufferCallbackDeferredGeneration = 0;
++    sFrameBufferCallbackFinalizing = false;
++    sFrameBufferCallbackLifetimeCv.notify_all();
++}
++
++static void drainDeferredFrameBufferFinalize() {
++    FrameBuffer* framebuffer = nullptr;
++    {
++        std::lock_guard<std::mutex> callbackLifetimeLock(sFrameBufferCallbackLifetimeMutex);
++        if (!sFrameBufferCallbackFinalizing || sFrameBufferCallbackLeases != 0 ||
++            sFrameBufferLockedOperationCount != 0) {
++            return;
++        }
++
++        framebuffer = sFrameBufferCallbackDeferredTarget;
++        if (!framebuffer) {
++            return;
++        }
++
++        if (sFrameBufferCallbackFinalizeReady) {
++            // The callback lease has already detached the exact target from
++            // the singleton. Keep the existing ready-state handoff below.
++            if (sFrameBuffer != nullptr) {
++                return;
++            }
++        } else {
++            // A finalize requested from the normal locked doPostCallback TLS
++            // has no exported callback lease to perform that detach. Claim
++            // the exact pointer/generation only after the outer operation has
++            // released m_lock, so a later singleton can never be deleted.
++            if (!sFrameBufferCallbackFinalizeDeferred ||
++                sFrameBuffer != framebuffer ||
++                sFrameBufferGeneration != sFrameBufferCallbackDeferredGeneration) {
++                return;
++            }
++            sFrameBuffer = nullptr;
++            sInitialized.store(false, std::memory_order_relaxed);
++        }
++
++        // The target and generation were claimed while finalizing was true;
++        // the gate remains closed until finishFrameBufferFinalize() completes.
++        sFrameBufferCallbackFinalizeReady = false;
++        sFrameBufferCallbackFinalizeDeferred = false;
++        sFrameBufferCallbackDeferredTarget = nullptr;
++        sFrameBufferCallbackDeferredGeneration = 0;
++    }
++
++    finishFrameBufferFinalize(framebuffer);
++}
+ 
+ static InitializedGlobals* sGlobals() {
+     static InitializedGlobals* g = new InitializedGlobals;
+@@ -428,7 +659,7 @@
+     bool hasGuestPostedAFrame() { return m_guestPostedAFrameTime.has_value(); }
+     void resetGuestPostedAFrame() { m_guestPostedAFrameTime = std::nullopt; }
+ 
+-    void doPostCallback(void* pixels, uint32_t displayId);
++    void doPostCallback(void* pixels, uint32_t displayId, bool lockHeld);
+ 
+     void getPixels(void* pixels, uint32_t bytes, uint32_t displayId);
+     void flushReadPipeline(int displayId);
+@@ -481,8 +712,8 @@
+     void createTrivialContext(HandleType shared, HandleType* contextOut,
+                               HandleType* surfOut) NO_THREAD_SAFETY_ANALYSIS;
+ 
+-    void setShuttingDown() { m_shuttingDown = true; }
+-    bool isShuttingDown() const { return m_shuttingDown; }
++    void setShuttingDown() { m_shuttingDown.store(true, std::memory_order_release); }
++    bool isShuttingDown() const { return m_shuttingDown.load(std::memory_order_acquire); }
+     bool compose(uint32_t bufferSize, void* buffer, bool post = true);
+     // When false is returned, the callback won't be called. The callback will
+     // be called on the PostWorker thread without blocking the current thread.
+@@ -825,6 +1056,18 @@
+     AsyncResult postImpl(HandleType p_colorbuffer, Post::CompletionCallback callback,
+                          bool needLockAndBind = true, bool repaint = false);
+     bool postImplSync(HandleType p_colorbuffer, bool needLockAndBind = true, bool repaint = false);
++    bool tryGetNativeRgbaScreenshotAsync(uint32_t displayId, uint32_t width, uint32_t height,
++                                         uint8_t* pixels, size_t bytes);
++    bool asyncCaptureRequestPending(uint32_t displayId);
++    static void asyncCapturePostCallback(void* opaque, uint32_t displayId, int width, int height,
++                                         int ydir, int format, int type, unsigned char* pixels);
++    void onAsyncCapturePost(uint32_t displayId);
++    bool installAsyncCaptureLocked(uint32_t displayId, uint32_t width, uint32_t height);
++    void removeAsyncCaptureLocked(uint32_t displayId, const char* reason);
++    // Public callback entry points take m_lock. Internal capture already owns
++    // that lock while it flushes and maps the stable PBO, so it uses this
++    // helper directly to avoid recursive locking.
++    bool getPixelsLocked(void* pixels, uint32_t bytes, uint32_t displayId);
+     void setGuestPostedAFrame() {
+         m_guestPostedAFrameTime = std::chrono::steady_clock::now();
+         m_framebuffer->fireEvent({FrameBufferChange::FrameReady, mFrameNumber++});
+@@ -912,18 +1155,37 @@
+         uint32_t bytes;
+         uint32_t width;
+         uint32_t height;
++        // GetPixels runs on the readback worker thread. The command's
++        // completion future provides the lifetime/synchronization boundary;
++        // this flag carries the worker's actual map/unmap result back to the
++        // caller so a failed async copy cannot be mistaken for a valid frame.
++        std::atomic_bool* pixelsResult = nullptr;
+     };
+     gfxstream::base::WorkerProcessingResult sendReadbackWorkerCmd(const Readback& readback);
+     std::optional<std::chrono::steady_clock::time_point> m_guestPostedAFrameTime;
+ 
+     struct onPost {
+-        Renderer::OnPostCallback cb;
+-        void* context;
+-        uint32_t displayId;
+-        uint32_t width;
+-        uint32_t height;
++        Renderer::OnPostCallback cb = nullptr;
++        void* context = nullptr;
++        uint32_t displayId = 0;
++        uint32_t width = 0;
++        uint32_t height = 0;
+         unsigned char* img = nullptr;
+-        bool readBgra;
++        bool readBgra = false;
++        // The internal MeoMeoPlayer sink is persistent but demand-armed. Its
++        // PBO allocation remains owned by ReadbackWorker while these flags
++        // describe whether a request is currently driving guest readbacks.
++        bool asyncCapture = false;
++        bool asyncCaptureArmed = false;
++        bool asyncCaptureReady = false;
++        bool asyncCaptureCopying = false;
++        bool asyncCaptureResizePending = false;
++        uint64_t asyncGeneration = 0;
++        uint64_t asyncPostSequence = 0;
++        uint64_t asyncReadySequence = 0;
++        uint64_t asyncConsumedSequence = 0;
++        uint64_t asyncReadySourceFrame = 0;
++        uint64_t asyncReadyAgeFrames = 0;
+         ~onPost() {
+             if (img) {
+                 delete[] img;
+@@ -932,6 +1194,16 @@
+         }
+     };
+     std::map<uint32_t, onPost> m_onPost;
++
++    // Opt-in native RGBA capture. All state is protected by m_lock; the
++    // callback is invoked from postImpl while that lock is held, so a second
++    // capture mutex would only create an avoidable lock-order hazard.
++    bool m_asyncCaptureOptIn = false;
++    uint64_t m_asyncCaptureGeneration = 1;
++    uint64_t m_asyncCaptureSinkGenerations = 0;
++    uint64_t m_asyncCaptureSuccessfulConsumes = 0;
++    uint64_t m_asyncCaptureFallbackRequests = 0;
++    uint64_t m_asyncCaptureDroppedRequests = 0;
+     ReadbackWorker* m_readbackWorker = nullptr;
+     gfxstream::base::WorkerThread<Readback> m_readbackThread;
+     std::atomic_bool m_readbackThreadStarted = false;
+@@ -945,7 +1217,7 @@
+     std::unordered_map<uint64_t, std::unique_ptr<ProcessResources>> m_procOwnedResources;
+ 
+     // Flag set when emulator is shutting down.
+-    bool m_shuttingDown = false;
++    std::atomic_bool m_shuttingDown = false;
+ 
+     // When this feature is enabled, open/close operations from gralloc in guest
+     // will no longer control the reference counting of color buffers on host.
+@@ -1464,6 +1736,12 @@
+     GFXSTREAM_INFO("Graphics API Version %s", impl->m_graphicsApiVersion.c_str());
+     GFXSTREAM_INFO("Graphics API Extensions %s", impl->m_graphicsApiExtensions.c_str());
+     GFXSTREAM_INFO("Graphics Device Extensions %s", impl->m_graphicsDeviceExtensions.c_str());
++    GFXSTREAM_INFO(
++            "MeoMeoPlayer async native capture: opt_in=%d async_readback_supported=%d mode=%s",
++            impl->m_asyncCaptureOptIn ? 1 : 0, impl->asyncReadbackSupported() ? 1 : 0,
++            impl->m_asyncCaptureOptIn && impl->asyncReadbackSupported()
++                    ? "persistent-demand-pbo"
++                    : "synchronous-fallback");
+ 
+     if (impl->m_useVulkanComposition) {
+         impl->m_postWorker.reset(
+@@ -1509,6 +1787,8 @@
+       m_windowHeight(p_height),
+       m_useSubWindow(useSubWindow),
+       m_fpsStats(getenv("SHOW_FPS_STATS") != nullptr),
++      m_asyncCaptureOptIn(asyncCaptureEnabledByEnvironment(
++              gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_ASYNC_CAPTURE"))),
+       m_readbackThread(
+         []() {
+             GFXSTREAM_TRACE_NAME_THREAD("Gfxstream Readback Worker");
+@@ -1538,6 +1818,7 @@
+ 
+ FrameBuffer::Impl::~Impl() {
+     AutoLock fbLock(m_lock);
++    m_shuttingDown.store(true, std::memory_order_release);
+ 
+     m_postThread.enqueue({PostCmd::Exit});
+     m_postThread.join();
+@@ -1566,6 +1847,20 @@
+         removeSubWindow_locked();
+     }
+ 
++    // Tear down the persistent internal capture sinks before stopping their
++    // readback worker. Recording callbacks retain the established shutdown
++    // behavior; only the sinks created by this implementation own tracked
++    // PBO displays here.
++    std::vector<uint32_t> asyncCaptureDisplays;
++    for (const auto& [displayId, capture] : m_onPost) {
++        if (capture.asyncCapture) {
++            asyncCaptureDisplays.push_back(displayId);
++        }
++    }
++    for (uint32_t displayId : asyncCaptureDisplays) {
++        removeAsyncCaptureLocked(displayId, "framebuffer-teardown");
++    }
++
+     m_readbackThread.enqueue({ReadbackCmd::Exit});
+     m_readbackThread.join();
+ 
+@@ -1599,7 +1894,18 @@
+         m_readbackWorker->init();
+         return WorkerProcessingResult::Continue;
+     case ReadbackCmd::GetPixels:
+-        m_readbackWorker->getPixels(readback.displayId, readback.pixelsOut, readback.bytes);
++        if (readback.pixelsResult) {
++            readback.pixelsResult->store(
++                    m_readbackWorker->getPixels(readback.displayId, readback.pixelsOut,
++                                                readback.bytes),
++                    std::memory_order_release);
++        } else {
++            // Keep the legacy command shape safe for callers that do not need
++            // the result. The async screenshot path always supplies the flag
++            // and therefore cannot silently accept a failed map/unmap.
++            (void)m_readbackWorker->getPixels(readback.displayId, readback.pixelsOut,
++                                              readback.bytes);
++        }
+         return WorkerProcessingResult::Continue;
+     case ReadbackCmd::AddRecordDisplay:
+         m_readbackWorker->initReadbackForDisplay(readback.displayId, readback.width, readback.height);
+@@ -1719,6 +2025,306 @@
+     return res;
+ }
+ 
++bool FrameBuffer::Impl::installAsyncCaptureLocked(uint32_t displayId, uint32_t width,
++                                                   uint32_t height) {
++    if (!m_asyncCaptureOptIn || !asyncReadbackSupported() || m_shuttingDown ||
++        !m_lastPostedColorBuffer || m_onPost.find(displayId) != m_onPost.end()) {
++        return false;
++    }
++
++    auto [it, inserted] = m_onPost.emplace(displayId, onPost{});
++    if (!inserted) {
++        return false;
++    }
++
++    auto& capture = it->second;
++    capture.cb = &FrameBuffer::Impl::asyncCapturePostCallback;
++    capture.context = this;
++    capture.displayId = displayId;
++    capture.width = width;
++    capture.height = height;
++    capture.img = nullptr;
++    capture.readBgra = false;
++    capture.asyncCapture = true;
++    capture.asyncCaptureArmed = true;
++    capture.asyncCaptureReady = false;
++    capture.asyncCaptureCopying = false;
++    capture.asyncCaptureResizePending = false;
++    capture.asyncGeneration = m_asyncCaptureGeneration++;
++    ++m_asyncCaptureSinkGenerations;
++
++    bool expectedReadbackThreadStarted = false;
++    if (m_readbackThreadStarted.compare_exchange_strong(
++                expectedReadbackThreadStarted, true, std::memory_order_acq_rel)) {
++        m_readbackThread.start();
++        m_readbackThread.enqueue({ReadbackCmd::Init, 0, nullptr, 0, 0, 0});
++    }
++
++    // This is intentionally performed once for the sink lifetime. The PBOs
++    // remain owned by ReadbackWorker after the request is consumed and are
++    // reused by the next demand-armed request.
++    auto completeFuture = m_readbackThread.enqueue(
++            {ReadbackCmd::AddRecordDisplay, displayId, nullptr, 0, width, height});
++    completeFuture.wait();
++
++    GFXSTREAM_DEBUG(
++            "MeoMeoPlayer async native capture sink installed display=%u generation=%llu "
++            "dimensions=%ux%u mode=persistent-demand-pbo",
++            displayId, static_cast<unsigned long long>(capture.asyncGeneration), width, height);
++    return true;
++}
++
++void FrameBuffer::Impl::removeAsyncCaptureLocked(uint32_t displayId, const char* reason) {
++    auto it = m_onPost.find(displayId);
++    if (it == m_onPost.end() || !it->second.asyncCapture) {
++        return;
++    }
++
++    const auto generation = it->second.asyncGeneration;
++    const auto readySequence = it->second.asyncReadySequence;
++    const auto consumedSequence = it->second.asyncConsumedSequence;
++    it->second.asyncCaptureArmed = false;
++    it->second.asyncCaptureReady = false;
++    it->second.asyncCaptureCopying = false;
++    it->second.asyncCaptureResizePending = false;
++
++    if (m_readbackThreadStarted.load(std::memory_order_acquire)) {
++        auto completeFuture = m_readbackThread.enqueue(
++                {ReadbackCmd::DelRecordDisplay, displayId, nullptr, 0, 0, 0});
++        completeFuture.wait();
++    }
++
++    GFXSTREAM_DEBUG(
++            "MeoMeoPlayer async native capture sink removed display=%u generation=%llu "
++            "ready_sequence=%llu consumed_sequence=%llu reason=%s",
++            displayId, static_cast<unsigned long long>(generation),
++            static_cast<unsigned long long>(readySequence),
++            static_cast<unsigned long long>(consumedSequence), reason ? reason : "unspecified");
++    m_onPost.erase(it);
++}
++
++bool FrameBuffer::Impl::asyncCaptureRequestPending(uint32_t displayId) {
++    auto it = m_onPost.find(displayId);
++    if (it == m_onPost.end() || !it->second.asyncCapture ||
++        !it->second.asyncCaptureArmed || it->second.asyncCaptureReady ||
++        it->second.asyncCaptureCopying) {
++        return false;
++    }
++
++    uint32_t width = 0;
++    uint32_t height = 0;
++    if (!get_gfxstream_multi_display_operations().get_display_info(
++                displayId, nullptr, nullptr, &width, &height, nullptr, nullptr, nullptr) ||
++        width != it->second.width || height != it->second.height) {
++        // The PBO allocation belongs to the old generation. Mark it for
++        // teardown; the next screenshot request performs the removal under
++        // m_lock before installing a new allocation.
++        it->second.asyncCaptureArmed = false;
++        it->second.asyncCaptureResizePending = true;
++        GFXSTREAM_DEBUG(
++                "MeoMeoPlayer async native capture resize pending display=%u generation=%llu "
++                "old_dimensions=%ux%u new_dimensions=%ux%u",
++                displayId, static_cast<unsigned long long>(it->second.asyncGeneration),
++                it->second.width, it->second.height, width, height);
++        return false;
++    }
++
++    return true;
++}
++
++void FrameBuffer::Impl::onAsyncCapturePost(uint32_t displayId) {
++    auto it = m_onPost.find(displayId);
++    if (it == m_onPost.end() || !it->second.asyncCapture ||
++        !it->second.asyncCaptureArmed) {
++        return;
++    }
++
++    auto& capture = it->second;
++    capture.asyncCaptureArmed = false;
++    capture.asyncCaptureReady = true;
++    capture.asyncReadySequence = capture.asyncPostSequence;
++    capture.asyncReadySourceFrame = capture.asyncReadySequence;
++    capture.asyncReadyAgeFrames = 0;
++
++    GFXSTREAM_DEBUG(
++            "MeoMeoPlayer async native capture ready display=%u generation=%llu "
++            "ready_sequence=%llu source_sequence=%llu mode=persistent-demand-pbo",
++            displayId, static_cast<unsigned long long>(capture.asyncGeneration),
++            static_cast<unsigned long long>(capture.asyncReadySequence),
++            static_cast<unsigned long long>(capture.asyncReadySourceFrame));
++}
++
++void FrameBuffer::Impl::asyncCapturePostCallback(void* opaque, uint32_t displayId, int /*width*/,
++                                                  int /*height*/, int /*ydir*/, int /*format*/,
++                                                  int /*type*/, unsigned char* /*pixels*/) {
++    auto* impl = static_cast<FrameBuffer::Impl*>(opaque);
++    if (impl) {
++        impl->onAsyncCapturePost(displayId);
++    }
++}
++
++bool FrameBuffer::Impl::tryGetNativeRgbaScreenshotAsync(uint32_t displayId, uint32_t width,
++                                                        uint32_t height, uint8_t* pixels,
++                                                        size_t bytes) {
++    if (!m_asyncCaptureOptIn || !asyncReadbackSupported() || bytes > UINT32_MAX) {
++        return false;
++    }
++
++    // Keep the FrameBuffer ownership lock across the flush/map window. This
++    // prevents a concurrent recorder handoff or resize from deleting the
++    // tracked display between flushPipeline() and getPixels(). The expensive
++    // GPU readback was already queued by earlier guest posts; only the copy
++    // is serialized here.
++    AutoLock lock(m_lock);
++    if (m_shuttingDown || !m_lastPostedColorBuffer) {
++        return false;
++    }
++
++    auto it = m_onPost.find(displayId);
++    if (it != m_onPost.end() && !it->second.asyncCapture) {
++        m_asyncCaptureDroppedRequests++;
++        return false;
++    }
++
++    if (it != m_onPost.end() && it->second.asyncCapture &&
++        (it->second.width != width || it->second.height != height ||
++         it->second.asyncCaptureResizePending)) {
++        removeAsyncCaptureLocked(displayId, "display-resized");
++        it = m_onPost.end();
++    }
++
++    if (it == m_onPost.end()) {
++        if (!installAsyncCaptureLocked(displayId, width, height)) {
++            return false;
++        }
++        // The first request arms the persistent sink and intentionally uses
++        // the established synchronous path. Future guest posts will prime
++        // the PBOs without blocking this screenshot call.
++        return false;
++    }
++
++    auto& capture = it->second;
++    if (capture.asyncCaptureCopying) {
++        m_asyncCaptureDroppedRequests++;
++        return false;
++    }
++
++    if (!capture.asyncCaptureReady) {
++        if (!capture.asyncCaptureArmed) {
++            capture.asyncCaptureArmed = true;
++            capture.asyncCaptureResizePending = false;
++        } else {
++            m_asyncCaptureDroppedRequests++;
++        }
++        // No completed PBO is available yet. The caller falls back to the
++        // synchronous implementation while this sink remains armed.
++        return false;
++    }
++
++    capture.asyncCaptureCopying = true;
++    capture.asyncCaptureArmed = false;
++    const uint64_t generation = capture.asyncGeneration;
++    const uint64_t readySequence = capture.asyncReadySequence;
++    const uint64_t sourceSequence = capture.asyncReadySourceFrame;
++    const uint64_t currentSequence = capture.asyncPostSequence;
++    capture.asyncReadyAgeFrames = currentSequence >= sourceSequence
++                                          ? currentSequence - sourceSequence
++                                          : 0;
++
++    ensureReadbackWorker();
++    if (!m_readbackWorker) {
++        capture.asyncCaptureCopying = false;
++        capture.asyncCaptureReady = false;
++        capture.asyncCaptureArmed = true;
++        m_asyncCaptureDroppedRequests++;
++        return false;
++    }
++
++    const auto flushStatus = m_readbackWorker->flushPipeline(displayId);
++    if (flushStatus != ReadbackWorker::FlushResult::OK_READY_FOR_READ) {
++        capture.asyncCaptureCopying = false;
++        capture.asyncCaptureReady = false;
++        capture.asyncCaptureArmed = true;
++        GFXSTREAM_DEBUG(
++                "MeoMeoPlayer async native capture fallback display=%u generation=%llu "
++                "reason=pbo-not-ready ready_sequence=%llu",
++                displayId, static_cast<unsigned long long>(generation),
++                static_cast<unsigned long long>(readySequence));
++        return false;
++    }
++
++    // The existing readback worker copies the stable PBO into the caller's
++    // buffer. No MMAP ownership or transport ABI changes are needed here.
++    // We already hold m_lock, so use the locked helper rather than the public
++    // callback entry point, which would try to acquire m_lock recursively.
++    if (!getPixelsLocked(pixels, static_cast<uint32_t>(bytes), displayId)) {
++        capture.asyncCaptureCopying = false;
++        capture.asyncCaptureReady = false;
++        // The failed worker operation must fall through to the established
++        // synchronous screenshot path, while the persistent sink remains
++        // armed for a later post. Do not strand it in the disarmed state.
++        capture.asyncCaptureArmed = true;
++        m_asyncCaptureDroppedRequests++;
++        return false;
++    }
++
++    // Preserve the ColorBuffer readback byte order used by the existing
++    // screenshot API. Android texture content already defines its row
++    // orientation; adding a GL-coordinate row flip here inverts only async
++    // frames relative to the synchronous screenshot contract.
++
++    auto completed = m_onPost.find(displayId);
++    if (completed == m_onPost.end() || !completed->second.asyncCapture ||
++        completed->second.asyncGeneration != generation) {
++        m_asyncCaptureDroppedRequests++;
++        return false;
++    }
++
++    const uint64_t sourceAgeFrames = completed->second.asyncReadyAgeFrames;
++    completed->second.asyncCaptureCopying = false;
++    completed->second.asyncCaptureReady = false;
++    completed->second.asyncConsumedSequence = readySequence;
++    // A consumed frame is a concrete demand for one future frame. Arm the
++    // same persistent PBO set once so the next request can consume it without
++    // alternating through a synchronous capture. onAsyncCapturePost() will
++    // disarm this again as soon as that one prefetched frame is ready, which
++    // bounds the sink to one outstanding readback when the client goes idle.
++    completed->second.asyncCaptureArmed = true;
++    completed->second.asyncReadyAgeFrames = 0;
++    const uint64_t consumedCount = ++m_asyncCaptureSuccessfulConsumes;
++    if (consumedCount == 1) {
++        GFXSTREAM_INFO(
++                "MeoMeoPlayer async native capture first success: consumed=%llu fallback=%llu "
++                "sink_generations=%llu generation=%llu source_age_frames=%llu",
++                static_cast<unsigned long long>(consumedCount),
++                static_cast<unsigned long long>(m_asyncCaptureFallbackRequests),
++                static_cast<unsigned long long>(m_asyncCaptureSinkGenerations),
++                static_cast<unsigned long long>(generation),
++                static_cast<unsigned long long>(sourceAgeFrames));
++    } else if (consumedCount % 240 == 0) {
++        GFXSTREAM_INFO(
++                "MeoMeoPlayer async native capture summary: consumed=%llu fallback=%llu "
++                "sink_generations=%llu generation=%llu source_age_frames=%llu "
++                "dropped_requests=%llu",
++                static_cast<unsigned long long>(consumedCount),
++                static_cast<unsigned long long>(m_asyncCaptureFallbackRequests),
++                static_cast<unsigned long long>(m_asyncCaptureSinkGenerations),
++                static_cast<unsigned long long>(generation),
++                static_cast<unsigned long long>(sourceAgeFrames),
++                static_cast<unsigned long long>(m_asyncCaptureDroppedRequests));
++    }
++    GFXSTREAM_DEBUG(
++            "MeoMeoPlayer async native capture consumed display=%u generation=%llu "
++            "source_sequence=%llu consumed_sequence=%llu source_age_frames=%llu "
++            "dropped_requests=%llu mode=persistent-demand-pbo",
++            displayId, static_cast<unsigned long long>(generation),
++            static_cast<unsigned long long>(sourceSequence),
++            static_cast<unsigned long long>(readySequence),
++            static_cast<unsigned long long>(sourceAgeFrames),
++            static_cast<unsigned long long>(m_asyncCaptureDroppedRequests));
++    return true;
++}
++
+ void FrameBuffer::Impl::setPostCallback(Renderer::OnPostCallback onPost, void* onPostContext,
+                                         uint32_t displayId, bool useBgraReadback) {
+     AutoLock lock(m_lock);
+@@ -1729,7 +2335,16 @@
+             GFXSTREAM_ERROR("display %d not exist, cancelling OnPost callback", displayId);
+             return;
+         }
+-        if (m_onPost.find(displayId) != m_onPost.end()) {
++        auto existing = m_onPost.find(displayId);
++        if (existing != m_onPost.end() && existing->second.asyncCapture) {
++            // The renderer exposes one OnPost owner per display. The
++            // recorder wins ownership explicitly; cancel the internal sink
++            // before installing it rather than replacing the callback behind
++            // the recorder's back.
++            removeAsyncCaptureLocked(displayId, "recording-callback-owned");
++            existing = m_onPost.end();
++        }
++        if (existing != m_onPost.end()) {
+             GFXSTREAM_ERROR("display %d already configured for recording", displayId);
+             return;
+         }
+@@ -1749,10 +2364,17 @@
+             {ReadbackCmd::AddRecordDisplay, displayId, nullptr, 0, w, h});
+         completeFuture.wait();
+     } else {
+-        std::future<void> completeFuture = m_readbackThread.enqueue(
+-            {ReadbackCmd::DelRecordDisplay, displayId});
+-        completeFuture.wait();
+-        m_onPost.erase(displayId);
++        auto existing = m_onPost.find(displayId);
++        if (existing != m_onPost.end() && existing->second.asyncCapture) {
++            removeAsyncCaptureLocked(displayId, "recording-callback-removed");
++            return;
++        }
++        if (existing != m_onPost.end()) {
++            std::future<void> completeFuture = m_readbackThread.enqueue(
++                {ReadbackCmd::DelRecordDisplay, displayId});
++            completeFuture.wait();
++            m_onPost.erase(existing);
++        }
+     }
+ }
+ 
+@@ -1827,6 +2449,7 @@
+         m_displayVk->drainQueues();
+     }
+ 
++    FrameBufferLockedOperationScope lockedOperationScope(true);
+     AutoLock mutex(m_lock);
+     if (deleteExisting) {
+         removeSubWindow_locked();
+@@ -2630,6 +3253,7 @@
+ 
+ AsyncResult FrameBuffer::Impl::postImpl(HandleType p_colorbuffer, Post::CompletionCallback callback,
+                                         bool needLockAndBind, bool repaint) {
++    FrameBufferLockedOperationScope lockedOperationScope(needLockAndBind);
+     ColorBufferPtr colorBuffer = nullptr;
+     {
+         AutoLock colorBufferMapLock(m_colorBufferMapLock);
+@@ -2696,6 +3320,7 @@
+     // Send framebuffer (without FPS overlay) to callback
+     //
+     if (!m_onPost.empty()) {
++        std::vector<uint32_t> asyncResizeDisplays;
+         for (auto& iter : m_onPost) {
+             ColorBufferPtr cb;
+             if (iter.first == 0) {
+@@ -2717,12 +3342,25 @@
+                 }
+             }
+ 
++            // The internal capture sink is demand-armed. Once a PBO has
++            // reached the ready state, stop submitting new readbacks until a
++            // later screenshot request arms the same persistent allocation.
++            if (iter.second.asyncCapture) {
++                ++iter.second.asyncPostSequence;
++            }
++            if (iter.second.asyncCapture && !asyncCaptureRequestPending(iter.first)) {
++                if (iter.second.asyncCaptureResizePending) {
++                    asyncResizeDisplays.push_back(iter.first);
++                }
++                continue;
++            }
++
+             if (asyncReadbackSupported()) {
+                 ensureReadbackWorker();
+                 const auto status = m_readbackWorker->doNextReadback(
+                     iter.first, cb.get(), iter.second.img, repaint, iter.second.readBgra);
+                 if (status == ReadbackWorker::DoNextReadbackResult::OK_READY_FOR_READ) {
+-                    doPostCallback(iter.second.img, iter.first);
++                    doPostCallback(iter.second.img, iter.first, true);
+                 }
+             } else {
+                 ensureReadbackWorker();
+@@ -2730,8 +3368,11 @@
+                     m_readbackWorker->doNextReadbackSync(cb.get(), iter.second.img,
+                                                          iter.second.readBgra);
+                 }
+-                doPostCallback(iter.second.img, iter.first);
++                doPostCallback(iter.second.img, iter.first, true);
+             }
++        }
++        for (uint32_t displayId : asyncResizeDisplays) {
++            removeAsyncCaptureLocked(displayId, "display-resized");
+         }
+     }
+ 
+@@ -2742,39 +3383,81 @@
+     return ret;
+ }
+ 
+-void FrameBuffer::Impl::doPostCallback(void* pixels, uint32_t displayId) {
++void FrameBuffer::Impl::doPostCallback(void* pixels, uint32_t displayId, bool lockHeld) {
+     const auto& iter = m_onPost.find(displayId);
+     if (iter == m_onPost.end()) {
+         GFXSTREAM_ERROR("Cannot find post callback function for display %d", displayId);
+         return;
+     }
+-    iter->second.cb(iter->second.context, displayId, iter->second.width, iter->second.height, -1,
+-                    GL_RGBA, GL_UNSIGNED_BYTE, (unsigned char*)pixels);
+-}
+-
+-void FrameBuffer::Impl::getPixels(void* pixels, uint32_t bytes, uint32_t displayId) {
++
++    auto invoke = [&]() {
++        iter->second.cb(iter->second.context, displayId, iter->second.width, iter->second.height,
++                        -1, GL_RGBA, GL_UNSIGNED_BYTE, (unsigned char*)pixels);
++    };
++    if (lockHeld) {
++        FrameBufferLockedPostCallbackScope callbackScope(this);
++        invoke();
++    } else {
++        invoke();
++    }
++}
++
++bool FrameBuffer::Impl::getPixelsLocked(void* pixels, uint32_t bytes, uint32_t displayId) {
+     const auto& iter = m_onPost.find(displayId);
+     if (iter == m_onPost.end()) {
+         GFXSTREAM_ERROR("Display %d not configured for recording yet", displayId);
++        return false;
++    }
++    std::atomic_bool pixelsSucceeded{false};
++    std::future<void> completeFuture = m_readbackThread.enqueue(
++            {ReadbackCmd::GetPixels, displayId, pixels, bytes, 0, 0, &pixelsSucceeded});
++    completeFuture.wait();
++    return pixelsSucceeded.load(std::memory_order_acquire);
++}
++
++void FrameBuffer::Impl::getPixels(void* pixels, uint32_t bytes, uint32_t displayId) {
++    if (sFrameBufferLockedPostCallbackOwner == this && sFrameBufferLockedPostCallbackDepth != 0) {
++        if (m_shuttingDown) {
++            return;
++        }
++        getPixelsLocked(pixels, bytes, displayId);
+         return;
+     }
+-    std::future<void> completeFuture =
+-        m_readbackThread.enqueue({ReadbackCmd::GetPixels, displayId, pixels, bytes});
+-    completeFuture.wait();
++
++    AutoLock lock(m_lock);
++    if (m_shuttingDown) {
++        return;
++    }
++    getPixelsLocked(pixels, bytes, displayId);
+ }
+ 
+ void FrameBuffer::Impl::flushReadPipeline(int displayId) {
++    FrameBufferLockedOperationScope lockedOperationScope(true);
++    AutoLock lock(m_lock);
++    if (m_shuttingDown) {
++        return;
++    }
++
+     const auto& iter = m_onPost.find(displayId);
+     if (iter == m_onPost.end()) {
+         GFXSTREAM_ERROR("Cannot find onPost pixels for display %d", displayId);
+         return;
+     }
+ 
++    // The public flush hook is driven by a timer when no post has arrived.
++    // It is valid for recorder-owned callbacks, but it must never turn an
++    // internal demand-armed sink into a ready frame: before four readback
++    // submissions the stable PBO may contain no guest pixels at all. The
++    // next post owns the priming/ready transition through doNextReadback().
++    if (iter->second.asyncCapture) {
++        return;
++    }
++
+     ensureReadbackWorker();
+ 
+     const auto status = m_readbackWorker->flushPipeline(displayId);
+     if (status == ReadbackWorker::FlushResult::OK_READY_FOR_READ) {
+-        doPostCallback(nullptr, displayId);
++        doPostCallback(nullptr, displayId, true);
+     }
+ }
+ 
+@@ -2788,11 +3471,17 @@
+ }
+ 
+ static void sFrameBuffer_ReadPixelsCallback(void* pixels, uint32_t bytes, uint32_t displayId) {
+-    FrameBuffer::getFB()->getPixels(pixels, bytes, displayId);
++    FrameBufferCallbackLease lease;
++    if (auto* framebuffer = lease.get()) {
++        framebuffer->getPixels(pixels, bytes, displayId);
++    }
+ }
+ 
+ static void sFrameBuffer_FlushReadPixelPipeline(int displayId) {
+-    FrameBuffer::getFB()->flushReadPipeline(displayId);
++    FrameBufferCallbackLease lease;
++    if (auto* framebuffer = lease.get()) {
++        framebuffer->flushReadPipeline(displayId);
++    }
+ }
+ 
+ bool FrameBuffer::Impl::asyncReadbackSupported() {
+@@ -2957,6 +3646,34 @@
+         return Renderer::GET_SCREENSHOT_RESULT_PIXELS_SIZE;
+     }
+     *cPixels = needed64;
++
++    // The persistent sink intentionally bypasses compositor scaling,
++    // rotation, color transforms, and background composition. Keep all of
++    // those requests on the established synchronous path.
++    // EmulatorService/ScreenshotUtils commonly materialize an omitted native
++    // size as explicit width/height before reaching this API. Accept either
++    // zero or the actual display dimension, but require the final output to
++    // remain the unscaled native buffer so all transformed requests retain
++    // the established synchronous path.
++    const bool nativeDimensionsRequested =
++            (desiredWidth == 0 || desiredWidth == static_cast<int>(w)) &&
++            (desiredHeight == 0 || desiredHeight == static_cast<int>(h));
++    const bool asyncNativeRgbaEligible =
++            m_asyncCaptureOptIn && displayId == 0 && nChannels == 4 &&
++            nativeDimensionsRequested && desiredRotation == GFXSTREAM_ROTATION_0 &&
++            rect.size.w == 0 && rect.size.h == 0 && !displayLayout.has_value() &&
++            mScreenBackgroundImage.m_rgbaData.empty() && !GetColorTransform(displayId).has_value() &&
++            *width == w && *height == h && needed64 <= UINT32_MAX;
++    if (asyncNativeRgbaEligible) {
++        mutex.unlock();
++        if (tryGetNativeRgbaScreenshotAsync(displayId, *width, *height, pixels,
++                                            static_cast<size_t>(needed64))) {
++            return 0;
++        }
++        mutex.lock();
++        ++m_asyncCaptureFallbackRequests;
++    }
++
+     if (desiredRotation == GFXSTREAM_ROTATION_90 || desiredRotation == GFXSTREAM_ROTATION_270) {
+         std::swap(*width, *height);
+         std::swap(screenWidth, screenHeight);
+@@ -4593,6 +5310,9 @@
+ bool FrameBuffer::initialize(int width, int height, const FeatureSet& features, bool useSubWindow) {
+     GFXSTREAM_DEBUG("FrameBuffer::initialize()");
+ 
++    std::unique_lock<std::mutex> callbackLifetimeLock(sFrameBufferCallbackLifetimeMutex);
++    sFrameBufferCallbackLifetimeCv.wait(
++            callbackLifetimeLock, [] { return !sFrameBufferCallbackFinalizing; });
+     if (sFrameBuffer) {
+         return true;
+     }
+@@ -4607,6 +5327,7 @@
+     }
+ 
+     sFrameBuffer = framebuffer.release();
++    ++sFrameBufferGeneration;
+ 
+     {
+         AutoLock lock(sGlobals()->lock);
+@@ -4631,17 +5352,100 @@
+ 
+ /*static*/
+ void FrameBuffer::finalize() {
+-    FrameBuffer* framebuffer = sFrameBuffer;
+-    sFrameBuffer = nullptr;
+-    if (framebuffer) {
+-        delete framebuffer;
+-    }
+-
+-    sInitialized.store(false, std::memory_order_relaxed);
++    FrameBuffer* framebuffer = nullptr;
++    {
++        std::unique_lock<std::mutex> callbackLifetimeLock(sFrameBufferCallbackLifetimeMutex);
++
++        // There is one teardown owner. A concurrent caller either returns
++        // immediately when it is itself inside a leased callback, or waits
++        // for the owner to finish. It must never mutate the gate or touch the
++        // pointer while another owner is deleting the instance.
++        if (sFrameBufferCallbackFinalizing) {
++            if (sFrameBufferCallbackLeaseDepth != 0 ||
++                sFrameBufferLockedPostCallbackDepth != 0) {
++                return;
++            }
++            sFrameBufferCallbackLifetimeCv.wait(
++                    callbackLifetimeLock, [] { return !sFrameBufferCallbackFinalizing; });
++            return;
++        }
++
++        if (sFrameBufferCallbackLeaseDepth != 0 ||
++            sFrameBufferLockedPostCallbackDepth != 0) {
++            // A recorder callback can synchronously request teardown from the
++            // leased timer/read-pixels path, or from the normal locked
++            // doPostCallback path before a lease is acquired. Claim the
++            // current singleton and defer deletion to the matching lease or
++            // outer-operation drain, after the callback has returned and
++            // m_lock is released.
++            if (sFrameBuffer) {
++                sFrameBufferCallbackFinalizing = true;
++                sFrameBufferCallbackFinalizeDeferred = true;
++                sFrameBufferCallbackFinalizeReady = false;
++                sFrameBufferCallbackDeferredTarget = sFrameBuffer;
++                sFrameBufferCallbackDeferredGeneration = sFrameBufferGeneration;
++            }
++            return;
++        }
++
++        if (!sFrameBuffer) {
++            sInitialized.store(false, std::memory_order_relaxed);
++            return;
++        }
++
++        // Stop new callback leases first, then wait without holding the
++        // lifetime mutex while existing callbacks finish their complete
++        // getPixels/flushReadPipeline call. No callback can then dereference
++        // the instance after it is destroyed below.
++        sFrameBufferCallbackFinalizing = true;
++        sFrameBufferCallbackFinalizeDeferred = false;
++        sFrameBufferCallbackFinalizeReady = false;
++        sFrameBufferCallbackDeferredTarget = nullptr;
++        sFrameBufferCallbackDeferredGeneration = 0;
++        sFrameBufferCallbackLifetimeCv.wait(
++                callbackLifetimeLock, [] {
++                    return sFrameBufferCallbackLeases == 0 &&
++                           sFrameBufferLockedOperationCount == 0;
++                });
++
++        framebuffer = sFrameBuffer;
++        framebuffer->setShuttingDown();
++        sFrameBuffer = nullptr;
++        sInitialized.store(false, std::memory_order_relaxed);
++    }
++
++    finishFrameBufferFinalize(framebuffer);
+ }
+ 
+ /*static*/
+ FrameBuffer* FrameBuffer::getFB() { return sFrameBuffer; }
++
++/*static*/
++int FrameBuffer::getScreenshotFromCurrent(unsigned int nChannels, unsigned int* width,
++                                           unsigned int* height, uint8_t* pixels, size_t* cPixels,
++                                           int displayId, int desiredWidth, int desiredHeight,
++                                           int desiredRotation, Rect rect) {
++    // RendererImpl previously paired an unlocked getFB() lookup with a later
++    // member call. A concurrent finalize could delete that object between the
++    // two operations. Keep the existing lifetime lease across the complete
++    // screenshot call, including the async readback unlock/relock path.
++    FrameBufferCallbackLease lease;
++    if (auto* framebuffer = lease.get()) {
++        return framebuffer->getScreenshot(nChannels, width, height, pixels, cPixels, displayId,
++                                         desiredWidth, desiredHeight, desiredRotation, rect);
++    }
++
++    if (width) {
++        *width = 0;
++    }
++    if (height) {
++        *height = 0;
++    }
++    if (cPixels) {
++        *cPixels = 0;
++    }
++    return -1;
++}
+ 
+ GlobalState* FrameBuffer::getGlobalState() { return mImpl.get(); }
+ 
+@@ -4776,7 +5580,7 @@
+ void FrameBuffer::resetGuestPostedAFrame() { mImpl->resetGuestPostedAFrame(); }
+ 
+ void FrameBuffer::doPostCallback(void* pixels, uint32_t displayId) {
+-    mImpl->doPostCallback(pixels, displayId);
++    mImpl->doPostCallback(pixels, displayId, false);
+ }
+ 
+ void FrameBuffer::getPixels(void* pixels, uint32_t bytes, uint32_t displayId) {
+--- a/hardware/google/gfxstream/host/frame_buffer.h
++++ b/hardware/google/gfxstream/host/frame_buffer.h
+@@ -363,6 +363,15 @@
+     int getScreenshot(unsigned int nChannels, unsigned int* width, unsigned int* height,
+                       uint8_t* pixels, size_t* cPixels, int displayId, int desiredWidth,
+                       int desiredHeight, int desiredRotation, Rect rect = {{0, 0}, {0, 0}});
++
++    // Acquire the current global framebuffer lifetime lease before looking up
++    // the instance, then keep it for the complete screenshot call. Callers
++    // that cross the global FrameBuffer handoff must use this entry point
++    // instead of pairing getFB() with a later member call.
++    static int getScreenshotFromCurrent(
++            unsigned int nChannels, unsigned int* width, unsigned int* height, uint8_t* pixels,
++            size_t* cPixels, int displayId, int desiredWidth, int desiredHeight,
++            int desiredRotation, Rect rect = {{0, 0}, {0, 0}});
+ 
+     // Saves a screenshot from a color buffer, applies post processing like color transform,
+     // display layout and background blending.
+--- a/hardware/google/gfxstream/host/renderer_impl.cpp
++++ b/hardware/google/gfxstream/host/renderer_impl.cpp
+@@ -405,14 +405,9 @@
+                                 uint8_t* pixels, size_t* cPixels, int displayId = 0,
+                                 int desiredWidth = 0, int desiredHeight = 0,
+                                 int desiredRotation = 0, Rect rect = {{0, 0}, {0, 0}}) {
+-    auto fb = FrameBuffer::getFB();
+-    if (fb) {
+-        return fb->getScreenshot(nChannels, width, height, pixels, cPixels,
+-                                 displayId, desiredWidth, desiredHeight,
+-                                 desiredRotation, rect);
+-    }
+-    *cPixels = 0;
+-    return -1;
++    return FrameBuffer::getScreenshotFromCurrent(
++            nChannels, width, height, pixels, cPixels, displayId, desiredWidth, desiredHeight,
++            desiredRotation, rect);
+ }
+ 
+ void RendererImpl::setMultiDisplay(uint32_t id,
+--- a/hardware/google/gfxstream/host/gl/readback_worker_gl.cpp
++++ b/hardware/google/gfxstream/host/gl/readback_worker_gl.cpp
+@@ -29,10 +29,120 @@
+ namespace host {
+ namespace gl {
+ 
++namespace {
++
++// The readback worker deliberately uses three EGL contexts: the framebuffer
++// posting context issues glReadPixels, mSurface copies the completed PBO, and
++// mFlushSurface maps the private copy.  PBO storage is shared between those
++// contexts, but command completion is not implied by that sharing.  Keep the
++// synchronization in this file so the normal synchronous path is untouched
++// and the async path cannot publish a buffer before its producer completed.
++bool supportsCrossContextSync() {
++    return s_gles2.glFenceSync && s_gles2.glWaitSync && s_gles2.glClientWaitSync &&
++           s_gles2.glDeleteSync && s_gles2.glFlush;
++}
++
++// GL_TIMEOUT_IGNORED is a server-wait sentinel. Passing UINT64_MAX to
++// ANGLE Metal's client wait overflows its signed chrono duration when the
++// fence is pending. Use a finite positive client budget and preserve the
++// fence/exclusion if it expires.
++constexpr GLuint64 kMaxClientFenceWaitNs = 1000000000ULL;
++
++bool waitForGpuSync(GLsync sync) {
++    if (!sync) {
++        return false;
++    }
++
++    if (s_gles2.glWaitSync) {
++        // This queues a server-side dependency on the current context.  It
++        // keeps the copy path asynchronous while preserving ordering across
++        // the shared EGL contexts.
++        s_gles2.glGetError();
++        s_gles2.glWaitSync(sync, 0, GL_TIMEOUT_IGNORED);
++        const GLenum error = s_gles2.glGetError();
++        if (error != GL_NO_ERROR) {
++            GFXSTREAM_ERROR("Cross-context producer fence wait failed, GL error 0x%x", error);
++            return false;
++        }
++        return true;
++    }
++
++    if (!s_gles2.glClientWaitSync) {
++        return false;
++    }
++
++    const GLenum result = s_gles2.glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT,
++                                                    kMaxClientFenceWaitNs);
++    return result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED;
++}
++
++bool waitForCpuSync(GLsync sync) {
++    if (!sync || !s_gles2.glClientWaitSync) {
++        return false;
++    }
++
++    const GLenum result = s_gles2.glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT,
++                                                    kMaxClientFenceWaitNs);
++    if (result != GL_ALREADY_SIGNALED && result != GL_CONDITION_SATISFIED) {
++        GFXSTREAM_ERROR("Readback client fence wait returned 0x%x, GL error 0x%x", result,
++                        s_gles2.glGetError());
++        return false;
++    }
++    return true;
++}
++
++// Non-blocking release used before a source PBO is reused.  A timeout or
++// wait failure must leave the fence attached to that slot; deleting it would
++// remove the only ordering proof while the producer may still be writing.
++bool releaseSync(GLsync* sync) {
++    if (!sync || !*sync) {
++        return true;
++    }
++    if (!s_gles2.glClientWaitSync || !s_gles2.glDeleteSync) {
++        return false;
++    }
++
++    const GLenum result = s_gles2.glClientWaitSync(*sync, 0, 0);
++    if (result != GL_ALREADY_SIGNALED && result != GL_CONDITION_SATISFIED) {
++        if (result == GL_WAIT_FAILED) {
++            GFXSTREAM_ERROR("GL sync wait failed while recycling a readback PBO");
++        }
++        return false;
++    }
++
++    s_gles2.glDeleteSync(*sync);
++    *sync = nullptr;
++    return true;
++}
++
++// Teardown cannot leave a sync object attached to a display that is being
++// destroyed, but it also must not turn a GPU error into an unbounded wait.
++// OpenGL permits deleting a pending sync; the PBO/context teardown that
++// follows owns the remaining driver-side work.
++void releaseSyncForTeardown(GLsync* sync) {
++    if (!sync || !*sync) {
++        return;
++    }
++
++    if (s_gles2.glClientWaitSync) {
++        const GLenum result = s_gles2.glClientWaitSync(*sync, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
++        if (result == GL_WAIT_FAILED) {
++            GFXSTREAM_ERROR("GL sync wait failed while tearing down a readback PBO");
++        }
++    }
++    if (s_gles2.glDeleteSync) {
++        s_gles2.glDeleteSync(*sync);
++    }
++    *sync = nullptr;
++}
++
++}  // namespace
++
+ ReadbackWorkerGl::TrackedDisplay::TrackedDisplay(uint32_t displayId, uint32_t w, uint32_t h)
+     : mBufferSize(4 * w * h /* RGBA8 (4 bpp) */),
+       mBuffers(4 /* mailbox */,
+                0),  // Note, last index is used for duplicating buffer on flush
++      mReadbackSyncs(mBuffers.size(), nullptr),
+       mDisplayId(displayId) {}
+ 
+ ReadbackWorkerGl::ReadbackWorkerGl(std::unique_ptr<DisplaySurfaceGl> surface,
+@@ -41,7 +151,9 @@
+       mFlushSurface(std::move(flushSurface)) {}
+ 
+ void ReadbackWorkerGl::init() {
+-    if (!mFlushSurface->getContextHelper()->setupContext()) {
++    // Keep the worker's context current without leaving an unmatched entry
++    // in the recursive scoped-binding stack used by flushPipeline().
++    if (!mFlushSurface->bindContext()) {
+         GFXSTREAM_ERROR("Failed to make ReadbackWorkerGl flush surface current.");
+     }
+ }
+@@ -79,6 +191,15 @@
+     }
+ 
+     TrackedDisplay& display = it->second;
++
++    // The fences are shared by the three EGL contexts.  Drain them while the
++    // flush context is current before releasing the PBO storage; deleting a
++    // pending fence without this boundary would let teardown race a queued
++    // copy/readback command.
++    for (GLsync& sync : display.mReadbackSyncs) {
++        releaseSyncForTeardown(&sync);
++    }
++    releaseSyncForTeardown(&display.mCopySync);
+ 
+     s_gles2.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+     s_gles2.glBindBuffer(GL_COPY_READ_BUFFER, 0);
+@@ -156,21 +277,59 @@
+         } else {
+             readAt = r.mReadPixelsIndexOdd;
+         }
+-        r.m_readbackCount++;
+-        r.mPrevReadPixelsIndex = readAt;
+-
++        // A slot can be reused after the mailbox rotates.  Drain and release
++        // its previous fence before issuing a new glReadPixels into the same
++        // PBO; otherwise a slow producer could still be writing that slot.
++        bool canReuseReadbackSlot = true;
++        if (r.mReadbackSyncs[readAt]) {
++            // postImpl already holds the shared pbuffer context here. Sync
++            // objects are shared, so recycling does not need a nested switch
++            // to mSurface (which the helper reports as preemption).
++            if (s_egl.eglGetCurrentContext() != EGL_NO_CONTEXT) {
++                canReuseReadbackSlot = releaseSync(&r.mReadbackSyncs[readAt]);
++            } else {
++                RecursiveScopedContextBind contextBind(mSurface->getContextHelper());
++                if (!contextBind.isOk()) {
++                    GFXSTREAM_ERROR("Failed to make ReadbackWorkerGl surface current while "
++                                    "recycling readback slot:%u", readAt);
++                    canReuseReadbackSlot = false;
++                } else {
++                    canReuseReadbackSlot = releaseSync(&r.mReadbackSyncs[readAt]);
++                }
++            }
++        }
++
++        GLsync completionSync = nullptr;
++        bool readbackScheduled = false;
+         cb->touch();
+         auto cbGl = cb->getColorBufferGl();
+-        if (cbGl) {
+-            cbGl->readbackAsync(r.mBuffers[readAt], readbackBgra);
++        if (canReuseReadbackSlot && cbGl) {
++            readbackScheduled = cbGl->readbackAsync(r.mBuffers[readAt], readbackBgra,
++                                                    &completionSync);
++            if (readbackScheduled && completionSync) {
++                r.mReadbackSyncs[readAt] = completionSync;
++                r.m_readbackCount++;
++                r.mPrevReadPixelsIndex = readAt;
++            } else {
++                // A failed readback must not publish the slot as a fresh
++                // frame. ColorBufferGl owns/deletes a fence it created before
++                // reporting a GL error; this branch handles a missing fence
++                // defensively.
++                if (completionSync && s_gles2.glDeleteSync) {
++                    s_gles2.glDeleteSync(completionSync);
++                }
++                completionSync = nullptr;
++            }
+         }
+ 
+         // It's possible to post callback before any of the async readbacks
+         // have written any data yet, which results in a black frame.  Safer
+         // option to avoid this glitch is to wait until all 3 potential
+         // buffers in our triple buffering setup have had chances to readback.
++        const bool readyForRead = readbackScheduled && r.m_readbackCount > 3 &&
++                                  r.mReadbackSyncs[r.mPrevReadPixelsIndex];
+         lock.unlock();
+-        if (r.m_readbackCount > 3) {
++        if (readyForRead) {
+             ret = DoNextReadbackResult::OK_READY_FOR_READ;
+         }
+     }
+@@ -214,6 +373,15 @@
+     auto src = display.mBuffers[display.mPrevReadPixelsIndex];
+     auto srcSize = display.mBufferSize;
+     auto dst = display.mBuffers.back();
++    auto srcSync = display.mReadbackSyncs[display.mPrevReadPixelsIndex];
++
++    // Without a producer fence the shared-context copy is not safe to
++    // publish.  Returning FAIL is intentional: FrameBuffer will use its
++    // synchronous screenshot path instead of returning stale/zero pixels.
++    if (!supportsCrossContextSync() || !srcSync) {
++        GFXSTREAM_ERROR("Async readback has no usable producer fence for display:%d", displayId);
++        return FlushResult::FAIL;
++    }
+ 
+     // This is not called from a renderthread, so let's activate the context.
+     {
+@@ -223,38 +391,129 @@
+             return FlushResult::FAIL;
+         }
+ 
++        if (!waitForGpuSync(srcSync)) {
++            GFXSTREAM_ERROR("Async readback producer fence wait failed for display:%d", displayId);
++            return FlushResult::FAIL;
++        }
++
++        // A previous copy fence is only present when a caller flushed without
++        // immediately mapping it.  This path is not copying (checked above),
++        // so it is safe to drain and replace that fence before the next copy.
++        if (!releaseSync(&display.mCopySync)) {
++            GFXSTREAM_ERROR("Async readback copy fence is still pending for display:%d",
++                            displayId);
++            return FlushResult::FAIL;
++        }
++
+         // We now copy the last frame into slot 4, where no other thread
+         // ever writes.
++        s_gles2.glGetError();
+         s_gles2.glBindBuffer(GL_COPY_READ_BUFFER, src);
+         s_gles2.glBindBuffer(GL_COPY_WRITE_BUFFER, dst);
+         s_gles2.glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, srcSize);
++
++        const GLenum copyError = s_gles2.glGetError();
++        if (copyError != GL_NO_ERROR) {
++            GFXSTREAM_ERROR("Async readback PBO copy failed for display:%d, GL error 0x%x",
++                            displayId, copyError);
++            return FlushResult::FAIL;
++        }
++
++        display.mCopySync = s_gles2.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++        if (!display.mCopySync) {
++            GFXSTREAM_ERROR("Async readback copy fence creation failed for display:%d", displayId);
++            return FlushResult::FAIL;
++        }
++        s_gles2.glFlush();
+     }
+ 
+     display.mMapCopyIndex = display.mBuffers.size() - 1;
++    // Keep the source PBOs out of the readback rotation until the consumer
++    // maps the private copy.  This also covers a caller that delays
++    // getPixels(): the queued glCopyBufferSubData must finish reading |src|
++    // before a later glReadPixels can reuse that slot.
++    display.mIsCopying = true;
+     return FlushResult::OK_READY_FOR_READ;
+ }
+ 
+-void ReadbackWorkerGl::getPixels(uint32_t displayId, void* buf, uint32_t bytes) {
++bool ReadbackWorkerGl::getPixels(uint32_t displayId, void* buf, uint32_t bytes) {
++    if (!mFlushSurface->bindContext()) {
++        GFXSTREAM_ERROR("Failed to restore ReadbackWorkerGl flush surface before map.");
++        return false;
++    }
+     gfxstream::base::AutoLock lock(mLock);
+ 
+     auto it = mTrackedDisplays.find(displayId);
+     if (it == mTrackedDisplays.end()) {
+         GFXSTREAM_ERROR("Failed to find TrackedDisplay for display:%d", displayId);
+-        return;
++        return false;
+     }
+     TrackedDisplay& display = it->second;
++    if (!buf || bytes > display.mBufferSize) {
++        GFXSTREAM_ERROR("Readback buffer too small for display:%d (%u > %u)", displayId, bytes,
++                        display.mBufferSize);
++        return false;
++    }
++
++    if (display.mMapCopyIndex >= display.mBuffers.size() ||
++        display.mMapCopyIndex >= display.mReadbackSyncs.size()) {
++        GFXSTREAM_ERROR("Readback map index is out of bounds for display:%d", displayId);
++        return false;
++    }
++    const GLuint buffer = display.mBuffers[display.mMapCopyIndex];
++    const GLsync copySync = display.mCopySync;
++    // A normal recorder callback maps a source mailbox slot directly. Only
++    // flushPipeline() produces a private duplicate and its separate fence.
++    const GLsync readySync = copySync ? copySync
++                                      : display.mReadbackSyncs[display.mMapCopyIndex];
++    if (!readySync) {
++        GFXSTREAM_ERROR("Readback has no completion fence for display:%d", displayId);
++        return false;
++    }
+     display.mIsCopying = true;
+     lock.unlock();
+ 
+-    auto buffer = display.mBuffers[display.mMapCopyIndex];
+-    s_gles2.glBindBuffer(GL_COPY_READ_BUFFER, buffer);
+-    void* pixels = s_gles2.glMapBufferRange(GL_COPY_READ_BUFFER, 0, bytes, GL_MAP_READ_BIT);
+-    memcpy(buf, pixels, bytes);
+-    s_gles2.glUnmapBuffer(GL_COPY_READ_BUFFER);
++    bool copied = false;
++    const bool copyCompleted = waitForCpuSync(readySync);
++    if (!copyCompleted) {
++        GFXSTREAM_ERROR("%s fence wait failed for display:%d",
++                        copySync ? "Private copy" : "Legacy recorder producer", displayId);
++    } else {
++        s_gles2.glBindBuffer(GL_COPY_READ_BUFFER, buffer);
++        void* pixels = s_gles2.glMapBufferRange(GL_COPY_READ_BUFFER, 0, bytes, GL_MAP_READ_BIT);
++        if (!pixels) {
++            const GLenum error = s_gles2.glGetError();
++            GFXSTREAM_ERROR("Async readback map returned null for display:%d, GL error 0x%x",
++                            displayId, error);
++        } else {
++            memcpy(buf, pixels, bytes);
++            copied = s_gles2.glUnmapBuffer(GL_COPY_READ_BUFFER);
++            if (!copied) {
++                GFXSTREAM_ERROR("Async readback unmap reported corruption for display:%d",
++                                displayId);
++            }
++        }
++        s_gles2.glBindBuffer(GL_COPY_READ_BUFFER, 0);
++    }
+ 
+     lock.lock();
+-    display.mIsCopying = false;
++    auto current = mTrackedDisplays.find(displayId);
++    if (current != mTrackedDisplays.end()) {
++        TrackedDisplay& currentDisplay = current->second;
++        // A failed wait is not proof that the copy has stopped reading its
++        // source PBO. Keep both the fence and the source-slot exclusion until
++        // a later successful wait or teardown drains the display.
++        if (currentDisplay.mCopySync == copySync && copied) {
++            if (copySync && s_gles2.glDeleteSync) {
++                s_gles2.glDeleteSync(copySync);
++            }
++            currentDisplay.mCopySync = nullptr;
++            currentDisplay.mIsCopying = false;
++        }
++    }
+     lock.unlock();
++
++    return copied;
+ }
+ 
+ }  // namespace gl
+--- a/hardware/google/gfxstream/host/gl/readback_worker_gl.h
++++ b/hardware/google/gfxstream/host/gl/readback_worker_gl.h
+@@ -71,7 +71,7 @@
+     // This is meant for apps like video encoding to use as input; they will
+     // need to do synchronized communication with the thread ReadbackWorker
+     // is running on.
+-    void getPixels(uint32_t displayId, void* out, uint32_t bytes) override;
++    bool getPixels(uint32_t displayId, void* out, uint32_t bytes) override;
+ 
+     // Duplicates the last frame and generates a post events if
+     // there are no read events active.
+@@ -95,6 +95,13 @@
+         bool mIsCopying = false;
+         uint32_t mBufferSize = 0;
+         std::vector<GLuint> mBuffers = {};
++        // A readback is issued on the framebuffer posting context, copied on
++        // mSurface's context, and mapped on mFlushSurface's context.  Keep a
++        // fence for each source PBO so those shared EGL contexts have an
++        // explicit visibility/order boundary instead of relying on implicit
++        // driver behaviour.
++        std::vector<GLsync> mReadbackSyncs = {};
++        GLsync mCopySync = nullptr;
+         uint32_t m_readbackCount = 0;
+         uint32_t mDisplayId = 0;
+     };
+--- a/hardware/google/gfxstream/host/gl/color_buffer_gl.cpp
++++ b/hardware/google/gfxstream/host/gl/color_buffer_gl.cpp
+@@ -397,8 +397,15 @@
+         cb->m_yuv_converter.reset(new YUVConverter(p_width, p_height, format));
+     }
+ 
+-    // desktop GL only: use GL_UNSIGNED_INT_8_8_8_8_REV for faster readback.
+-    if (get_gfxstream_renderer() == SELECTED_RENDERER_HOST) {
++    // Desktop GL only: use GL_UNSIGNED_INT_8_8_8_8_REV for faster readback.
++    // SELECTED_RENDERER_HOST also covers the ANGLE/Metal path on macOS.  That
++    // path exposes an OpenGL ES context, where the REV type is not a legal
++    // glReadPixels type for RGBA and ANGLE can leave the PBO completely zero.
++    // Keep the portable GL_UNSIGNED_BYTE default for GLES/ANGLE.
++    const GLubyte* versionString = s_gles2.glGetString(GL_VERSION);
++    const bool isDesktopGl =
++        versionString && !strstr(reinterpret_cast<const char*>(versionString), "OpenGL ES");
++    if (get_gfxstream_renderer() == SELECTED_RENDERER_HOST && isDesktopGl) {
+ #define GL_UNSIGNED_INT_8_8_8_8           0x8035
+ #define GL_UNSIGNED_INT_8_8_8_8_REV       0x8367
+         cb->m_asyncReadbackType = GL_UNSIGNED_INT_8_8_8_8_REV;
+@@ -1110,7 +1117,11 @@
+     return true;
+ }
+ 
+-bool ColorBufferGl::readbackAsync(GLuint buffer, bool readbackBgra) {
++bool ColorBufferGl::readbackAsync(GLuint buffer, bool readbackBgra, GLsync* completionSync) {
++    if (completionSync) {
++        *completionSync = nullptr;
++    }
++
+     RecursiveScopedContextBind context(m_helper);
+     if (!context.isOk()) {
+         return false;
+@@ -1127,10 +1138,55 @@
+         s_gles2.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+         unbindFbo();
+ 
++        // A GLsync must be created before RecursiveScopedContextBind restores
++        // the caller's context.  The PBO is shared with ReadbackWorkerGl's
++        // copy and map contexts, but those contexts otherwise have no
++        // ordering relationship with this glReadPixels command.
++        bool completionFenceReady = true;
++        if (completionSync) {
++            if (s_gles2.glFenceSync && s_gles2.glFlush) {
++                *completionSync = s_gles2.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++                if (*completionSync) {
++                    s_gles2.glFlush();
++                } else {
++                    GFXSTREAM_ERROR("Async readback fence creation failed for buffer:%u", buffer);
++                    // Keep the PBO safe for the next mailbox rotation even
++                    // when the driver cannot create a sync object. The caller
++                    // will reject this frame and use the synchronous path.
++                    s_gles2.glFinish();
++                    completionFenceReady = false;
++                }
++            } else {
++                // The worker will reject the async frame when no fence is
++                // returned.  Finish this context so a future synchronous
++                // fallback remains correct on GLES implementations without
++                // the sync entry points.
++                GFXSTREAM_ERROR("Async readback lacks GL sync entry points; using fallback");
++                s_gles2.glFinish();
++                completionFenceReady = false;
++            }
++        }
++
++        const GLenum error = s_gles2.glGetError();
++        if (error != GL_NO_ERROR) {
++            GFXSTREAM_ERROR("Async readback GL error 0x%x for buffer:%u (type:0x%x)", error,
++                            buffer, m_asyncReadbackType);
++            if (completionSync && *completionSync && s_gles2.glDeleteSync) {
++                s_gles2.glDeleteSync(*completionSync);
++                *completionSync = nullptr;
++            }
++            return false;
++        }
++
++        if (!completionFenceReady) {
++            return false;
++        }
++
+         return true;
+     }
+ 
+-    return true;
++    GFXSTREAM_ERROR("Async readback could not bind ColorBuffer FBO for buffer:%u", buffer);
++    return false;
+ }
+ 
+ HandleType ColorBufferGl::getHndl() const { return mHndl; }
+--- a/hardware/google/gfxstream/host/gl/color_buffer_gl.h
++++ b/hardware/google/gfxstream/host/gl/color_buffer_gl.h
+@@ -185,8 +185,12 @@
+     // Read the content of the whole ColorBufferGl as 32-bit RGBA pixels.
+     // |img| must be a buffer large enough (i.e. width * height * 4).
+     bool readback(unsigned char* img, bool readbackBgra = false);
+-    // readback() but async (to the specified |buffer|)
+-    bool readbackAsync(GLuint buffer, bool readbackBgra = false);
++    // readback() but async (to the specified |buffer|).  When
++    // |completionSync| is supplied, the fence is created while this
++    // ColorBuffer's context is current, immediately after glReadPixels.  The
++    // readback worker uses it to order its shared-context PBO copy.
++    bool readbackAsync(GLuint buffer, bool readbackBgra = false,
++                       GLsync* completionSync = nullptr);
+ 
+     bool onSave(gfxstream::Stream* stream);
+     static std::unique_ptr<ColorBufferGl> onLoad(gfxstream::Stream* stream, EGLDisplay p_display,
+--- a/hardware/google/gfxstream/host/common/include/gfxstream/host/readback_worker.h
++++ b/hardware/google/gfxstream/host/common/include/gfxstream/host/readback_worker.h
+@@ -61,7 +61,10 @@
+     // doNextReadback.  This is meant for apps like video encoding to use as
+     // input; they will need to do synchronized communication with the thread
+     // ReadbackWorker is running on.
+-    virtual void getPixels(uint32_t displayId, void* out, uint32_t bytes) = 0;
++    // Returns false when the worker could not produce a complete frame.  The
++    // caller must be able to fall back to synchronous readback instead of
++    // treating a failed map/unmap as a valid (often zero-filled) frame.
++    virtual bool getPixels(uint32_t displayId, void* out, uint32_t bytes) = 0;
+ 
+     // Duplicates the last frame and generates a post events if
+     // there are no read events active.

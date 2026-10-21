@@ -1,0 +1,69 @@
+diff --git a/android/build/cmake/android.cmake b/android/build/cmake/android.cmake
+--- a/android/build/cmake/android.cmake
++++ b/android/build/cmake/android.cmake
+@@ -22,6 +22,11 @@
+ 
+ # We want to make sure all the cross targets end up in a unique location
+ set(ANDROID_CROSS_BUILD_DIRECTORY ${CMAKE_BINARY_DIR}/build/${ANDROID_HOST_TAG})
++
++option(
++  MEOMEOPLAYER_BUILD_UPSTREAM_TESTS
++  "Build upstream emulator test executables as part of the default target."
++  ON)
+ 
+ set(ANDROID_XCODE_SIGN_ADHOC FALSE)
+ 
+@@ -448,7 +453,7 @@
+ # ``SOURCE_DIR`` Root source directory. This will be prepended to every source
+ # ~~~
+ function(_register_target)
+-  set(options NODISTRIBUTE)
++  set(options EXCLUDE_FROM_ALL NODISTRIBUTE)
+   set(oneValueArgs
+       TARGET
+       LICENSE
+@@ -920,10 +925,15 @@
+     endforeach()
+   endif()
+ 
++  set(test_target_options NODISTRIBUTE)
++  if(NOT MEOMEOPLAYER_BUILD_UPSTREAM_TESTS)
++    list(APPEND test_target_options EXCLUDE_FROM_ALL)
++  endif()
++
+   android_add_executable(
+     TARGET ${build_TARGET} SOURCE_DIR ${build_SOURCE_DIR} SRC ${build_SRC}
+     LINUX ${build_LINUX} DARWIN ${build_DARWIN} WINDOWS ${build_WINDOWS}
+-    NODISTRIBUTE)
++    ${test_target_options})
+ 
+   android_target_dependency(${build_TARGET} linux TCMALLOC_OS_DEPENDENCIES)
+   add_test(
+@@ -961,6 +971,7 @@
+ # ~~~
+ # Adds the given executable, by calculating the source set and registering the license
+ #
++# ``EXCLUDE_FROM_ALL`` Option indicating that this target is not built by the default target.
+ # ``SHARED``  Option indicating that this is a shared library.
+ # ``NODISTRIBUTE`` Option indicating that we will not distribute this.
+ # ``INSTALL`` Location where this executable should be installed if needed.
+@@ -979,13 +990,17 @@
+ # ~~~
+ function(android_add_executable)
+   _register_target(${ARGN})
+-  set(options "")
++  set(options EXCLUDE_FROM_ALL)
+   set(oneValueArgs TARGET INSTALL)
+   set(multiValueArgs DEPS)
+   cmake_parse_arguments(build "${options}" "${oneValueArgs}"
+                         "${multiValueArgs}" ${ARGN})
+ 
+-  add_executable(${build_TARGET} ${REGISTERED_SRC})
++  if(build_EXCLUDE_FROM_ALL)
++    add_executable(${build_TARGET} EXCLUDE_FROM_ALL ${REGISTERED_SRC})
++  else()
++    add_executable(${build_TARGET} ${REGISTERED_SRC})
++  endif()
+   target_link_libraries(${build_TARGET} PRIVATE ${build_DEPS})
+ 
+   if(LINUX)

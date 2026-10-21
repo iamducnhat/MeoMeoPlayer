@@ -1,0 +1,431 @@
+{
+  "schema_version": "0.1.0",
+  "instance_id": "f7efed30-170d-4db4-8e3d-748395ced972",
+  "name": "Liên Quân — M3 Pro — draft",
+  "desired_revision": 1,
+  "requirements": {
+    "root_required": true,
+    "process_memory_reader_required": true,
+    "same_guest_and_live_session_required": true
+  },
+  "identity_seed_ref": null,
+  "profile_refs": [
+    {
+      "kind": "model",
+      "id": "custom_profile",
+      "version": null,
+      "digest": null,
+      "resolution_state": "unresolved"
+    }
+  ],
+  "configuration": {
+    "vm_runtime": {
+      "vm_active_instance_count": 1,
+      "vm_runtime_backend": "qemu_android_arm64",
+      "vm_boot_mode": "quick_boot",
+      "vm_pause_resume": true,
+      "vm_instance_isolation": "strict",
+      "vm_console_mode": "gui"
+    },
+    "host_resources": {
+      "host_vcpu_count": 4,
+      "guest_memory_mib": 4096,
+      "host_memory_budget_policy": "auto_free_memory_guard",
+      "host_cpu_scheduler_policy": "balanced",
+      "guest_memory_ballooning": true,
+      "host_power_policy": "balanced",
+      "host_free_memory_guard": "auto_os_aware"
+    },
+    "android_image_model": {
+      "android_api_level": 35,
+      "system_image_source": "aosp_arm64_userdebug",
+      "kernel_variant": "project_debug_kernel",
+      "root_image_flavor": "userdebug",
+      "selinux_policy_source": "project_memory_service_policy"
+    },
+    "device_model_profile": {
+      "model_preset": "custom_profile",
+      "manufacturer_label": "Generic",
+      "brand_label": "generic",
+      "model_label": "Custom Android (simulated)",
+      "screen_profile": "custom_derived",
+      "device_nickname": "LienQuan-Dev",
+      "profile_consistency_check": true,
+      "per_app_compatibility_profile": {
+        "mode": "inherit_global",
+        "rules": []
+      }
+    },
+    "identity_telephony": {
+      "identity_telephony_bundle": {
+        "identity_epoch": 1,
+        "identity_provider": "virtual_backend",
+        "slot_subscription_mode": "single_sim",
+        "model_ref": {
+          "profile_id": "custom_profile",
+          "source": "device_model_profile"
+        },
+        "hardware": {
+          "serial": null,
+          "serial_aliases": [],
+          "hardware_identity_epoch": 1,
+          "source_status": "virtual"
+        },
+        "logical_modems": [
+          {
+            "modem_id": "modem0",
+            "imei": null,
+            "ui_alias": "IMEI1",
+            "imeisv": null,
+            "meid": null,
+            "tac_evidence": null,
+            "radio_firmware_version": null,
+            "radio_capabilities": {
+              "gsm": false,
+              "lte": false,
+              "five_g": false,
+              "cdma": false,
+              "voice": false,
+              "sms": false,
+              "ims": false
+            },
+            "identity_provenance": "unknown"
+          }
+        ],
+        "sim_slots": [
+          {
+            "slot_id": "slot0",
+            "modem_ref": "modem0",
+            "port_index": null,
+            "inserted": false,
+            "uicc_profile_ref": null,
+            "subscription_ref": null,
+            "slot_state": "empty",
+            "slot_index": 0
+          }
+        ],
+        "sim_profiles": [],
+        "links": [
+          {
+            "link_id": "wifi0",
+            "interface_kind": "wifi",
+            "guest_mac": null,
+            "randomization_policy": "stable_instance",
+            "host_mac_exposure": "never"
+          },
+          {
+            "link_id": "bluetooth0",
+            "interface_kind": "bluetooth",
+            "guest_mac": null,
+            "randomization_policy": "stable_instance",
+            "host_mac_exposure": "never"
+          }
+        ],
+        "app_scope_policy": {
+          "android_id_scope": "signing_key_user_device",
+          "android_id_reset_policy": "android_framework_semantics",
+          "gaid_policy": "provider_observation",
+          "app_set_id_policy": "provider_observation",
+          "gsf_android_id_policy": "provider_observation",
+          "app_sdk_id_policy": "provider_observation"
+        },
+        "provenance": [],
+        "field_input_policies": {
+          "hardware.serial": {
+            "mode": "generated_virtual",
+            "source_ref": "identity_seed_ref",
+            "stability": "identity_epoch",
+            "nullable": true
+          },
+          "logical_modems[0].imei": {
+            "mode": "generated_virtual",
+            "source_ref": "identity_seed_ref",
+            "stability": "identity_epoch",
+            "nullable": true
+          },
+          "logical_modems[0].imeisv": {
+            "mode": "generated_virtual",
+            "source_ref": "identity_seed_ref+image_revision",
+            "stability": "identity_epoch_and_image_revision",
+            "nullable": true
+          },
+          "logical_modems[0].meid": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "identity_epoch",
+            "nullable": true
+          },
+          "sim_slots[0].slot_state": {
+            "mode": "manual",
+            "source_ref": "identity_change_plan",
+            "stability": "identity_epoch",
+            "nullable": false
+          },
+          "sim_slots[0].subscription_ref": {
+            "mode": "read_only",
+            "source_ref": "framework_subscription_manager",
+            "stability": "framework_defined",
+            "nullable": true
+          },
+          "sim_profiles[new].iccid": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "sim_profiles[new].imsi": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "sim_profiles[new].msisdn": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "sim_profiles[new].mcc": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "sim_profiles[new].mnc": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "sim_profiles[new].operator_name": {
+            "mode": "null_until_resolved",
+            "source_ref": null,
+            "stability": "profile_ref",
+            "nullable": true
+          },
+          "links[0].guest_mac": {
+            "mode": "null_until_resolved",
+            "source_ref": "virtual_link_backend",
+            "stability": "identity_epoch",
+            "nullable": true
+          },
+          "links[0].randomization_policy": {
+            "mode": "manual",
+            "source_ref": "identity_change_plan",
+            "stability": "provider_defined",
+            "nullable": false
+          },
+          "links[1].guest_mac": {
+            "mode": "null_until_resolved",
+            "source_ref": "virtual_link_backend",
+            "stability": "identity_epoch",
+            "nullable": true
+          },
+          "links[1].randomization_policy": {
+            "mode": "manual",
+            "source_ref": "identity_change_plan",
+            "stability": "provider_defined",
+            "nullable": false
+          },
+          "app_scope_policy.android_id_scope": {
+            "mode": "manual",
+            "source_ref": "android_framework_settings_provider",
+            "stability": "framework_defined",
+            "nullable": false
+          },
+          "app_scope_policy.android_id_reset_policy": {
+            "mode": "manual",
+            "source_ref": "android_framework_settings_provider",
+            "stability": "framework_defined",
+            "nullable": false
+          },
+          "app_scope_policy.gaid_policy": {
+            "mode": "external_provider",
+            "source_ref": "gms_or_provider",
+            "stability": "provider_defined",
+            "nullable": true
+          },
+          "app_scope_policy.app_set_id_policy": {
+            "mode": "external_provider",
+            "source_ref": "gms_or_provider",
+            "stability": "provider_defined",
+            "nullable": true
+          },
+          "app_scope_policy.gsf_android_id_policy": {
+            "mode": "external_provider",
+            "source_ref": "gms_or_provider",
+            "stability": "provider_defined",
+            "nullable": true
+          },
+          "app_scope_policy.app_sdk_id_policy": {
+            "mode": "external_provider",
+            "source_ref": "app_or_sdk_provider",
+            "stability": "provider_defined",
+            "nullable": true
+          }
+        },
+        "lifecycle": {
+          "normal_reboot": "preserve_identity_and_app_scope",
+          "same_device_factory_reset": "keep_equipment_identity_reset_guest_userdata_scoped_ids",
+          "clone_new_device": "new_identity_epoch_and_identity_bundle",
+          "snapshot_restore_same_device": "restore_identity_and_userdata_state",
+          "identity_change": "new_identity_epoch_reboot_required"
+        }
+      }
+    },
+    "root_memory_access": {
+      "root_mode": "enabled",
+      "adbd_privilege": "root",
+      "su_interface": "explicit_root_service",
+      "selinux_enforcement": "enforcing",
+      "memory_service_enabled": true,
+      "memory_service_domain": "dedicated_memory_reader_domain",
+      "memory_target_process_selection": "package_name",
+      "memory_read_method": "fallback_both",
+      "memory_region_filter": "readable_private",
+      "memory_scan_budget": 256,
+      "memory_scan_rate_limit": 8,
+      "memory_scan_time_slice": 50,
+      "memory_scan_backpressure_policy": "yield_to_game",
+      "memory_chunk_size": "256KiB",
+      "memory_partial_read_policy": "report_and_continue",
+      "memory_consistency_policy": "double_sample_same_region",
+      "memory_watch_interval": 250,
+      "memory_watch_target_limit": 256,
+      "memory_dump_format": "raw_with_manifest",
+      "memory_write_or_injection": "blocked"
+    },
+    "play_integrity_status": {
+      "gms_distribution_mode": null,
+      "play_integrity_probe": "standard_api_read_only"
+    },
+    "graphics_rendering": {
+      "graphics_backend": "auto",
+      "gles_api_level": "3.2",
+      "vulkan_path": "auto",
+      "render_scale": 1,
+      "shader_cache_policy": "persistent",
+      "frame_pacing_target": 60,
+      "force_fps_unlock": "blocked"
+    },
+    "display_window": {
+      "guest_resolution": {
+        "width": 1600,
+        "height": 900
+      },
+      "guest_dpi": 320,
+      "guest_orientation": "landscape",
+      "window_mode": "windowed",
+      "retina_scale": "match_host"
+    },
+    "controls_mapping": {
+      "mapping_profile": "lienquan_vn_default",
+      "left_stick_mapping": {
+        "preset_id": "lienquan_vn_default",
+        "source": "proposed_mapping_asset",
+        "revision": "unimplemented"
+      },
+      "right_stick_aim_mapping": {
+        "preset_id": "lienquan_vn_default",
+        "source": "proposed_mapping_asset",
+        "revision": "unimplemented"
+      },
+      "press_release_semantics": "hybrid",
+      "cancel_aim_gesture": "right_click",
+      "multi_touch_slot_limit": 10,
+      "mouse_capture_mode": "relative_locked",
+      "gamepad_profile": "none",
+      "input_latency_overlay": false,
+      "automation_macro_engine": "blocked"
+    },
+    "storage_snapshots": {
+      "data_disk_capacity": 64,
+      "storage_backend": "sparse_apfs",
+      "shared_folder_mode": "read_only",
+      "snapshot_mode": "quick_boot",
+      "clone_strategy": "copy_on_write",
+      "backup_schedule": "manual",
+      "fsync_policy": "safe"
+    },
+    "networking": {
+      "network_mode": "nat",
+      "dns_mode": "host_resolved",
+      "ipv6_mode": "auto",
+      "network_throttle_profile": "full",
+      "network_latency_profile": "none",
+      "instance_interconnect": "isolated",
+      "developer_http_proxy": "off",
+      "proxy_ca_installation": "blocked_by_default"
+    },
+    "audio_camera": {
+      "audio_output_route": "host_default",
+      "audio_input_route": "host_default_microphone",
+      "audio_sample_rate": 48000,
+      "audio_latency_profile": "balanced",
+      "guest_output_volume": 80,
+      "host_input_gain": 50,
+      "camera_source": "host_webcam",
+      "camera_resolution": "720p"
+    },
+    "sensors_location": {
+      "location_mode": "disabled",
+      "fixed_location": null,
+      "route_replay_source": null,
+      "accelerometer_profile": "phone_default",
+      "gyroscope_profile": "phone_default",
+      "sensor_event_rate": "game",
+      "manual_shake_action": "host_gesture"
+    },
+    "ime_accessibility": {
+      "guest_locale": "vi-VN",
+      "guest_timezone": "Asia/Ho_Chi_Minh",
+      "ime_mode": "android_ime",
+      "vietnamese_input_method": "telex",
+      "clipboard_sharing": "two_way",
+      "accessibility_services_mode": "manual_permission",
+      "font_scale": 1,
+      "talkback_audio": false
+    },
+    "adb_debug_logs": {
+      "adb_enabled": true,
+      "adb_transport_auth": "required",
+      "logcat_buffer_size": "16MiB",
+      "log_verbosity": "info",
+      "perfetto_trace_mode": "off",
+      "bugreport_export": "manual",
+      "port_forwarding": "adb_only"
+    },
+    "security_isolation": {
+      "host_file_access_scope": "user_selected_paths",
+      "clipboard_isolation": "per_instance",
+      "guest_shared_folder_mount": "read_only",
+      "guest_data_encryption": "file_based_encryption",
+      "verified_boot_policy": "developer_warning",
+      "privileged_service_capabilities": "minimal_read_only",
+      "host_app_sandbox_mode": "sandboxed_user_selected"
+    },
+    "game_profiles_diagnostics": {
+      "game_profile_name": "Lien Quan Mobile VN",
+      "game_package_target": null,
+      "game_orientation_lock": "landscape",
+      "fps_overlay": true,
+      "frame_time_capture": "session",
+      "input_event_trace": "session",
+      "network_stats_overlay": false,
+      "screen_recording": "manual"
+    },
+    "updates_rollback": {
+      "update_channel": "stable",
+      "runtime_update_policy": "notify",
+      "image_update_policy": "notify",
+      "rollback_slot": "last_known_good",
+      "compatibility_profile_version": "lqm-vn-unbenchmarked",
+      "post_update_smoke_test": "quick"
+    },
+    "mac_integration": {
+      "mac_notifications": true,
+      "drag_drop_files": "read_only",
+      "native_hotkey_scope": "app_only"
+    }
+  }
+}

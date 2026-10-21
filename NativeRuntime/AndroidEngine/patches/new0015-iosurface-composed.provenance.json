@@ -1,0 +1,357 @@
+{
+  "activation": {
+    "environment": "MEOMEOPLAYER_IOSURFACE_SERVICE",
+    "failure": "If native extension/config/pbuffer or transport setup is unavailable, initialization reports the concrete failure and remains fail-closed; no software-rendering fallback.",
+    "policy": "Only a runtime-generated non-empty service name enables this path; unset/empty preserves the existing screenshot/callback paths."
+  },
+  "bounded_resources": {
+    "backpressure": "At most one pending request and three in-flight/leased/quarantined surfaces; no-free-slot requests receive NO_FRAME.",
+    "max_dimension": 8192,
+    "max_resident_iosurface_bytes": 134217728,
+    "slots": 3,
+    "unsafe_recycle": "No timeout-based reuse of a slot whose fence may still be writing; failure is fail-closed."
+  },
+  "build": {
+    "build_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs",
+    "candidate_objects": {
+      "host/frame_buffer.cpp": {
+        "mtime_ns": 1792484871082447930,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/frame_buffer.cpp.o",
+        "relative_source": "host/frame_buffer.cpp",
+        "sha256": "0dd7dc87cfb4c95f4a3750f077c65bb8077be3b1bbd4a5bee6c348b631290082",
+        "size": 7133400
+      },
+      "host/gl/color_buffer_gl.cpp": {
+        "mtime_ns": 1792485294600606027,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/CMakeFiles/gfxstream-gl-server.dir/color_buffer_gl.cpp.o",
+        "relative_source": "host/gl/color_buffer_gl.cpp",
+        "sha256": "b4cacf6f37ea6570b0a8736891df61b9fb4e8239fe7a6873865aab3ab565cc34",
+        "size": 923168
+      },
+      "host/gl/glestranslator/egl/egl_config.cpp": {
+        "mtime_ns": 1792484847052608103,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_config.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_config.cpp",
+        "sha256": "90f0ca47959c631d9be351f614e9d063d3f81a38eaecdb2255f1148096b09bcb",
+        "size": 103144
+      },
+      "host/gl/glestranslator/egl/egl_display.cpp": {
+        "mtime_ns": 1792484849519959005,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_display.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_display.cpp",
+        "sha256": "da4e0203c2e05c5320ac595a47695b19372b304d151cf5e57e8a2cd41e382b3e",
+        "size": 1601832
+      },
+      "host/gl/glestranslator/egl/egl_imp.cpp": {
+        "mtime_ns": 1792484994681126687,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_imp.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_imp.cpp",
+        "sha256": "36e9e87a884984459aa1c5efd901b222cd9cea2e3c3e193d1bbd1c6dcd020e78",
+        "size": 1822344
+      },
+      "host/gl/glestranslator/egl/egl_os_api_egl.cpp": {
+        "mtime_ns": 1792482041782890581,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_os_api_egl.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_os_api_egl.cpp",
+        "sha256": "c76d039134f248ff543e872311380fab837b9f01f5b80417fc330283faec1384",
+        "size": 248872
+      },
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp": {
+        "mtime_ns": 1792484850358429069,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_pbuffer_surface.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp",
+        "sha256": "19b28bd50791ab6c015a68796f53f6b5a6b5692ff2019cf36a16b120c6fb87ed",
+        "size": 85760
+      },
+      "host/gl/glestranslator/egl/egl_validate.cpp": {
+        "mtime_ns": 1792481558382770120,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_validate.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_validate.cpp",
+        "sha256": "62b98599523219f374d7d607b9d8357f626200bbe286d0630e1f990fbdae8ce0",
+        "size": 7344
+      },
+      "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp": {
+        "mtime_ns": 1792485190390140665,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/gles_v2/CMakeFiles/GLES_V2_translator_static.dir/gles_v2_imp.cpp.o",
+        "relative_source": "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp",
+        "sha256": "bebc00b16119dc3ba674ffb4512ed567d441fc251b05b14645cc6a5f57c3c4f9",
+        "size": 3090584
+      },
+      "host/meomeo_iosurface_capture.cpp": {
+        "mtime_ns": 1792483586103274031,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/meomeo_iosurface_capture.cpp.o",
+        "relative_source": "host/meomeo_iosurface_capture.cpp",
+        "sha256": "c953d04221c83916e7631b500dc6550015271ead4f9083691b092153d79846dd",
+        "size": 732528
+      },
+      "host/meomeo_surface_transport.c": {
+        "mtime_ns": 1792482523703810260,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/meomeo_surface_transport.c.o",
+        "relative_source": "host/meomeo_surface_transport.c",
+        "sha256": "6d01463332a70aba02b4c3b348bc9b662e65d2bc3acc6bdb5e06c14b149eb0f8",
+        "size": 54784
+      }
+    },
+    "command": "DEVELOPER_DIR=/Applications/Xcode.app ninja -C /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs -v -j2 gfxstream_backend_static lib64/libgfxstream_backend.dylib",
+    "header_dependency_objects": {
+      "host/gl/glestranslator/common/include/common/gles_context.h": {
+        "dependency": "header dependency",
+        "mtime_ns": 1792484861427075635,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/common/CMakeFiles/GLcommon.dir/gles_context.cpp.o",
+        "relative_source": "host/gl/glestranslator/common/gles_context.cpp",
+        "sha256": "ce117da0bb9abd586ba36c3285883619090ad64116f2f49aa518428aeb1c9fd6",
+        "size": 2226832
+      },
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.h": {
+        "dependency": "header dependency",
+        "mtime_ns": 1792484850358429069,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/glestranslator/egl/CMakeFiles/EGL_translator_static.dir/egl_pbuffer_surface.cpp.o",
+        "relative_source": "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp",
+        "sha256": "19b28bd50791ab6c015a68796f53f6b5a6b5692ff2019cf36a16b120c6fb87ed",
+        "size": 85760
+      }
+    },
+    "log": {
+      "mtime_ns": 1792485295748916354,
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0015-iosurface-native-default-fbo-v2-build.log",
+      "sha256": "c2d4f9b63772578078183ac330cb867a626366de7d914d803c965291a5eb7e13",
+      "size": 66443
+    },
+    "outputs": {
+      "backend_dylib": {
+        "mtime_ns": 1792485295597717381,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/lib64/libgfxstream_backend.dylib",
+        "sha256": "767dabaa88fd92422c22c2783d61fc2ab0f2b23117ef10762f6e04c019cae6b1",
+        "size": 16438128
+      },
+      "static_archive": {
+        "mtime_ns": 1792484871296277000,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/archives/libgfxstream_backend_static.a",
+        "sha256": "9f03cfc97a9908efa07799faf88fb75fd055fa8e4d3881dfda8ab7f30dd6935b",
+        "size": 32119800
+      }
+    },
+    "toolchain": {
+      "architecture": "arm64",
+      "clean": false,
+      "developer_dir": "/Applications/Xcode.app",
+      "install": false,
+      "macos_sdk": "26.5",
+      "ninja_jobs": 2,
+      "runtime_launch": false,
+      "software_rendering_fallback": false,
+      "xcode": "Xcode 26.6 (17F113)"
+    }
+  },
+  "build_receipt": {
+    "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0015-iosurface-composed-build-receipt.json",
+    "sha256": "1bfdb981fe593bb7039f0d32d5e8dffe8d325b4e24cb125b639ec7c2a3fe1dbb"
+  },
+  "egl_bridge": {
+    "config_attribute": "EGL_BIND_TO_TEXTURE_TARGET_ANGLE is queried from native configs, retained in translator ConfigInfo, and accepted by config validation.",
+    "diagnostics": "Native EGL error, buffer type, dimensions, texture target and texture format are logged when pbuffer creation fails; no Mach port or IOSurface identifier is logged.",
+    "entrypoint": "eglCreatePbufferFromClientBuffer is dispatched to the native ANGLE display and wrapped back into the translator handle domain.",
+    "native_capability": "EGL_ANGLE_iosurface_client_buffer is queried from the underlying ANGLE display, not assumed from the translator.",
+    "native_default_framebuffer": "IOSurface client-buffer pbuffers retain ANGLE default framebuffer 0/GL_BACK semantics; translator emulated private FBO mapping is skipped only for the native surface marker.",
+    "surface_target": "EGL_TEXTURE_RECTANGLE_ANGLE is accepted for the IOSurface pbuffer path.",
+    "translator_extension_policy": "Preserve the historical translator extension list and append only EGL_ANGLE_iosurface_client_buffer when the native display advertises that exact token."
+  },
+  "generated_at": "2026-10-20T08:56:59.033684+00:00",
+  "limits": [
+    "This is GPU-copy transport with one ColorBuffer-to-IOSurface GPU blit; it is not mathematical zero-copy.",
+    "The 27-file freeze is source/build evidence for private candidate staging; canonical installation is not performed by this engine task.",
+    "Rotation1 produced a sideways native frame in the parent probe; rotation0 is the accepted normal orientation. This remains an explicit orientation-control follow-up, not a reason to alter the transport without a matched legacy comparison.",
+    "No 240 FPS or Apple Virtualization performance claim is made by this freeze."
+  ],
+  "patch_chain": [
+    {
+      "affected_files": [
+        "host/CMakeLists.txt",
+        "host/frame_buffer.cpp",
+        "host/frame_buffer.h",
+        "host/gl/color_buffer_gl.cpp",
+        "host/gl/color_buffer_gl.h",
+        "host/meomeo_iosurface_capture.cpp",
+        "host/meomeo_iosurface_capture.h",
+        "host/meomeo_surface_transport.c",
+        "host/meomeo_surface_transport.h",
+        "host/MeoMeoSurfaceTransport.h"
+      ],
+      "name": "new0011-iosurface-transport.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport.patch",
+      "sha256": "656d799546cacd51f9a88c36fd5509d9e01c6052dfa40f7d5acc6db5a32035fe",
+      "size": 83371
+    },
+    {
+      "affected_files": [
+        "host/gl/glestranslator/egl/egl_imp.cpp",
+        "host/gl/glestranslator/egl/egl_os_api.h",
+        "host/gl/glestranslator/egl/egl_os_api_egl.cpp",
+        "host/gl/glestranslator/egl/egl_config.cpp",
+        "host/gl/glestranslator/egl/egl_config.h",
+        "host/gl/glestranslator/egl/egl_display.cpp",
+        "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp",
+        "host/gl/glestranslator/egl/egl_validate.cpp",
+        "host/gl/OpenGLESDispatch/render_egl.entries",
+        "host/gl/OpenGLESDispatch/render_egl_extensions.entries",
+        "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_functions.h",
+        "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_functions.h",
+        "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_static_translator_namespaced_header.h",
+        "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_static_translator_namespaced_header.h",
+        "host/meomeo_iosurface_capture.cpp",
+        "host/meomeo_surface_transport.c",
+        "host/meomeo_surface_transport.h"
+      ],
+      "name": "new0012-iosurface-transport-v2.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0012-iosurface-transport-v2.patch",
+      "sha256": "e35e294c2ef217e017b4afc2b8dcf02d60382b6015dcd425d8cd1b6b0ad9ce0f",
+      "size": 62544
+    },
+    {
+      "affected_files": [
+        "host/meomeo_iosurface_capture.cpp",
+        "host/meomeo_surface_transport.c",
+        "host/meomeo_surface_transport.h"
+      ],
+      "name": "new0013-iosurface-transport-v3.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0013-iosurface-transport-v3.patch",
+      "sha256": "d0707a2e94aaea5dd48a895ac3fe617b681418455d726e440c8a02400eaa1825",
+      "size": 14500
+    },
+    {
+      "affected_files": [
+        "host/meomeo_iosurface_capture.cpp"
+      ],
+      "name": "new0014-iosurface-transport-v4.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0014-iosurface-transport-v4.patch",
+      "sha256": "770c8157f936f93b8c4c7751d4702e8b849054486cd2db002dfe45229adf231a",
+      "size": 1949
+    },
+    {
+      "affected_files": [
+        "host/meomeo_iosurface_capture.cpp"
+      ],
+      "name": "new0014b-iosurface-worker-context.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0014b-iosurface-worker-context.patch",
+      "sha256": "6774b16b8becc33224cecb1bca2d39a49b690230ee3bd60ea4b672b572cbd2a9",
+      "size": 13053
+    },
+    {
+      "affected_files": [
+        "host/gl/glestranslator/egl/egl_imp.cpp",
+        "host/gl/glestranslator/egl/egl_pbuffer_surface.h",
+        "host/gl/glestranslator/common/include/common/gles_context.h",
+        "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp",
+        "host/gl/color_buffer_gl.cpp"
+      ],
+      "name": "new0015-iosurface-native-default-fbo.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0015-iosurface-native-default-fbo.patch",
+      "sha256": "22b5fd08ec5638b828f0d1de35e1e18a1477022d5d1b4b520839ceed0f384931",
+      "size": 7977
+    }
+  ],
+  "pipeline": {
+    "copy": "One GPU glBlitFramebuffer into an ANGLE EGL IOSurface client-buffer pbuffer; no glReadPixels, PBO, CPU staging buffer, IOSurfaceLock or CPU pixel map on display path.",
+    "lease_identity": "ABANDON and ACK require exact session nonce, request ID, slot, stable generation, sequence and authenticated peer PID/PID-generation; abandoned fences are retained until GPU completion.",
+    "source": "ColorBufferGl FBO in the active Host GLES/ANGLE context.",
+    "synchronization": "Producer inserts EGLSyncKHR after blit and flushes; worker polls eglClientWaitSyncKHR with zero timeout and publishes only after signaled.",
+    "transport": "IOSurface Mach send right plus value metadata over the exact MeoMeoSurfaceTransport C API; no IOSurfaceID crosses process boundary."
+  },
+  "purpose": "Composed source/build provenance for the current Host-GPU IOSurface display path, including the worker-context and native default-framebuffer fixes.",
+  "schema": "meomeoplayer.android-engine.iosurface-transport.composed.v1",
+  "source": {
+    "candidate": {
+      "host/CMakeLists.txt": "cf50c0f292dc0f16cdb55001b0ce124d2715d46f5c2066ee02723aa24454da29",
+      "host/MeoMeoSurfaceTransport.h": "c267b7bf055c9e47cb4cc3495e223f0f12df02a418c3005e81941383d414f16b",
+      "host/frame_buffer.cpp": "cece6ae62427b35a3540d77159cfee5b0b6a1cc11ca7d2f49cccfbea42aa363d",
+      "host/frame_buffer.h": "a61e182f98cee9dc561a3f4732e9157e9a633215d96be1962c8d7c69e8adcc53",
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_functions.h": "b7f56c229ee68289012f3818a42c11a3f3a93cd8f1624c4484c2163fad7a8206",
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_static_translator_namespaced_header.h": "1b8eeee3dae6a99e655974139fc61d6d4d1ebef480f70f38a9a29d62a534c528",
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_functions.h": "444a6036107067d134c820443924b5e7b07cef9a08feae59d554eb761a0ed75d",
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_static_translator_namespaced_header.h": "8a01e99785e414d18801d82bd7adb01c8408eff9a35ace7098e8ace61a4c4354",
+      "host/gl/OpenGLESDispatch/render_egl.entries": "32dd701eff1a7848f5126e24e03ca0a45458304bc964c2d3abfec720d4332e4b",
+      "host/gl/OpenGLESDispatch/render_egl_extensions.entries": "ea860bc29b4be0be00aac3cba7fd7170315b02fc2ffd2795afecea7fcdd783ef",
+      "host/gl/color_buffer_gl.cpp": "f9ab769e5d08f142519316d0a94bcd94188898eec68b46da9f6bf24dce4a9cc0",
+      "host/gl/color_buffer_gl.h": "a64c51882fe8a9732b6a33b0e62ef440fb6175e5e96ca055ad48e6ec710d3212",
+      "host/gl/glestranslator/common/include/common/gles_context.h": "a2083a3f054ed5398467000560e3a908aa54fe7a5fe0e74d8cad674b83352e2b",
+      "host/gl/glestranslator/egl/egl_config.cpp": "818266829f64e8fa22ab0d1adbeaccdcab94ffa76b105912a342fcddcdc30a40",
+      "host/gl/glestranslator/egl/egl_config.h": "7e37f51e2e3e249a41b9a8ee7e338e08733d48a917b11f36fb200c5d400af2dc",
+      "host/gl/glestranslator/egl/egl_display.cpp": "c9f5db49dbc3dec1053853de7d22dbbc9257ce7b25050d8b82ca14baec6670a3",
+      "host/gl/glestranslator/egl/egl_imp.cpp": "408b801fdd499a199fa5bf5c040020a9f69bb6e05251469865eb748b7eb7950a",
+      "host/gl/glestranslator/egl/egl_os_api.h": "9c3f0b6a3c096ed8942cc7839e34a47830cf6043e3cdfea8cc695e147668051c",
+      "host/gl/glestranslator/egl/egl_os_api_egl.cpp": "2130abae85bd8b51ac28fd06dd8eda778ea5af93a2795e47360e0c64cc4c5933",
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp": "2e428461211140dc44a486b3f5589cbe7229c1152b4e0c010323587da8e27306",
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.h": "94758f57c542c1d8c9cf0fa482da92fd507b811fc2bc23942864d7dbfdd706d7",
+      "host/gl/glestranslator/egl/egl_validate.cpp": "69ccd17da15048c8d2a07df08c8aa2b0db717890cf4c7c82635e5d71c87820db",
+      "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp": "c2a6619d203606f0b7467ed36b69b1f1afb247d95009406dd85993b114e9fca4",
+      "host/meomeo_iosurface_capture.cpp": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c",
+      "host/meomeo_iosurface_capture.h": "855c7b19a8f073e1215b68c52a692253870c07198f1745dd758041129ac59021",
+      "host/meomeo_surface_transport.c": "9e7240c33ca42432985e6e3222974fe1a4477fe22078bc3275afa298e7db1370",
+      "host/meomeo_surface_transport.h": "3f3fb5dcbdbd9cd866a9b7b8932f03d26fd3faee5d47f7e62f16fa9098393173"
+    },
+    "candidate_size": {
+      "host/CMakeLists.txt": 12035,
+      "host/MeoMeoSurfaceTransport.h": 288,
+      "host/frame_buffer.cpp": 243498,
+      "host/frame_buffer.h": 30200,
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_functions.h": 3485,
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_extensions_static_translator_namespaced_header.h": 3254,
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_functions.h": 2967,
+      "host/gl/OpenGLESDispatch/include/OpenGLESDispatch/RenderEGL_static_translator_namespaced_header.h": 3219,
+      "host/gl/OpenGLESDispatch/render_egl.entries": 1971,
+      "host/gl/OpenGLESDispatch/render_egl_extensions.entries": 2027,
+      "host/gl/color_buffer_gl.cpp": 62752,
+      "host/gl/color_buffer_gl.h": 12520,
+      "host/gl/glestranslator/common/include/common/gles_context.h": 28123,
+      "host/gl/glestranslator/egl/egl_config.cpp": 24025,
+      "host/gl/glestranslator/egl/egl_config.h": 8220,
+      "host/gl/glestranslator/egl/egl_display.cpp": 23899,
+      "host/gl/glestranslator/egl/egl_imp.cpp": 79438,
+      "host/gl/glestranslator/egl/egl_os_api.h": 8842,
+      "host/gl/glestranslator/egl/egl_os_api_egl.cpp": 36724,
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp": 2169,
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.h": 2219,
+      "host/gl/glestranslator/egl/egl_validate.cpp": 3581,
+      "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp": 50860,
+      "host/meomeo_iosurface_capture.cpp": 51839,
+      "host/meomeo_iosurface_capture.h": 1868,
+      "host/meomeo_surface_transport.c": 39470,
+      "host/meomeo_surface_transport.h": 9294
+    },
+    "candidate_translation_units": [
+      "host/frame_buffer.cpp",
+      "host/gl/color_buffer_gl.cpp",
+      "host/gl/glestranslator/egl/egl_config.cpp",
+      "host/gl/glestranslator/egl/egl_display.cpp",
+      "host/gl/glestranslator/egl/egl_imp.cpp",
+      "host/gl/glestranslator/egl/egl_os_api_egl.cpp",
+      "host/gl/glestranslator/egl/egl_pbuffer_surface.cpp",
+      "host/gl/glestranslator/egl/egl_validate.cpp",
+      "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp",
+      "host/meomeo_iosurface_capture.cpp",
+      "host/meomeo_surface_transport.c"
+    ],
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream"
+  },
+  "source_freeze": {
+    "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0015-iosurface-composed-source-freeze.json",
+    "sha256": "9a6455b60a4f162d490fe15ec34b712f0450a7311a39317957a48d9e9c83c885"
+  },
+  "status": "built-candidate-source-gpu-blit-iosurface-composed-new0011-through-new0015",
+  "transport": {
+    "cpu_readback": false,
+    "gpu_blit": true,
+    "gpu_resident": true,
+    "metal_surface_backed": true,
+    "name": "native-iosurface-mach-send-right"
+  },
+  "verification": {
+    "canonical_install": "not performed by this engine task.",
+    "full_chain_hash": "pass: new0011, new0012, new0013, new0014, new0014b, and new0015 patch artifacts are present with recorded hashes; current capture worker delta is an applied byte-compare patch.",
+    "full_composed_source_count": 27,
+    "incremental_ninja": "pass: arm64 Release build with Xcode 26.6, MacOSX26.5 SDK, ninja -j2; exit 0.",
+    "orientation": "rotation0 accepted; rotation1 control produced a sideways frame and is retained as a bounded follow-up for matched legacy comparison.",
+    "runtime_pixel_gate": "pass: parent candidate-05 native nonzero frame/Metal-window/held-lease gate accepted; recording, crash adoption, and reconnect/expose were observed in parent lifecycle checks.",
+    "software_rendering": "not enabled or added."
+  }
+}

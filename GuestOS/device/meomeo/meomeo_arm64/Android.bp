@@ -1,0 +1,135 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Scripts/build-android-guest.sh stages GuestTools native sources beside this
+// overlay. The fixed product owns the package registration and RootManager UI;
+// the split is explicit so there is one staged copy of every source file.
+android_app {
+    name: "MeoMeoHome",
+    manifest: "MeoMeoHome/AndroidManifest.xml",
+    srcs: ["MeoMeoHome/src/**/*.java"],
+    resource_dirs: ["MeoMeoHome/res"],
+    certificate: "platform",
+    product_specific: true,
+    sdk_version: "current",
+    min_sdk_version: "31",
+}
+
+// AOSP product inheritance is represented by @inherit nodes until the final
+// product-installed-modules pass. This non-installable manifest-only module
+// is selected by the gaming product and uses that final pass's standard
+// `overrides` mechanism to remove only the eight reviewed optional user apps.
+// It has no package or runtime provider and emits no APK into the image.
+android_app {
+    name: "MeoMeoLightweightOptionalAppOverrides",
+    manifest: "lightweight-overrides/AndroidManifest.xml",
+    overrides: [
+        "BasicDreams",
+        "Calendar",
+        "Camera2",
+        "Contacts",
+        "Gallery2",
+        "Email",
+        "Music",
+        "Browser2",
+    ],
+    installable: false,
+    product_specific: true,
+    sdk_version: "current",
+    min_sdk_version: "31",
+}
+
+// A fixed product component, not an SDK sidecar. meomeorootd is started by
+// init as UID 0; su is only a protocol client and never carries setuid state.
+cc_binary {
+    name: "meomeorootd",
+    srcs: ["MeoMeoRoot/rootd/meomeorootd.cpp"],
+    local_include_dirs: ["MeoMeoRoot/protocol"],
+    init_rc: ["MeoMeoRoot/rootd/meomeorootd.rc"],
+    shared_libs: [
+        "libbase",
+        "libcutils",
+    ],
+    cflags: [
+        "-D_GNU_SOURCE",
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
+}
+
+cc_binary {
+    name: "MeoMeoSu",
+    stem: "su",
+    // Goldfish userdebug can include AOSP's debug su. Replace that package
+    // with this protocol client so /system/bin/su has one unambiguous ABI.
+    overrides: ["su"],
+    srcs: ["MeoMeoRoot/su/meomeo-su.cpp"],
+    local_include_dirs: ["MeoMeoRoot/protocol"],
+    shared_libs: ["libbase"],
+    cflags: [
+        "-D_GNU_SOURCE",
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
+}
+
+// The broker launches this helper for an approved command. Its SELinux file
+// label performs a userdebug-only transition into AOSP's `su` domain; keeping
+// this entry point separate means the app-facing su binary remains a socket
+// client and cannot acquire root merely by executing it.
+cc_binary {
+    name: "MeoMeoRootShell",
+    stem: "meomeo-root-shell",
+    srcs: ["MeoMeoRoot/root-shell/meomeo-root-shell.cpp"],
+    cflags: [
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
+}
+
+cc_binary {
+    name: "MeoMeoRootCtl",
+    stem: "meomeo-rootctl",
+    srcs: ["MeoMeoRoot/su/meomeo-su.cpp"],
+    local_include_dirs: ["MeoMeoRoot/protocol"],
+    shared_libs: ["libbase"],
+    cflags: [
+        "-D_GNU_SOURCE",
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
+}
+
+android_app {
+    name: "MeoMeoRoot",
+    manifest: "MeoMeoRoot/RootManager/AndroidManifest.xml",
+    srcs: ["MeoMeoRoot/RootManager/src/**/*.java"],
+    resource_dirs: ["MeoMeoRoot/RootManager/res"],
+    certificate: "platform",
+    privileged: true,
+    product_specific: true,
+    sdk_version: "current",
+    min_sdk_version: "31",
+}
+
+cc_test {
+    name: "meomeoroot_protocol_test",
+    host_supported: true,
+    device_supported: false,
+    // This is a tiny protocol invariant test with its own main(), not a
+    // GoogleTest binary. AOSP cc_test otherwise adds libgtest_main by
+    // default, which would create a duplicate main symbol at link time.
+    gtest: false,
+    srcs: ["MeoMeoRoot/tests/meomeo_root_protocol_test.cpp"],
+    local_include_dirs: ["MeoMeoRoot/protocol"],
+    cflags: [
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
+}

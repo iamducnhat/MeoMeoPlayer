@@ -1,0 +1,9 @@
+{
+  "source": "https://android.googlesource.com/platform/external/qemu/+/ae9d18d2b6261179fbd57fffec720a04f7bfb053/android/android-grpc/services/emulator-controller/proto/emulator_controller.proto?format=TEXT",
+  "repository": "https://android.googlesource.com/platform/external/qemu",
+  "revision": "ae9d18d2b6261179fbd57fffec720a04f7bfb053",
+  "sha256": "8a086dc39d71e11ce7a65cc7e0634d3e268361b1eb97d656bfb8543b6e70c99e",
+  "package": "android.emulation.control",
+  "service": "EmulatorController",
+  "license_note": "The proto is copied from the Android Open Source Project external/qemu tree. Keep this provenance beside generated code and refresh only from a reviewed pinned revision."
+}

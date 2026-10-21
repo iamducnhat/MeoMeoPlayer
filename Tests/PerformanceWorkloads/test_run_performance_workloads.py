@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Offline tests for the performance workload runner contract."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "Scripts" / "run-performance-workloads.py"
+spec = importlib.util.spec_from_file_location("performance_workloads", SCRIPT)
+assert spec and spec.loader
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+
+
+class PerformanceWorkloadRunnerTests(unittest.TestCase):
+    def test_require_player_flag_is_explicit_and_in_plan(self) -> None:
+        parser = module.build_parser()
+        default_args = parser.parse_args(["--self-test"])
+        self.assertFalse(default_args.require_player)
+        args = parser.parse_args(["--require-player", "--self-test"])
+        self.assertTrue(args.require_player)
+        self.assertTrue(module.make_plan(args)["requested"]["require_player"])
+
+    def test_player_process_identity_requires_exact_path_pid_start_and_hash(self) -> None:
+        executable = module.Path(
+            "/Users/test/Library/Application Support/MeoMeoPlayer/Instances/"
+            "d53b5e9d-2953-4c9f-aab0-2b74824b9e73/MeoMeo Android Device.app/"
+            "Contents/MacOS/MeoMeoPlayer"
+        )
+        rows = module.parse_player_process_rows(
+            " 93368 1 Mon Oct 19 16:01:31 2026 " + str(executable) + "\n"
+            " 93369 1 Mon Oct 19 16:01:31 2026 " + str(executable) + "-replacement\n",
+            executable,
+        )
+        self.assertEqual(len(rows), 1)
+        identity = module.dataclasses.replace(rows[0], executable_sha256="a" * 64)
+        self.assertTrue(identity.matches(module.dataclasses.replace(identity, observed_at_utc="later")))
+        self.assertFalse(identity.matches(module.dataclasses.replace(identity, pid=93369)))
+        self.assertFalse(identity.matches(module.dataclasses.replace(identity, start_time="Mon Oct 19 16:02:31 2026")))
+        self.assertFalse(identity.matches(module.dataclasses.replace(identity, executable_sha256="b" * 64)))
+
+    def test_discover_player_ignores_non_utf8_unrelated_ps_row(self) -> None:
+        executable = Path(
+            "/Users/test/Library/Application Support/MeoMeoPlayer/Instances/"
+            "d53b5e9d-2953-4c9f-aab0-2b74824b9e73/MeoMeo Android Device.app/"
+            "Contents/MacOS/MeoMeoPlayer"
+        )
+        bundle = executable.parent.parent.parent
+        session = module.SessionIdentity(
+            session_file=Path("/tmp/session.json"), adb_path=Path("/tmp/adb"),
+            sdk_root=None, adb_server_port=5047, adb_serial="emulator-5554",
+            device_id="D53B5E9D-2953-4C9F-AAB0-2B74824B9E73", session_id="session",
+            epoch="43F9FCB3-4544-408F-B46B-0FE9A064D9C2", process_id=1234,
+            avd_name="orbit_test", process_executable_path=None,
+        )
+        selected = (
+            b" 93368 1 Mon Oct 19 16:01:31 2026 "
+            + str(executable).encode("utf-8") + b"\n"
+        )
+        unrelated = b" 93369 1 Mon Oct 19 16:01:31 2026 /usr/bin/other-\xff\n"
+        with mock.patch.object(module, "player_paths", return_value=(bundle, executable)), \
+             mock.patch.object(module.subprocess, "run", return_value=SimpleNamespace(
+                 returncode=0, stdout=selected + unrelated, stderr=b""
+             )), \
+             mock.patch.object(module.os, "kill"):
+            identity = module.discover_player(session, include_hash=False)
+        self.assertEqual(identity.pid, 93368)
+        self.assertEqual(identity.executable_path, executable)
+
+    def test_selected_non_utf8_ps_row_fails_closed_and_path_mismatch_is_rejected(self) -> None:
+        executable = Path(
+            "/Users/test/Library/Application Support/MeoMeoPlayer/Instances/"
+            "d53b5e9d-2953-4c9f-aab0-2b74824b9e73/MeoMeo Android Device.app/"
+            "Contents/MacOS/MeoMeoPlayer"
+        )
+        selected_invalid = (
+            b" 93368 1 Mon Oct 19 16:01:31 2026 "
+            + str(executable).encode("utf-8") + b" --invalid-\xff\n"
+        )
+        with self.assertRaisesRegex(module.RunnerError, "not valid UTF-8"):
+            module.parse_player_process_payload(selected_invalid, executable)
+
+        replacement = (
+            b" 93368 1 Mon Oct 19 16:01:31 2026 "
+            + str(executable).encode("utf-8") + b"-replacement\n"
+        )
+        self.assertEqual(module.parse_player_process_payload(replacement, executable), [])
+
+    def test_recorded_process_ps_decode_failure_becomes_runner_error(self) -> None:
+        with mock.patch.object(module.subprocess, "run", return_value=SimpleNamespace(
+            returncode=0, stdout=b"/usr/bin/qemu-\xff\n", stderr=b""
+        )):
+            with self.assertRaisesRegex(module.RunnerError, "not valid UTF-8"):
+                module.host_process_command(1234)
+
+    def test_parser_accepts_root_receipt_alias_and_async_matrix(self) -> None:
+        args = module.build_parser().parse_args([
+            "--apk", "/tmp/probe.apk",
+            "--installed-probe-receipt", "/tmp/probe-install-receipt.json",
+            "--duration", "30", "--warmup", "5", "--repeats", "1",
+            "--modes", "scroll,gpu", "--gpu-iterations", "0,32",
+            "--async-gpu",
+        ])
+        module.validate_arguments(args, module.build_parser())
+        specs = module.workload_specs(args)
+        self.assertEqual(len(specs), 5)
+        self.assertEqual(
+            [(row["mode"], row["worker_mode"], row["iterations"], row["finish_each_frame"]) for row in specs],
+            [
+                ("scroll", "scroll", 0, True),
+                ("gpu", "gpu", 0, True),
+                ("gpu", "gpu", 32, True),
+                ("gpu-async", "gpu", 0, False),
+                ("gpu-async", "gpu", 32, False),
+            ],
+        )
+
+    def test_parser_can_request_exact_depth_and_async_only_matrix(self) -> None:
+        args = module.build_parser().parse_args([
+            "--apk", "/tmp/probe.apk", "--duration", "30", "--warmup", "5",
+            "--repeats", "1", "--modes", "gpu", "--gpu-iterations", "0,512",
+            "--gpu-depth-size", "0", "--async-gpu", "--async-only",
+        ])
+        module.validate_arguments(args, module.build_parser())
+        self.assertEqual(args.gpu_depth_size, 0)
+        self.assertEqual(
+            [(row["mode"], row["iterations"], row["finish_each_frame"]) for row in module.workload_specs(args)],
+            [("gpu-async", 0, False), ("gpu-async", 512, False)],
+        )
+
+    def test_target_fps_is_optional_and_bounded_to_guest_gpu_specs(self) -> None:
+        parser = module.build_parser()
+        default = parser.parse_args(["--self-test"])
+        self.assertIsNone(default.target_fps)
+        args = parser.parse_args([
+            "--apk", "/tmp/probe.apk", "--modes", "gpu", "--gpu-iterations", "32",
+            "--repeats", "1", "--target-fps", "240",
+        ])
+        module.validate_arguments(args, parser)
+        specs = module.workload_specs(args)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0]["target_fps"], 240)
+        self.assertEqual(module.parse_target_fps("30"), 30)
+        self.assertEqual(module.parse_target_fps("240"), 240)
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_target_fps("29")
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_target_fps("241")
+
+    def test_target_fps_result_requires_additive_display_and_draw_entry_telemetry(self) -> None:
+        payload = {
+            "schema_version": 1, "status": "complete", "run_id": "gpu-32-1-target",
+            "mode": "gpu", "iterations": 32, "finish_each_frame": True,
+            "requested_warmup_ms": 5000, "requested_duration_ms": 30000,
+            "actual_elapsed_ms": 35000, "surface": {"width": 1600, "height": 900},
+            "egl_config": {
+                "red_size": 8, "green_size": 8, "blue_size": 8, "alpha_size": 8,
+                "depth_size": 0, "samples": 0, "sample_buffers": 0,
+            },
+            "gl": {"renderer": "test-renderer"},
+            "counts": {"draw_completion_measured": 1, "draw_entry_measured": 2},
+            "frame_rate_request": {
+                "target_provided": True, "requested_fps": 240,
+                "status": "requested", "setFrameRate_called": True,
+            },
+            "display_modes": {
+                "supported": [{"id": 1, "width": 1600, "height": 900, "refreshRate": 240.0}],
+                "active": {"id": 1, "width": 1600, "height": 900, "refreshRate": 240.0},
+                "getRefreshRate": 240.0,
+            },
+            "draw_entry": {
+                "measured_count": 2,
+                "measured_window": {"scheduled_wall_ns": 30000000000},
+                "scope": "GLSurfaceView.Renderer.onDrawFrame entry timestamps; not SurfaceFlinger present",
+            },
+            "scope": {
+                "frame_metrics": "Window FrameMetrics callback metrics",
+                "frame_metrics_is_present_measurement": False,
+                "choreographer_intervals": "Callback cadence only; not presented proof",
+            },
+            "files": {
+                "private_app_files_only": True,
+                "raw_samples_json": "samples-gpu-32-1-target.json",
+                "raw_samples_csv": "samples-gpu-32-1-target.csv",
+            },
+        }
+        checked = module.validate_worker_result(payload, {
+            "run_id": "gpu-32-1-target", "mode": "gpu", "worker_mode": "gpu",
+            "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+            "finish_each_frame": True, "target_fps": 240,
+        })
+        self.assertEqual(checked["target_fps"], 240)
+        self.assertEqual(checked["draw_entry_count"], 2)
+        missing = dict(payload)
+        missing.pop("draw_entry")
+        with self.assertRaises(module.RunnerError):
+            module.validate_worker_result(missing, {
+                "run_id": "gpu-32-1-target", "mode": "gpu", "worker_mode": "gpu",
+                "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+                "finish_each_frame": True, "target_fps": 240,
+            })
+
+    def test_gpu_contract_uses_draw_completion_when_frame_metrics_are_zero(self) -> None:
+        payload = {
+            "schema_version": 1, "status": "complete", "run_id": "gpu-32-1-test",
+            "mode": "gpu", "iterations": 32, "finish_each_frame": True,
+            "requested_warmup_ms": 5000,
+            "requested_duration_ms": 30000, "actual_elapsed_ms": 35000,
+            "surface": {"width": 1600, "height": 900},
+            "egl_config": {
+                "red_size": 8, "green_size": 8, "blue_size": 8, "alpha_size": 8,
+                "depth_size": 0, "samples": 0, "sample_buffers": 0,
+            },
+            "gl": {"renderer": "test-renderer"},
+            "counts": {"frame_metrics_measured": 0, "draw_completion_measured": 4},
+            "scope": {
+                "frame_metrics": "Window FrameMetrics callback metrics",
+                "frame_metrics_is_present_measurement": False,
+                "choreographer_intervals": "Callback cadence only; not presented proof",
+            },
+            "files": {
+                "private_app_files_only": True,
+                "raw_samples_json": "samples-gpu-32-1-test.json",
+                "raw_samples_csv": "samples-gpu-32-1-test.csv",
+            },
+        }
+        checked = module.validate_worker_result(payload, {
+            "run_id": "gpu-32-1-test", "mode": "gpu", "worker_mode": "gpu",
+            "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+            "finish_each_frame": True,
+        })
+        self.assertEqual(checked["frame_count_field"], "draw_completion_measured")
+
+    def test_async_gpu_contract_uses_draw_submission(self) -> None:
+        payload = {
+            "schema_version": 1, "status": "complete", "run_id": "gpu-async-32-1-test",
+            "mode": "gpu", "iterations": 32, "finish_each_frame": False,
+            "requested_warmup_ms": 5000, "requested_duration_ms": 30000,
+            "actual_elapsed_ms": 35000, "surface": {"width": 1600, "height": 900},
+            "egl_config": {
+                "red_size": 8, "green_size": 8, "blue_size": 8, "alpha_size": 8,
+                "depth_size": 0, "samples": 0, "sample_buffers": 0,
+            },
+            "gl": {"renderer": "test-renderer"},
+            "counts": {"frame_metrics_measured": 0, "draw_submission_measured": 7},
+            "scope": {
+                "frame_metrics": "Window FrameMetrics callback metrics",
+                "frame_metrics_is_present_measurement": False,
+                "choreographer_intervals": "Callback cadence only; not presented proof",
+            },
+            "files": {
+                "private_app_files_only": True,
+                "raw_samples_json": "samples-gpu-async-32-1-test.json",
+                "raw_samples_csv": "samples-gpu-async-32-1-test.csv",
+            },
+        }
+        checked = module.validate_worker_result(payload, {
+            "run_id": "gpu-async-32-1-test", "mode": "gpu-async",
+            "worker_mode": "gpu", "iterations": 32, "duration_ms": 30000,
+            "warmup_ms": 5000, "finish_each_frame": False,
+        })
+        self.assertEqual(checked["frame_count_field"], "draw_submission_measured")
+
+    def test_gpu_contract_rejects_unsupported_depth_configuration(self) -> None:
+        payload = {
+            "schema_version": 1, "status": "complete", "run_id": "gpu-0-1-test",
+            "mode": "gpu", "iterations": 0, "finish_each_frame": True,
+            "requested_warmup_ms": 5000,
+            "requested_duration_ms": 30000, "actual_elapsed_ms": 35000,
+            "surface": {"width": 1600, "height": 900},
+            "egl_config": {
+                "red_size": 8, "green_size": 8, "blue_size": 8, "alpha_size": 8,
+                "depth_size": 24, "samples": 0, "sample_buffers": 0,
+            },
+            "gl": {"renderer": "test-renderer"},
+            "counts": {"draw_completion_measured": 1},
+            "scope": {
+                "frame_metrics": "Window FrameMetrics callback metrics",
+                "frame_metrics_is_present_measurement": False,
+                "choreographer_intervals": "Callback cadence only; not presented proof",
+            },
+            "files": {
+                "private_app_files_only": True,
+                "raw_samples_json": "samples-gpu-0-1-test.json",
+                "raw_samples_csv": "samples-gpu-0-1-test.csv",
+            },
+        }
+        with self.assertRaises(module.RunnerError):
+            module.validate_worker_result(payload, {
+                "run_id": "gpu-0-1-test", "mode": "gpu", "worker_mode": "gpu",
+                "iterations": 0, "duration_ms": 30000, "warmup_ms": 5000,
+                "finish_each_frame": True, "gpu_depth_size": 0,
+            })
+
+    def test_perfetto_config_is_bounded_and_app_scoped(self) -> None:
+        config = module.perfetto_config(30)
+        self.assertIn("size_kb: 16384", config)
+        self.assertIn("android.surfaceflinger.frametimeline", config)
+        self.assertIn('atrace_apps: "dev.meomeoplayer.performanceprobe"', config)
+        with self.assertRaises(module.RunnerError):
+            module.perfetto_config(61)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

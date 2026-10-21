@@ -1,0 +1,153 @@
+flowchart TD
+  %% Dependencies may contain cycles; this is an architecture map, not a boot DAG.
+  S01["S01 mac_shell<br/>Ứng dụng macOS và cửa sổ"]
+  S02["S02 control_plane<br/>Cấu hình, hợp đồng và điều phối"]
+  S03["S03 instance_lifecycle<br/>Vòng đời và phiên VM"]
+  S04["S04 hvf_runtime<br/>QEMU ARM64 và HVF"]
+  S05["S05 guest_platform<br/>Android framework, HAL và guest agent"]
+  S06["S06 image_boot_chain<br/>Image, kernel và chuỗi boot"]
+  S07["S07 storage_snapshot<br/>Disk, clone, snapshot và chia sẻ file"]
+  S08["S08 graphics_display<br/>Đồ họa, display và frame pacing"]
+  S09["S09 input_mapping<br/>Bàn phím, chuột, gamepad và cảm ứng"]
+  S10["S10 device_profile<br/>Model máy và profile hiệu lực"]
+  S11["S11 identity_telephony<br/>IMEI, SIM, modem và định danh thiết bị"]
+  S12["S12 app_identity<br/>Android ID và định danh theo app"]
+  S13["S13 root_control<br/>Root trong guest và quyền truy cập"]
+  S14["S14 process_memory<br/>Đọc, tìm và theo dõi bộ nhớ process"]
+  S15["S15 host_vmi<br/>Đọc RAM từ host và tái dựng địa chỉ"]
+  S16["S16 network_connectivity<br/>Mạng, NAT, DNS và kết nối"]
+  S17["S17 audio_camera<br/>Âm thanh, microphone và camera"]
+  S18["S18 sensors_location<br/>Cảm biến, GPS, pin và trạng thái thiết bị"]
+  S19["S19 locale_accessibility<br/>Ngôn ngữ, IME và accessibility"]
+  S20["S20 adb_diagnostics<br/>ADB, giao thức agent, package và diagnostics"]
+  S21["S21 google_integration<br/>Google services, Keystore và kết quả integrity"]
+  S22["S22 game_compatibility<br/>Tương thích Liên Quân và cổng sau đăng nhập"]
+  S23["S23 updates_distribution<br/>Build, cập nhật, version và rollback"]
+  S24["S24 host_isolation<br/>Ranh giới host, guest và từng instance"]
+  S02 --> S01
+  S01 --> S02
+  S03 --> S02
+  S05 --> S02
+  S06 --> S02
+  S07 --> S02
+  S02 --> S03
+  S04 --> S03
+  S05 --> S03
+  S07 --> S03
+  S03 --> S04
+  S05 --> S04
+  S06 --> S04
+  S07 --> S04
+  S02 --> S05
+  S03 --> S05
+  S04 --> S05
+  S06 --> S05
+  S02 --> S06
+  S04 --> S06
+  S05 --> S06
+  S07 --> S06
+  S03 --> S07
+  S04 --> S07
+  S05 --> S07
+  S06 --> S07
+  S09 --> S08
+  S17 --> S08
+  S19 --> S08
+  S08 --> S09
+  S18 --> S09
+  S19 --> S09
+  S02 --> S10
+  S03 --> S10
+  S05 --> S10
+  S06 --> S10
+  S02 --> S11
+  S03 --> S11
+  S05 --> S11
+  S06 --> S11
+  S10 --> S11
+  S05 --> S12
+  S10 --> S12
+  S11 --> S12
+  S21 --> S12
+  S01 --> S13
+  S02 --> S13
+  S03 --> S13
+  S04 --> S13
+  S01 --> S14
+  S02 --> S14
+  S03 --> S14
+  S04 --> S14
+  S13 --> S14
+  S01 --> S15
+  S02 --> S15
+  S03 --> S15
+  S04 --> S15
+  S13 --> S15
+  S14 --> S15
+  S02 --> S16
+  S03 --> S16
+  S05 --> S16
+  S06 --> S16
+  S10 --> S16
+  S11 --> S16
+  S15 --> S16
+  S24 --> S16
+  S08 --> S17
+  S09 --> S17
+  S18 --> S17
+  S19 --> S17
+  S08 --> S18
+  S09 --> S18
+  S19 --> S18
+  S08 --> S19
+  S09 --> S19
+  S17 --> S19
+  S02 --> S20
+  S03 --> S20
+  S05 --> S20
+  S06 --> S20
+  S13 --> S20
+  S15 --> S20
+  S16 --> S20
+  S24 --> S20
+  S10 --> S21
+  S11 --> S21
+  S12 --> S21
+  S02 --> S22
+  S03 --> S22
+  S05 --> S22
+  S06 --> S22
+  S13 --> S22
+  S14 --> S22
+  S16 --> S22
+  S20 --> S22
+  S01 --> S23
+  S02 --> S23
+  S03 --> S23
+  S05 --> S23
+  S06 --> S23
+  S07 --> S23
+  S08 --> S23
+  S10 --> S23
+  S11 --> S23
+  S15 --> S23
+  S20 --> S23
+  S24 --> S23
+  S01 --> S24
+  S02 --> S24
+  S03 --> S24
+  S04 --> S24
+  S05 --> S24
+  S06 --> S24
+  S07 --> S24
+  S13 --> S24
+  S14 --> S24
+  S15 --> S24
+  S16 --> S24
+  S17 --> S24
+  S18 --> S24
+  S19 --> S24
+  S20 --> S24
+  S23 --> S24
+  classDef platform fill:#eaf2ff,stroke:#4267a8,color:#10243e;
+  class S04,S05,S06,S08,S09,S16,S17,S18,S19 platform;

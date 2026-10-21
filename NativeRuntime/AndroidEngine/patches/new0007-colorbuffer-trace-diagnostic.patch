@@ -1,0 +1,447 @@
+--- a/hardware/google/gfxstream/host/frame_buffer.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer.cpp
+@@ -44,6 +44,7 @@
+ #include "gfxstream/Tracing.h"
+ #include "gfxstream/common/logging.h"
+ #include "gfxstream/containers/Lookup.h"
++#include "gfxstream/host/color_buffer_trace.h"
+ #include "gfxstream/host/display_operations.h"
+ #include "gfxstream/host/global_state.h"
+ #include "gfxstream/host/guest_operations.h"
+@@ -810,6 +811,10 @@
+     std::vector<HandleType> cleanupProcGLObjects_locked(uint64_t puid, bool forced = false);
+ 
+     void markOpened(ReferenceCountedColorBuffer* cbRef);
++    uint64_t colorBufferGeneration(HandleType handle) const {
++        const auto it = m_colorBufferGenerations.find(handle);
++        return it == m_colorBufferGenerations.end() ? 0 : it->second;
++    }
+     // Returns true if the color buffer was erased.
+     bool closeColorBufferLocked(HandleType p_colorbuffer, bool forced = false);
+     // Returns true if this was the last ref and we need to destroy stuff.
+@@ -872,6 +877,12 @@
+     // object's IColorBufferRef.  New creation of the same handle removes the
+     // old bridge, so reuse always resolves to the active generation.
+     std::unordered_map<HandleType, std::weak_ptr<ColorBuffer>> m_retiredColorbuffers;
++    // Diagnostic generation identity for a numeric guest handle. The handle
++    // can be reused while an older object is still pinned by a Vulkan/GL
++    // operation, so tracing both values distinguishes a stale lookup from a
++    // handle-reuse race.
++    std::unordered_map<HandleType, uint64_t> m_colorBufferGenerations;
++    uint64_t m_nextColorBufferGeneration = 1;
+     BufferMap m_buffers;
+ 
+     // A collection of color buffers that were closed without any usages
+@@ -2111,6 +2122,8 @@
+     // A reused guest handle starts a new generation.  Do not let a previous
+     // closed generation remain visible through the weak legacy-GL bridge.
+     m_retiredColorbuffers.erase(handle);
++    const uint64_t generation = m_nextColorBufferGeneration++;
++    m_colorBufferGenerations[handle] = generation;
+     // When guest feature flag RefCountPipe is on, no reference counting is
+     // needed. We only memoize the mapping from handle to ColorBuffer.
+     // Explicitly set refcount to 1 to avoid the colorbuffer being added to
+@@ -2137,6 +2150,11 @@
+         }
+     }
+ 
++    const auto created = m_colorbuffers.find(handle);
++    if (created != m_colorbuffers.end()) {
++        traceColorBufferEvent("create", handle, created->second.cb, generation);
++    }
++
+     return true;
+ }
+ 
+@@ -2195,6 +2213,8 @@
+         }
+         c->second.refcount++;
+         markOpened(&c->second);
++        traceColorBufferEvent("open", p_colorbuffer, c->second.cb,
++                              colorBufferGeneration(p_colorbuffer));
+     }
+ 
+     uint64_t puid = tInfo ? tInfo->m_puid : 0;
+@@ -2268,6 +2288,9 @@
+             return false;
+         }
+ 
++        traceColorBufferEvent("close_request", p_colorbuffer, c->second.cb,
++                              colorBufferGeneration(p_colorbuffer), forced ? "forced" : "normal");
++
+         // The guest can and will gralloc_alloc/gralloc_free and then
+         // gralloc_register a buffer, due to API level (O+) or
+         // timing issues.
+@@ -2277,11 +2300,15 @@
+         if (--c->second.refcount == 0) {
+             if (forced) {
+                 eraseDelayedCloseColorBufferLocked(c->first, c->second.closedTs);
++                traceColorBufferEvent("retire_forced", c->first, c->second.cb,
++                                      colorBufferGeneration(c->first));
+                 m_retiredColorbuffers[c->first] = c->second.cb;
+                 m_colorbuffers.erase(c);
+                 deleted = true;
+             } else {
+                 c->second.closedTs = gfxstream::base::getUnixTimeUs();
++                traceColorBufferEvent("close_delayed", c->first, c->second.cb,
++                                      colorBufferGeneration(c->first));
+                 m_colorBufferDelayedCloseList.push_back({c->second.closedTs, p_colorbuffer});
+             }
+         }
+@@ -2302,6 +2329,8 @@
+ 
+     if (--c->second.refcount == 0) {
+         c->second.closedTs = gfxstream::base::getUnixTimeUs();
++        traceColorBufferEvent("close_delayed_no_destroy", c->first, c->second.cb,
++                              colorBufferGeneration(c->first));
+         m_colorBufferDelayedCloseList.push_back({c->second.closedTs, p_colorbuffer});
+     }
+ }
+@@ -2322,6 +2351,8 @@
+             AutoLock colorBufferMapLock(m_colorBufferMapLock);
+             const auto& cb = m_colorbuffers.find(it->cbHandle);
+             if (cb != m_colorbuffers.end()) {
++                traceColorBufferEvent("retire_delayed", cb->first, cb->second.cb,
++                                      colorBufferGeneration(cb->first), forced ? "forced" : "expired");
+                 m_retiredColorbuffers[cb->first] = cb->second.cb;
+                 m_colorbuffers.erase(cb);
+             }
+@@ -3660,7 +3691,10 @@
+     AutoLock colorBufferMapLock(m_colorBufferMapLock);
+     auto it = m_colorbuffers.find(p_colorbuffer);
+     if (it != m_colorbuffers.end()) {
+-        return std::dynamic_pointer_cast<ColorBuffer>(it->second.cb);
++        auto colorBuffer = std::dynamic_pointer_cast<ColorBuffer>(it->second.cb);
++        traceColorBufferEvent("lookup_active", p_colorbuffer, colorBuffer,
++                              colorBufferGeneration(p_colorbuffer));
++        return colorBuffer;
+     }
+ 
+     // The active handle map may be erased by an immediate guest close while a
+@@ -3670,11 +3704,18 @@
+     // rely on this bridge.
+     auto retired = m_retiredColorbuffers.find(p_colorbuffer);
+     if (retired == m_retiredColorbuffers.end()) {
++        traceColorBufferEvent("lookup_miss", p_colorbuffer, nullptr,
++                              colorBufferGeneration(p_colorbuffer), "no_active_or_retired");
+         return nullptr;
+     }
+     auto colorBuffer = retired->second.lock();
+     if (!colorBuffer) {
+         m_retiredColorbuffers.erase(retired);
++        traceColorBufferEvent("lookup_miss", p_colorbuffer, nullptr,
++                              colorBufferGeneration(p_colorbuffer), "retired_expired");
++    } else {
++        traceColorBufferEvent("lookup_retired", p_colorbuffer, colorBuffer,
++                              colorBufferGeneration(p_colorbuffer));
+     }
+     return colorBuffer;
+ }
+@@ -4441,6 +4482,8 @@
+     ENSURE_GL_EMULATION_VALUE(false);
+ 
+     IColorBufferRef colorBuffer = findColorBuffer(colorBufferHandle);
++    traceColorBufferEvent("gl_bind_lookup", colorBufferHandle, colorBuffer, 0,
++                          colorBuffer ? "wrapper_ref" : "wrapper_null");
+ 
+     AutoLock mutex(m_lock);
+     return m_emulationGl->bindColorBufferToTexture(colorBuffer.get());
+@@ -4450,6 +4493,8 @@
+     ENSURE_GL_EMULATION_VALUE(false);
+ 
+     IColorBufferRef colorBuffer = findColorBuffer(colorBufferHandle);
++    traceColorBufferEvent("gl_bind2_lookup", colorBufferHandle, colorBuffer, 0,
++                          colorBuffer ? "wrapper_ref" : "wrapper_null");
+ 
+     // This is only called when using multi window display
+     // It will deadlock when posting from main thread.
+@@ -4465,6 +4510,8 @@
+     ENSURE_GL_EMULATION_VALUE(false);
+ 
+     IColorBufferRef colorBuffer = findColorBuffer(colorBufferHandle);
++    traceColorBufferEvent("gl_bind_renderbuffer_lookup", colorBufferHandle, colorBuffer, 0,
++                          colorBuffer ? "wrapper_ref" : "wrapper_null");
+ 
+     AutoLock mutex(m_lock);
+     return m_emulationGl->bindColorBufferToRenderbuffer(colorBuffer.get());
+--- a/hardware/google/gfxstream/host/gl/emulation_gl.cpp
++++ b/hardware/google/gfxstream/host/gl/emulation_gl.cpp
+@@ -28,6 +28,7 @@
+ #include "gfxstream/ThreadAnnotations.h"
+ #include "gfxstream/common/logging.h"
+ #include "gfxstream/host/color_buffer_interface.h"
++#include "gfxstream/host/color_buffer_trace.h"
+ #include "gfxstream/host/driver_info.h"
+ #include "gfxstream/host/framework_formats.h"
+ #include "gfxstream/host/gfxstream_format.h"
+@@ -1095,6 +1096,8 @@
+ }
+ 
+ bool EmulationGl::bindColorBufferToTexture(IColorBuffer* colorBuffer) {
++    traceColorBufferEvent("gl_bind", colorBuffer ? colorBuffer->getHndl() : 0, colorBuffer, 0,
++                          colorBuffer ? "backend_ref" : "backend_null");
+     if (!colorBuffer) {
+         GFXSTREAM_ERROR("Failed to bind to texture: invalid color buffer.");
+         return false;
+@@ -1110,6 +1113,8 @@
+ }
+ 
+ bool EmulationGl::bindColorBufferToTexture2(IColorBuffer* colorBuffer) {
++    traceColorBufferEvent("gl_bind2", colorBuffer ? colorBuffer->getHndl() : 0, colorBuffer, 0,
++                          colorBuffer ? "backend_ref" : "backend_null");
+     if (!colorBuffer) {
+         GFXSTREAM_ERROR("Failed to bind to texture: invalid color buffer.");
+         return false;
+@@ -1125,6 +1130,8 @@
+ }
+ 
+ bool EmulationGl::bindColorBufferToRenderbuffer(IColorBuffer* colorBuffer) {
++    traceColorBufferEvent("gl_bind_renderbuffer", colorBuffer ? colorBuffer->getHndl() : 0,
++                          colorBuffer, 0, colorBuffer ? "backend_ref" : "backend_null");
+     if (!colorBuffer) {
+         GFXSTREAM_ERROR("Failed to bind to renderbuffer: invalid color buffer.");
+         return false;
+--- a/hardware/google/gfxstream/host/vulkan/vk_decoder_global_state.cpp
++++ b/hardware/google/gfxstream/host/vulkan/vk_decoder_global_state.cpp
+@@ -51,6 +51,7 @@
+ #include "gfxstream/host/RenderDoc.h"
+ #include "gfxstream/host/address_space_operations.h"
+ #include "gfxstream/host/astc_cpu_decompressor.h"
++#include "gfxstream/host/color_buffer_trace.h"
+ #include "gfxstream/host/graphics_driver_lock.h"
+ #include "gfxstream/host/tracing.h"
+ #include "gfxstream/host/vm_operations.h"
+@@ -132,6 +133,9 @@
+ void appendColorBufferUse(std::vector<ColorBufferUse>* uses, HandleType handle,
+                           const IColorBufferRef& ref) {
+     if (!ref) {
++        traceColorBufferEvent("vk_ref_capture_failed", handle,
++                              static_cast<const IColorBuffer*>(nullptr), 0,
++                              "append_without_ref");
+         return;
+     }
+     const auto found = std::find_if(uses->begin(), uses->end(),
+@@ -140,6 +144,11 @@
+                                     });
+     if (found == uses->end()) {
+         uses->push_back(ColorBufferUse{.handle = handle, .ref = ref});
++        traceColorBufferEvent("vk_ref_capture", handle, ref, 0,
++                              "recorded_object_identity");
++    } else {
++        traceColorBufferEvent("vk_ref_capture_dedup", handle, ref, 0,
++                              "recorded_object_identity");
+     }
+ }
+ 
+@@ -6444,6 +6453,9 @@
+                 importedColorBufferRef =
+                     m_vkEmulation->getGlobalState()->findColorBuffer(
+                         importCbInfoPtr->colorBuffer);
++                traceColorBufferEvent("vk_import_ref_capture", importCbInfoPtr->colorBuffer,
++                                      importedColorBufferRef, 0,
++                                      importedColorBufferRef ? "allocation_import" : "allocation_import_missing");
+                 if (!importedColorBufferRef) {
+                     GFXSTREAM_ERROR(
+                         "ColorBuffer:%d has allocation metadata but no live host reference",
+@@ -7936,11 +7948,16 @@
+                 acquiredColorBufferRefs.begin(), acquiredColorBufferRefs.end(),
+                 [cb](const ColorBufferUse& use) { return use.handle == cb; });
+             if (!hasPinnedReference) {
++                traceColorBufferEvent("vk_submit_acquire_missing_ref", cb,
++                                      static_cast<const IColorBuffer*>(nullptr), 0,
++                                      "recorded_handle_without_ref");
+                 GFXSTREAM_ERROR(
+                     "ColorBuffer:%d was recorded for acquire without an owning reference", cb);
+             }
+         }
+         for (const auto& use : acquiredColorBufferRefs) {
++            traceColorBufferEvent("vk_submit_acquire", use.handle, use.ref, 0,
++                                  "invalidate_before_dispatch");
+             m_vkEmulation->getGlobalState()->invalidateColorBuffer(use.ref);
+         }
+ 
+@@ -8114,12 +8131,17 @@
+                             releasedColorBufferRefs.begin(), releasedColorBufferRefs.end(),
+                             [cb](const ColorBufferUse& use) { return use.handle == cb; });
+                         if (!hasPinnedReference) {
++                            traceColorBufferEvent("vk_submit_release_missing_ref", cb,
++                                                  static_cast<const IColorBuffer*>(nullptr), 0,
++                                                  "recorded_handle_without_ref");
+                             GFXSTREAM_ERROR(
+                                 "ColorBuffer:%d was recorded for release without an owning reference",
+                                 cb);
+                         }
+                     }
+                     for (const auto& use : releasedColorBufferRefs) {
++                        traceColorBufferEvent("vk_submit_release", use.handle, use.ref, 0,
++                                              "flush_after_fence");
+                         m_vkEmulation->getGlobalState()->flushColorBuffer(use.ref);
+                     }
+                 }
+--- a/hardware/google/gfxstream/host/vulkan/vk_android_native_buffer_operations.cpp
++++ b/hardware/google/gfxstream/host/vulkan/vk_android_native_buffer_operations.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "cereal/common/goldfish_vk_deepcopy.h"
+ #include "cereal/common/goldfish_vk_extension_structs.h"
++#include "gfxstream/host/color_buffer_trace.h"
+ #include "gfxstream/host/global_state.h"
+ #include "gfxstream/host/tracing.h"
+ #include "goldfish_vk_private_defs.h"
+@@ -130,6 +131,9 @@
+     out->mAhbFormat = nativeBufferANDROID->format;
+     out->mStride = nativeBufferANDROID->stride;
+     out->mColorBufferHandle = *static_cast<const uint32_t*>(nativeBufferANDROID->handle);
++    const auto createRef = emu->getGlobalState()->findColorBuffer(out->mColorBufferHandle);
++    traceColorBufferEvent("anb_create_ref_probe", out->mColorBufferHandle, createRef, 0,
++                          createRef ? "native_buffer_create_live" : "native_buffer_create_missing");
+ 
+     if (!emu->getColorBufferShareInfo(out->mColorBufferHandle, &colorBufferExportedToGl,
+                                       &externalMemoryCompatible)) {
+@@ -138,6 +142,8 @@
+     }
+ 
+     if (externalMemoryCompatible) {
++        traceColorBufferEvent("anb_guest_release", out->mColorBufferHandle, createRef, 0,
++                              "release_color_buffer_for_guest_use");
+         emu->releaseColorBufferForGuestUse(out->mColorBufferHandle);
+         out->mExternallyBacked = true;
+     }
+@@ -166,6 +172,9 @@
+             return nullptr;
+         }
+         const auto importedColorBufferInfoOpt = emu->getColorBufferInfo(importedColorBufferHandle);
++        const auto importedRef = emu->getGlobalState()->findColorBuffer(importedColorBufferHandle);
++        traceColorBufferEvent("anb_import_ref_probe", importedColorBufferHandle, importedRef, 0,
++                              importedRef ? "native_buffer_import_live" : "native_buffer_import_missing");
+         if (!importedColorBufferInfoOpt) {
+             VK_ANB_ERR("Failed to prepare ANB image: ColorBuffer:%d info not found.",
+                        importedColorBufferHandle);
+@@ -551,6 +560,9 @@
+                                                            uint32_t defaultQueueFamilyIndex,
+                                                            std::mutex* defaultQueueMutex,
+                                                            VkSemaphore semaphore, VkFence fence) {
++    const auto acquireRef = emu->getGlobalState()->findColorBuffer(mColorBufferHandle);
++    traceColorBufferEvent("anb_acquire_ref_probe", mColorBufferHandle, acquireRef, 0,
++                          acquireRef ? "native_image_acquire_live" : "native_image_acquire_missing");
+     const bool firstTimeSetup = !mEverSynced && !mEverAcquired;
+     mEverAcquired = true;
+ 
+@@ -669,6 +681,9 @@
+     VkEmulation* emu, VulkanDispatch* vk, uint32_t queueFamilyIndex, VkQueue queue,
+     std::mutex* queueMutex, uint32_t waitSemaphoreCount, const VkSemaphore* pWaitSemaphores,
+     int* pNativeFenceFd) {
++    const auto releaseRef = emu->getGlobalState()->findColorBuffer(mColorBufferHandle);
++    traceColorBufferEvent("anb_release_ref_probe", mColorBufferHandle, releaseRef, 0,
++                          releaseRef ? "native_image_release_live" : "native_image_release_missing");
+     const uint64_t traceId = gfxstream::host::GetUniqueTracingId();
+     GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DEFAULT_CATEGORY, "vkQSRI syncImageToColorBuffer()",
+                           GFXSTREAM_TRACE_FLOW(traceId));
+@@ -826,8 +841,13 @@
+     VkFence qsriFence = mQsriWaitFencePool->getFenceFromPool();
+     std::lock_guard<std::mutex> qLock(*queueMutex);
+     VK_CHECK(vk->vkQueueSubmit(queueState.queue, 1, &submitInfo, qsriFence));
+-    auto waitForQsriFenceTask = [this, vk, device = mDevice, qsriFence, traceId] {
++    const uint32_t colorBufferHandle = mColorBufferHandle;
++    auto waitForQsriFenceTask = [this, vk, device = mDevice, qsriFence, traceId,
++                                 colorBufferHandle] {
+         (void)traceId;
++        traceColorBufferEvent("anb_async_wait_begin", colorBufferHandle,
++                              static_cast<const IColorBuffer*>(nullptr), 0,
++                              "post_worker_fence_wait");
+         GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DEFAULT_CATEGORY, "Wait for QSRI fence",
+                               GFXSTREAM_TRACE_FLOW(traceId));
+ 
+@@ -845,6 +865,9 @@
+                 VK_CHECK(res);
+         }
+         VK_ANB_DEBUG_OBJ(this, "wait callback: wait for fence %p...(done)", qsriFence);
++        traceColorBufferEvent("anb_async_wait_end", colorBufferHandle,
++                              static_cast<const IColorBuffer*>(nullptr), 0,
++                              "post_worker_fence_wait_done");
+         mQsriWaitFencePool->returnFence(qsriFence);
+     };
+     emu->getGlobalState()->unlockGlobalState();
+@@ -878,6 +901,9 @@
+                             string_VkFormat(mVkFormat), mVkFormat);
+         } else {
+             const size_t bytesSize = bytesPerPixel * mExtent.width * mExtent.height;
++            traceColorBufferEvent("anb_flush_bytes", mColorBufferHandle,
++                                  static_cast<const IColorBuffer*>(nullptr), 0,
++                                  "numeric_post_worker_path");
+             emu->getGlobalState()->flushColorBufferFromBytes(mColorBufferHandle, bytes, bytesSize);
+         }
+ 
+--- a/hardware/google/gfxstream/host/common/include/gfxstream/host/color_buffer_trace.h
++++ b/hardware/google/gfxstream/host/common/include/gfxstream/host/color_buffer_trace.h
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#pragma once
++
++#include <chrono>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <functional>
++#include <thread>
++
++#include "gfxstream/common/logging.h"
++#include "gfxstream/host/color_buffer_interface.h"
++
++namespace gfxstream {
++namespace host {
++
++// Diagnostic tracing is deliberately opt-in.  The normal renderer does not
++// pay the formatting/logging cost unless the diagnostic backend is launched
++// with MEOMEO_COLORBUFFER_TRACE=1.
++inline bool colorBufferTraceEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv("MEOMEO_COLORBUFFER_TRACE");
++        return value && std::strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
++inline void traceColorBufferEvent(const char* stage, uint32_t handle,
++                                  const IColorBuffer* colorBuffer, uint64_t generation,
++                                  const char* detail = "") {
++    if (!colorBufferTraceEnabled()) {
++        return;
++    }
++
++    const auto now = std::chrono::steady_clock::now().time_since_epoch();
++    const auto timestampNs =
++        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
++    const auto threadId =
++        static_cast<unsigned long long>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
++    const auto object = static_cast<const void*>(colorBuffer);
++    const auto objectHandle = colorBuffer ? colorBuffer->getHndl() : 0;
++    GFXSTREAM_INFO(
++        "MEOMEO_COLORBUFFER_TRACE mono_ns=%llu tid=%llu stage=%s handle=%u object=%p "
++        "object_handle=%u generation=%llu detail=%s",
++        static_cast<unsigned long long>(timestampNs), threadId, stage ? stage : "unknown",
++        handle, object, objectHandle, static_cast<unsigned long long>(generation),
++        detail ? detail : "");
++}
++
++inline void traceColorBufferEvent(const char* stage, uint32_t handle,
++                                  const IColorBufferRef& colorBuffer, uint64_t generation,
++                                  const char* detail = "") {
++    traceColorBufferEvent(stage, handle, colorBuffer.get(), generation, detail);
++}
++
++}  // namespace host
++}  // namespace gfxstream

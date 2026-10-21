@@ -1,0 +1,255 @@
+{
+  "schema_version": "0.1.0",
+  "date": "2026-10-15",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "status": "architecture_design_only",
+  "product_name_status": "Not chosen; module and directory names below are proposed.",
+  "requirements": {
+    "host": "MacBook Pro M3 Pro, 18 GB unified RAM; exact CPU/GPU variant unconfirmed",
+    "target_package_observed": "com.garena.game.kgvn",
+    "target_version_observed": "1.64.1.7 / 176857764",
+    "guest_root_required": true,
+    "process_memory_reader_required": true,
+    "same_guest_and_live_session_required": true,
+    "device_imei_and_related_identifiers_required": true,
+    "model_selection_required": true,
+    "implementation_started": false
+  },
+  "structure_index": [
+    {"id":"S01","key":"mac_shell","name_vi":"Ứng dụng macOS và cửa sổ"},
+    {"id":"S02","key":"control_plane","name_vi":"Cấu hình, hợp đồng và điều phối"},
+    {"id":"S03","key":"instance_lifecycle","name_vi":"Vòng đời và phiên VM"},
+    {"id":"S04","key":"hvf_runtime","name_vi":"QEMU ARM64 và HVF"},
+    {"id":"S05","key":"guest_platform","name_vi":"Android framework, HAL và guest agent"},
+    {"id":"S06","key":"image_boot_chain","name_vi":"Image, kernel và chuỗi boot"},
+    {"id":"S07","key":"storage_snapshot","name_vi":"Disk, clone, snapshot và chia sẻ file"},
+    {"id":"S08","key":"graphics_display","name_vi":"Đồ họa, display và frame pacing"},
+    {"id":"S09","key":"input_mapping","name_vi":"Bàn phím, chuột, gamepad và cảm ứng"},
+    {"id":"S10","key":"device_profile","name_vi":"Model máy và profile hiệu lực"},
+    {"id":"S11","key":"identity_telephony","name_vi":"IMEI, SIM, modem và định danh thiết bị"},
+    {"id":"S12","key":"app_identity","name_vi":"Android ID và định danh theo app"},
+    {"id":"S13","key":"root_control","name_vi":"Root trong guest và quyền truy cập"},
+    {"id":"S14","key":"process_memory","name_vi":"Đọc, tìm và theo dõi bộ nhớ process"},
+    {"id":"S15","key":"host_vmi","name_vi":"Đọc RAM từ host và tái dựng địa chỉ"},
+    {"id":"S16","key":"network_connectivity","name_vi":"Mạng, NAT, DNS và kết nối"},
+    {"id":"S17","key":"audio_camera","name_vi":"Âm thanh, microphone và camera"},
+    {"id":"S18","key":"sensors_location","name_vi":"Cảm biến, GPS, pin và trạng thái thiết bị"},
+    {"id":"S19","key":"locale_accessibility","name_vi":"Ngôn ngữ, IME và accessibility"},
+    {"id":"S20","key":"adb_diagnostics","name_vi":"ADB, giao thức agent, package và diagnostics"},
+    {"id":"S21","key":"google_integration","name_vi":"Google services, Keystore và kết quả integrity"},
+    {"id":"S22","key":"game_compatibility","name_vi":"Tương thích Liên Quân và cổng sau đăng nhập"},
+    {"id":"S23","key":"updates_distribution","name_vi":"Build, cập nhật, version và rollback"},
+    {"id":"S24","key":"host_isolation","name_vi":"Ranh giới host, guest và từng instance"}
+  ],
+  "design_decisions": [
+    {"id":"D01","decision_vi":"Dùng ARM64 guest qua QEMU/HVF làm hướng chính; các lớp macOS điều khiển runtime qua hợp đồng có version.","basis_vi":"MuMu local có QEMU/HVF; M3 Pro cùng kiến trúc ARM64. Chưa chọn source commit hoặc build một runtime mới."},
+    {"id":"D02","decision_vi":"Android release 12/API 32 là mốc tương thích đầu tiên để đối chiếu MuMu; image phải được chốt theo một manifest thực trước khi implement.","basis_vi":"Đây là properties quan sát trong guest local, không phải cam kết bản Android tối ưu lâu dài."},
+    {"id":"D03","decision_vi":"Root service và memory reader được đưa vào cùng guest chạy game, có trong boot plan; không thay bằng một profile debug riêng.","basis_vi":"Yêu cầu bắt buộc của người dùng."},
+    {"id":"D04","decision_vi":"IMEI thuộc logical modem; SIM/eSIM profile, slot và subscription là các bản ghi riêng có quan hệ rõ.","basis_vi":"IMEI định danh thiết bị; IMSI/ICCID định danh thuê bao/card. Không dùng một trường device_id cho mọi API."},
+    {"id":"D05","decision_vi":"Cấu hình người dùng có một nơi lưu: configuration.<group_id>.<setting_id>. ProfileCompiler tạo IdentityBundle, BootPlan và cấu hình HAL/framework từ revision đã xác nhận.","basis_vi":"Tránh model UI, RIL, framework cache và network link dùng các bản sao chỉnh độc lập."},
+    {"id":"D06","decision_vi":"Giá trị quan sát chỉ đọc nằm ở telemetry.<group_id>.<setting_id>; tách desired configuration, compiled output và effective observation.","basis_vi":"Giá trị mong muốn không chứng minh app đã nhận nó, và verdict bên ngoài không phải control có thể đặt."},
+    {"id":"D07","decision_vi":"Mỗi start/restore/reattach tăng session_epoch. Giữ guest boot_id đúng nguồn kernel; không dùng nó thay epoch của host.","basis_vi":"VM memory snapshot có thể khôi phục cùng guest boot UUID, PID và start time nhưng làm handle cũ không còn hợp lệ."},
+    {"id":"D08","decision_vi":"Giao thức reader và input gắn instance_id, session_epoch và revision/generation phù hợp; reject stale handles thay vì tiếp tục đọc hoặc gửi touch sai phiên.","basis_vi":"Chống nhầm process/VM, PID reuse và stale coordinate transform."},
+    {"id":"D09","decision_vi":"Snapshot restore giữ identity của thiết bị đó. Clone thành thiết bị mới dùng identity epoch/seed mới và userdata mới; copy-data clone là mode riêng cần policy cụ thể.","basis_vi":"Reboot/restore và tạo thiết bị mới có ngữ nghĩa khác nhau; identifier do Android/Google quản lý không được xem là chuỗi có thể copy tùy ý."},
+    {"id":"D10","decision_vi":"Backend đọc bộ nhớ đầu tiên là root guest daemon đọc theo vùng. Host VMI là backend bổ sung phụ thuộc kernel/page-table profile.","basis_vi":"Đường đọc process trực tiếp ít semantic gap hơn; full tracing/taint không nằm trên đường xử lý khung hình live."},
+    {"id":"D11","decision_vi":"Lõi reader ban đầu là read-only; hỗ trợ modules/maps/read/scan/watch, lỗi partial read và giới hạn tài nguyên.","basis_vi":"Yêu cầu hiện tại là đọc RAM. Độ nhất quán của mẫu phải được mô tả; double read không tạo snapshot nguyên tử."},
+    {"id":"D12","decision_vi":"Chốt lát cắt Liên Quân sau login cùng root reader trước khi mở rộng toàn bộ giao diện. Giữ trạng thái cơ chế cổng là unresolved cho đến khi có nhánh/response cụ thể.","basis_vi":"Đã thấy AnoSdk và native modules, nhưng chưa xác định nguồn exact message hay cơ chế server chấp nhận MuMu."}
+  ],
+  "shared_records": [
+    {
+      "name":"InstanceSpec","owner_structure_id":"S02",
+      "fields":[
+        {"name":"schema_version","type":"SemVer","meaning_vi":"Version schema của cấu hình mong muốn."},
+        {"name":"instance_id","type":"UUID","meaning_vi":"Định danh instance trên host; không đưa nó làm IMEI/Android ID."},
+        {"name":"desired_revision","type":"integer >= 1","meaning_vi":"Revision người dùng muốn áp dụng, dùng compare-and-swap khi sửa."},
+        {"name":"configuration","type":"SettingsTree","meaning_vi":"Editable settings theo group/setting ID; schema sinh từ catalog."},
+        {"name":"profile_refs","type":"VersionedArtifactRef[]","meaning_vi":"Model, app compatibility và input preset được pin theo version/digest."},
+        {"name":"identity_seed_ref","type":"LocalSecretRef | null","meaning_vi":"Seed riêng của instance để tạo và lưu virtual identifiers ổn định; không phải attestation key."}
+      ]
+    },
+    {
+      "name":"ResolvedConfig","owner_structure_id":"S02",
+      "fields":[
+        {"name":"instance_id","type":"UUID","meaning_vi":"Instance đích."},
+        {"name":"active_revision","type":"integer >= 1","meaning_vi":"Revision runtime đã acknowledgement, có thể khác desired revision đang pending."},
+        {"name":"effective_values","type":"Map<SettingPath, JSONValue>","meaning_vi":"Defaults + model + instance override + package rule theo precedence đã chốt."},
+        {"name":"provenance","type":"Map<SettingPath, ValueOrigin>","meaning_vi":"Nguồn, version, digest và scope tạo mỗi giá trị."},
+        {"name":"capabilities","type":"CapabilityReport","meaning_vi":"Khả năng đo/nhận được từ runtime/renderer/guest; cấu hình không tự tạo capability."},
+        {"name":"pending_changes","type":"ChangeSet[]","meaning_vi":"Các thay đổi chờ service/app/VM restart hoặc rebuild."}
+      ]
+    },
+    {
+      "name":"SessionIdentity","owner_structure_id":"S03",
+      "fields":[
+        {"name":"instance_id","type":"UUID","meaning_vi":"Instance host sở hữu kết nối."},
+        {"name":"session_epoch","type":"integer >= 1","meaning_vi":"Tăng sau start, restore hoặc reattach; hủy mọi handle thuộc epoch trước."},
+        {"name":"boot_id","type":"UUID | null before handshake","meaning_vi":"UUID boot do kernel guest báo. Snapshot restore có thể giữ cùng boot_id."},
+        {"name":"config_revision","type":"integer >= 1","meaning_vi":"Revision active được agent/runtime xác nhận; live apply có thể tăng mà không reboot."}
+      ]
+    },
+    {
+      "name":"BootPlan","owner_structure_id":"S03",
+      "fields":[
+        {"name":"session","type":"SessionIdentity","meaning_vi":"Epoch mới và revision dùng khi boot."},
+        {"name":"artifact_lock","type":"VersionedArtifactRef[]","meaning_vi":"QEMU, kernel, initrd, images, renderer, guest agent và profile bundle với digest thực."},
+        {"name":"machine","type":"MachinePlan","meaning_vi":"vCPU, guest RAM, host mapping granule, guest page size và virtual devices."},
+        {"name":"identity_bundle_ref","type":"IdentityBundleRef","meaning_vi":"Một bundle tạo cấu hình modem, properties và link identities cùng revision; descriptor có digest nằm ngoài payload để không tạo self-hash."},
+        {"name":"root_and_reader","type":"RootReaderBootPlan","meaning_vi":"Root policy, daemon, SELinux domain, memory budgets và local channel có mặt trong cùng guest."},
+        {"name":"compatibility_lock","type":"VersionedArtifactRef[]","meaning_vi":"Các rule/preset cụ thể, không tự suy latest là tương thích."}
+      ]
+    },
+    {
+      "name":"IdentityBundle","owner_structure_id":"S11",
+      "fields":[
+        {"name":"bundle_id","type":"UUID","meaning_vi":"ID của compiled identity bundle, riêng với instance_id và Android/framework IDs."},
+        {"name":"instance_id","type":"UUID","meaning_vi":"Instance sở hữu bundle; không dùng IMEI làm primary key."},
+        {"name":"config_revision","type":"integer >= 1","meaning_vi":"Revision đã dùng để compile bundle. IdentityBundleRef giữ revision và digest để các service đối chiếu."},
+        {"name":"identity_epoch","type":"integer >= 1","meaning_vi":"Đổi khi tạo một virtual device identity mới; reboot thông thường giữ nguyên."},
+        {"name":"model_ref","type":"VersionedArtifactRef","meaning_vi":"Model và nguồn dữ liệu; TAC/model validation nếu có dataset được kiểm tra."},
+        {"name":"hardware","type":"HardwareIdentity","meaning_vi":"Serial và các identity thuộc thiết bị, có source/provenance."},
+        {"name":"logical_modems","type":"VirtualModemIdentity[]","meaning_vi":"IMEI15/IMEISV16 theo modem, software version và khả năng radio virtual."},
+        {"name":"sim_slots","type":"SimSlot[]","meaning_vi":"Khe/card/port có thể gắn virtual UICC profile; không đồng nhất slotId với subscriptionId."},
+        {"name":"sim_profiles","type":"VirtualSimProfile[]","meaning_vi":"ICCID, IMSI, MSISDN tùy chọn, MCC/MNC và operator profile."},
+        {"name":"links","type":"LinkIdentity[]","meaning_vi":"MAC theo interface và policy; không lấy MAC Wi-Fi host làm mặc định guest."},
+        {"name":"app_scope_policy","type":"AppIdentityPolicy","meaning_vi":"Android-scoped/provider-managed identifier lifecycle; không có một Android ID toàn cục trả cho mọi app."},
+        {"name":"provenance","type":"IdentifierProvenance[]","meaning_vi":"Generated virtual, user supplied, verified dataset hoặc platform/provider observed; format-valid khác với allocation-verified."}
+      ]
+    },
+    {
+      "name":"IdentityBundleRef","owner_structure_id":"S11",
+      "fields":[
+        {"name":"bundle_id","type":"UUID","meaning_vi":"Khóa bundle dùng xuyên clone/network/guest; field identity_bundle_id legacy nếu còn chỉ là alias của bundle_id."},
+        {"name":"instance_id","type":"UUID","meaning_vi":"Instance đích; clone thiết bị mới phải đổi reference sang instance mới."},
+        {"name":"identity_epoch","type":"integer >= 1","meaning_vi":"Epoch của equipment identity trong payload."},
+        {"name":"config_revision","type":"integer >= 1","meaning_vi":"Revision compile, không phải một source editable khác."},
+        {"name":"artifact_ref","type":"CompiledArtifactRef","meaning_vi":"URI/digest/version/compiler metadata của payload đã serialize. Descriptor nằm ngoài payload chứa bundle_id để tránh self-referential hash."}
+      ]
+    },
+    {
+      "name":"VersionedArtifactRef","owner_structure_id":"S23",
+      "fields":[
+        {"name":"artifact_id","type":"string","meaning_vi":"ID component/model/image/rule đã đăng ký."},
+        {"name":"version","type":"string","meaning_vi":"Version đã pin; unresolved refs chỉ được có trong requested draft trước compile."},
+        {"name":"uri","type":"ArtifactStoreURI","meaning_vi":"Vị trí trong artifact store được resolve trước boot; không phải URL thực thi tùy ý."},
+        {"name":"sha256","type":"64 lowercase hex characters","meaning_vi":"Digest của artifact bytes thực tế. Không dùng null hoặc giá trị bịa trong compiled BootPlan."}
+      ]
+    },
+    {
+      "name":"CompiledArtifactRef","owner_structure_id":"S02",
+      "fields":[
+        {"name":"artifact","type":"VersionedArtifactRef","meaning_vi":"Artifact đã resolve và có digest thực."},
+        {"name":"compiler_version","type":"string","meaning_vi":"Version compiler đã tạo payload."},
+        {"name":"config_revision","type":"integer >= 1","meaning_vi":"Revision đầu vào đã dùng; đối chiếu active revision hoặc immutable boot revision đúng ngữ cảnh."}
+      ]
+    },
+    {
+      "name":"ChangeSet","owner_structure_id":"S02",
+      "fields":[
+        {"name":"expected_revision","type":"integer >= 1","meaning_vi":"Chặn ghi đè lên config bị sửa đồng thời."},
+        {"name":"operations","type":"SettingPatch[]","meaning_vi":"Setting ID/path/value/scope; field chỉ đọc không được nhận như patch."},
+        {"name":"affected_structures","type":"StructureId[]","meaning_vi":"Các owner phải chuẩn bị và xác nhận."},
+        {"name":"apply_plan","type":"ApplyStep[]","meaning_vi":"Live apply hoặc restart/rebuild cụ thể, có acknowledgement và rollback local."},
+        {"name":"result","type":"pending | active | rejected | rolled_back_local","meaning_vi":"Local rollback không thu hồi trạng thái game/server đã nhận trước đó."}
+      ]
+    },
+    {
+      "name":"AgentEnvelope","owner_structure_id":"S20",
+      "fields":[
+        {"name":"protocol_major","type":"integer = 1","meaning_vi":"Major mismatch bị từ chối; minor capabilities qua handshake."},
+        {"name":"request_id","type":"UUID","meaning_vi":"Correlate reply/cancel; không dùng làm retry mù cho mutation."},
+        {"name":"session","type":"SessionIdentity","meaning_vi":"Fencing instance, epoch, boot và active revision."},
+        {"name":"method","type":"MethodName","meaning_vi":"RPC có input/output và quyền được đăng ký."},
+        {"name":"deadline_monotonic_ns","type":"decimal uint64 string","meaning_vi":"Đồng hồ cùng peer/negotiated offset; không so trực tiếp clock host và guest chưa đồng bộ."},
+        {"name":"payload","type":"TypedPayload","meaning_vi":"Bounded payload; addresses/uint64 lớn dùng chuỗi tránh mất precision JSON/JS."},
+        {"name":"stream_sequence","type":"integer >= 0 | null","meaning_vi":"Bảo toàn thứ tự, backpressure và phát hiện mất chunk."}
+      ]
+    },
+    {
+      "name":"ProcessIdentity","owner_structure_id":"S14",
+      "fields":[
+        {"name":"session","type":"SessionIdentity","meaning_vi":"Từ chối handle cũ sau restore/reattach."},
+        {"name":"pid","type":"integer > 0","meaning_vi":"PID không đủ để định danh process lâu dài."},
+        {"name":"start_time_ticks","type":"decimal uint64 string","meaning_vi":"Giá trị starttime kernel, chặn PID reuse trong cùng boot."},
+        {"name":"uid","type":"integer >= 0","meaning_vi":"Credential tại thời điểm mở handle."},
+        {"name":"maps_generation","type":"integer >= 0","meaning_vi":"Generation của VMA/module layout dùng cho request đọc."}
+      ]
+    },
+    {
+      "name":"MemoryReadResult","owner_structure_id":"S14",
+      "fields":[
+        {"name":"process","type":"ProcessIdentity","meaning_vi":"Process và layout được nhắm tới."},
+        {"name":"ranges","type":"ReadRangeResult[]","meaning_vi":"Mỗi vùng có địa chỉ hex, requested bytes, actual bytes, trạng thái và dữ liệu hoặc stream ref."},
+        {"name":"capture_interval","type":"MonotonicInterval","meaning_vi":"Khoảng thu mẫu, ghi clock source/offset; không gắn nhãn một timestamp như atomic snapshot."},
+        {"name":"consistency","type":"best_effort | double_read_checked | quiesced | snapshot","meaning_vi":"Double read chỉ phát hiện một số race; snapshot/quiesce là mode riêng có overhead."},
+        {"name":"errors","type":"ReadError[]","meaning_vi":"PARTIAL_READ, UNMAPPED, ACCESS_DENIED, PROCESS_EXITED, STALE_EPOCH, STALE_MAPS hoặc BUDGET_EXHAUSTED."}
+      ]
+    },
+    {
+      "name":"IdentifierObservation","owner_structure_id":"S12",
+      "fields":[
+        {"name":"session","type":"SessionIdentity","meaning_vi":"Phiên/epoch và active revision đã quan sát."},
+        {"name":"subject","type":"IdentifierSubject","meaning_vi":"Modem, slot, subscription, interface, Android user, app/signing key hoặc provider scope."},
+        {"name":"api","type":"string","meaning_vi":"Getter/source thực được kiểm tra, ví dụ TelephonyManager.getImei hoặc Settings.Secure.ANDROID_ID."},
+        {"name":"value","type":"string | null","meaning_vi":"Giá trị effective quan sát; null khác với missing/error/unavailable."},
+        {"name":"result_kind","type":"value | null | empty | zero | redacted | denied | security_exception | unsupported | unavailable | not_observed","meaning_vi":"Giữ đúng permission/availability semantics; giá trị zero/redacted có thể có payload string nhưng không coi là raw hardware identity."},
+        {"name":"source_revision","type":"integer | null","meaning_vi":"Revision và provenance, không coi desired config là observed value."},
+        {"name":"observed_at","type":"TimestampWithClockSource","meaning_vi":"Thời gian và clock source cho observation; không giả định freshness ngoài khoảng đã quan sát."},
+        {"name":"caller_context","type":"CallerContext","meaning_vi":"UID/package/signing-key/user/targetSdk và quyền liên quan."},
+        {"name":"authority","type":"IdentifierAuthority","meaning_vi":"Virtual modem, framework, app/SDK hoặc provider sở hữu giá trị."},
+        {"name":"scope","type":"IdentifierScope","meaning_vi":"Modem/SIM/interface/user/app/developer/provider scope tương ứng."},
+        {"name":"permission_result","type":"PermissionDecision","meaning_vi":"Granted, denied, redacted hoặc chưa quan sát; local extensions phải chuyển được về base này."}
+      ]
+    }
+  ],
+  "configuration_lifecycle": [
+    {"event":"CreateInstance","hardware_identity":"generate/store once according to selected policy","android_app_identity":"created by fresh Android user/platform/provider","network":"new guest link identities","memory_handles":"none before handshake"},
+    {"event":"NormalReboot","hardware_identity":"preserve","android_app_identity":"preserve unless platform/provider lifecycle changes it","network":"preserve persistent identity; reconnect sessions","memory_handles":"invalidate; new guest boot and host session epoch"},
+    {"event":"RestoreMemorySnapshot","hardware_identity":"restore same device state; reject inconsistent profile/identity revision","android_app_identity":"restore local snapshot state; external provider/server may not accept old state","network":"reconnect; external connections cannot be rewound","memory_handles":"invalidate via new host session epoch even if guest boot_id/PID/starttime repeats"},
+    {"event":"CloneNewDevice","hardware_identity":"new instance UUID, identity epoch and generated identities","android_app_identity":"fresh userdata/platform/provider state; optional selected APK reinstall","network":"new link identities","memory_handles":"never copy handles/streams"},
+    {"event":"FactoryResetSameDevice","hardware_identity":"preserve equipment identity unless new-device operation separately requested","android_app_identity":"reset Android user data and let platform/provider recreate scoped IDs","network":"policy-specific persistent hardware address; clear saved network state","memory_handles":"invalidate"},
+    {"event":"ApplyModelOrImeiChange","hardware_identity":"stage new bundle and validate modem/SIM/model relationships","android_app_identity":"do not silently rewrite provider-managed IDs","network":"reconfigure relevant virtual devices only through apply plan","memory_handles":"invalidate affected readers; restart guest for initial implementation"}
+  ],
+  "proposed_repository_layout": [
+    {"path":"macOS/EmulatorApp/","owners":["S01"],"purpose_vi":"Native windows, settings, instance list, game/input and RAM tools."},
+    {"path":"HostServices/ControlPlane/","owners":["S02","S03","S23","S24"],"purpose_vi":"Config registry, lifecycle, artifact locks, update and isolation."},
+    {"path":"Runtime/AndroidQemu/","owners":["S04","S07","S16"],"purpose_vi":"HVF/QEMU integration, RAM mapping, disks and virtual devices."},
+    {"path":"Runtime/GraphicsBridge/","owners":["S08"],"purpose_vi":"Guest graphics transport, host decoder, Metal presentation and capabilities."},
+    {"path":"Runtime/InputBridge/","owners":["S09"],"purpose_vi":"Coordinate transforms, touch slots, keyboard/gamepad mapping and cancellation."},
+    {"path":"Android/device/emulator_arm64/","owners":["S05","S06"],"purpose_vi":"Pinned device tree, kernel/image build and VINTF/SELinux integration."},
+    {"path":"Android/vendor/virtual-radio/","owners":["S11"],"purpose_vi":"Virtual modem/UICC backend and Radio HAL version adapter."},
+    {"path":"Android/system/profile-service/","owners":["S10","S11","S12"],"purpose_vi":"Apply one compiled identity/model revision at the correct framework/HAL surfaces."},
+    {"path":"Android/system/root-memory-service/","owners":["S13","S14"],"purpose_vi":"Guest root policy and bounded process reader in the game guest."},
+    {"path":"HostServices/MemoryIntrospection/","owners":["S15"],"purpose_vi":"Optional guest physical memory view and image-specific process decoders."},
+    {"path":"Shared/Contracts/","owners":["S02","S20"],"purpose_vi":"Schemas, versioned RPC, errors, units and session fencing."},
+    {"path":"Profiles/models/","owners":["S10","S11"],"purpose_vi":"Versioned model/capability/identifier metadata with sources."},
+    {"path":"Profiles/app-compat/","owners":["S22"],"purpose_vi":"Package/version scoped rule bundles with effective-value diagnostics."},
+    {"path":"Tools/ProfileCompiler/","owners":["S02","S10","S11"],"purpose_vi":"Resolve settings, validate identity graph, emit boot and guest config artifacts."}
+  ],
+  "proposed_instance_storage": [
+    {"path":"instances/{instance_id}/manifest.json","purpose_vi":"InstanceSpec, schema version và desired revision."},
+    {"path":"instances/{instance_id}/config/revisions/{revision}/","purpose_vi":"Immutable compiled output: ResolvedConfig, IdentityBundle, BootPlan and provenance."},
+    {"path":"instances/{instance_id}/config/active.json","purpose_vi":"Pointer revision active sau handshake/acknowledgement; update atomic theo apply plan."},
+    {"path":"instances/{instance_id}/disks/","purpose_vi":"Writable userdata, cache và qcow2 overlays; base image ở kho artifact theo digest."},
+    {"path":"instances/{instance_id}/snapshots/{snapshot_id}/","purpose_vi":"Disk+RAM checkpoint manifest, compatibility locks và identity revision của cùng thiết bị."},
+    {"path":"instances/{instance_id}/identity/","purpose_vi":"Stable seed reference và identity metadata; không lưu Google hardware private keys giả định."},
+    {"path":"instances/{instance_id}/runtime/","purpose_vi":"Ephemeral sockets, process locks, session epoch và stream state; không clone/restore như dữ liệu thiết bị."},
+    {"path":"instances/{instance_id}/captures/","purpose_vi":"Memory/frame diagnostics do user chọn; capture manifest có session và source metadata."}
+  ],
+  "implementation_slices": [
+    {"id":"V01","name_vi":"Hợp đồng và profile compiler","structures":["S02","S10","S11","S12"],"output_vi":"Typed settings, IMEI/SIM/ID graph, one compiled revision and effective-value report."},
+    {"id":"V02","name_vi":"VM có root và reader","structures":["S03","S04","S05","S06","S07","S13","S14","S20","S24"],"output_vi":"Boot ARM64, handshake cùng phiên, đọc vùng của process thử xác định, xử lý stale epoch/partial reads."},
+    {"id":"V03","name_vi":"Lát cắt Liên Quân","structures":["S08","S09","S16","S21","S22"],"output_vi":"Render/input/network của game và nghiên cứu cổng sau login trong cùng guest có root reader; pass chưa được giải quyết."},
+    {"id":"V04","name_vi":"Sản phẩm đầy đủ và nhu cầu nhỏ","structures":["S01","S07","S15","S17","S18","S19","S23"],"output_vi":"Mac UX, clone/snapshot, optional VMI, media/sensors/IME và cập nhật ổn định."}
+  ],
+  "initial_resource_candidate": {
+    "active_vms":1,"vcpus":4,"guest_memory_mib":4096,"guest_resolution":{"width":1600,"height":900},"fps_request":60,
+    "root_enabled":true,"memory_reader_enabled":true,"memory_chunk_bytes":262144,"memory_scan_rate_mib_per_s":8,
+    "status":"unbenchmarked design candidate; host headroom and frame time must be measured"
+  },
+  "primary_sources": [
+    {"id":"core_gsma_imei","title":"GSMA IMEI Database","url":"https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/"},
+    {"id":"core_android_identifiers","title":"AOSP device identifier permissions","url":"https://source.android.com/docs/core/connect/device-identifiers"},
+    {"id":"core_android_ssaid","title":"Android Settings.Secure.ANDROID_ID","url":"https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID"},
+    {"id":"core_json_schema","title":"JSON Schema Draft 2020-12","url":"https://json-schema.org/draft/2020-12/json-schema-core"}
+  ]
+}

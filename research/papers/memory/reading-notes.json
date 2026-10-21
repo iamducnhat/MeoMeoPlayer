@@ -1,0 +1,140 @@
+{
+  "papers": [
+    {
+      "id": "droidscope-usenix-security-2012",
+      "title": "DroidScope: Seamlessly Reconstructing the OS and Dalvik Semantic Views for Dynamic Android Malware Analysis",
+      "authors": ["Lok Kwong Yan", "Heng Yin"],
+      "year": 2012,
+      "venue": "21st USENIX Security Symposium, pp. 569-584",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://www.usenix.org/conference/usenixsecurity12/technical-sessions/presentation/yan",
+      "pdf_url": "https://www.cs.columbia.edu/~lierranli/coms6998-11Fall2012/papers/droidscope_usenixsec2012.pdf",
+      "sections_read": ["Abstract", "1 Introduction", "2.1 Android System Overview", "2.2 Android Malware Analysis", "3 Architecture", "4.1 OS-Level View", "4.2 Dalvik View", "4.3 Symbol Information", "5 Interface and Plugins", "5.2 Instrumentation Optimization", "5.4 Plugins", "6 Evaluation", "7 Discussion and Limitations", "9 Conclusion"],
+      "reading_depth": "full text; ARM/Dalvik reconstruction, instrumentation, optimization, evaluation, and limitations read",
+      "findings_vi": "DroidScope chạy cả hệ Android trong QEMU rồi tái dựng ngữ nghĩa OS và Dalvik ở ngoài guest. OS view lần theo task list, pgd, VMA và page table để ánh xạ virtual-to-physical; Dalvik view đọc trạng thái mterp, virtual registers, ClassObject/Object và vô hiệu hóa JIT chọn lọc. Instrumentation nên đăng ký theo vùng và flush code cache có điều kiện.",
+      "limits_vi": "Đây là Android Gingerbread/Dalvik và QEMU emulation cũ. JIT, ASLR, layout kernel và layout object thay đổi theo phiên bản. Tác giả ghi nhận overhead/khác biệt emulator có thể bị phát hiện; quyền quan sát từ host không biến guest thành thiết bị vật lý hay làm attestation hợp lệ.",
+      "design_implication_vi": "Dùng profile theo kernel/API/ABI/runtime, VMA map và page-table root để đọc memory. Tách raw reader khỏi ART/Dalvik semantic decoder. Live mode chỉ đọc vùng mục tiêu bất đồng bộ; instruction-level tracing để replay/offline. Guest root là lựa chọn thực dụng cho process reader trong cùng session; host VMI là đường bổ sung.",
+      "local_copy": "research/papers/memory/droidscope_usenixsec2012.pdf"
+    },
+    {
+      "id": "decaf-issta-2014",
+      "title": "Make It Work, Make It Right, Make It Fast: Building a Platform-Neutral Whole-System Dynamic Binary Analysis Platform",
+      "authors": ["Andrew Henderson", "Aravind Prakash", "Lok Kwong Yan", "Xunchao Hu", "Xujiewen Wang", "Rundong Zhou", "Heng Yin"],
+      "year": 2014,
+      "venue": "ISSTA 2014, ACM, DOI 10.1145/2610384.2610407",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://doi.org/10.1145/2610384.2610407",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/issta14.pdf",
+      "sections_read": ["Abstract", "1 Introduction", "2 System Overview", "3 Selective Code Instrumentation", "4 Just-In-Time Virtual Machine Introspection", "5 Taint Analysis", "6 Evaluation", "7 Related Work", "8 Conclusion"],
+      "reading_depth": "full text; QEMU TCG, JIT VMI, MMU path, selective instrumentation, overhead evaluation read",
+      "findings_vi": "DECAF chèn callback vào basic block khi QEMU TCG dịch guest code; QEMU SOFTMMU đi qua guest virtual, guest physical rồi host virtual. JIT VMI dùng TLB execute miss, CR3/CP15 và kernel lists để dựng process/module/symbol view; unload/delete cần scan định kỳ. VMI trung bình khoảng 12-15%, còn taint/instruction tracing cao hơn nhiều.",
+      "limits_vi": "Thiết kế phụ thuộc QEMU TCG và callback translation. Khi chuyển sang HVF tăng tốc trên Apple Silicon, không còn callback TCG ở mỗi instruction; không được giả định thuật toán DECAF tự chuyển sang fast path. Profile OS/layout vẫn cần cập nhật; VMI có semantic gap.",
+      "design_implication_vi": "Có hai backend rõ ràng: HVF live sampler với guest agent hoặc memory backend trực tiếp, và QEMU TCG replay backend cho trace nặng. Ở live path dùng process/VMA/range sampling, cache profile và event trigger; không scan toàn RAM hoặc taint mỗi instruction trong trận 60 FPS.",
+      "local_copy": "research/papers/memory/decaf_issta14.pdf"
+    },
+    {
+      "id": "panda-cucs-023-14",
+      "title": "Repeatable Reverse Engineering for the Greater Good with PANDA",
+      "authors": ["Brendan Dolan-Gavitt", "Josh Hodosh", "Patrick Hulin", "Tim Leek", "Ryan Whelan"],
+      "year": 2014,
+      "venue": "Columbia University Computer Science Technical Report CUCS-023-14, October 2014",
+      "publication_type": "technical report; later PPREW@ACSAC 2015 version",
+      "landing_url": "https://www.ll.mit.edu/sites/default/files/publication/doc/2018-04/2014_10_01_Dolan-Gavitt_B_TechReport_FP.pdf",
+      "pdf_url": "https://www.ll.mit.edu/sites/default/files/publication/doc/2018-04/2014_10_01_Dolan-Gavitt_B_TechReport_FP.pdf",
+      "sections_read": ["Abstract", "I Motivation", "II.A Record and Replay", "II.B Plugin Architecture", "II.C Architecture-Neutral Analysis", "II.D Android Support", "III Plugins", "IV Use Cases", "VI Limitations and Conclusion"],
+      "reading_depth": "full text through browser text extraction and local PDF; record/replay, Android port, plugin and taint sections read",
+      "findings_vi": "PANDA mở rộng QEMU whole-system bằng record/replay và plugin. Replay khôi phục snapshot register/memory rồi phát lại nondeterministic inputs, giữ heap address ổn định để phân tích sâu. PANDA có Android 2.3/4.2, tích hợp DroidScope, Dalvik và plugin Tappan Zee; heavy tracing/taint chỉ hợp lý ở replay vì live có thể chậm 10-100 lần.",
+      "limits_vi": "Replay không phải live session và không thể chứng minh hành vi online, Play Integrity hay anti-cheat. QEMU/TGC chậm hơn HVF; dữ liệu chỉ trong RAM, register/device state đặc biệt có thể không nằm trong dump. Không dùng record/replay để tuyên bố chơi online như máy thật.",
+      "design_implication_vi": "Đưa PANDA-style record/replay vào chế độ lab/offline để debug reader, tái lập lỗi và xây profile. Giữ Liên Quân live trên HVF với sampler nhẹ. Có thể dùng snapshot làm artifact phân tích, nhưng tách hẳn khỏi phiên game đang xác thực.",
+      "local_copy": "research/papers/memory/panda_cucs02314.pdf"
+    },
+    {
+      "id": "sok-introspection-trust-semantic-gap-2014",
+      "title": "SoK: Introspections on Trust and the Semantic Gap",
+      "authors": ["Bhushan Jain", "Mirza Basim Baig", "Dongli Zhang", "Donald E. Porter", "Radu Sion"],
+      "year": 2014,
+      "venue": "35th IEEE Symposium on Security and Privacy, pp. 605-620, DOI 10.1109/SP.2014.45",
+      "publication_type": "peer-reviewed symposium paper",
+      "landing_url": "https://doi.org/10.1109/SP.2014.45",
+      "pdf_url": "https://www.ieee-security.org/TC/SP2014/papers/SoK_c_IntrospectionsonTrustandtheSemanticGap.pdf",
+      "sections_read": ["Abstract", "I Introduction", "II Background", "III.A Learning and Reconstruction", "IV.A Asynchronous versus Synchronous Introspection", "IV.B Hardware Introspection", "V Attacks and Trust", "V.D Semantic Gap", "VI Toward an Untrusted OS"],
+      "reading_depth": "full text; trust model, semantic gap, synchronous/asynchronous tradeoff, and limitations read",
+      "findings_vi": "SoK phân biệt semantic gap yếu (kỹ thuật tái dựng task/process từ memory) và gap mạnh (guest độc hại có thể nói dối hoặc né công cụ). Asynchronous VMI lấy snapshot/poll nên nhẹ nhưng có race; synchronous trap/page-protection chính xác hơn nhưng đắt. CPU register chứa page-table root là cần thiết để giải mã virtual memory.",
+      "limits_vi": "VMI quan sát raw memory không tạo trust cho bên ngoài. Nếu guest bị thay đổi/root hoặc hypervisor có quyền đọc tùy ý, đó là trust model khác với thiết bị Android được xác thực. Công cụ VMI vẫn phụ thuộc layout/version và có thể sai ở trạng thái chuyển tiếp.",
+      "design_implication_vi": "Giữ consistency epoch: pause ngắn hoặc seqlock đọc hai lần, kèm register/page-table root và timestamp. Dùng profile guest image do ta kiểm soát để giảm semantic gap. Không hứa VMI vô hình, không hứa Play Integrity chấp nhận guest rooted.",
+      "local_copy": "research/papers/memory/sok_introspection_trust_semantic_gap.pdf"
+    },
+    {
+      "id": "tappan-zee-ccs-2013",
+      "title": "Tappan Zee (North) Bridge: Mining Memory Accesses for Introspection",
+      "authors": ["Tim Leek", "Brendan Dolan-Gavitt", "Josh Hodosh", "Wenke Lee"],
+      "year": 2013,
+      "venue": "ACM CCS 2013, DOI 10.1145/2508859.2516697",
+      "publication_type": "peer-reviewed conference paper; author version",
+      "landing_url": "https://doi.org/10.1145/2508859.2516697",
+      "pdf_url": "https://wenke.gtisc.gatech.edu/papers/tzb.pdf",
+      "sections_read": ["Abstract", "1 Introduction", "2 Tap-Point Definition", "3 Scope", "4 Searches", "5 PANDA, Call Stack and Search", "6 Evaluation", "7 Limitations and Conclusion"],
+      "reading_depth": "full text; tap points, address spaces, record/replay, search and limits read",
+      "findings_vi": "Tap point gồm caller, PC và address space (x86 CR3 hoặc ARM CP15), nên phân biệt cùng một memcpy trong các context khác nhau. Quan sát mọi memory access trực tiếp làm guest chậm/timeout; record/replay cho phép trace nặng mà không phá run. Kỹ thuật tìm dữ liệu trong RAM hữu ích cho offline introspection.",
+      "limits_vi": "Công trình không phải Android/ART reader hoàn chỉnh và không bao phủ dữ liệu chỉ ở register/thiết bị. JIT/injected code làm nhận diện không ổn định. Đây là bằng chứng cho split live sampler/offline trace, không phải cách né anti-cheat hay attestation.",
+      "design_implication_vi": "Trong live path chỉ đăng ký tap/event ở vùng target đã biết, module hoặc trigger; lưu PC/address-space/epoch cùng sample. Nếu cần mọi access, chuyển sang replay QEMU. Có thể định danh process bằng address-space token nhưng phải kết hợp profile kernel.",
+      "local_copy": "research/papers/memory/tappan_zee_bridge.pdf"
+    },
+    {
+      "id": "droidunpack-ndss-2018",
+      "title": "Things You May Not Know About Android (Un)Packers: A Systematic Study based on Whole-System Emulation",
+      "authors": ["Yue Duan", "Mu Zhang", "Abhishek Vasisht Bhaskar", "Heng Yin", "Xiaorui Pan", "Tongxin Li", "Xueqiang Wang", "XiaoFeng Wang"],
+      "year": 2018,
+      "venue": "NDSS 2018, DOI 10.14722/ndss.2018.23296",
+      "publication_type": "peer-reviewed symposium paper",
+      "landing_url": "https://doi.org/10.14722/ndss.2018.23296",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/DroidUnpack_ndss18.pdf",
+      "sections_read": ["Abstract", "1 Introduction", "2.A Android Runtime", "2.B Android Unpacking", "3.A Key Idea", "3.B System Overview", "3.C Semantic View", "3.D Code Behavior", "3.E Discussion", "parts of 4 Evaluation"],
+      "reading_depth": "substantial full-paper read; DVM/ART semantic reconstruction and limitations read in detail",
+      "findings_vi": "DroidUnpack mở rộng whole-system emulation để tái dựng cả DVM và ART. ART có interpret/quick, dex2oat và OAT; semantic view theo process/module, ArtMethod, class/DexCache/DexFile/OAT và JNI boundary. Họ dùng memory-write/execute dirty regions để bắt code động; hỗ trợ Android 4.2 DVM và 5.0 ART với layout riêng.",
+      "limits_vi": "Offsets, hooks và kernel rebuild phụ thuộc chặt phiên bản. Đây là nghiên cứu unpacking, không phải API ổn định cho game hiện đại. Tác giả nêu app có thể dò emulator/service/build/property; whole-system emulation không làm thiết bị indistinguishable.",
+      "design_implication_vi": "Reader phải có Android profile gồm API level, arm64 ABI, kernel page granule, libart layout, OAT/Dex metadata và module bases. Với game native, đọc VMA/ELF/range trước; chỉ bật ART object decoder khi cần. Mọi profile phải kiểm tra trên đúng guest image.",
+      "local_copy": "research/papers/memory/droidunpack_ndss18.pdf"
+    },
+    {
+      "id": "deepmem-ccs-2018",
+      "title": "DeepMem: Learning Graph Neural Network Models for Fast and Robust Memory Forensic Analysis",
+      "authors": ["Wei Song", "Heng Yin", "Chang Liu", "Dawn Song"],
+      "year": 2018,
+      "venue": "ACM CCS 2018, DOI 10.1145/3243734.3243813",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://doi.org/10.1145/3243734.3243813",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/deepmem_ccs18.pdf",
+      "sections_read": ["Abstract", "1 Introduction", "2 Memory Object Detection", "3 DeepMem", "4 Evaluation", "5 Limitations and Future Work", "6 Related Work", "7 Conclusion"],
+      "reading_depth": "full text; memory graph, robustness, detection pipeline, efficiency and limitations read",
+      "findings_vi": "DeepMem biến raw memory dump thành graph gồm adjacency và points-to edges rồi dùng GNN để nhận diện kernel objects, giảm phụ thuộc signature/list traversal. Trên Windows dump, xây graph 1 GB khoảng 80 giây và phát hiện object theo loại thêm khoảng 13 giây; mạnh trước pool-tag/DKOM mutation nhưng là phân tích offline.",
+      "limits_vi": "Thí nghiệm Windows kernel, không phải Android/ART, không chứng minh đọc realtime. Quét toàn bộ memory graph sẽ phá frame pacing nếu đưa vào live game. Mô hình học cần dữ liệu/profile mới; không giải quyết cryptographic attestation.",
+      "design_implication_vi": "Không dùng full-RAM/GNN trong live session. Nếu cần forensic mode, lấy snapshot nhất quán rồi graph hóa offline; live sampler dùng known process/VMA/page ranges và kernel profile. Có thể dùng graph analysis để kiểm tra profile reader, không để thay thế profile deterministic.",
+      "local_copy": "research/papers/memory/deepmem_ccs18.pdf"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Heng Yin software page (DroidUnpack/DeepMem pointers)",
+      "url": "https://www.cs.ucr.edu/~heng/software.html",
+      "role": "author-maintained software and paper index"
+    },
+    {
+      "title": "DroidScope USENIX Security 2012 landing page",
+      "url": "https://www.usenix.org/conference/usenixsecurity12/technical-sessions/presentation/yan",
+      "role": "official venue metadata and paper link"
+    },
+    {
+      "title": "DECAF IEEE Transactions on Software Engineering record",
+      "url": "https://escholarship.org/uc/item/3x9798xm",
+      "role": "journal metadata and accepted manuscript record"
+    }
+  ],
+  "root_vmi_trust_implications": {
+    "guest_root_same_session": "A controlled userdebug/eng Android image can expose a root reader daemon in the same live game process. It can read process virtual memory through a documented, permissioned local channel and decode selected native/ART structures. This gives real read access, subject to SELinux, process lifetime, page faults, ASLR, and app/runtime version.",
+    "host_vmi": "A host VMI backend can read the guest RAM mapping and reconstruct processes by walking the guest kernel, page tables, VMAs, and module metadata. ARM64 translation requires the current address-space root (TTBR/translation-table state), guest page-table format/granule, and stage-2 mapping. Host VMI is privileged observation, not guest root and not proof that an external verifier trusts the guest.",
+    "same_session_architecture": "Use HVF/Apple Silicon for live gameplay; asynchronous range sampler plus short quiescence/seqlock consistency, with target PID/start-time, VMA permissions, module base, page-table epoch, timestamp, and confidence in each sample. Use QEMU TCG/PANDA-style record/replay only for offline heavy tracing, taint, and profile validation.",
+    "play_integrity_boundary": "Root, changed boot/runtime, host VMI, selectable build properties, and memory instrumentation belong to the emulator operator's control plane. Play Integrity evaluates a verifier-facing device/app/account trust statement and may reject such a guest; host memory access cannot cryptographically manufacture hardware-backed attestation. Papers support the architectural distinction but do not provide a bypass.",
+    "performance_boundary": "On an 18 GB M3 Pro, avoid full-RAM scans and per-instruction hooks during a 60 FPS session. Keep guest RAM and GPU/shared buffers within a practical budget, sample small mapped ranges on a worker thread, batch contiguous reads, and track pause time. A deep forensic snapshot/replay is a separate mode and cannot satisfy the same online-session claim."
+  }
+}

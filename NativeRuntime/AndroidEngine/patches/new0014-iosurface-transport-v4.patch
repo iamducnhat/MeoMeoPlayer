@@ -1,0 +1,32 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -191,10 +191,25 @@
+         s_egl.eglGetConfigAttrib(display, config, EGL_BLUE_SIZE, &blue);
+         s_egl.eglGetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha);
+         s_egl.eglGetConfigAttrib(display, config, EGL_BIND_TO_TEXTURE_TARGET_ANGLE, &bindTarget);
+-        if ((surfaceType & EGL_PBUFFER_BIT) == 0 ||
+-            (renderableType & EGL_OPENGL_ES2_BIT) == 0 || red < 8 || green < 8 || blue < 8 ||
+-            alpha < 8 || (bindTarget != EGL_TEXTURE_RECTANGLE_ANGLE && bindTarget != EGL_TEXTURE_2D) ||
+-            (requirePreferredId && configId != preferredConfigId)) {
++        // The translator exposes a reserved RGB888 config with alpha=0 while
++        // retaining the native RGBA pixel format in nativeFormat().  That
++        // config is compatible with the current GLES context and the native
++        // ANGLE config still validates the RGBA IOSurface pbuffer.  Reject
++        // fractional alpha values, but accept the translator's alpha=0 view.
++        const bool compatible =
++            (surfaceType & EGL_PBUFFER_BIT) != 0 &&
++            (renderableType & EGL_OPENGL_ES2_BIT) != 0 && red >= 8 && green >= 8 && blue >= 8 &&
++            (alpha == 0 || alpha >= 8) &&
++            (bindTarget == EGL_TEXTURE_RECTANGLE_ANGLE || bindTarget == EGL_TEXTURE_2D) &&
++            (!requirePreferredId || configId == preferredConfigId);
++        if (requirePreferredId && configId == preferredConfigId) {
++            GFXSTREAM_WARNING(
++                "IOSurface preferred EGL config: id=%d surface=0x%x renderable=0x%x "
++                "rgba=%d/%d/%d/%d bind_target=0x%x compatible=%d",
++                configId, surfaceType, renderableType, red, green, blue, alpha, bindTarget,
++                compatible ? 1 : 0);
++        }
++        if (!compatible) {
+             return {};
+         }
+         return {config, bindTarget};

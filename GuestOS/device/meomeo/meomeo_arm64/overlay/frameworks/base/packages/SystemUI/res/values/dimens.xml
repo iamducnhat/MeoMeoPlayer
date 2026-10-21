@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     MeoMeoPlayer SystemUI accessibility foundations.
+
+     These names are AOSP Android 16 SystemUI resources.  The values keep the
+     existing dynamic-color and Material 3 resource graph intact while making
+     the smallest interactive surfaces meet the Android accessibility target.
+     The overlay is intentionally limited to dimensions whose source contract
+     is independent of display density; dp is resolved by Android for every
+     density and font scale.
+-->
+<resources>
+    <!-- Notification rows are actionable surfaces, including when magnified. -->
+    <dimen name="notification_min_interaction_height">48dp</dimen>
+
+    <!-- The new volume panel uses this as the minimum touch target for the
+         ringer/caption affordances. Keep the visual slider geometry separate. -->
+    <dimen name="volume_dialog_tap_target_size">48dp</dimen>
+    <dimen name="volume_dialog_ringer_size">48dp</dimen>
+</resources>

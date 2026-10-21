@@ -1,0 +1,848 @@
+#!/usr/bin/env python3
+"""Focused tests for the managed-system package boundary.
+
+These tests use tiny synthetic inputs. They exercise provenance and file-tree
+handling only; they never boot a guest, install an APK, or assert Play Store
+or Play Integrity behavior.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "Scripts" / "package-meomeo-system.py"
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class ManagedSystemPackagingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="meomeo-managed-system-test-")
+        self.root = Path(self.temp.name)
+        self.host = self.root / "host-archive"
+        self.host.mkdir(mode=0o700)
+        emulator = self.host / "emulator"
+        emulator.mkdir(mode=0o755)
+        engine = emulator / "emulator"
+        engine.write_bytes(b"\xcf\xfa\xed\xfe" + b"synthetic-macho")
+        engine.chmod(0o755)
+        (emulator / "libhelper").write_bytes(b"helper")
+        os.symlink("libhelper", emulator / "libalias")
+
+        self.host_source = self.root / "host-source-provenance.json"
+        self.host_source.write_text(
+            json.dumps({
+                "schema": "meomeoplayer.android-engine-source-provenance.v1",
+                "product": "MeoMeoPlayer",
+                "component": "aosp-android-emulator-host-engine",
+            }) + "\n",
+            encoding="utf-8",
+        )
+        self.host_pinned = self.root / "host-pinned-manifest.xml"
+        self.host_pinned.write_text("<manifest revision=\"pinned\"/>\n", encoding="utf-8")
+        self.host_zip = self.root / "host-engine.zip"
+        with zipfile.ZipFile(self.host_zip, "w") as archive:
+            archive.writestr("emulator/emulator", b"synthetic archive")
+        self.host_build = self.root / "host-build-provenance.json"
+        self.host_build.write_text(
+            json.dumps({
+                "schema": "meomeoplayer.android-engine-build-provenance.v1",
+                "product": "MeoMeoPlayer",
+                "component": "aosp-android-emulator-host-engine",
+                "source_provenance": {"path": str(self.host_source), "sha256": digest(self.host_source)},
+                "pinned_manifest": {"path": str(self.host_pinned), "sha256": digest(self.host_pinned)},
+                "artifact": {"path": str(self.host_zip), "sha256": digest(self.host_zip), "bytes": self.host_zip.stat().st_size},
+            }) + "\n",
+            encoding="utf-8",
+        )
+        self.receipt = self.root / "android-engine-receipt.json"
+        self.receipt.write_text(
+            json.dumps({
+                "schema": "meomeoplayer.android-engine-receipt.v1",
+                "product": "MeoMeoPlayer",
+                "component": "aosp-android-emulator-host-engine",
+                "archive_root": str(self.host),
+                "engine_path": str(engine),
+                "engine_relative_path": "emulator/emulator",
+                "engine_sha256": digest(engine),
+                "zip_sha256": digest(self.host_zip),
+                "archive_sha256": digest(self.host_zip),
+                "source_provenance_path": str(self.host_source),
+                "source_provenance_sha256": digest(self.host_source),
+                "pinned_manifest_path": str(self.host_pinned),
+                "pinned_manifest_sha256": digest(self.host_pinned),
+                "build_provenance_path": str(self.host_build),
+                "build_provenance_schema": "meomeoplayer.android-engine-build-provenance.v1",
+                "target": "darwin_aarch64",
+                "configuration": "release",
+                "sdk_binary_copy": False,
+                "custom_guest_built": False,
+                "game_compatibility": False,
+                "play_store": False,
+                "play_integrity": False,
+            }) + "\n",
+            encoding="utf-8",
+        )
+
+        self.product = self.root / "product-out"
+        self.product.mkdir()
+        for name, data in {
+            "kernel-ranchu": b"kernel",
+            "ramdisk-qemu.img": b"ramdisk composite",
+            "system-qemu.img": b"system composite",
+            "vendor-qemu.img": b"vendor composite",
+            "userdata.img": b"userdata",
+            "VerifiedBootParams.textproto": b"verified boot params",
+            "advancedFeatures.ini": b"[features]\n",
+            "encryptionkey.img": b"encryption key",
+            "kernel_cmdline.txt": b"console=ttyS0",
+            "NOTICE.txt": b"synthetic notice",
+        }.items():
+            (self.product / name).write_bytes(data)
+        (self.product / "system").mkdir()
+        (self.product / "system" / "build.prop").write_text("ro.product.name=meomeo\n", encoding="utf-8")
+        (self.product / "data").mkdir()
+        (self.product / "data" / "seed.bin").write_bytes(b"synthetic userdata seed")
+        self.safety_center_config = b"patched Safety Center config\n"
+        self.safety_center_strings = b"patched Safety Center strings\n"
+        self.safety_center_script = b"synthetic patch-guest-safety-center.py\n"
+        self.safety_center_report = b"synthetic raw Safety Center report\n"
+        self.safety_center_receipt = self.product / "meomeoplayer-safety-center-patch.json"
+        self.safety_center_receipt.write_text(
+            json.dumps(
+                {
+                    "schema": "meomeoplayer-guest-safety-center-patch.v1",
+                    "status": "applied",
+                    "aosp_tag": "android-16.0.0_r4",
+                    "upstream_ref": "refs/tags/android-16.0.0_r4",
+                    "source": [
+                        {
+                            "path": "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml",
+                            "original_sha256": "1" * 64,
+                            "patched_sha256": hashlib.sha256(self.safety_center_config).hexdigest(),
+                            "state": "applied",
+                            "observed_before_sha256": "1" * 64,
+                        },
+                        {
+                            "path": "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml",
+                            "original_sha256": "2" * 64,
+                            "patched_sha256": hashlib.sha256(self.safety_center_strings).hexdigest(),
+                            "state": "applied",
+                            "observed_before_sha256": "2" * 64,
+                        },
+                    ],
+                    "registrations": {
+                        "dynamic_source": "AdvancedProtection",
+                        "issue_only_source": "AdvancedProtectionIssueSource",
+                        "package": "com.google.android.gms",
+                        "resource_package": "com.android.safetycenter.resources",
+                        "initial_display_state": "hidden",
+                        "issue_group_type": "hidden",
+                    },
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        safety_hashes = {
+            "safety-center-patch-script": hashlib.sha256(self.safety_center_script).hexdigest(),
+            "safety-center-patch-report": hashlib.sha256(self.safety_center_report).hexdigest(),
+            "safety-center-patch-report-export": digest(self.safety_center_receipt),
+            "safety-center-config": hashlib.sha256(self.safety_center_config).hexdigest(),
+            "safety-center-strings": hashlib.sha256(self.safety_center_strings).hexdigest(),
+        }
+        self.guest_artifacts = self.product / "meomeoplayer-artifacts.sha256"
+        self.guest_artifacts.write_text(
+            "".join(f"{digest(self.product / name)}  {name}\n" for name in (
+                "kernel-ranchu", "ramdisk-qemu.img", "system-qemu.img", "vendor-qemu.img", "userdata.img",
+                "VerifiedBootParams.textproto", "advancedFeatures.ini", "encryptionkey.img", "kernel_cmdline.txt", "NOTICE.txt",
+                "system/build.prop", "data/seed.bin", "meomeoplayer-safety-center-patch.json",
+            )),
+            encoding="utf-8",
+        )
+        self.guest_source = self.product / "meomeoplayer-source.sha256"
+        self.guest_source.write_text(
+            "overlay " + "a" * 64 + "  GuestOS/device/meomeo/meomeo_arm64\n"
+            "guest-home " + "b" * 64 + "  GuestTools/MeoMeoHome\n"
+            "guest-root " + "c" * 64 + "  GuestTools/MeoMeoRoot\n"
+            "systemui " + "d" * 64 + "  GuestOS/systemui\n"
+            f"safety-center-patch-script {safety_hashes['safety-center-patch-script']}  /srv/meomeoplayer/source/Scripts/patch-guest-safety-center.py\n"
+            f"safety-center-patch-report {safety_hashes['safety-center-patch-report']}  /srv/meomeoplayer/aosp-android-16/.meomeoplayer-safety-center-patch.json\n"
+            f"safety-center-patch-report-export {safety_hashes['safety-center-patch-report-export']}  /srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/meomeoplayer-safety-center-patch.json\n"
+            f"safety-center-config {safety_hashes['safety-center-config']}  packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml\n"
+            f"safety-center-strings {safety_hashes['safety-center-strings']}  packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml\n"
+            "goldfish-emu-img-zip-base " + "d" * 64 + "  device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk@HEAD\n"
+            "goldfish-emu-img-zip-patched " + "e" * 64 + "  device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk\n"
+            "goldfish-emu-img-zip-patch " + "f" * 64 + "  device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk.meomeoplayer.patch\n",
+            encoding="utf-8",
+        )
+        self.guest_lock = self.product / "meomeoplayer-manifest.lock.xml"
+        self.guest_lock.write_text(
+            '<manifest revision="android-16.0.0_r4">\n'
+            f'  <project name="device/generic/goldfish" revision="{"f3487b53aafe47000f08501243f5924526f1809a"}"/>\n'
+            "</manifest>\n",
+            encoding="utf-8",
+        )
+        self.guest_emulator_inputs = self.product / "meomeoplayer-emulator-inputs.sha256"
+        self.guest_emulator_inputs.write_text(
+            f"{digest(self.product / 'kernel-ranchu')}  ./arm64-v8a/kernel-ranchu\n",
+            encoding="utf-8",
+        )
+        self.app_resources = self.product / "meomeoplayer-app-resources.json"
+        self.app_resources.write_text(
+            json.dumps(
+                {
+                    "schema": "meomeoplayer.android-app-resource-proof.v1",
+                    "status": "PASSED",
+                    "platform_cert_sha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
+                    "apps": {
+                        "home": {
+                            "apk_name": "MeoMeoHome.apk",
+                            "apk_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/product/app/MeoMeoHome/MeoMeoHome.apk",
+                            "apk_sha256": "1" * 64,
+                            "package": "dev.meomeoplayer.home",
+                            "version_code": 2026102101,
+                            "version_name": "0.9.0",
+                            "launchable_activity": "dev.meomeoplayer.home.MainActivity",
+                            "signer_cert_sha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
+                            "v3_verified": True,
+                            "compiled_resources": [
+                                "anim/meomeo_home_enter",
+                                "anim/meomeo_home_exit",
+                                "drawable/meomeo_folder",
+                                "drawable/meomeo_root",
+                                "drawable/meomeo_settings",
+                            ],
+                            "payload_entries": {
+                                "anim/meomeo_home_enter": "res/anim/meomeo_home_enter.xml",
+                                "anim/meomeo_home_exit": "res/anim/meomeo_home_exit.xml",
+                                "drawable/meomeo_folder": "res/drawable-nodpi-v4/meomeo_folder.png",
+                                "drawable/meomeo_root": "res/drawable-nodpi-v4/meomeo_root.png",
+                                "drawable/meomeo_settings": "res/drawable-nodpi-v4/meomeo_settings.png",
+                            },
+                        },
+                        "root": {
+                            "apk_name": "MeoMeoRoot.apk",
+                            "apk_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/product/priv-app/MeoMeoRoot/MeoMeoRoot.apk",
+                            "apk_sha256": "2" * 64,
+                            "package": "dev.meomeoplayer.root",
+                            "version_code": 2026102101,
+                            "version_name": "0.5.0",
+                            "launchable_activity": "dev.meomeoplayer.root.MainActivity",
+                            "signer_cert_sha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
+                            "v3_verified": True,
+                            "compiled_resources": [],
+                            "payload_entries": {},
+                        },
+                    },
+                    "contract": {
+                        "home_resources": [
+                            "drawable/meomeo_root",
+                            "drawable/meomeo_settings",
+                            "drawable/meomeo_folder",
+                            "anim/meomeo_home_enter",
+                            "anim/meomeo_home_exit",
+                        ],
+                        "home_version_code": 2026102101,
+                        "root_version_code": 2026102101,
+                    },
+                    "tools": {"aapt2": "/srv/meomeoplayer/aosp-android-16/out/host/linux-x86/bin/aapt2", "apksigner": "/srv/meomeoplayer/aosp-android-16/out/host/linux-x86/bin/apksigner"},
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.guest_provenance = self.product / "meomeoplayer-provenance.txt"
+        self.guest_provenance.write_text(
+            "status=BUILT_NOT_BOOT_VERIFIED\n"
+            "source_tag=android-16.0.0_r4\n"
+            "manifest_commit=15128c9e27cfa599c48d294babd39286ee8f1426\n"
+            "goldfish_commit=f3487b53aafe47000f08501243f5924526f1809a\n"
+            "product=meomeo_arm64\n"
+            "lunch=meomeo_arm64 aosp_current userdebug\n"
+            "root=meomeorootd plus app-facing su; consent property persist.meomeo.root.enabled\n"
+            "play_store=prebaked in guest\n"
+            "play_integrity=not verified\n"
+            f"manifest_lock={self.guest_lock}\n"
+            f"artifact_hashes={self.guest_artifacts}\n"
+            f"source_hashes={self.guest_source}\n"
+            f"emulator_inputs={self.guest_emulator_inputs}\n",
+            encoding="utf-8",
+        )
+        with self.guest_provenance.open("a", encoding="utf-8") as output:
+            output.write(f"app_resources={self.app_resources}\n")
+            output.write(f"app_resources_sha256={digest(self.app_resources)}\n")
+            output.write(
+                "safety_center_patch_report_export="
+                f"/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/{self.safety_center_receipt.name}\n"
+            )
+            output.write(f"safety_center_patch_script_sha256={safety_hashes['safety-center-patch-script']}\n")
+            output.write(f"safety_center_patch_report_sha256={safety_hashes['safety-center-patch-report']}\n")
+            output.write(f"safety_center_patch_report_export_sha256={safety_hashes['safety-center-patch-report-export']}\n")
+            output.write(f"safety_center_config_sha256={safety_hashes['safety-center-config']}\n")
+            output.write(f"safety_center_strings_sha256={safety_hashes['safety-center-strings']}\n")
+        self.google_bundle = self.root / "synthetic-google-build-input.zip"
+        self.google_bundle.write_bytes(b"synthetic prebaked Google input")
+        with self.guest_provenance.open("a", encoding="utf-8") as output:
+            output.write("google_bundle_status=PREBAKED_IN_GUEST\n")
+            output.write(f"google_bundle_sha256={digest(self.google_bundle)}\n")
+
+        self.platform_tools = self.root / "platform-tools"
+        self.platform_tools.mkdir()
+        adb = self.platform_tools / "adb"
+        adb.write_bytes(b"synthetic adb")
+        adb.chmod(0o755)
+        (self.platform_tools / "libadb.dylib").write_bytes(b"dependency")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def run_packager(self, output: Path, *extra: str, include_google: bool = True) -> subprocess.CompletedProcess[str]:
+        command = [
+            sys.executable,
+            str(SCRIPT),
+            "--engine-receipt", str(self.receipt),
+            "--guest-product-out", str(self.product),
+            "--platform-tools", str(self.platform_tools),
+            "--output", str(output),
+            "--release-id", "synthetic-release",
+            *extra,
+        ]
+        if include_google:
+            command.extend(["--google-bundle", str(self.google_bundle)])
+        return subprocess.run(command, text=True, capture_output=True, check=False)
+
+    def relocate_guest_inputs(self) -> tuple[Path, bytes, str]:
+        """Move the five local inventories while leaving Linux paths in raw provenance."""
+        remote_root = "/mnt/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64"
+        recorded = {
+            "manifest_lock": "meomeoplayer-manifest.lock.xml",
+            "artifact_hashes": "meomeoplayer-artifacts.sha256",
+            "source_hashes": "meomeoplayer-source.sha256",
+            "emulator_inputs": "meomeoplayer-emulator-inputs.sha256",
+            "safety_center_patch_report_export": "meomeoplayer-safety-center-patch.json",
+        }
+        lines = []
+        for line in self.guest_provenance.read_text(encoding="utf-8").splitlines():
+            key = line.split("=", 1)[0]
+            if key in recorded:
+                line = f"{key}={remote_root}/{recorded[key]}"
+            lines.append(line)
+        self.guest_provenance.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        raw_bytes = self.guest_provenance.read_bytes()
+
+        relocated = self.root / "downloaded-guest-provenance"
+        relocated.mkdir()
+        for source in (
+            self.guest_lock,
+            self.guest_source,
+            self.guest_artifacts,
+            self.guest_emulator_inputs,
+            self.safety_center_receipt,
+        ):
+            (relocated / source.name).write_bytes(source.read_bytes())
+        return relocated, raw_bytes, remote_root
+
+    def test_packages_composite_product_and_preserves_relative_symlink(self) -> None:
+        output = self.root / "private-package"
+        result = self.run_packager(output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+        self.assertTrue((output / "emulator" / "emulator").is_file())
+        self.assertEqual(os.readlink(output / "emulator" / "libalias"), "libhelper")
+        self.assertTrue(os.access(output / "platform-tools" / "adb", os.X_OK))
+        safety_receipt = output / "provenance/guest/meomeoplayer-safety-center-patch.json"
+        self.assertEqual(safety_receipt.read_bytes(), self.safety_center_receipt.read_bytes())
+        guest_wrapper = json.loads(
+            (output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            guest_wrapper["safety_center_patch"]["receipt_path"],
+            "provenance/guest/meomeoplayer-safety-center-patch.json",
+        )
+        self.assertEqual(
+            guest_wrapper["safety_center_patch"]["source_hashes"]["safety-center-config"],
+            hashlib.sha256(self.safety_center_config).hexdigest(),
+        )
+        image_root = output / "system-images/android-36/meomeo/arm64-v8a"
+        self.assertEqual((image_root / "system.img").read_bytes(), b"system composite")
+        self.assertEqual((image_root / "ramdisk.img").read_bytes(), b"ramdisk composite")
+        self.assertEqual((image_root / "vendor.img").read_bytes(), b"vendor composite")
+        self.assertEqual((image_root / "build.prop").read_text(encoding="utf-8"), "ro.product.name=meomeo\n")
+        self.assertEqual((image_root / "data" / "seed.bin").read_bytes(), b"synthetic userdata seed")
+        manifest = json.loads((output / "system.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"], "meomeoplayer.managed-android-system.v1")
+        paths = {entry["path"] for entry in manifest["files"]}
+        self.assertIn("emulator/libalias", paths)
+        self.assertIn("system-images/android-36/meomeo/arm64-v8a/data/seed.bin", paths)
+        self.assertNotIn("system.json", paths)
+        symlink = next(entry for entry in manifest["files"] if entry["path"] == "emulator/libalias")
+        self.assertEqual(symlink["kind"], "symlink")
+        self.assertEqual(symlink["target"], "libhelper")
+
+    def test_relocates_absolute_linux_guest_inputs_without_rewriting_raw_provenance(self) -> None:
+        relocated, raw_bytes, remote_root = self.relocate_guest_inputs()
+        output = self.root / "relocated-package"
+        result = self.run_packager(
+            output,
+            "--guest-manifest", str(relocated / "meomeoplayer-manifest.lock.xml"),
+            "--guest-source-hashes", str(relocated / "meomeoplayer-source.sha256"),
+            "--guest-artifact-hashes", str(relocated / "meomeoplayer-artifacts.sha256"),
+            "--guest-emulator-inputs", str(relocated / "meomeoplayer-emulator-inputs.sha256"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        raw_copy = output / "provenance/guest/aosp-build-provenance.txt"
+        self.assertEqual(raw_copy.read_bytes(), raw_bytes)
+        wrapper = json.loads((output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8"))
+        bindings = wrapper["input_bindings"]
+        for role, filename in (
+            ("manifest_lock", "meomeoplayer-manifest.lock.xml"),
+            ("source_hashes", "meomeoplayer-source.sha256"),
+            ("artifact_hashes", "meomeoplayer-artifacts.sha256"),
+            ("emulator_inputs", "meomeoplayer-emulator-inputs.sha256"),
+        ):
+            self.assertEqual(bindings[role]["recorded_path"], f"{remote_root}/{filename}")
+            self.assertEqual(bindings[role]["effective_path"], {
+                "manifest_lock": "provenance/guest/aosp-manifest.lock.xml",
+                "source_hashes": "provenance/guest/aosp-source.sha256",
+                "artifact_hashes": "provenance/guest/aosp-artifacts.sha256",
+                "emulator_inputs": "provenance/guest/aosp-emulator-inputs.sha256",
+            }[role])
+            self.assertEqual(bindings[role]["sha256"], digest(relocated / filename))
+        self.assertEqual(
+            (output / "system-images/android-36/meomeo/arm64-v8a/system.img").read_bytes(),
+            b"system composite",
+        )
+
+    def test_accepts_typed_source_rows_emitted_by_guest_builder(self) -> None:
+        spec = importlib.util.spec_from_file_location("package_meomeo_source_parser", SCRIPT)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        records = module.parse_guest_source_inventory(self.guest_source)
+        self.assertEqual(
+            set(records),
+            {
+                "overlay",
+                "guest-home",
+                "guest-root",
+                "systemui",
+                "safety-center-patch-script",
+                "safety-center-patch-report",
+                "safety-center-patch-report-export",
+                "safety-center-config",
+                "safety-center-strings",
+                "goldfish-emu-img-zip-base",
+                "goldfish-emu-img-zip-patched",
+                "goldfish-emu-img-zip-patch",
+            },
+        )
+        self.assertEqual(records["goldfish-emu-img-zip-base"], "d" * 64)
+
+    def test_rejects_unrecognized_guest_source_role(self) -> None:
+        spec = importlib.util.spec_from_file_location("package_meomeo_strict_source_parser", SCRIPT)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        self.guest_source.write_text(
+            self.guest_source.read_text(encoding="utf-8")
+            + "arbitrary-role "
+            + "1" * 64
+            + " packages/modules/Permission/README.md\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(module.PackagingError, "guest source hashes has an invalid line"):
+            module.parse_guest_source_inventory(self.guest_source)
+
+    def test_rejects_typed_source_row_with_forged_goldfish_path(self) -> None:
+        source = self.guest_source.read_text(encoding="utf-8")
+        source = source.replace(
+            "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk@HEAD",
+            "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk@UNTRUSTED",
+        )
+        self.guest_source.write_text(source, encoding="utf-8")
+        output = self.root / "forged-source-path-package"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unexpected goldfish-emu-img-zip-base path", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_explicit_inventory_with_wrong_role_basename(self) -> None:
+        relocated, _raw_bytes, _remote_root = self.relocate_guest_inputs()
+        output = self.root / "wrong-inventory-package"
+        result = self.run_packager(
+            output,
+            "--guest-manifest", str(relocated / "meomeoplayer-manifest.lock.xml"),
+            "--guest-source-hashes", str(relocated / "meomeoplayer-source.sha256"),
+            # This is a real source inventory passed to the artifact role.
+            "--guest-artifact-hashes", str(relocated / "meomeoplayer-source.sha256"),
+            "--guest-emulator-inputs", str(relocated / "meomeoplayer-emulator-inputs.sha256"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("guest artifact hashes must use basename", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_explicit_artifact_inventory_with_wrong_content(self) -> None:
+        relocated, _raw_bytes, _remote_root = self.relocate_guest_inputs()
+        wrong_directory = self.root / "wrong-artifact-content"
+        wrong_directory.mkdir()
+        wrong_artifacts = wrong_directory / "meomeoplayer-artifacts.sha256"
+        wrong_artifacts.write_bytes(self.guest_source.read_bytes())
+        output = self.root / "wrong-content-package"
+        result = self.run_packager(
+            output,
+            "--guest-manifest", str(relocated / "meomeoplayer-manifest.lock.xml"),
+            "--guest-source-hashes", str(relocated / "meomeoplayer-source.sha256"),
+            "--guest-artifact-hashes", str(wrong_artifacts),
+            "--guest-emulator-inputs", str(relocated / "meomeoplayer-emulator-inputs.sha256"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("guest artifact hashes has an invalid hash line", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_consumes_final_emulator_layout_and_separate_input_inventory(self) -> None:
+        emulator_root = self.product / "emulator" / "arm64-v8a"
+        emulator_root.mkdir(parents=True)
+        for name, data in {
+            "kernel-ranchu": b"canonical kernel",
+            "ramdisk.img": b"canonical ramdisk",
+            "system.img": b"canonical composite system",
+            "vendor.img": b"canonical composite vendor",
+            "VerifiedBootParams.textproto": b"canonical verified boot params",
+            "advancedFeatures.ini": b"[canonical]\n",
+            "encryptionkey.img": b"canonical encryption key",
+            "kernel_cmdline.txt": b"canonical console=ttyS0",
+            "build.prop": (
+                b"ro.product.name=canonical-meomeo\n"
+                b"ro.build.version.sdk=36\n"
+                b"ro.build.version.sdk_full=36.1\n"
+            ),
+            "NOTICE.txt": b"canonical notice",
+            "source.properties": (
+                b"Pkg.Desc=Android SDK System Image\n"
+                b"Pkg.UserSrc=false\n"
+                b"Pkg.Revision=1\n"
+                b"AndroidVersion.ApiLevel=36.1\n"
+                b"AndroidVersion.ExtensionLevel=20\n"
+                b"SystemImage.Abi=arm64-v8a\n"
+                b"SystemImage.GpuSupport=true\n"
+                b"SystemImage.TagId=default\n"
+                b"SystemImage.TagDisplay=Default Android System Image\n"
+            ),
+        }.items():
+            (emulator_root / name).write_bytes(data)
+        (emulator_root / "data").mkdir()
+        (emulator_root / "data" / "seed.bin").write_bytes(b"canonical userdata seed")
+        self.emulator_inputs = self.product / "meomeoplayer-emulator-inputs.sha256"
+        lines = []
+        for path in sorted(emulator_root.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                relative = "./arm64-v8a/" + path.relative_to(emulator_root).as_posix()
+                # The final builder currently writes the same sha256sum line
+                # twice; the parser accepts identical duplicates and rejects
+                # conflicting ones.
+                lines.extend([f"{digest(path)}  {relative}\n"] * 2)
+        self.emulator_inputs.write_text("".join(lines), encoding="utf-8")
+
+        relocated, _raw_bytes, _remote_root = self.relocate_guest_inputs()
+        output = self.root / "canonical-package"
+        result = self.run_packager(
+            output,
+            "--guest-manifest", str(relocated / "meomeoplayer-manifest.lock.xml"),
+            "--guest-source-hashes", str(relocated / "meomeoplayer-source.sha256"),
+            "--guest-artifact-hashes", str(relocated / "meomeoplayer-artifacts.sha256"),
+            "--guest-emulator-inputs", str(relocated / "meomeoplayer-emulator-inputs.sha256"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image_root = output / "system-images/android-36/meomeo/arm64-v8a"
+        self.assertEqual((image_root / "system.img").read_bytes(), b"canonical composite system")
+        self.assertEqual((image_root / "vendor.img").read_bytes(), b"canonical composite vendor")
+        self.assertEqual((image_root / "userdata.img").read_bytes(), b"userdata")
+        self.assertEqual(
+            (image_root / "build.prop").read_bytes(),
+            (
+                b"ro.product.name=canonical-meomeo\n"
+                b"ro.build.version.sdk=36\n"
+                b"ro.build.version.sdk_full=36.1\n"
+            ),
+        )
+        self.assertEqual((image_root / "data/seed.bin").read_bytes(), b"canonical userdata seed")
+        source_properties = (image_root / "source.properties").read_text(encoding="utf-8")
+        self.assertIn("Pkg.Path=system-images;android-36;meomeo;arm64-v8a", source_properties)
+        self.assertIn("SystemImage.TagId=meomeo", source_properties)
+        self.assertIn("Pkg.Desc=MeoMeoPlayer Android 16 ARM64", source_properties)
+        self.assertIn("AndroidVersion.ApiLevel=36.1", source_properties)
+        self.assertIn("AndroidVersion.ExtensionLevel=20", source_properties)
+        self.assertNotIn("SystemImage.TagId=default", source_properties)
+        self.assertTrue((output / "provenance/guest/aosp-emulator-inputs.sha256").is_file())
+        wrapper = json.loads((output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8"))
+        self.assertEqual(wrapper["emulator_inputs_path"], "provenance/guest/aosp-emulator-inputs.sha256")
+        self.assertEqual(wrapper["image_format"], "aosp-emulator-export")
+        self.assertEqual(wrapper["images"]["system"]["format"], "aosp-emulator-export")
+
+    def test_rejects_unknown_api_major_or_minor_in_source_properties(self) -> None:
+        spec = importlib.util.spec_from_file_location("package_meomeo_api_validation", SCRIPT)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        source = self.root / "api-source.properties"
+        source.write_text(
+            "SystemImage.Abi=arm64-v8a\n"
+            "AndroidVersion.ApiLevel=36.1\n"
+            "SystemImage.TagId=default\n",
+            encoding="utf-8",
+        )
+        build = self.root / "api-build.prop"
+        build.write_text(
+            "ro.build.version.sdk=36\n"
+            "ro.build.version.sdk_full=36.1\n",
+            encoding="utf-8",
+        )
+        module.validate_source_properties_input(source, "API test source.properties", build)
+
+        source.write_text(source.read_text(encoding="utf-8").replace("36.1", "36.2"), encoding="utf-8")
+        with self.assertRaisesRegex(module.PackagingError, "does not match the full SDK API"):
+            module.validate_source_properties_input(source, "API test source.properties", build)
+
+        source.write_text(source.read_text(encoding="utf-8").replace("36.2", "37.1"), encoding="utf-8")
+        with self.assertRaisesRegex(module.PackagingError, "major must be 36"):
+            module.validate_source_properties_input(source, "API test source.properties", build)
+
+    def test_rejects_raw_product_without_composite_images(self) -> None:
+        (self.product / "ramdisk-qemu.img").unlink()
+        (self.product / "system-qemu.img").unlink()
+        (self.product / "system.img").write_bytes(b"raw sdk-like system")
+        output = self.root / "should-not-exist"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output.exists())
+        self.assertIn("system-qemu.img", result.stderr)
+
+    def test_rejects_missing_canonical_boot_support_input(self) -> None:
+        (self.product / "advancedFeatures.ini").unlink()
+        output = self.root / "should-not-exist"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("advanced_features", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_sdk_named_guest_root(self) -> None:
+        (self.product / "ramdisk-qemu.img").unlink()
+        (self.product / "system-qemu.img").unlink()
+        sdk = self.root / "system-images" / "android-36" / "google_apis" / "arm64-v8a"
+        sdk.mkdir(parents=True)
+        (sdk / "system-qemu.img").write_bytes(b"wrong")
+        output = self.root / "should-not-exist"
+        result = self.run_packager(output, "--emulator-format-root", str(sdk))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SDK", result.stderr)
+
+    def test_google_bundle_is_recorded_only_after_guest_prebake_provenance(self) -> None:
+        output = self.root / "google-package"
+        result = self.run_packager(output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((output / "google-bundle").exists())
+        google_record = json.loads((output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8"))["google_bundle_input"]
+        self.assertEqual(google_record["source_sha256"], digest(self.google_bundle))
+        self.assertFalse(google_record["runtime_injected"])
+        wrapper = json.loads((output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8"))
+        self.assertEqual(wrapper["google_bundle_status"], "PREBAKED_IN_GUEST")
+        self.assertEqual(wrapper["google_bundle_sha256"], digest(self.google_bundle))
+        self.assertEqual(wrapper["root_service"], "meomeorootd")
+        self.assertEqual(wrapper["root_client"], "su")
+        manifest = json.loads((output / "system.json").read_text(encoding="utf-8"))
+        self.assertIn("provenance/guest/managed-guest-provenance.json", {entry["path"] for entry in manifest["files"]})
+
+    def test_google_bundle_is_required_for_normal_package(self) -> None:
+        output = self.root / "should-not-exist"
+        result = self.run_packager(output, include_google=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--google-bundle", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_guest_export_without_compiled_app_resource_proof(self) -> None:
+        self.app_resources.unlink()
+        output = self.root / "missing-app-resource-proof"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("guest APK resource proof", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_safety_center_receipt_when_resource_hash_is_tampered(self) -> None:
+        receipt = json.loads(self.safety_center_receipt.read_text(encoding="utf-8"))
+        receipt["source"][0]["patched_sha256"] = "f" * 64
+        self.safety_center_receipt.write_text(json.dumps(receipt) + "\n", encoding="utf-8")
+        output = self.root / "tampered-safety-center-receipt"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Safety Center patch receipt", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_legacy_adb_only_root_provenance(self) -> None:
+        provenance = self.guest_provenance.read_text(encoding="utf-8")
+        provenance = provenance.replace(
+            "root=meomeorootd plus app-facing su; consent property persist.meomeo.root.enabled\n",
+            "root=developer adb root via userdebug; app-facing su is not configured\n",
+        )
+        self.guest_provenance.write_text(provenance, encoding="utf-8")
+        output = self.root / "should-not-exist"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("meomeorootd", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_development_without_google_is_explicit_and_marked(self) -> None:
+        # A no-Google engineering export must carry an honest raw provenance
+        # status as well.  It must not reuse a PREBAKED_IN_GUEST claim whose
+        # input hash is absent from this invocation.
+        provenance = self.guest_provenance.read_text(encoding="utf-8")
+        provenance = provenance.replace(
+            "google_bundle_status=PREBAKED_IN_GUEST\n"
+            f"google_bundle_sha256={digest(self.google_bundle)}\n",
+            "google_bundle_status=NOT_PROVIDED\n",
+        )
+        provenance = provenance.replace("play_store=prebaked in guest\n", "play_store=not included\n")
+        self.guest_provenance.write_text(provenance, encoding="utf-8")
+        output = self.root / "development-package"
+        result = self.run_packager(output, "--development-without-google", include_google=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wrapper = json.loads((output / "provenance/guest/managed-guest-provenance.json").read_text(encoding="utf-8"))
+        self.assertEqual(wrapper["google_bundle_status"], "NOT_PROVIDED")
+        self.assertIsNone(wrapper["google_bundle_sha256"])
+        self.assertTrue(wrapper["development_without_google"])
+
+    def test_accepts_only_explicitly_prevalidated_emulator_format_root(self) -> None:
+        (self.product / "ramdisk-qemu.img").unlink()
+        (self.product / "system-qemu.img").unlink()
+        (self.product / "system.img").write_bytes(b"raw product image retained beside explicit export")
+        format_root = self.root / "exported-emulator-format"
+        format_root.mkdir()
+        image_files = {}
+        for role, filename, data in (
+            ("kernel", "kernel-ranchu", b"exported kernel"),
+            ("ramdisk", "ramdisk.img", b"exported ramdisk"),
+            ("system", "system.img", b"exported composite system"),
+            ("vendor", "vendor.img", b"exported composite vendor"),
+            ("userdata", "userdata.img", b"exported userdata"),
+        ):
+            path = format_root / filename
+            path.write_bytes(data)
+            image_files[role] = {"path": filename, "sha256": digest(path)}
+        for filename, data in (
+            ("VerifiedBootParams.textproto", b"exported verified boot params"),
+            ("advancedFeatures.ini", b"[features]\n"),
+            ("encryptionkey.img", b"exported encryption key"),
+            ("kernel_cmdline.txt", b"console=ttyS0"),
+            ("build.prop", b"ro.product.name=meomeo\n"),
+            ("NOTICE.txt", b"exported notice"),
+        ):
+            (format_root / filename).write_bytes(data)
+        (format_root / "data").mkdir()
+        (format_root / "data" / "seed.bin").write_bytes(b"exported userdata seed")
+        boot_inputs = {}
+        for role, filename in (
+            ("verified_boot_params", "VerifiedBootParams.textproto"),
+            ("advanced_features", "advancedFeatures.ini"),
+            ("encryption_key", "encryptionkey.img"),
+            ("kernel_cmdline", "kernel_cmdline.txt"),
+            ("build_properties", "build.prop"),
+            ("notice", "NOTICE.txt"),
+        ):
+            boot_inputs[role] = {"path": filename, "sha256": digest(format_root / filename)}
+        boot_inputs["data"] = {"path": "data", "sha256": self._tree_digest(format_root / "data"), "entry_count": 1}
+        (format_root / "emulator-format-provenance.json").write_text(
+            json.dumps({
+                "schema": "meomeoplayer.emulator-format-provenance.v1",
+                "status": "passed",
+                "product": "MeoMeoPlayer",
+                "origin": "aosp_meomeo_product",
+                "guest_provenance_sha256": digest(self.guest_provenance),
+                "images": image_files,
+                "boot_inputs": boot_inputs,
+            }) + "\n",
+            encoding="utf-8",
+        )
+        # A prevalidated composite root must carry its own boot support.  The
+        # product output still has a same-named file, so a packager that
+        # falls back to PRODUCT_OUT would accidentally build a hybrid image.
+        format_support = (format_root / "advancedFeatures.ini").read_bytes()
+        (format_root / "advancedFeatures.ini").unlink()
+        missing_support_output = self.root / "prevalidated-missing-support"
+        missing_support_result = self.run_packager(
+            missing_support_output,
+            "--emulator-format-root", str(format_root),
+        )
+        self.assertNotEqual(missing_support_result.returncode, 0)
+        self.assertIn("advanced_features", missing_support_result.stderr)
+        self.assertFalse(missing_support_output.exists())
+        (format_root / "advancedFeatures.ini").write_bytes(format_support)
+
+        output = self.root / "prevalidated-package"
+        result = self.run_packager(output, "--emulator-format-root", str(format_root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((output / "system-images/android-36/meomeo/arm64-v8a/system.img").read_bytes(), b"exported composite system")
+
+    def test_cleans_private_staging_after_post_marker_failure(self) -> None:
+        """A failure after inventory ownership handoff must not leave images behind."""
+        spec = importlib.util.spec_from_file_location("package_meomeo_system_test_module", SCRIPT)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        output = self.root / "post-marker-failure"
+        arguments = module.parse_args([
+            "--engine-receipt", str(self.receipt),
+            "--guest-product-out", str(self.product),
+            "--platform-tools", str(self.platform_tools),
+            "--google-bundle", str(self.google_bundle),
+            "--output", str(output),
+            "--release-id", "synthetic-release",
+        ])
+
+        def fail_inventory(_staging: Path) -> list[dict[str, object]]:
+            raise module.PackagingError("synthetic inventory failure")
+
+        module.inventory = fail_inventory
+        with self.assertRaises(module.PackagingError):
+            module.package(arguments)
+        self.assertFalse(output.exists())
+        self.assertEqual(list(self.root.glob(".post-marker-failure.*.staging")), [])
+        self.assertEqual(list(self.root.glob(".post-marker-failure.packaging.lock")), [])
+
+    @staticmethod
+    def _tree_digest(path: Path) -> str:
+        records = [{
+            "path": member.relative_to(path).as_posix(),
+            "kind": "regular",
+            "size": member.stat().st_size,
+            "sha256": digest(member),
+        } for member in sorted(path.rglob("*")) if member.is_file() and not member.is_symlink()]
+        payload = json.dumps(sorted(records, key=lambda item: item["path"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,93 @@
+# MeoMeoPlayer's developer-controlled root broker.
+#
+# The daemon is deliberately visible to Android. It is a product debugging
+# facility, not an attestation or anti-cheat bypass, and it has no network
+# access. A root request is accepted only while the in-guest consent property
+# is enabled by MeoMeoRoot (or by UID 0/1000 during development).
+type meomeorootd, domain;
+type meomeorootd_exec, exec_type, system_file_type, file_type;
+type meomeosu_exec, exec_type, system_file_type, file_type;
+type meomeorootd_data_file, file_type, data_file_type, core_data_file_type;
+type meomeorootd_lock_file, file_type, data_file_type, core_data_file_type;
+
+# meomeorootd owns the product-internal consent properties and is launched by
+# init like the AOSP debugging daemons that are allowed to manage system
+# properties. The command worker gets a separate domain below so the daemon's
+# socket/property authority is never the same as the command's debug authority.
+typeattribute meomeorootd coredomain;
+init_daemon_domain(meomeorootd)
+
+type meomeorootd_socket, file_type, coredomain_socket;
+
+# The fixed userdebug product intentionally exposes this broker to ordinary
+# app callers. Those callers carry per-app MLS categories, while this service
+# and its socket are at the base range. AOSP MLS therefore requires the
+# socket object to be trusted for sock_file write and the broker domain to be
+# trusted for unix_stream_socket connectto. TE rules below still limit which
+# domains may use the socket and which operations the broker performs.
+userdebug_or_eng(`
+  typeattribute meomeorootd mlstrustedsubject;
+  typeattribute meomeorootd_socket mlstrustedobject;
+')
+
+system_internal_prop(meomeo_root_prop)
+
+# The shell helper is the only transition into the app-facing root command
+# domain. Use AOSP's public `shell_exec` entrypoint type for this product-owned
+# helper and guard the transition with the same userdebug/eng condition as
+# AOSP's `su` domain. The neverallow aggregate is also evaluated for the
+# non-debug policy, where `su` is not a coredomain and the transition would be
+# rejected; the fixed product itself is userdebug. Reuse AOSP's existing
+# userdebug `su` domain instead of inventing a second privileged domain:
+# upstream policy marks `su` permissive on userdebug/eng and carries the debug
+# access needed by adb-root tooling. The resulting process remains visible as
+# `su` in ps/getcon/audit logs; this is not an attestation or game-protection
+# bypass.
+userdebug_or_eng(`
+  domain_auto_trans(meomeorootd, shell_exec, su)
+')
+
+# With `stream+listen`, Android init calls listen(2) on the service socket
+# before exec. The socket is created under the service context, so grant only
+# that init-side listen operation; the daemon's own socket rights remain below.
+allow init meomeorootd:unix_stream_socket listen;
+
+allow meomeorootd self:unix_stream_socket { accept bind create getopt listen read setopt write };
+allow meomeorootd meomeorootd_socket:sock_file create_file_perms;
+allow meomeorootd self:global_capability_class_set { setgid setuid };
+
+# The command is intentionally executed through the product-owned helper after
+# the shell_exec -> AOSP `su` transition so normal Android command semantics
+# and caller-visible UID 0 are preserved.
+userdebug_or_eng(`
+  allow meomeorootd shell_exec:file rx_file_perms;
+')
+
+get_prop(meomeorootd, meomeo_root_prop)
+set_prop(meomeorootd, meomeo_root_prop)
+
+# UID grants are persisted in a dedicated lock file. Connection workers are
+# forked processes, so UpdateUidGrant uses flock(2) here to serialize its
+# property read-modify-write sequence across workers.
+file_type_auto_trans(meomeorootd, meomeorootd_data_file, meomeorootd_lock_file)
+
+# The standard file_type_auto_trans contract grants add_name/write for the
+# directory and create_file_perms for newly transitioned files. Atomic state
+# replacement also unlinks the old target, so the daemon needs the matching
+# remove_name permission on this one private directory. Files that survive a
+# restorecon from an older image may still carry the directory's generic data
+# label; grant only the exact state-file operations needed to read, replace,
+# lock and remove those files. No app domain receives access to either type.
+allow meomeorootd meomeorootd_data_file:dir remove_name;
+allow meomeorootd meomeorootd_data_file:file {
+  getattr open read write append ioctl lock unlink rename setattr
+};
+allow meomeorootd meomeorootd_lock_file:file create_file_perms;
+
+# App-facing su is an explicit product feature. The request still passes
+# through the daemon's consent property and SO_PEERCRED check.
+unix_socket_connect(untrusted_app_all, meomeorootd, meomeorootd)
+unix_socket_connect(meomeo_root_app, meomeorootd, meomeorootd)
+
+allow untrusted_app_all meomeosu_exec:file { getattr open read execute execute_no_trans map };
+allow meomeo_root_app meomeosu_exec:file { getattr open read execute execute_no_trans map };

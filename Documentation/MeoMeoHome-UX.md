@@ -1,0 +1,133 @@
+# MeoMeoHome Android UX
+
+MeoMeoHome is the native Android 16 HOME surface for MeoMeoPlayer. Its visual
+reference is Pixel Android 16 QPR1 with Material 3 Expressive: dynamic-color
+surfaces, clear typography hierarchy, expressive but restrained motion, and
+glanceable controls. The implementation uses the platform Android View toolkit
+and PackageManager. It does not use a WebView, AndroidX, a mock launcher, or a
+second taskbar.
+
+## Composition
+
+- **Wallpaper first.** The activity reads the active drawable from
+  `WallpaperManager`. `WallpaperBackdropDrawable` center-crops it to the
+  actual guest display bounds without modifying the source asset. A restrained
+  black top/bottom scrim keeps the white Home canvas labels and status icons
+  readable over high-contrast photography in both themes. When a restricted
+  headless guest cannot expose a wallpaper, the launcher uses a neutral
+  dynamic-color fallback.
+- **Five-column HOME grid.** The home grid keeps five columns by default, as
+  required by the product layout. After real window insets and padding are
+  applied, the measured content width is checked against a 48dp minimum target
+  plus actual spacing. A narrow portrait window such as the 225dp logical
+  width at density 640 may use fewer columns only when five would violate that
+  target; this is a bounded accessibility exception, not a user-facing grid
+  preference. It scrolls instead of allowing the search or dock to cover a
+  label.
+  Labels use native `sp` measurement with `WRAP_CONTENT` and bounded line
+  counts; Android's nonlinear accessibility font scaling is allowed to grow a
+  row and the grid scrolls rather than applying a hand-written `fontScale`
+  multiplier. The accessibility focus ring remains visible.
+- **Home-only favorites dock.** Settings, Files, MeoMeo Root, Play Store, and
+  at most one real user app are presented as icon-only favorites at the bottom
+  of HOME. The dock is a dynamic-color surface and disappears while the app
+  drawer is open or another Android activity is foreground. It is not an
+  Android navigation bar or a system taskbar.
+- **Functional app drawer.** Tapping the `Search apps` control or swiping up on
+  the HOME grid opens one full-height drawer surface. The drawer contains the
+  complete filtered PackageManager list, a keyboard-focusable search field, a
+  clear action, a close action, and the same five-column grid. Escape clears a
+  query before closing the drawer. Ctrl-K and `/` focus it from a physical
+  keyboard. The editor uses the platform no-extract/no-fullscreen IME flags so
+  landscape search keeps the drawer and its results visible instead of handing
+  the small guest window to an extracted editor surface. The same drawer is
+  used for search and app browsing so the launcher does not duplicate
+  HOME/search/drawer controls.
+- **Insets and rectangular guests.** System-bar and display-cutout insets are
+  read from `WindowInsets`. The grid tail is calculated from the actual laid
+  out dock/search positions, so density 160/240/320/480, portrait/landscape,
+  large font scales, and the IME do not create a fixed overlap. At or below
+  360dp of window height, Search moves into the Home-only dock so the first
+  icon and label row remains fully visible. The viewport ends strictly before
+  fixed controls; when a window is too short, a partial
+  row can remain scrollable instead of extending under those controls. Android
+  navigation bars remain hidden; physical Back/Home/Recent controls stay with
+  the macOS host toolbar. On an exceptionally short 400x225dp guest, Search
+  moves into the dock so one 48dp-touchable app tile remains visible instead
+  of compressing or overlaying the controls.
+
+  The Home label becomes one line only below 240dp. At 300dp the first row can
+  therefore retain a native two-line label, including at a large accessibility
+  scale. The drawer applies the same measured height rule to its chrome: when
+  the panel or IME-reduced panel is short, the title header is removed and
+  48dp Close/Clear controls stay in the search row while the native grid keeps
+  its scroll region.
+  On a very narrow portrait window, where two 48dp trailing actions would
+  leave no usable text field, Close moves to a title-less 48dp header and Clear
+  remains in the search row. Both actions retain native focus and touch targets.
+  Empty results are owned by the visible surface: Home does not show its
+  wallpaper message behind the drawer, and drawer feedback uses measured
+  `WRAP_CONTENT` height at enlarged font scales.
+
+## Dynamic visual system
+
+The launcher resolves Android's exposed `system_*` dynamic-color resources for
+surface, surface container, neutral text, and accent roles, with a neutral
+fallback only for images that do not expose those resources. This follows the
+AOSP Material You flow: wallpaper/theme source colors feed tonal palettes and
+the UI consumes the resulting roles consistently. Light and dark mode both
+use the same hierarchy. The supplied wallpaper remains visible rather than
+being replaced by an opaque dashboard panel.
+
+Home labels and status-bar icons stay light over the wallpaper canvas, with a
+small black scrim/shadow for contrast. The app drawer remains a tonal surface
+and uses the resolved light/dark neutral text roles instead of inheriting the
+wallpaper label treatment.
+
+Installed package icons are the source of truth. Adaptive icons go directly to
+`ImageView`, retaining Android's own adaptive mask and safe zone. A legacy
+icon gets one dynamic neutral container and a small inset. The launcher no
+longer replaces Settings, Files, Root, Play Store, or user apps with arbitrary
+colored Arcticons tiles. The old Arcticons raster resources remain only because
+the managed guest packaging/resource-audit contract still carries them for
+older images; they are not selected by the current render path. See
+`GuestTools/MeoMeoHome/ASSET-SOURCES.md` for provenance.
+
+The source-bounded launch animation uses `ActivityOptions.makeScaleUpAnimation`
+when the clicked tile is measured. HOME's own API 34+ transition is a short
+in-place fade and 0.985-to-1.0 scale. The framework task animation overlay
+owns transitions between separate activities. The launcher skips its override
+when `Settings.Global.ANIMATOR_DURATION_SCALE` is zero. A true privileged
+icon-to-task remote transition remains outside this unprivileged HOME APK.
+
+## Wallpaper integration
+
+The default wallpaper source is the user-provided
+`jeremy-bishop-rqWoB4LFgmc-unsplash.jpg`. The Android image builder/system
+wallpaper overlay owns installation as the device default. MeoMeoHome reads
+the active `WallpaperManager` result using the platform-signed
+`READ_WALLPAPER_INTERNAL` permission and intentionally does not duplicate or
+rewrite the image in its APK. If an older/restricted image still denies the
+current-wallpaper read, it falls back to `getBuiltInDrawable()` before using
+the neutral surface. The center-crop fallback guarantees that the same source
+is displayed correctly if the wallpaper provider reports a portrait intrinsic
+size on a landscape guest.
+
+## Build and verification
+
+`Scripts/build-home.sh` compiles the Java source with the local Android SDK,
+runs D8, links with aapt2, aligns with zipalign, and verifies the signed APK.
+The build remains dependency-light and does not add AndroidX or a runtime
+network dependency. Static validation should include the APK resource contract
+and signer checks. A source/APK build does not prove live visual behavior;
+live QA must exercise HOME, drawer/search, launch, keyboard focus, light/dark
+palette, notifications, Play Store, and root while recording before/after
+screenshots on the actual guest display.
+
+Primary references:
+
+- <https://blog.google/products-and-platforms/platforms/android/material-3-expressive-android-wearos-launch/>
+- <https://source.android.google.cn/docs/core/display/material?hl=en>
+- <https://developer.android.com/develop/ui/compose/system/icon_design_adaptive>
+- <https://source.android.com/docs/core/display/adaptive-icons>
+- <https://developer.android.com/develop/ui/views/layout/edge-to-edge>

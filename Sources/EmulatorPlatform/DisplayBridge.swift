@@ -1,0 +1,2713 @@
+import Combine
+import CoreGraphics
+import Darwin
+import Foundation
+import ImageIO
+
+private let orbitMaxFrameDimension = 8_192
+private let orbitMaxFramePayload = 256 * 1024 * 1024
+private let orbitMaxDiagnosticBytes = 32 * 1024
+/// A pooled frame owns four frame-sized blocks at most.  Keep the pool below
+/// this cap so a large or unusual guest surface falls back to a normal owned
+/// `Data` allocation instead of reserving hundreds of megabytes solely for
+/// reuse. The cap is shared with old pools kept alive by retained frames. The
+/// pool is a latency/jitter optimization; it is never allowed to block a
+/// frame or reuse bytes that a consumer still owns.
+private let orbitOwnedFramePoolSlotCount = 4
+private let orbitOwnedFramePoolMaxBytes = 64 * 1024 * 1024
+
+/// Tracks pooled storage across the current pool and any old-size pools that
+/// are still retained by an in-flight `Data` lease. A resize can otherwise
+/// briefly keep both pools alive, so a per-pool cap alone would allow a rapid
+/// sequence of sizes to exceed the intended process-wide memory budget.
+private final class OwnedFramePoolBudget: @unchecked Sendable {
+    private let lock = NSLock()
+    private var allocatedBytes = 0
+
+    func reserve(_ byteCount: Int) -> Bool {
+        guard byteCount > 0 else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard allocatedBytes <= orbitOwnedFramePoolMaxBytes - byteCount else { return false }
+        allocatedBytes += byteCount
+        return true
+    }
+
+    func release(_ byteCount: Int) {
+        guard byteCount > 0 else { return }
+        lock.lock()
+        allocatedBytes = max(0, allocatedBytes - byteCount)
+        lock.unlock()
+    }
+}
+
+private let orbitOwnedFramePoolBudget = OwnedFramePoolBudget()
+
+private func checkedRGBAByteCount(width: Int, height: Int) -> Int? {
+    guard width > 0, height > 0,
+          width <= orbitMaxFrameDimension,
+          height <= orbitMaxFrameDimension else { return nil }
+    let (pixels, pixelsOverflowed) = width.multipliedReportingOverflow(by: height)
+    guard !pixelsOverflowed else { return nil }
+    let (bytes, bytesOverflowed) = pixels.multipliedReportingOverflow(by: 4)
+    guard !bytesOverflowed, bytes <= orbitMaxFramePayload else { return nil }
+    return bytes
+}
+
+/// A touch contact expressed in Android display pixels.
+public struct TouchPoint: Codable, Equatable, Hashable, Sendable {
+    public var identifier: Int
+    public var x: Int
+    public var y: Int
+    /// Non-zero means contact is active; zero releases the identifier.
+    public var pressure: Int
+    public var touchMajor: Int
+    public var touchMinor: Int
+    public var orientation: Int
+    public var expiration: String
+
+    public init(
+        identifier: Int,
+        x: Int,
+        y: Int,
+        pressure: Int = 1,
+        touchMajor: Int = 0,
+        touchMinor: Int = 0,
+        orientation: Int = 0,
+        expiration: String = "never"
+    ) {
+        self.identifier = identifier
+        self.x = x
+        self.y = y
+        self.pressure = pressure
+        self.touchMajor = touchMajor
+        self.touchMinor = touchMinor
+        self.orientation = orientation
+        self.expiration = expiration
+    }
+}
+
+public enum KeyEventType: String, Codable, Sendable {
+    case keydown
+    case keyup
+    case keypress
+}
+
+public enum KeyCodeType: String, Codable, Sendable {
+    case usb
+    case evdev
+    case xkb
+    case win
+    case mac
+}
+
+/// A typed, session-scoped input record emitted after an input command has
+/// been accepted by the bridge writer.  Macro recording can subscribe to
+/// this stream without parsing the RuntimeBridge JSON pipe or guessing which
+/// window/session an event came from.
+public struct InputObservation: Sendable {
+    public enum Payload: Sendable {
+        case touch(points: [TouchPoint], display: Int)
+        case key(code: Int, type: KeyEventType, codeType: KeyCodeType)
+        case systemKey(String)
+        case text(String)
+        case scroll(x: Int, y: Int, dx: Int, dy: Int)
+    }
+
+    public let payload: Payload
+    public let timestamp: Date
+    public let sessionGeneration: UInt64
+
+    public init(payload: Payload, timestamp: Date = Date(), sessionGeneration: UInt64) {
+        self.payload = payload
+        self.timestamp = timestamp
+        self.sessionGeneration = sessionGeneration
+    }
+}
+
+public enum DisplayBridgeError: LocalizedError, Sendable {
+    case invalidPort(Int)
+    case invalidFrameRate(Int)
+    case runtimeBridgeNotFound
+    case pythonNotFound
+    case processStartFailed(String)
+    case invalidWireHeader
+    case wireEOF
+    case payloadTooLarge(Int)
+    case invalidFrame(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPort(let port): return "Invalid emulator gRPC port: \(port)"
+        case .invalidFrameRate(let rate): return "Invalid display frame rate: \(rate) Hz (allowed 1–240 Hz)"
+        case .runtimeBridgeNotFound: return "RuntimeBridge/runtime_bridge.py was not found"
+        case .pythonNotFound: return "No Python interpreter was found for RuntimeBridge"
+        case .processStartFailed(let message): return "RuntimeBridge failed to start: \(message)"
+        case .invalidWireHeader: return "RuntimeBridge sent an invalid frame header"
+        case .wireEOF: return "RuntimeBridge closed its frame stream"
+        case .payloadTooLarge(let length): return "RuntimeBridge payload is too large: \(length) bytes"
+        case .invalidFrame(let message): return "Invalid emulator frame: \(message)"
+        }
+    }
+}
+
+/// Paces native IOSurface requests against the host capture cadence without
+/// accumulating a catch-up burst after a bounded request blocks. The guest
+/// may still target a higher Android refresh rate; this cadence only limits
+/// how often the host asks the native display service for a frame.
+enum IOSurfaceRequestCadence {
+    private static let noFrameBackoffFPS = 120
+
+    static func clampedFPS(_ requested: Int) -> Int {
+        min(
+            max(requested, DisplayFrameRatePolicy.supportedRange.lowerBound),
+            DisplayFrameRatePolicy.supportedRange.upperBound
+        )
+    }
+
+    static func interval(forFPS fps: Int) -> TimeInterval {
+        1.0 / Double(clampedFPS(fps))
+    }
+
+    /// Empty responses are still bounded to at most 120 requests per second,
+    /// even when a 240 Hz capture target is configured. This is a cadence
+    /// bound, not an unconditional sleep appended to every request.
+    static func noFrameInterval(forFPS fps: Int) -> TimeInterval {
+        max(interval(forFPS: fps), 1.0 / Double(noFrameBackoffFPS))
+    }
+
+    /// Return the next request deadline using the *actual request start* as
+    /// the cadence origin. If a bounded request consumed the whole interval,
+    /// the next request is due immediately; adding another full period here
+    /// would unnecessarily halve the effective request rate. The worker still
+    /// issues one request at a time, so returning `now` cannot create a
+    /// catch-up burst.
+    static func nextDeadline(
+        after requestStart: TimeInterval,
+        now: TimeInterval,
+        interval: TimeInterval
+    ) -> TimeInterval {
+        guard interval.isFinite, interval > 0 else { return now }
+        guard requestStart.isFinite else { return now + interval }
+        let scheduled = requestStart + interval
+        guard scheduled.isFinite else { return now }
+        guard now.isFinite else { return scheduled }
+        return max(scheduled, now)
+    }
+}
+
+private struct PendingFrame: Sendable {
+    let header: WireHeader
+    let payload: Data
+    let runID: UInt64
+    let sessionID: String
+}
+
+/// Serializes all JSON written to RuntimeBridge's stdin without making the
+/// MainActor wait for a pipe write. The MMAP reader uses the same writer for
+/// frame ACKs, so an ACK cannot interleave with a user input command. The
+/// queue is deliberately bounded: high-rate touch moves and wheel updates
+/// may be coalesced, while down/up, cancellation, text and system commands
+/// are retained in order until the bounded reserve is exhausted.
+private final class BridgeInputWriter: @unchecked Sendable {
+    private struct Pending: Sendable {
+        let data: Data
+        let kind: Kind
+        let touchIDs: Set<Int>
+        let isRecovery: Bool
+
+        enum Kind: Sendable, Equatable {
+            case touchMove
+            case wheel
+            case terminal
+            case priority
+        }
+    }
+
+    private let condition = NSCondition()
+    private var handle: FileHandle?
+    private let sessionID: String
+    private var queue: [Pending] = []
+    private var priorityQueue: [Pending] = []
+    private var invalidated = false
+    private let capacity = 384
+    /// Terminal input gets a separate bounded reserve. This means a burst of
+    /// moves cannot make a key-up/contact-up return false merely because the
+    /// normal queue is full, while still keeping memory finite if the runtime
+    /// is disconnected or stops reading stdin.
+    private let terminalReserveCapacity = 128
+    private let priorityCapacity = 16
+    private let maximumRecoverableKeys = 64
+    private let maximumRecoverableTouches = 32
+    private var activeTouchIDs: Set<Int> = []
+    private var activeTouchPoints: [Int: [String: Any]] = [:]
+    private struct ActiveKey: Hashable, Sendable {
+        let code: Int
+        let codeType: String
+    }
+    private var activeKeys: Set<ActiveKey> = []
+    private var recoveryOnly = false
+    private var recoveryPending = 0
+    private var didReportOverflow = false
+    private let diagnostic: ((String) -> Void)?
+    private var worker: Thread?
+
+    init(handle: FileHandle, sessionID: String, diagnostic: ((String) -> Void)? = nil) {
+        self.handle = handle
+        self.sessionID = sessionID
+        self.diagnostic = diagnostic
+        // A FileHandle write to a child stdin pipe raises SIGPIPE before it
+        // can throw when the child exits. Configure this descriptor itself so
+        // a stale runtime bridge becomes an ordinary, recoverable write
+        // error. If the per-FD option cannot be installed, reject the writer
+        // rather than running with process-fatal pipe semantics.
+        if Darwin.fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) == -1 {
+            self.handle = nil
+            self.invalidated = true
+            self.worker = nil
+            let errorCode = errno
+            try? handle.close()
+            diagnostic?("Could not configure SIGPIPE-safe RuntimeBridge input pipe (errno \(errorCode)); input disabled")
+            return
+        }
+        let worker = Thread { [weak self] in self?.drainLoop() }
+        worker.name = "meomeoplayer-runtime-input-writer"
+        worker.qualityOfService = .userInitiated
+        self.worker = worker
+        worker.start()
+    }
+
+    func send(_ command: [String: Any]) -> Bool {
+        var command = command
+        command["session"] = sessionID
+        guard JSONSerialization.isValidJSONObject(command),
+              var data = try? JSONSerialization.data(withJSONObject: command, options: []) else {
+            return false
+        }
+        data.append(0x0A)
+        condition.lock()
+        defer { condition.unlock() }
+        guard handle != nil, !invalidated else { return false }
+        let kind = classify(command)
+
+        if kind == .priority {
+            // Frame ACKs and stop are control-plane messages. Let them pass
+            // queued motion so a high-rate display cannot wait behind input.
+            guard priorityQueue.count < priorityCapacity else { return false }
+            priorityQueue.append(Pending(data: data, kind: kind, touchIDs: touchIDs(command), isRecovery: false))
+            condition.signal()
+            return true
+        }
+
+        if recoveryOnly {
+            return false
+        }
+
+        let pending = Pending(data: data, kind: kind, touchIDs: touchIDs(command), isRecovery: false)
+
+        // Keep the active-state ledger bounded. If a caller somehow holds
+        // more simultaneous keys/contacts than we can release safely, fail
+        // closed and emit bounded recovery releases instead of accepting a
+        // transition that could leave the guest stuck.
+        if !canTrack(command) {
+            failClosedLocked(reason: "RuntimeBridge input state exceeded its bounded recovery limit; active input was released")
+            return false
+        }
+
+        if pending.kind == .touchMove, let last = queue.last, last.kind == .touchMove,
+           last.touchIDs == pending.touchIDs {
+            // Keep the newest position for a still-active contact. There is
+            // no release/down boundary between these two records.
+            queue[queue.count - 1] = pending
+            updateActiveState(for: command)
+            condition.signal()
+            return true
+        }
+        if pending.kind == .wheel, let last = queue.last, last.kind == .wheel,
+           let combined = combineWheel(last: last, next: pending) {
+            queue[queue.count - 1] = combined
+            condition.signal()
+            return true
+        }
+        if queue.count >= capacity {
+            // Make space by evicting an older coalescible update. Terminal
+            // records are never evicted in favour of a new move/wheel.
+            if let index = queue.firstIndex(where: { $0.kind == .touchMove || $0.kind == .wheel }) {
+                queue.remove(at: index)
+            } else if pending.kind == .terminal,
+                      queue.count < capacity + terminalReserveCapacity {
+                // Use the terminal reserve. The total queue remains bounded,
+                // but release/down transitions do not silently disappear when
+                // the normal queue contains terminal records.
+            } else if pending.kind == .terminal {
+                // The reserve itself is exhausted. Remove all queued input,
+                // enqueue idempotent releases for the accepted active state,
+                // and reject new input until those releases drain.
+                failClosedLocked(reason: "RuntimeBridge input queue overflow; queued input was cleared and active keys/contacts were released")
+                return false
+            } else {
+                // Motion is safe to drop at a bounded queue boundary. A
+                // terminal reserve remains available for the corresponding
+                // release transition.
+                return false
+            }
+        }
+        queue.append(pending)
+        updateActiveState(for: command)
+        condition.signal()
+        return true
+    }
+
+    func invalidate(flush: Bool = false) {
+        condition.lock()
+        if flush, (!queue.isEmpty || !priorityQueue.isEmpty), !invalidated {
+            let deadline = Date().addingTimeInterval(0.5)
+            while (!queue.isEmpty || !priorityQueue.isEmpty), Date() < deadline {
+                condition.wait(until: min(deadline, Date().addingTimeInterval(0.02)))
+            }
+        }
+        invalidated = true
+        let handle = self.handle
+        self.handle = nil
+        condition.broadcast()
+        condition.unlock()
+        try? handle?.close()
+        worker?.cancel()
+        worker = nil
+    }
+
+    private func drainLoop() {
+        while true {
+            condition.lock()
+            while queue.isEmpty, priorityQueue.isEmpty, !invalidated { condition.wait() }
+            guard !queue.isEmpty || !priorityQueue.isEmpty || !invalidated else {
+                condition.unlock()
+                return
+            }
+            let next = priorityQueue.isEmpty ? queue.removeFirst() : priorityQueue.removeFirst()
+            condition.signal()
+            let handle = self.handle
+            condition.unlock()
+            guard let handle else { return }
+            let writeError: Error? = autoreleasepool {
+                do {
+                    try handle.write(contentsOf: next.data)
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            if let error = writeError {
+                let nsError = error as NSError
+                let diagnostic: String
+                if nsError.domain == NSPOSIXErrorDomain, nsError.code == EPIPE {
+                    diagnostic = "RuntimeBridge input pipe closed (EPIPE); queued input was discarded safely"
+                } else {
+                    diagnostic = "RuntimeBridge input pipe write failed; queued input was discarded safely: \(error.localizedDescription)"
+                }
+                condition.lock()
+                invalidated = true
+                self.handle = nil
+                queue.removeAll(keepingCapacity: false)
+                priorityQueue.removeAll(keepingCapacity: false)
+                condition.broadcast()
+                condition.unlock()
+                try? handle.close()
+                self.diagnostic?(diagnostic)
+                return
+            }
+            if next.isRecovery {
+                condition.lock()
+                recoveryPending = max(0, recoveryPending - 1)
+                if recoveryPending == 0 {
+                    recoveryOnly = false
+                    didReportOverflow = false
+                }
+                condition.broadcast()
+                condition.unlock()
+            }
+        }
+    }
+
+    private func classify(_ command: [String: Any]) -> Pending.Kind {
+        switch command["type"] as? String {
+        case "frame-consumed", "stop": return .priority
+        case "wheel": return .wheel
+        case "touch":
+            let points = command["touches"] as? [[String: Any]] ?? []
+            let ids = Set(points.compactMap { ($0["identifier"] as? NSNumber)?.intValue })
+            let hasRelease = points.contains { (($0["pressure"] as? NSNumber)?.intValue ?? 1) == 0 }
+            let isMove = !ids.isEmpty && !hasRelease && ids == activeTouchIDs
+            return isMove ? .touchMove : .terminal
+        default: return .terminal
+        }
+    }
+
+    private func canTrack(_ command: [String: Any]) -> Bool {
+        switch command["type"] as? String {
+        case "touch":
+            let points = command["touches"] as? [[String: Any]] ?? []
+            let positive = Set(points.compactMap { point -> Int? in
+                guard ((point["pressure"] as? NSNumber)?.intValue ?? 1) != 0 else { return nil }
+                return (point["identifier"] as? NSNumber)?.intValue
+            })
+            let released = Set(points.compactMap { point -> Int? in
+                guard ((point["pressure"] as? NSNumber)?.intValue ?? 1) == 0 else { return nil }
+                return (point["identifier"] as? NSNumber)?.intValue
+            })
+            let resultingCount = activeTouchIDs.subtracting(released).union(positive).count
+            return resultingCount <= maximumRecoverableTouches
+        case "key":
+            let eventType = command["event_type"] as? String
+            guard eventType == "keydown", let code = (command["code"] as? NSNumber)?.intValue else { return true }
+            let codeType = command["code_type"] as? String ?? "mac"
+            return activeKeys.contains(ActiveKey(code: code, codeType: codeType)) || activeKeys.count < maximumRecoverableKeys
+        default:
+            return true
+        }
+    }
+
+    private func updateActiveState(for command: [String: Any]) {
+        switch command["type"] as? String {
+        case "touch":
+            let points = command["touches"] as? [[String: Any]] ?? []
+            for point in points {
+                guard let identifier = (point["identifier"] as? NSNumber)?.intValue else { continue }
+                let pressure = (point["pressure"] as? NSNumber)?.intValue ?? 1
+                if pressure == 0 {
+                    activeTouchIDs.remove(identifier)
+                    activeTouchPoints.removeValue(forKey: identifier)
+                } else {
+                    activeTouchIDs.insert(identifier)
+                    activeTouchPoints[identifier] = point
+                }
+            }
+        case "key":
+            guard let code = (command["code"] as? NSNumber)?.intValue else { return }
+            let codeType = command["code_type"] as? String ?? "mac"
+            let key = ActiveKey(code: code, codeType: codeType)
+            switch command["event_type"] as? String {
+            case "keydown": activeKeys.insert(key)
+            case "keyup": activeKeys.remove(key)
+            default: break
+            }
+        default:
+            break
+        }
+    }
+
+    private func failClosedLocked(reason: String) {
+        guard !didReportOverflow else { return }
+        didReportOverflow = true
+        recoveryOnly = true
+        queue.removeAll(keepingCapacity: true)
+
+        let touchIDs = activeTouchIDs
+        let touchPoints = activeTouchPoints
+        let keys = activeKeys
+        activeTouchIDs.removeAll(keepingCapacity: true)
+        activeTouchPoints.removeAll(keepingCapacity: true)
+        activeKeys.removeAll(keepingCapacity: true)
+
+        var recovery: [Pending] = []
+        if !touchIDs.isEmpty {
+            let points: [[String: Any]] = touchIDs.sorted().map {
+                var point = touchPoints[$0] ?? [
+                    "identifier": $0, "x": 0, "y": 0, "pressure": 0,
+                    "touch_major": 0, "touch_minor": 0, "orientation": 0,
+                    "expiration": "never",
+                ]
+                point["identifier"] = $0
+                point["pressure"] = 0
+                return point
+            }
+            let command: [String: Any] = ["type": "touch", "touches": points, "session": sessionID]
+            if let data = try? JSONSerialization.data(withJSONObject: command, options: []) {
+                var data = data; data.append(0x0A)
+                recovery.append(Pending(data: data, kind: .terminal, touchIDs: touchIDs, isRecovery: true))
+            }
+        }
+        for key in keys.sorted(by: { $0.code == $1.code ? $0.codeType < $1.codeType : $0.code < $1.code }) {
+            let command: [String: Any] = [
+                "type": "key", "code": key.code, "event_type": "keyup",
+                "code_type": key.codeType, "session": sessionID,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: command, options: []) {
+                var data = data; data.append(0x0A)
+                recovery.append(Pending(data: data, kind: .terminal, touchIDs: [], isRecovery: true))
+            }
+        }
+
+        recoveryPending = recovery.count
+        if recovery.isEmpty {
+            recoveryOnly = false
+            didReportOverflow = false
+        } else {
+            queue.append(contentsOf: recovery)
+        }
+        diagnostic?(reason)
+        condition.signal()
+    }
+
+    private func touchIDs(_ command: [String: Any]) -> Set<Int> {
+        guard command["type"] as? String == "touch",
+              let points = command["touches"] as? [[String: Any]] else { return [] }
+        return Set(points.compactMap { ($0["identifier"] as? NSNumber)?.intValue })
+    }
+
+    private func combineWheel(last: Pending, next: Pending) -> Pending? {
+        guard let lastObject = try? JSONSerialization.jsonObject(with: Data(last.data.dropLast())) as? [String: Any],
+              let nextObject = try? JSONSerialization.jsonObject(with: Data(next.data.dropLast())) as? [String: Any],
+              let lastDX = (lastObject["dx"] as? NSNumber)?.intValue,
+              let lastDY = (lastObject["dy"] as? NSNumber)?.intValue,
+              let nextDX = (nextObject["dx"] as? NSNumber)?.intValue,
+              let nextDY = (nextObject["dy"] as? NSNumber)?.intValue else { return nil }
+        var command = nextObject
+        command["dx"] = max(-2048, min(2048, lastDX + nextDX))
+        command["dy"] = max(-2048, min(2048, lastDY + nextDY))
+        guard var data = try? JSONSerialization.data(withJSONObject: command, options: []) else { return nil }
+        data.append(0x0A)
+        return Pending(data: data, kind: .wheel, touchIDs: [], isRecovery: false)
+    }
+}
+
+/// A Foundation process is owned by the MainActor bridge, but the bounded
+/// exit poll used by `stopAndDrain()` must keep running even when its caller
+/// has already been cancelled. The box makes that ownership explicit at the
+/// one boundary where the process is observed from a detached task.
+private final class BridgeProcessReference: @unchecked Sendable {
+    let process: Process
+
+    init(_ process: Process) {
+        self.process = process
+    }
+}
+
+/// Reuses a small number of owned RGBA blocks without extending the lifetime
+/// of the producer's mmap.  A slot is returned only when the `Data` storage
+/// that owns it is deallocated, so the pool never overwrites bytes retained by
+/// the Metal surface, a compatibility `CGImage`, or a test consumer.
+///
+/// The pool is intentionally nonblocking.  If all four slots are retained,
+/// callers fall back to a normal heap-backed `Data` copy for that frame.  This
+/// keeps frame delivery and the copy-before-ACK boundary independent from
+/// consumer scheduling. Slots are allocated lazily, and the four slots in one
+/// pool share a 64 MiB allocation cap; a frame size whose four-slot
+/// reservation would exceed that budget uses the same heap-backed fallback
+/// without creating a pool. The pool itself is retained by each custom Data
+/// deallocator, so an old-size pool remains valid during a resize or stop and
+/// is freed once its final lease dies.
+private final class OwnedFrameBufferPool: @unchecked Sendable {
+    struct Slot {
+        let index: Int
+        let pointer: UnsafeMutableRawPointer
+    }
+
+    let byteCount: Int
+    private let lock = NSLock()
+    // Slots are allocated on first use. A bridge can be created before its
+    // first frame, and a transient frame-size change should not immediately
+    // reserve four large blocks that may never be consumed.
+    private var pointers: [UnsafeMutableRawPointer?]
+    private var leased: [Bool]
+    private var allocatedBytes = 0
+
+    init?(byteCount: Int) {
+        guard byteCount > 0,
+              byteCount <= orbitMaxFramePayload,
+              byteCount <= orbitOwnedFramePoolMaxBytes / orbitOwnedFramePoolSlotCount else {
+            return nil
+        }
+        self.byteCount = byteCount
+        self.pointers = Array(repeating: nil, count: orbitOwnedFramePoolSlotCount)
+        self.leased = Array(repeating: false, count: orbitOwnedFramePoolSlotCount)
+    }
+
+    func acquire() -> Slot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = leased.firstIndex(of: false) else { return nil }
+        if pointers[index] == nil {
+            // The per-pool byte cap is checked before every allocation. This
+            // keeps the pool bounded even when all four slots are eventually
+            // used, while an oversized frame simply takes the normal owned
+            // Data fallback in `NativeMMapBuffer.copyRGBA`.
+            guard allocatedBytes <= orbitOwnedFramePoolMaxBytes - byteCount,
+                  orbitOwnedFramePoolBudget.reserve(byteCount) else { return nil }
+            guard let pointer = Darwin.malloc(byteCount) else {
+                orbitOwnedFramePoolBudget.release(byteCount)
+                return nil
+            }
+            pointers[index] = pointer
+            allocatedBytes += byteCount
+        }
+        leased[index] = true
+        guard let pointer = pointers[index] else { return nil }
+        return Slot(index: index, pointer: pointer)
+    }
+
+    /// Idempotent by design.  Foundation invokes a custom Data deallocator
+    /// once per storage allocation, but retaining the guard makes cleanup safe
+    /// if a future caller adds an explicit lease-release path.
+    func release(index: Int) {
+        lock.lock()
+        guard leased.indices.contains(index), leased[index] else {
+            lock.unlock()
+            return
+        }
+        leased[index] = false
+        lock.unlock()
+    }
+
+    deinit {
+        pointers.compactMap { $0 }.forEach { Darwin.free($0) }
+        orbitOwnedFramePoolBudget.release(allocatedBytes)
+    }
+}
+
+/// One private, bounded, sparse RGBA file owned by this bridge instance.
+///
+/// The file path is generated locally and is never accepted from a frame
+/// header. The mapping is read-only on Swift's side; the emulator gRPC server
+/// opens the same known path for each unary MMAP screenshot. `copyRGBA` makes
+/// an owned `Data` copy before the caller ACKs, so rendering never depends on
+/// the server's next write or on the mapping's lifetime.
+private final class NativeMMapBuffer: @unchecked Sendable {
+    let fileURL: URL
+    private let directoryURL: URL
+    private let fileDescriptor: Int32
+    private let mappedAddress: UnsafeMutableRawPointer
+    private let capacity: Int
+    private let poolLock = NSLock()
+    private var framePool: OwnedFrameBufferPool?
+
+    init(capacity: Int = orbitMaxFramePayload) throws {
+        guard capacity > 0, capacity <= orbitMaxFramePayload else {
+            throw DisplayBridgeError.payloadTooLarge(capacity)
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MeoMeoPlayer-mmap-\(UUID().uuidString)", isDirectory: true)
+        guard Darwin.mkdir(directory.path, 0o700) == 0 else {
+            throw DisplayBridgeError.invalidFrame("could not create the private MMAP directory")
+        }
+        let file = directory.appendingPathComponent("frame.rgba", isDirectory: false)
+        let descriptor = Darwin.open(file.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else {
+            try? FileManager.default.removeItem(at: directory)
+            throw DisplayBridgeError.invalidFrame("could not create the private MMAP file")
+        }
+        guard ftruncate(descriptor, off_t(capacity)) == 0 else {
+            Darwin.close(descriptor)
+            try? FileManager.default.removeItem(at: directory)
+            throw DisplayBridgeError.invalidFrame("could not size the private MMAP file")
+        }
+        let mapped = mmap(nil, capacity, PROT_READ, MAP_SHARED, descriptor, 0)
+        guard let mappedAddress = mapped, mappedAddress != MAP_FAILED else {
+            Darwin.close(descriptor)
+            try? FileManager.default.removeItem(at: directory)
+            throw DisplayBridgeError.invalidFrame("could not map the private MMAP file")
+        }
+        self.fileURL = file
+        self.directoryURL = directory
+        self.fileDescriptor = descriptor
+        self.mappedAddress = mappedAddress
+        self.capacity = capacity
+    }
+
+    func copyRGBA(width: Int, height: Int) -> Data? {
+        guard let byteCount = checkedRGBAByteCount(width: width, height: height), byteCount <= capacity else {
+            return nil
+        }
+
+        // Copy into a reusable owned block when the frame is small enough for
+        // the bounded pool.  The custom Data deallocator returns the block
+        // only after every consumer has released the Data.  It is important
+        // that the ACK remains after this method returns: the pool removes
+        // allocator churn, but does not weaken the producer ownership fence.
+        if let pooled = copyIntoOwnedPool(byteCount: byteCount) {
+            return pooled
+        }
+
+        // If all pooled blocks are retained, or the frame would exceed the
+        // pool's 64 MiB total budget, use the existing nonblocking fallback.
+        // Data(bytes:count:) copies synchronously while the mapping remains
+        // retained, so the caller can preserve the same ACK boundary.
+        return Data(bytes: mappedAddress, count: byteCount)
+    }
+
+    private func copyIntoOwnedPool(byteCount: Int) -> Data? {
+        let pool: OwnedFrameBufferPool
+        poolLock.lock()
+        if let existing = framePool, existing.byteCount == byteCount {
+            pool = existing
+        } else if let replacement = OwnedFrameBufferPool(byteCount: byteCount) {
+            // Replacing this reference does not invalidate old leases. Their
+            // custom Data deallocator retains the old pool until release.
+            framePool = replacement
+            pool = replacement
+        } else {
+            poolLock.unlock()
+            return nil
+        }
+        poolLock.unlock()
+
+        guard let slot = pool.acquire() else { return nil }
+        memcpy(slot.pointer, mappedAddress, byteCount)
+
+        // Capture the pool strongly in the deallocator. This keeps the pool
+        // and its memory alive even if the bridge stops before the frame has
+        // finished its Metal/CGImage lifetime. No callback is performed while
+        // the pool lock is held, avoiding reentrant deallocator deadlocks.
+        return Data(
+            bytesNoCopy: slot.pointer,
+            count: byteCount,
+            deallocator: .custom { _, _ in
+                pool.release(index: slot.index)
+            }
+        )
+    }
+
+    deinit {
+        _ = munmap(mappedAddress, capacity)
+        _ = Darwin.close(fileDescriptor)
+        try? FileManager.default.removeItem(at: directoryURL)
+    }
+}
+
+/// Keeps only the newest frame while the main actor is busy drawing. The
+/// reader never queues one MainActor task per frame, which prevents a 60/120Hz
+/// stream from growing an unbounded task backlog during a resize or hitch.
+private final class FrameCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: PendingFrame?
+    private var drainScheduled = false
+
+    func offer(_ frame: PendingFrame) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        latest = frame
+        guard !drainScheduled else { return false }
+        drainScheduled = true
+        return true
+    }
+
+    func takeLatest() -> PendingFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        let frame = latest
+        latest = nil
+        return frame
+    }
+
+    /// Ends one drain. Returns true when another frame arrived while the
+    /// current frame was being decoded/rendered.
+    func finishDrain() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if latest != nil { return true }
+        drainScheduled = false
+        return false
+    }
+
+    func reset() {
+        lock.lock()
+        latest = nil
+        drainScheduled = false
+        lock.unlock()
+    }
+}
+
+/// Coalesces native IOSurface leases before they reach the MainActor. A lease
+/// replaced here was never submitted to Metal, so it can be acknowledged
+/// immediately; the latest lease remains bounded until the surface consumer
+/// takes it.
+private final class IOSurfaceFrameCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: IOSurfaceDisplayFrame?
+    private var drainScheduled = false
+
+    func offer(_ frame: IOSurfaceDisplayFrame) -> Bool {
+        let replaced: IOSurfaceDisplayFrame?
+        lock.lock()
+        replaced = latest
+        latest = frame
+        let shouldSchedule = !drainScheduled
+        if shouldSchedule { drainScheduled = true }
+        lock.unlock()
+        replaced?.complete()
+        return shouldSchedule
+    }
+
+    func takeLatest() -> IOSurfaceDisplayFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        let frame = latest
+        latest = nil
+        return frame
+    }
+
+    func finishDrain() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if latest != nil { return true }
+        drainScheduled = false
+        return false
+    }
+
+    func reset() {
+        lock.lock()
+        let frame = latest
+        latest = nil
+        drainScheduled = false
+        lock.unlock()
+        frame?.complete()
+    }
+}
+
+/// Cancellation state for the native IOSurface request worker.  Capturing a
+/// DispatchWorkItem from its own closure creates a retain cycle; this small
+/// independently-owned flag lets stop/start fence the worker without keeping
+/// the bridge or the work item alive indefinitely.
+private final class IOSurfaceWorkerCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
+/// The high-rate frame presentation channel is deliberately separate from
+/// `DisplayBridge.objectWillChange`. The bridge is also observed by the host
+/// toolbar, connection overlay, and device library; publishing a new image on
+/// that shared object for every frame makes SwiftUI reconsider unrelated
+/// controls at display rate. Only the canvas observes this store.
+public struct DisplayRawFrame: Sendable, Equatable {
+    /// Guest pixels are delivered in tightly packed, top-left-origin RGBA8
+    /// order. The Metal presentation surface uploads this storage directly to
+    /// a persistent texture ring; it is deliberately independent of CGImage.
+    public let width: Int
+    public let height: Int
+    public let rgba: Data
+    /// The bridge sequence that accepted this frame. It is diagnostic only;
+    /// presentation must always coalesce to the newest frame available.
+    public let sequence: UInt64
+
+    public init(width: Int, height: Int, rgba: Data, sequence: UInt64 = 0) {
+        self.width = width
+        self.height = height
+        self.rgba = rgba
+        self.sequence = sequence
+    }
+}
+
+private struct PendingCompressedDisplayFrame {
+    let image: CGImage
+    let width: Int
+    let height: Int
+    let sequence: UInt64
+    let generation: UInt64
+}
+
+@MainActor
+public final class DisplayFrameStore: ObservableObject {
+    /// A scoped request for compatibility `CGImage` delivery at the native
+    /// frame rate.  The Android Metal surface does not need this demand; it
+    /// consumes `rawFrame` directly.  Recording holds one token while it is
+    /// subscribed to `image`, then releases it before finalizing the writer.
+    @MainActor
+    public final class FullRateImageDemand {
+        private weak var store: DisplayFrameStore?
+        private var released = false
+
+        fileprivate init(store: DisplayFrameStore) {
+            self.store = store
+        }
+
+        /// Release this demand.  The operation is idempotent so stop/cancel
+        /// and writer-failure cleanup can safely converge on the same path.
+        public func release() {
+            guard !released else { return }
+            released = true
+            store?.releaseFullRateImageDemand()
+        }
+
+        /// Balance an abandoned demand token on the main actor.  Explicit
+        /// lifecycle release remains the normal path; `release()` is
+        /// idempotent so destruction is safe after stop/cancel cleanup.
+        isolated deinit {
+            release()
+        }
+    }
+
+    /// The default compatibility image preview cadence.  Raw RGBA frames are
+    /// still published at the bridge's full receive rate; this only bounds
+    /// the legacy `CGImage`/SwiftUI preview path.
+    public static let compatibilityPreviewInterval: TimeInterval = 0.25
+
+    @Published public private(set) var image: CGImage?
+    /// The latest owned RGBA frame for the native Android canvas. This
+    /// publication is intentionally typed and does not construct a SwiftUI
+    /// `Image`; `AndroidDisplayView` consumes it through its Metal surface.
+    /// The `image` property remains for recording, library thumbnails, and
+    /// existing diagnostics that explicitly need a CGImage snapshot.
+    @Published public private(set) var rawFrame: DisplayRawFrame?
+    /// The latest GPU-backed IOSurface frame. The lease is retained by the
+    /// Metal surface until its command buffer completes; no pixel `Data` is
+    /// created for this path.
+    @Published public private(set) var surfaceFrame: IOSurfaceDisplayFrame?
+    /// Called when a compatibility `CGImage` consumer starts or stops asking
+    /// for frames. The bridge maps this demand to the explicit compatibility
+    /// capture command in the IOSurface RuntimeBridge mode.
+    var compatibilityDemandChanged: ((Bool) -> Void)?
+    /// PNG/CGImage is a compatibility transport only. Keep at most one
+    /// pending conversion and one conversion in flight so an older compressed
+    /// stream cannot build an unbounded MainActor backlog behind the native
+    /// Metal canvas.
+    private var pendingCompressedFrame: PendingCompressedDisplayFrame?
+    private var compressedConversionInFlight = false
+    private var latestPresentationSequence: UInt64?
+    private var presentationGeneration: UInt64 = 0
+    private var fullRateImageDemandCount = 0
+    private var hasCompatibilityImage = false
+    private var lastCompatibilityImageUptime: TimeInterval = 0
+
+    /// True while at least one consumer requires a compatibility image for
+    /// every raw frame.  This is intentionally an ordinary state query rather
+    /// than a publisher; recording owns the demand lifetime explicitly.
+    public var hasFullRateImageDemand: Bool { fullRateImageDemandCount > 0 }
+
+    /// Retain full-rate compatibility-image delivery until the returned token
+    /// is released.  Callers should retain the token before subscribing to
+    /// `$image` so the first frame observed by the subscriber follows the same
+    /// demand policy as subsequent frames.
+    public func retainFullRateImageDemand() -> FullRateImageDemand {
+        let wasEmpty = fullRateImageDemandCount == 0
+        fullRateImageDemandCount += 1
+        if wasEmpty { compatibilityDemandChanged?(true) }
+        return FullRateImageDemand(store: self)
+    }
+
+    fileprivate func releaseFullRateImageDemand() {
+        let wasActive = fullRateImageDemandCount > 0
+        fullRateImageDemandCount = max(0, fullRateImageDemandCount - 1)
+        if wasActive, fullRateImageDemandCount == 0 { compatibilityDemandChanged?(false) }
+    }
+
+    /// Returns whether the compatibility path should build a `CGImage` for a
+    /// raw RGBA frame accepted at `uptime`. The first frame and a resize are
+    /// always admitted so connection overlays and library previews have a
+    /// correctly sized image; normal preview frames are then limited to about
+    /// four per second.
+    func shouldGenerateCompatibilityImage(
+        at uptime: TimeInterval,
+        dimensionsChanged: Bool = false
+    ) -> Bool {
+        guard !dimensionsChanged else { return true }
+        guard fullRateImageDemandCount == 0 else { return true }
+        guard hasCompatibilityImage else { return true }
+        return uptime - lastCompatibilityImageUptime >= Self.compatibilityPreviewInterval
+    }
+
+    /// Records a successfully generated compatibility image for the preview
+    /// cadence.  Failed image construction deliberately does not advance the
+    /// cadence, allowing the next valid raw frame to retry.
+    func didGenerateCompatibilityImage(at uptime: TimeInterval) {
+        hasCompatibilityImage = true
+        lastCompatibilityImageUptime = uptime
+    }
+
+    /// The latest image is owned by the store. This method is internal so the
+    /// RuntimeBridge boundary remains the only producer while tests can still
+    /// exercise the presentation channel without starting a guest.
+    func present(_ image: CGImage) {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+        latestPresentationSequence = nil
+        if rawFrame != nil { rawFrame = nil }
+        if surfaceFrame != nil { surfaceFrame = nil }
+        hasCompatibilityImage = true
+        self.image = image
+    }
+
+    /// Publishes a frame to the native canvas path and, when supplied, updates
+    /// the compatibility CGImage path. The data is already owned by the MMAP
+    /// reader, so this method does not copy the RGBA payload. A nil image is a
+    /// deliberate low-rate preview skip and preserves the last snapshot.
+    func present(rawFrame: DisplayRawFrame, image: CGImage?) {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+        latestPresentationSequence = rawFrame.sequence
+        if surfaceFrame != nil { surfaceFrame = nil }
+        self.rawFrame = rawFrame
+        // A nil compatibility image means this raw frame was intentionally
+        // throttled.  Preserve the latest preview for overlays/library cards
+        // while the Metal surface receives every raw frame above.
+        if let image {
+            hasCompatibilityImage = true
+            self.image = image
+        }
+    }
+
+    func present(surfaceFrame: IOSurfaceDisplayFrame) {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+        latestPresentationSequence = surfaceFrame.metadata.sequence
+        if rawFrame != nil { rawFrame = nil }
+        self.surfaceFrame = surfaceFrame
+    }
+
+    /// Updates only the compatibility snapshot. An IOSurface transport may
+    /// request an occasional CGImage for a thumbnail, recorder, or diagnostic
+    /// overlay; that request must never clear or replace the zero-copy frame
+    /// currently owned by the Metal surface.
+    func presentCompatibilityImage(_ image: CGImage) {
+        hasCompatibilityImage = true
+        self.image = image
+    }
+
+    /// Compatibility path for older RuntimeBridge PNG frames. The CGImage is
+    /// kept for recording/thumbnail consumers immediately, while its bounded
+    /// RGBA conversion happens off the MainActor and is published to the same
+    /// typed Metal channel when it is still the newest frame.
+    func present(
+        compressedImage image: CGImage,
+        width: Int,
+        height: Int,
+        sequence: UInt64
+    ) {
+        latestPresentationSequence = sequence
+        hasCompatibilityImage = true
+        self.image = image
+        pendingCompressedFrame = PendingCompressedDisplayFrame(
+            image: image,
+            width: width,
+            height: height,
+            sequence: sequence,
+            generation: presentationGeneration
+        )
+        startCompressedConversionIfNeeded()
+    }
+
+    func clear() {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+        latestPresentationSequence = nil
+        rawFrame = nil
+        surfaceFrame = nil
+        image = nil
+        hasCompatibilityImage = false
+        lastCompatibilityImageUptime = 0
+    }
+
+    private func startCompressedConversionIfNeeded() {
+        guard !compressedConversionInFlight,
+              let pending = pendingCompressedFrame else { return }
+        pendingCompressedFrame = nil
+        compressedConversionInFlight = true
+        let conversion = Task.detached(priority: .userInitiated) {
+            Self.rgbaData(
+                from: pending.image,
+                width: pending.width,
+                height: pending.height
+            )
+        }
+        Task { @MainActor [weak self] in
+            let rgba = await conversion.value
+            self?.finishCompressedConversion(
+                rgba: rgba,
+                width: pending.width,
+                height: pending.height,
+                sequence: pending.sequence,
+                generation: pending.generation
+            )
+        }
+    }
+
+    private func finishCompressedConversion(
+        rgba: Data?,
+        width: Int,
+        height: Int,
+        sequence: UInt64,
+        generation: UInt64
+    ) {
+        compressedConversionInFlight = false
+        if generation == presentationGeneration,
+           latestPresentationSequence == sequence {
+            if let rgba {
+                rawFrame = DisplayRawFrame(
+                    width: width,
+                    height: height,
+                    rgba: rgba,
+                    sequence: sequence
+                )
+            } else {
+                // A failed conversion must not leave the previous guest
+                // image presented forever. The CGImage compatibility channel
+                // remains available to recording/thumbnail consumers.
+                rawFrame = nil
+            }
+        }
+        if pendingCompressedFrame != nil {
+            startCompressedConversionIfNeeded()
+        }
+    }
+
+    private nonisolated static func rgbaData(
+        from image: CGImage,
+        width: Int,
+        height: Int
+    ) -> Data? {
+        guard width > 0, height > 0,
+              let expectedBytes = checkedRGBAByteCount(width: width, height: height) else {
+            return nil
+        }
+        var data = Data(count: expectedBytes)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+        let rendered = data.withUnsafeMutableBytes { bytes -> Bool in
+            guard let baseAddress = bytes.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: colorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else { return false }
+            // CoreGraphics writes the bitmap's first memory row from the
+            // image's top row for this CGImage-backed context. This matches
+            // the top-left-origin contract of DisplayRawFrame and Metal's
+            // texture coordinates, so no extra per-frame swizzle is needed.
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return rendered ? data : nil
+    }
+}
+
+/// Main-actor display/input bridge for the Android Emulator gRPC controller.
+///
+/// `image` is produced by the emulator's screenshot RPC through RuntimeBridge.
+/// The bridge prefers serialized unary MMAP frames, and falls back to the
+/// existing stream when the server or an older bridge cannot use MMAP. It is
+/// never an ADB screenshot or a placeholder. Input methods send `sendTouch`,
+/// `sendKey`, and `setClipboard` commands through the same authenticated
+/// RuntimeBridge process. The bridge owns a session generation so frames from
+/// a stopped/replaced emulator cannot be applied to a new player window.
+@MainActor
+public final class DisplayBridge: ObservableObject {
+    enum StaleRecoveryDecision: Equatable {
+        case waiting
+        case recover
+        case exhausted
+    }
+
+    private enum StartReason {
+        case external
+        case legacyPipeFallback
+        case staleRecovery(nonce: UInt64)
+    }
+
+    private struct StartConfiguration {
+        let grpcPort: Int
+        let tokenFile: URL?
+        let discoveryDirectory: URL?
+        let preferMMap: Bool
+        let maxFPS: Int
+        let runtimeBridgeScript: URL?
+        let runtimePython: URL?
+        let surfaceServiceName: String?
+        let surfaceServerPID: Int32?
+    }
+
+    /// A five-second gap is long enough to distinguish a stalled stream from
+    /// ordinary frame coalescing, while matching the host validation observer
+    /// stale-metrics boundary. Recovery is only considered after a valid frame
+    /// has already established that this engine connection was producing data.
+    static let staleFrameRecoveryInterval: TimeInterval = 5.0
+    static let maximumAutomaticStaleRecoveries = 1
+
+    static func isMMapAckTimeoutFallback(_ message: String) -> Bool {
+        let normalized = message
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return normalized.contains("mmap frame ack timed out")
+            && normalized.contains("falling back to pipe")
+    }
+
+    static func staleRecoveryDecision(
+        currentUptime: TimeInterval,
+        lastFrameArrivalUptime: TimeInterval,
+        hasEstablishedFrame: Bool,
+        observedAckTimeoutFallback: Bool,
+        recoveryAttempts: Int,
+        expectedGeneration: UInt64,
+        currentGeneration: UInt64
+    ) -> StaleRecoveryDecision {
+        guard expectedGeneration == currentGeneration,
+              observedAckTimeoutFallback,
+              hasEstablishedFrame,
+              lastFrameArrivalUptime > 0,
+              currentUptime.isFinite,
+              lastFrameArrivalUptime.isFinite,
+              currentUptime >= lastFrameArrivalUptime,
+              currentUptime - lastFrameArrivalUptime >= staleFrameRecoveryInterval else {
+            return .waiting
+        }
+        return recoveryAttempts < maximumAutomaticStaleRecoveries ? .recover : .exhausted
+    }
+
+    /// Latest compatibility image snapshot for lifecycle/diagnostic consumers.
+    /// RGBA frames update this at first-frame/preview cadence unless a
+    /// recorder has retained full-rate image demand. It is not `@Published`:
+    /// frame-rate presentation belongs to `frameStore`, so a frame cannot
+    /// invalidate the host toolbar or other bridge observers.
+    public private(set) var image: CGImage?
+    /// High-rate presentation channel used by the Android canvas. Keeping it
+    /// as a stable child observable object limits SwiftUI invalidation to the
+    /// leaf that renders guest pixels.
+    public let frameStore: DisplayFrameStore
+    @Published public private(set) var fps: Double = 0
+    @Published public private(set) var status: String = "stopped"
+    @Published public private(set) var frameSize: CGSize = .zero
+    @Published public private(set) var lastError: String?
+    @Published public private(set) var guestClipboard: String?
+    /// True only after a valid MMAP frame was copied into owned `Data` and its
+    /// sequence ACK was written. A pipe fallback sets it back to false.
+    public private(set) var usesSharedMemory = false
+    /// The most recent bounded RuntimeBridge explanation for why the display
+    /// did not stay on MMAP. This is diagnostic state, not an acceptance
+    /// signal: `usesSharedMemory` remains true only after the native reader
+    /// copied and ACKed a valid MMAP frame. The value intentionally survives a
+    /// later pipe `streaming` status so a caller can report the actual fallback
+    /// reason after the first visible frame arrives.
+    public private(set) var mmapFallbackDiagnostic: String?
+    /// Set when RuntimeBridge cannot keep the persistent input stream and
+    /// falls back to serialized unary input RPCs.
+    @Published public private(set) var inputTransportDiagnostic: String?
+    /// Current stop/start generation, exposed so a macro recorder can reject
+    /// stale observations after a session replacement.
+    public var sessionGeneration: UInt64 { generation }
+    /// Monotonic count of valid frames accepted by the current bridge run.
+    /// This is intentionally diagnostic state rather than a published SwiftUI
+    /// property: callers that need a transport proof can sample it on the
+    /// MainActor without invalidating the host surface at display rate.
+    public private(set) var frameSequence: UInt64 = 0
+    /// True once either the serialized frame path or the native IOSurface
+    /// path has accepted a valid guest frame. This remains separate from the
+    /// optional CGImage snapshot because zero-copy display mode intentionally
+    /// does not manufacture one for the player overlay.
+    public var hasReceivedFrame: Bool { hasEstablishedFrame }
+    /// Monotonic host uptime at which the most recent valid frame was accepted.
+    /// Zero means that this bridge run has not received a valid frame yet.
+    public private(set) var lastFrameArrivalUptime: TimeInterval = 0
+    /// Called on the MainActor after a command enters the bounded input writer.
+    /// Macro playback should clear this callback or disable recording first.
+    public var inputObserver: ((InputObservation) -> Void)?
+
+    private var process: Process?
+    private var stdout: FileHandle?
+    private var stderr: FileHandle?
+    private var inputWriter: BridgeInputWriter?
+    private var mmapBuffer: NativeMMapBuffer?
+    private var surfaceTransport: IOSurfaceDisplayTransport?
+    private var surfaceWorker: DispatchWorkItem?
+    private var surfaceWorkerCancellation: IOSurfaceWorkerCancellation?
+    private var surfaceServiceName: String?
+    private var surfaceServerPID: Int32?
+    private var sessionID: String?
+    private var generation: UInt64 = 0
+    private var frameArrivalTimes: [TimeInterval] = []
+    private var frameCoalescer = FrameCoalescer()
+    private var surfaceFrameCoalescer = IOSurfaceFrameCoalescer()
+    private var stderrDiagnostic: String?
+    private var firstFrameWatchdog: Task<Void, Never>?
+    private var staleFrameRecoveryTask: Task<Void, Never>?
+    private var staleRecoveryInFlight = false
+    private var staleRecoveryAttempts = 0
+    private var staleRecoveryNonce: UInt64 = 0
+    private var didObserveMMapAckTimeoutFallback = false
+    private var hasEstablishedFrame = false
+    private var currentRunLaunchedMMap = false
+    private var lastFPSPublishUptime: TimeInterval = 0
+    private let fpsPublishInterval: TimeInterval = 0.25
+    private var configuredRuntimeBridgeScript: URL?
+    private var configuredRuntimePython: URL?
+    private var activeStartConfiguration: StartConfiguration?
+    public init() {
+        frameStore = DisplayFrameStore()
+        frameStore.compatibilityDemandChanged = { [weak self] enabled in
+            self?.updateSurfaceCompatibilityDemand(enabled: enabled)
+        }
+    }
+
+    /// Start a bridge using either a raw token file or an emulator discovery
+    /// file containing `grpc.token`. A nil token is valid for plaintext local
+    /// gRPC when the emulator was started without `-grpc-use-token`.
+    public func start(
+        grpcPort: Int,
+        tokenFile: URL? = nil,
+        preferMMap: Bool = true,
+        maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback
+    ) async throws {
+        try await start(
+            grpcPort: grpcPort,
+            tokenFile: tokenFile,
+            discoveryDirectory: nil,
+            preferMMap: preferMMap,
+            maxFPS: maxFPS
+        )
+    }
+
+    /// Variant used by a runtime session that keeps `grpc.token` in a private
+    /// discovery directory. The directory itself is passed through; Python
+    /// resolves its `grpc.token`/discovery file without looking at `~/.android`.
+    public func start(
+        grpcPort: Int,
+        tokenFile: URL?,
+        discoveryDirectory: URL?,
+        preferMMap: Bool = true,
+        maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback,
+        runtimeBridgeScript: URL? = nil,
+        runtimePython: URL? = nil,
+        surfaceServiceName: String? = nil,
+        surfaceServerPID: Int32? = nil
+    ) async throws {
+        try await start(
+            grpcPort: grpcPort,
+            tokenFile: tokenFile,
+            discoveryDirectory: discoveryDirectory,
+            preferMMap: preferMMap,
+            maxFPS: maxFPS,
+            runtimeBridgeScript: runtimeBridgeScript,
+            runtimePython: runtimePython,
+            surfaceServiceName: surfaceServiceName,
+            surfaceServerPID: surfaceServerPID,
+            reason: .external
+        )
+    }
+
+    private func start(
+        grpcPort: Int,
+        tokenFile: URL?,
+        discoveryDirectory: URL?,
+        preferMMap: Bool,
+        maxFPS: Int,
+        runtimeBridgeScript: URL?,
+        runtimePython: URL?,
+        surfaceServiceName: String?,
+        surfaceServerPID: Int32?,
+        reason: StartReason
+    ) async throws {
+        guard (1...65_535).contains(grpcPort) else {
+            throw DisplayBridgeError.invalidPort(grpcPort)
+        }
+        guard DisplayFrameRatePolicy.supportedRange.contains(maxFPS) else {
+            throw DisplayBridgeError.invalidFrameRate(maxFPS)
+        }
+
+        switch reason {
+        case .external:
+            // A new caller-owned engine connection starts a fresh bounded
+            // recovery budget. Internal fallback/recovery starts below keep
+            // the budget so a stalled stream cannot restart indefinitely.
+            staleRecoveryAttempts = 0
+            let drainGeneration = generation
+            invalidateStaleRecovery()
+            let claimedNonce = staleRecoveryNonce
+            await stopAndDrain(cancelStaleRecovery: false)
+            guard staleRecoveryNonce == claimedNonce,
+                  generation == drainGeneration &+ 1 else {
+                throw CancellationError()
+            }
+        case .legacyPipeFallback:
+            let drainGeneration = generation
+            let callerNonce = staleRecoveryNonce
+            cancelStaleFrameRecoveryTask()
+            await stopAndDrain(cancelStaleRecovery: false)
+            guard staleRecoveryNonce == callerNonce,
+                  generation == drainGeneration &+ 1 else {
+                throw CancellationError()
+            }
+        case .staleRecovery(let nonce):
+            guard nonce == staleRecoveryNonce else { throw CancellationError() }
+            let drainGeneration = generation
+            // The watchdog task invokes this method after clearing its own
+            // task handle. Keep its nonce alive while replacing the process.
+            cancelStaleFrameRecoveryTask()
+            await stopAndDrain(cancelStaleRecovery: false)
+            guard nonce == staleRecoveryNonce,
+                  generation == drainGeneration &+ 1 else {
+                throw CancellationError()
+            }
+        }
+
+        // A reconnect can arrive while the previous RuntimeBridge is still
+        // unwinding its gRPC callbacks. Give that process a bounded chance to
+        // receive `stop` and close its stream before starting a new session.
+        generation &+= 1
+        let runID = generation
+        let session = UUID().uuidString.lowercased()
+        sessionID = session
+        image = nil
+        frameStore.clear()
+        frameSize = .zero
+        fps = 0
+        usesSharedMemory = false
+        frameArrivalTimes.removeAll(keepingCapacity: true)
+        frameSequence = 0
+        lastFrameArrivalUptime = 0
+        lastFPSPublishUptime = 0
+        frameCoalescer = FrameCoalescer()
+        stderrDiagnostic = nil
+        inputTransportDiagnostic = nil
+        lastError = nil
+        status = "starting"
+        configuredRuntimeBridgeScript = runtimeBridgeScript
+        configuredRuntimePython = runtimePython
+        self.surfaceServiceName = surfaceServiceName
+        self.surfaceServerPID = surfaceServerPID
+        if case .external = reason {
+            activeStartConfiguration = StartConfiguration(
+                grpcPort: grpcPort,
+                tokenFile: tokenFile,
+                discoveryDirectory: discoveryDirectory,
+                preferMMap: preferMMap,
+                maxFPS: maxFPS,
+                runtimeBridgeScript: runtimeBridgeScript,
+                runtimePython: runtimePython,
+                surfaceServiceName: surfaceServiceName,
+                surfaceServerPID: surfaceServerPID
+            )
+        }
+
+        let root = Self.workspaceRoot
+        guard let script = Self.findBridgeScript(root: root, explicit: runtimeBridgeScript) else {
+            status = "error"
+            lastError = DisplayBridgeError.runtimeBridgeNotFound.localizedDescription
+            throw DisplayBridgeError.runtimeBridgeNotFound
+        }
+        guard let python = Self.findPython(root: root, explicit: runtimePython) else {
+            status = "error"
+            lastError = DisplayBridgeError.pythonNotFound.localizedDescription
+            throw DisplayBridgeError.pythonNotFound
+        }
+
+        let selectedToken = tokenFile ?? discoveryDirectory
+        let launchesIOSurface = surfaceServiceName != nil && surfaceServerPID != nil
+        let newMMapBuffer: NativeMMapBuffer?
+        if preferMMap && !launchesIOSurface {
+            do {
+                newMMapBuffer = try NativeMMapBuffer()
+            } catch {
+                newMMapBuffer = nil
+                mmapFallbackDiagnostic = Self.redactedDiagnostic(
+                    "MMAP setup unavailable; using pipe: \(error.localizedDescription)"
+                )
+            }
+        } else {
+            newMMapBuffer = nil
+        }
+        var arguments = [
+            // Imports must never add bytecode files to the signed app bundle.
+            "-B",
+            script.path,
+            "--grpc-port", String(grpcPort),
+            "--session", session,
+        ]
+        if let newMMapBuffer {
+            arguments += [
+                "--transport", "mmap",
+                "--mmap-path", newMMapBuffer.fileURL.path,
+                "--mmap-fps", String(maxFPS),
+                "--mmap-ack-timeout", "1.5",
+            ]
+        }
+        if surfaceServiceName != nil, surfaceServerPID != nil {
+            // The IOSurface service token is native-only.  The RuntimeBridge
+            // process already receives the transport mode from its launch
+            // environment and must not be handed host Mach service details as
+            // unsupported Python CLI flags.
+            arguments += ["--transport", "iosurface"]
+        }
+        if let selectedToken {
+            arguments += ["--token-file", selectedToken.path]
+        }
+        // Capture metrics are an explicit opt-in for bounded workload
+        // instrumentation.  Keep the normal raw-frame path free of metrics
+        // I/O and reject relative values so an inherited environment cannot
+        // redirect output into an unexpected working directory.
+        if let metricsPath = ProcessInfo.processInfo.environment["MEOMEOPLAYER_CAPTURE_METRICS_PATH"],
+           !metricsPath.isEmpty,
+           metricsPath.hasPrefix("/") {
+            arguments += ["--metrics-path", metricsPath]
+        }
+
+        let process = Process()
+        process.executableURL = python
+        process.arguments = arguments
+        // runtime_bridge.py resolves generated bindings relative to itself;
+        // using its directory keeps a bundled app independent of the source
+        // checkout path.
+        process.currentDirectoryURL = script.deletingLastPathComponent()
+        process.environment = (ProcessInfo.processInfo.environment).merging([
+            "PYTHONUNBUFFERED": "1",
+            "ORBIT_RUNTIME_SESSION": session,
+        ]) { _, new in new }
+
+        let inputPipe = Pipe()
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.standardInput = inputPipe
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        process.qualityOfService = .userInitiated
+        let launchedMMap = newMMapBuffer != nil && !launchesIOSurface
+        currentRunLaunchedMMap = launchedMMap
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == runID else { return }
+                self.cancelStaleFrameRecoveryTask()
+                if launchedMMap, self.image == nil, self.status != "stopped" {
+                    // An older installed RuntimeBridge may reject the new
+                    // optional CLI flags before it can emit a frame. Restart
+                    // this same session in the legacy pipe mode once; the
+                    // Python parser and existing input contract remain usable.
+                    let fallbackNonce = self.staleRecoveryNonce
+                    do {
+                        try await self.start(
+                            grpcPort: grpcPort,
+                            tokenFile: tokenFile,
+                            discoveryDirectory: discoveryDirectory,
+                            preferMMap: false,
+                            maxFPS: maxFPS,
+                            runtimeBridgeScript: self.configuredRuntimeBridgeScript,
+                            runtimePython: self.configuredRuntimePython,
+                            surfaceServiceName: self.surfaceServiceName,
+                            surfaceServerPID: self.surfaceServerPID,
+                            reason: .legacyPipeFallback
+                        )
+                    } catch is CancellationError {
+                        // An external stop or replacement claimed this
+                        // termination before the legacy fallback drained.
+                        return
+                    } catch {
+                        guard self.staleRecoveryNonce == fallbackNonce,
+                              self.generation != runID else { return }
+                        self.status = "error"
+                        self.lastError = error.localizedDescription
+                    }
+                    return
+                }
+                if self.status != "stopped" {
+                    self.status = "exited"
+                    if self.lastError == nil, let diagnostic = self.stderrDiagnostic {
+                        self.lastError = diagnostic
+                    }
+                    if self.lastError == nil {
+                        self.lastError = "The Android display disconnected. Reconnect it or open Runtime Log for details."
+                    }
+                }
+            }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            status = "error"
+            let detail = "Could not launch Android display interpreter at \(python.path): \(error.localizedDescription)"
+            lastError = detail
+            throw DisplayBridgeError.processStartFailed(detail)
+        }
+
+        self.process = process
+        self.inputWriter = BridgeInputWriter(
+            handle: inputPipe.fileHandleForWriting,
+            sessionID: session,
+            diagnostic: { [weak self] message in
+                // The writer may report an overload from the MainActor input
+                // path or from its worker. Marshal the bounded diagnostic
+                // back to this bridge without synchronously waiting on UI.
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == runID, self.sessionID == session else { return }
+                    self.lastError = message
+                    self.inputTransportDiagnostic = message
+                }
+            }
+        )
+        self.mmapBuffer = newMMapBuffer
+        self.stdout = outputPipe.fileHandleForReading
+        self.stderr = errorPipe.fileHandleForReading
+        status = "connecting"
+        if let surfaceServiceName, let surfaceServerPID {
+            startSurfaceTransport(
+                serviceName: surfaceServiceName,
+                serverPID: surfaceServerPID,
+                maxFPS: maxFPS,
+                runID: runID,
+                sessionID: session
+            )
+        }
+        firstFrameWatchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            guard let self,
+                  self.generation == runID,
+                  !self.hasEstablishedFrame,
+                  self.lastError == nil else { return }
+            self.lastError = "No picture after 60 seconds. Android may still be starting for the first time. Open Runtime Log to check progress, or reconnect the display."
+        }
+
+        Self.drain(stderr: errorPipe.fileHandleForReading) { [weak self] diagnostic in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == runID, !diagnostic.isEmpty else { return }
+                self.stderrDiagnostic = diagnostic
+                if self.status == "connecting" || self.status == "error" || self.status == "exited" {
+                    self.lastError = diagnostic
+                }
+            }
+        }
+        let coalescer = frameCoalescer
+        let frameBuffer = mmapBuffer
+        let writer = inputWriter
+        Self.readFrames(
+            from: outputPipe.fileHandleForReading,
+            sessionID: session,
+            mmapBuffer: frameBuffer,
+            inputWriter: writer,
+            transportUpdate: { [weak self] usesSharedMemory in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == runID, self.sessionID == session else { return }
+                    self.usesSharedMemory = usesSharedMemory
+                }
+            },
+            consumer: { [weak self, coalescer] header, payload in
+                guard self != nil else { return }
+                if header.type == "frame" {
+                    let pending = PendingFrame(header: header, payload: payload, runID: runID, sessionID: session)
+                    guard coalescer.offer(pending) else { return }
+                    Task { @MainActor [weak self, coalescer] in
+                        self?.drainFrames(coalescer: coalescer, runID: runID, sessionID: session)
+                    }
+                } else {
+                    // Status/error messages are sparse and must not be
+                    // coalesced behind a newer video frame.
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.consume(header: header, payload: payload, runID: runID, sessionID: session)
+                    }
+                }
+            },
+            failure: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == runID, self.status != "stopped" else { return }
+                    self.cancelStaleFrameRecoveryTask()
+                    if self.stderrDiagnostic == nil {
+                        self.lastError = error.localizedDescription
+                    }
+                    if self.status != "exited" {
+                        self.status = "error"
+                    }
+                }
+            }
+        )
+    }
+
+    /// Stop the current process immediately and invalidate all queued
+    /// frames/input. This synchronous API remains available to teardown paths
+    /// that cannot await. Runtime lifecycle owners should prefer
+    /// `stopAndDrain()` so RuntimeBridge can close its gRPC stream first.
+    public func stop() {
+        invalidateStaleRecovery()
+        firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
+        surfaceWorkerCancellation?.cancel()
+        surfaceWorker?.cancel()
+        surfaceWorkerCancellation = nil
+        surfaceWorker = nil
+        surfaceTransport?.stop()
+        surfaceTransport = nil
+        surfaceFrameCoalescer.reset()
+        generation &+= 1
+        if process?.isRunning == true {
+            _ = inputWriter?.send(["type": "stop"])
+        }
+        inputWriter?.invalidate(flush: true)
+        if let process, process.isRunning {
+            process.terminate()
+        }
+        process = nil
+        stdout = nil
+        stderr = nil
+        inputWriter = nil
+        mmapBuffer = nil
+        sessionID = nil
+        resetPresentationState(status: "stopped")
+    }
+
+    /// Ask RuntimeBridge to stop and give its frame/input workers time to
+    /// cancel the active gRPC call and close the channel before terminating
+    /// the child process.
+    ///
+    /// The wait is deliberately performed by detached, bounded helpers. A
+    /// caller commonly reaches this method from a cancelled startup/cleanup
+    /// task; cancellation must not turn the graceful-drain window into an
+    /// immediate `SIGTERM`. The current process and generation are checked
+    /// again after every await, so a newer session can never be cleared or
+    /// terminated by an older stop operation.
+    public func stopAndDrain(grace: TimeInterval = 3.5) async {
+        await stopAndDrain(grace: grace, cancelStaleRecovery: true)
+    }
+
+    private func stopAndDrain(
+        grace: TimeInterval = 3.5,
+        cancelStaleRecovery: Bool
+    ) async {
+        if cancelStaleRecovery {
+            invalidateStaleRecovery()
+        }
+        guard let activeProcess = process else {
+            // Keep the no-process path idempotent while also clearing a stale
+            // writer/state left by a failed launch.
+            firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
+            surfaceWorkerCancellation?.cancel()
+            surfaceWorker?.cancel()
+            surfaceWorkerCancellation = nil
+            surfaceWorker = nil
+            surfaceTransport?.stop()
+            surfaceTransport = nil
+            surfaceFrameCoalescer.reset()
+            generation &+= 1
+            inputWriter?.invalidate(flush: true)
+            process = nil
+            stdout = nil
+            stderr = nil
+            inputWriter = nil
+            mmapBuffer = nil
+            sessionID = nil
+            resetPresentationState(status: "stopped")
+            return
+        }
+
+        let activeWriter = inputWriter
+        if activeProcess.isRunning {
+            _ = activeWriter?.send(["type": "stop"])
+        }
+
+        firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
+        surfaceWorkerCancellation?.cancel()
+        surfaceWorker?.cancel()
+        surfaceWorkerCancellation = nil
+        surfaceWorker = nil
+        surfaceTransport?.stop()
+        surfaceTransport = nil
+        surfaceFrameCoalescer.reset()
+        generation &+= 1
+        let stoppingGeneration = generation
+        // Drop the writer from the live session immediately. User input must
+        // fail closed while the old process is draining, even if the child
+        // has not exited yet.
+        inputWriter = nil
+        sessionID = nil
+        resetPresentationState(status: "stopping")
+
+        // FileHandle writes can block on a full pipe. Flush/close the writer
+        // away from the MainActor while the process-exit poll runs in
+        // parallel. Both detached tasks are non-throwing and therefore still
+        // complete when this calling task was cancelled before entry.
+        let writerDrain = Task.detached(priority: .utility) {
+            activeWriter?.invalidate(flush: true)
+        }
+        let exitedGracefully = await Self.waitForProcessExit(activeProcess, timeout: max(0, grace))
+        await writerDrain.value
+
+        // The process may have exited between the timeout poll and this
+        // check. Never send a signal unless this is still the exact run that
+        // initiated the drain.
+        if !exitedGracefully,
+           process === activeProcess,
+           generation == stoppingGeneration,
+           activeProcess.isRunning {
+            activeProcess.terminate()
+            _ = await Self.waitForProcessExit(activeProcess, timeout: 0.75)
+        }
+
+        // A concurrent stop/start owns cleanup if the identity changed while
+        // we were awaiting. In that case this old operation must return
+        // without touching the new process, writer, frame state or status.
+        guard process === activeProcess, generation == stoppingGeneration else { return }
+        process = nil
+        stdout = nil
+        stderr = nil
+        mmapBuffer = nil
+        resetPresentationState(status: "stopped")
+    }
+
+    /// Cancel a watchdog without invalidating its generation nonce. Internal
+    /// process replacement uses this when the generation itself will fence
+    /// any queued callback; caller-owned stop/start paths use
+    /// `invalidateStaleRecovery()` below to prevent a recovery from
+    /// resurrecting a later session.
+    private func cancelStaleFrameRecoveryTask() {
+        staleFrameRecoveryTask?.cancel()
+        staleFrameRecoveryTask = nil
+        staleRecoveryInFlight = false
+    }
+
+    private func invalidateStaleRecovery() {
+        staleRecoveryNonce &+= 1
+        cancelStaleFrameRecoveryTask()
+    }
+
+    /// Clear presentation-only state after the run identity has already been
+    /// invalidated. Process/writer ownership is handled by the caller so an
+    /// async drain can keep those references alive until the child exits.
+    private func resetPresentationState(status: String) {
+        image = nil
+        frameStore.clear()
+        fps = 0
+        usesSharedMemory = false
+        frameSize = .zero
+        frameArrivalTimes.removeAll(keepingCapacity: true)
+        frameSequence = 0
+        lastFrameArrivalUptime = 0
+        lastFPSPublishUptime = 0
+        didObserveMMapAckTimeoutFallback = false
+        hasEstablishedFrame = false
+        currentRunLaunchedMMap = false
+        frameCoalescer.reset()
+        surfaceFrameCoalescer.reset()
+        stderrDiagnostic = nil
+        mmapFallbackDiagnostic = nil
+        inputTransportDiagnostic = nil
+        self.status = status
+    }
+
+    private func startStaleFrameRecoveryWatchdogIfNeeded() {
+        guard didObserveMMapAckTimeoutFallback,
+              currentRunLaunchedMMap,
+              activeStartConfiguration?.preferMMap == true,
+              staleFrameRecoveryTask == nil,
+              !staleRecoveryInFlight else { return }
+        let runID = generation
+        staleFrameRecoveryTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(250))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                guard self.generation == runID,
+                      self.process?.isRunning == true,
+                      self.status != "stopped" else {
+                    // A stop or replacement owns any new watchdog handle.
+                    // Do not clear it when this old task observes the fence.
+                    return
+                }
+                switch Self.staleRecoveryDecision(
+                    currentUptime: ProcessInfo.processInfo.systemUptime,
+                    lastFrameArrivalUptime: self.lastFrameArrivalUptime,
+                    hasEstablishedFrame: self.hasEstablishedFrame,
+                    observedAckTimeoutFallback: self.didObserveMMapAckTimeoutFallback,
+                    recoveryAttempts: self.staleRecoveryAttempts,
+                    expectedGeneration: runID,
+                    currentGeneration: self.generation
+                ) {
+                case .waiting:
+                    continue
+                case .recover:
+                    // The task is about to await a replacement start. Clear
+                    // only its handle so the replacement can arm a watchdog
+                    // for its own generation later.
+                    self.staleFrameRecoveryTask = nil
+                    await self.recoverStaleDisplay(runID: runID)
+                    return
+                case .exhausted:
+                    self.staleFrameRecoveryTask = nil
+                    self.status = "error"
+                    self.lastError = "The Android display stopped delivering frames after an MMAP ACK timeout. Reconnect the display."
+                    return
+                }
+            }
+        }
+    }
+
+    private func recoverStaleDisplay(runID: UInt64) async {
+        guard generation == runID,
+              process?.isRunning == true,
+              let configuration = activeStartConfiguration,
+              configuration.preferMMap,
+              Self.staleRecoveryDecision(
+                  currentUptime: ProcessInfo.processInfo.systemUptime,
+                  lastFrameArrivalUptime: lastFrameArrivalUptime,
+                  hasEstablishedFrame: hasEstablishedFrame,
+                  observedAckTimeoutFallback: didObserveMMapAckTimeoutFallback,
+                  recoveryAttempts: staleRecoveryAttempts,
+                  expectedGeneration: runID,
+                  currentGeneration: generation
+              ) == .recover else { return }
+
+        staleRecoveryAttempts += 1
+        staleRecoveryInFlight = true
+        let nonce = staleRecoveryNonce
+        defer {
+            if staleRecoveryNonce == nonce {
+                staleRecoveryInFlight = false
+            }
+        }
+
+        do {
+            try await start(
+                grpcPort: configuration.grpcPort,
+                tokenFile: configuration.tokenFile,
+                discoveryDirectory: configuration.discoveryDirectory,
+                preferMMap: true,
+                maxFPS: configuration.maxFPS,
+                runtimeBridgeScript: configuration.runtimeBridgeScript,
+                runtimePython: configuration.runtimePython,
+                surfaceServiceName: configuration.surfaceServiceName,
+                surfaceServerPID: configuration.surfaceServerPID,
+                reason: .staleRecovery(nonce: nonce)
+            )
+        } catch is CancellationError {
+            // An external stop or replacement invalidated the recovery nonce.
+            // The newer session owns all state and must remain untouched.
+        } catch {
+            guard staleRecoveryNonce == nonce else { return }
+            status = "error"
+            lastError = "The Android display recovery failed after an MMAP ACK timeout: \(error.localizedDescription). Reconnect the display."
+        }
+    }
+
+    /// Poll a process from an uncancelled detached task. `Process.waitUntilExit`
+    /// cannot be used here because a hung child would strand the task and
+    /// because the MainActor must retain a hard upper bound for shutdown.
+    private nonisolated static func waitForProcessExit(
+        _ process: Process,
+        timeout: TimeInterval
+    ) async -> Bool {
+        let reference = BridgeProcessReference(process)
+        return await Task.detached(priority: .utility) {
+            let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
+            while reference.process.isRunning,
+                  ProcessInfo.processInfo.systemUptime < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return !reference.process.isRunning
+        }.value
+    }
+
+    /// Send an emulator key event. The default `mac` code type matches native
+    /// macOS `NSEvent.keyCode` values used by AndroidDisplayView.
+    public func key(code: Int, type: KeyEventType = .keypress, codeType: KeyCodeType = .mac) {
+        let command: [String: Any] = [
+            "type": "key",
+            "code": code,
+            "event_type": type.rawValue,
+            "code_type": codeType.rawValue,
+        ]
+        if send(command: command) {
+            observe(.key(code: code, type: type, codeType: codeType))
+        }
+    }
+
+    public func touch(_ points: [TouchPoint], display: Int = 0) {
+        let encodedPoints: [[String: Any]] = points.map { point in
+            [
+                "identifier": point.identifier,
+                "x": point.x,
+                "y": point.y,
+                "pressure": point.pressure,
+                "touch_major": point.touchMajor,
+                "touch_minor": point.touchMinor,
+                "orientation": point.orientation,
+                "expiration": point.expiration,
+            ]
+        }
+        if send(command: ["type": "touch", "display": display, "touches": encodedPoints]) {
+            observe(.touch(points: points, display: display))
+        }
+    }
+
+    public func scroll(x: Int, y: Int, dx: Int, dy: Int) {
+        let clampedDX = max(-2048, min(2048, dx))
+        let clampedDY = max(-2048, min(2048, dy))
+        if send(command: ["type": "wheel", "x": x, "y": y, "dx": clampedDX, "dy": clampedDY]) {
+            observe(.scroll(x: x, y: y, dx: clampedDX, dy: clampedDY))
+        }
+    }
+
+    public func text(_ text: String) {
+        if send(command: ["type": "text", "text": text]) {
+            observe(.text(text))
+        }
+    }
+
+    public func setClipboard(_ text: String) {
+        send(command: ["type": "clipboard", "text": text])
+    }
+
+    public func requestClipboard() { send(command: ["type": "clipboard_get"]) }
+    public func systemKey(_ name: String) {
+        if send(command: ["type": "key_named", "key": name]) {
+            observe(.systemKey(name))
+        }
+    }
+
+    @discardableResult
+    private func send(command: [String: Any]) -> Bool {
+        guard let process, process.isRunning, let inputWriter else { return false }
+        if !inputWriter.send(command) {
+            lastError = "Could not write RuntimeBridge input command"
+            return false
+        }
+        return true
+    }
+
+    private func observe(_ payload: InputObservation.Payload) {
+        inputObserver?(InputObservation(payload: payload, sessionGeneration: generation))
+    }
+
+    private func consume(header: WireHeader, payload: Data, runID: UInt64, sessionID: String) {
+        guard generation == runID, self.sessionID == sessionID else { return }
+        if header.type == "clipboard" { guestClipboard = header.message; return }
+        if header.type == "status" || header.type == "error" {
+            if let state = header.status, !state.isEmpty {
+                status = state
+            }
+            if let message = header.message, !message.isEmpty {
+                let diagnostic = Self.redactedDiagnostic(message)
+                let lowercased = diagnostic.lowercased()
+                let indicatesFallback = lowercased.contains("unavailable")
+                    || lowercased.contains("falling back")
+                    || lowercased.contains("rejected")
+                    || lowercased.contains("timed out")
+                    || lowercased.contains("failed_precondition")
+                if indicatesFallback
+                    && (lowercased.contains("mmap") || lowercased.contains("shared memory")) {
+                    // RuntimeBridge emits the concrete transport failure as a
+                    // normal status before it starts the ordinary pipe stream.
+                    // Keep that bounded message instead of replacing it with
+                    // the later generic "receiving emulator frames" status.
+                    mmapFallbackDiagnostic = diagnostic
+                }
+                if currentRunLaunchedMMap, Self.isMMapAckTimeoutFallback(diagnostic) {
+                    didObserveMMapAckTimeoutFallback = true
+                    startStaleFrameRecoveryWatchdogIfNeeded()
+                }
+            }
+            if header.type == "error" || header.status == "error" {
+                lastError = header.message.map(Self.redactedDiagnostic)
+            }
+            if let message = header.message,
+               message.localizedCaseInsensitiveContains("streamInputEvent")
+                    || message.localizedCaseInsensitiveContains("unary input")
+                    || message.localizedCaseInsensitiveContains("input stream")
+                    || message.localizedCaseInsensitiveContains("uncertain events") {
+                inputTransportDiagnostic = Self.redactedDiagnostic(message)
+            }
+            return
+        }
+        guard header.type == "frame" || header.type == "compatibility-frame" else { return }
+        guard header.session == nil || header.session == sessionID else { return }
+        guard let width = header.width, let height = header.height, width > 0, height > 0 else {
+            lastError = DisplayBridgeError.invalidFrame("missing width or height").localizedDescription
+            return
+        }
+        guard width <= orbitMaxFrameDimension, height <= orbitMaxFrameDimension else {
+            lastError = DisplayBridgeError.invalidFrame(
+                "dimensions exceed \(orbitMaxFrameDimension) pixels"
+            ).localizedDescription
+            return
+        }
+        guard payload.count <= orbitMaxFramePayload else {
+            lastError = DisplayBridgeError.payloadTooLarge(payload.count).localizedDescription
+            return
+        }
+        if (header.format ?? "rgba8888").lowercased() == "rgba8888",
+           checkedRGBAByteCount(width: width, height: height) == nil {
+            lastError = DisplayBridgeError.invalidFrame("RGBA dimensions exceed the frame memory bound").localizedDescription
+            return
+        }
+        let format = (header.format ?? "rgba8888").lowercased()
+        let nextFrameSequence = frameSequence &+ 1
+        let now = ProcessInfo.processInfo.systemUptime
+        let nextFrameSize = CGSize(width: width, height: height)
+        let dimensionsChanged = frameSize != nextFrameSize
+        let rawFrame: DisplayRawFrame?
+        if format == "rgba8888", header.type == "frame" {
+            rawFrame = DisplayRawFrame(
+                width: width,
+                height: height,
+                rgba: payload,
+                sequence: nextFrameSequence
+            )
+        } else {
+            // PNG is retained for the existing compatibility path. The
+            // managed RuntimeBridge MMAP path is RGBA8, so the Metal canvas
+            // never needs to decode a compressed frame on the MainActor.
+            rawFrame = nil
+        }
+        // Raw RGBA is the native presentation contract and is published for
+        // every accepted frame.  Building a CGImage/provider is a compatibility
+        // concern only: admit the first valid frame, then previews at ~4 Hz,
+        // unless a recorder has retained an explicit full-rate demand.
+        let shouldGenerateImage = header.type == "compatibility-frame"
+            || format != "rgba8888"
+            || self.image == nil
+            || frameStore.shouldGenerateCompatibilityImage(
+                at: now,
+                dimensionsChanged: dimensionsChanged
+            )
+        let image = shouldGenerateImage
+            ? Self.makeImage(format: format, payload: payload, width: width, height: height)
+            : nil
+        guard image != nil || rawFrame != nil else {
+            lastError = DisplayBridgeError.invalidFrame("unsupported pixel format").localizedDescription
+            return
+        }
+        if header.type == "compatibility-frame" {
+            // This is an explicit snapshot request while the native
+            // IOSurface lease remains the Metal canvas' source of truth.
+            // Keep it out of the frame sequence/FPS accounting and do not
+            // clear the current surface frame.
+            if let image {
+                self.image = image
+                frameStore.presentCompatibilityImage(image)
+            }
+            return
+        }
+        if let image {
+            self.image = image
+            if format == "rgba8888" {
+                frameStore.didGenerateCompatibilityImage(at: now)
+            }
+        }
+        if let rawFrame {
+            frameStore.present(rawFrame: rawFrame, image: image)
+        } else if let image {
+            // Keep the existing CGImage consumer contract, then convert this
+            // compressed compatibility frame to the typed Metal channel in a
+            // bounded off-MainActor job. The production MMAP/RGBA path above
+            // does not enter this conversion branch.
+            frameStore.present(
+                compressedImage: image,
+                width: width,
+                height: height,
+                sequence: nextFrameSequence
+            )
+        }
+        firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
+        if lastError != nil { lastError = nil }
+        if frameSize != nextFrameSize { frameSize = nextFrameSize }
+        if status != "streaming" { status = "streaming" }
+        frameSequence = nextFrameSequence
+        lastFrameArrivalUptime = now
+        hasEstablishedFrame = true
+        startStaleFrameRecoveryWatchdogIfNeeded()
+        frameArrivalTimes.append(now)
+        let cutoff = now - 1.0
+        frameArrivalTimes.removeAll { $0 < cutoff }
+        // FPS is diagnostic UI state. Publishing it for every frame causes
+        // the entire SwiftUI scene to invalidate at the display rate, even
+        // though the video image itself is already coalesced. Keep the
+        // monotonic one-second sample window, but publish at most 4 Hz.
+        if now - lastFPSPublishUptime >= fpsPublishInterval {
+            let nextFPS: Double
+            if frameArrivalTimes.count > 1, let first = frameArrivalTimes.first {
+                nextFPS = Double(frameArrivalTimes.count - 1) / max(now - first, 0.001)
+            } else {
+                nextFPS = 0
+            }
+            if abs(fps - nextFPS) >= 0.01 { fps = nextFPS }
+            lastFPSPublishUptime = now
+        }
+    }
+
+    private func drainFrames(coalescer: FrameCoalescer, runID: UInt64, sessionID: String) {
+        guard generation == runID, self.sessionID == sessionID else {
+            coalescer.reset()
+            return
+        }
+        guard let pending = coalescer.takeLatest() else {
+            _ = coalescer.finishDrain()
+            return
+        }
+        consume(
+            header: pending.header,
+            payload: pending.payload,
+            runID: pending.runID,
+            sessionID: pending.sessionID
+        )
+        if coalescer.finishDrain() {
+            Task { @MainActor [weak self, coalescer] in
+                self?.drainFrames(coalescer: coalescer, runID: runID, sessionID: sessionID)
+            }
+        }
+    }
+
+    private func startSurfaceTransport(
+        serviceName: String,
+        serverPID: Int32,
+        maxFPS: Int,
+        runID: UInt64,
+        sessionID: String
+    ) {
+        surfaceWorker?.cancel()
+        surfaceWorkerCancellation?.cancel()
+        surfaceTransport?.stop()
+        surfaceTransport = nil
+        surfaceFrameCoalescer.reset()
+        surfaceFrameCoalescer = IOSurfaceFrameCoalescer()
+
+        let cancellation = IOSurfaceWorkerCancellation()
+        let coalescer = surfaceFrameCoalescer
+        let requestInterval = IOSurfaceRequestCadence.interval(forFPS: maxFPS)
+        let noFrameInterval = IOSurfaceRequestCadence.noFrameInterval(forFPS: maxFPS)
+        let workItem = DispatchWorkItem { [weak self] in
+            var transport: IOSurfaceDisplayTransport?
+            var lastError: Error?
+            for _ in 0..<60 where !cancellation.isCancelled {
+                do {
+                    transport = try IOSurfaceDisplayTransport(
+                        serviceName: serviceName,
+                        expectedServerPID: serverPID
+                    )
+                    break
+                } catch {
+                    lastError = error
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+            guard let transport, !cancellation.isCancelled else {
+                if !cancellation.isCancelled, let lastError {
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.generation == runID,
+                              self.sessionID == sessionID else { return }
+                        self.lastError = "IOSurface display service unavailable: \(lastError.localizedDescription)"
+                        self.status = "error"
+                    }
+                }
+                return
+            }
+            var nextRequestDeadline = ProcessInfo.processInfo.systemUptime
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.generation == runID,
+                      self.sessionID == sessionID,
+                      self.process?.isRunning == true else {
+                    transport.stop()
+                    return
+                }
+                self.surfaceTransport = transport
+                self.updateSurfaceCompatibilityDemand(enabled: self.frameStore.hasFullRateImageDemand)
+            }
+            while !cancellation.isCancelled {
+                do {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if nextRequestDeadline > now {
+                        Thread.sleep(forTimeInterval: nextRequestDeadline - now)
+                    }
+                    // Capture the real start instant after any sleep. Using
+                    // the prior scheduled deadline loses the time spent
+                    // waking the worker and can add a second full period when
+                    // the bounded request itself takes one cadence interval.
+                    let requestStart = ProcessInfo.processInfo.systemUptime
+                    guard let frame = try transport.request(timeoutMilliseconds: 100) else {
+                        let requestEnd = ProcessInfo.processInfo.systemUptime
+                        // Empty responses use the same start-budget rule as
+                        // frames, with the separate 120 Hz no-frame bound.
+                        nextRequestDeadline = IOSurfaceRequestCadence.nextDeadline(
+                            after: requestStart,
+                            now: requestEnd,
+                            interval: noFrameInterval
+                        )
+                        continue
+                    }
+                    let requestEnd = ProcessInfo.processInfo.systemUptime
+                    guard !cancellation.isCancelled else {
+                        frame.complete()
+                        break
+                    }
+                    let shouldSchedule = coalescer.offer(frame)
+                    if shouldSchedule {
+                        Task { @MainActor [weak self, coalescer] in
+                            self?.drainSurfaceFrames(
+                                coalescer: coalescer,
+                                runID: runID,
+                                sessionID: sessionID
+                            )
+                        }
+                    }
+                    nextRequestDeadline = IOSurfaceRequestCadence.nextDeadline(
+                        after: requestStart,
+                        now: requestEnd,
+                        interval: requestInterval
+                    )
+                } catch let error as IOSurfaceDisplayTransportError {
+                    if cancellation.isCancelled {
+                        break
+                    }
+                    if case .stopped = error { break }
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.generation == runID,
+                              self.sessionID == sessionID,
+                              self.status != "stopped",
+                              self.status != "stopping" else { return }
+                        self.lastError = "IOSurface display failed: \(error.localizedDescription)"
+                        self.status = "error"
+                    }
+                    break
+                } catch {
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.generation == runID,
+                              self.sessionID == sessionID,
+                              self.status != "stopped" else { return }
+                        self.lastError = "IOSurface display failed: \(error.localizedDescription)"
+                        self.status = "error"
+                    }
+                    break
+                }
+            }
+            transport.stop()
+        }
+        surfaceWorkerCancellation = cancellation
+        surfaceWorker = workItem
+        DispatchQueue.global(qos: .userInteractive).async(execute: workItem)
+    }
+
+    private func drainSurfaceFrames(
+        coalescer: IOSurfaceFrameCoalescer,
+        runID: UInt64,
+        sessionID: String
+    ) {
+        guard generation == runID, self.sessionID == sessionID else {
+            coalescer.reset()
+            return
+        }
+        guard let frame = coalescer.takeLatest() else {
+            _ = coalescer.finishDrain()
+            return
+        }
+        guard frame.metadata.width > 0, frame.metadata.height > 0 else {
+            frame.complete()
+            if coalescer.finishDrain() {
+                Task { @MainActor [weak self, coalescer] in
+                    self?.drainSurfaceFrames(
+                        coalescer: coalescer,
+                        runID: runID,
+                        sessionID: sessionID
+                    )
+                }
+            }
+            return
+        }
+        frameStore.present(surfaceFrame: frame)
+        let now = ProcessInfo.processInfo.systemUptime
+        let nextSize = CGSize(width: frame.metadata.width, height: frame.metadata.height)
+        if frameSize != nextSize { frameSize = nextSize }
+        frameSequence = max(frameSequence, frame.metadata.sequence)
+        lastFrameArrivalUptime = now
+        hasEstablishedFrame = true
+        firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
+        if lastError != nil { lastError = nil }
+        if status != "streaming" { status = "streaming" }
+        frameArrivalTimes.append(now)
+        let cutoff = now - 1.0
+        frameArrivalTimes.removeAll { $0 < cutoff }
+        if now - lastFPSPublishUptime >= fpsPublishInterval {
+            if frameArrivalTimes.count > 1, let first = frameArrivalTimes.first {
+                fps = Double(frameArrivalTimes.count - 1) / max(now - first, 0.001)
+            }
+            lastFPSPublishUptime = now
+        }
+        if coalescer.finishDrain() {
+            Task { @MainActor [weak self, coalescer] in
+                self?.drainSurfaceFrames(
+                    coalescer: coalescer,
+                    runID: runID,
+                    sessionID: sessionID
+                )
+            }
+        }
+    }
+
+    private func updateSurfaceCompatibilityDemand(enabled: Bool) {
+        guard surfaceTransport != nil,
+              process?.isRunning == true else { return }
+        _ = inputWriter?.send([
+            "type": "surface-compatibility",
+            "enabled": enabled,
+            "fps": enabled ? 120 : 1,
+        ])
+    }
+
+    private static func makeImage(format: String, payload: Data, width: Int, height: Int) -> CGImage? {
+        if format.lowercased() == "png" {
+            guard let source = CGImageSourceCreateWithData(payload as CFData, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        guard format.lowercased() == "rgba8888",
+              let expectedBytes = checkedRGBAByteCount(width: width, height: height),
+              payload.count == expectedBytes else { return nil }
+        guard let provider = CGDataProvider(data: payload as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: Self.rgbaColorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    private static let rgbaColorSpace = CGColorSpaceCreateDeviceRGB()
+
+    private static var workspaceRoot: URL {
+        var url = URL(fileURLWithPath: #filePath)
+        // Sources/EmulatorPlatform/DisplayBridge.swift -> checkout root.
+        url.deleteLastPathComponent()
+        url.deleteLastPathComponent()
+        url.deleteLastPathComponent()
+        return url
+    }
+
+    private static func findBridgeScript(root: URL, explicit: URL? = nil) -> URL? {
+        if let explicit {
+            return FileManager.default.isReadableFile(atPath: explicit.path) ? explicit : nil
+        }
+        var candidates: [URL] = []
+        if let override = ProcessInfo.processInfo.environment["ORBIT_RUNTIME_BRIDGE"], !override.isEmpty {
+            candidates.append(URL(fileURLWithPath: override))
+        }
+        candidates += [
+            Bundle.main.resourceURL?.appendingPathComponent("RuntimeBridge/runtime_bridge.py"),
+            Bundle.main.resourceURL?.appendingPathComponent("Resources/RuntimeBridge/runtime_bridge.py"),
+            Bundle.main.url(forResource: "runtime_bridge", withExtension: "py", subdirectory: "RuntimeBridge"),
+            Bundle.main.url(forResource: "runtime_bridge", withExtension: "py"),
+            root.appendingPathComponent("RuntimeBridge/runtime_bridge.py"),
+        ].compactMap { $0 }
+        return candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
+    }
+
+    private static func findPython(root: URL, explicit: URL? = nil) -> URL? {
+        if let explicit {
+            return FileManager.default.isExecutableFile(atPath: explicit.path) ? explicit : nil
+        }
+        var candidates: [URL] = []
+        if let override = ProcessInfo.processInfo.environment["ORBIT_RUNTIME_PYTHON"], !override.isEmpty {
+            candidates.append(URL(fileURLWithPath: override))
+        }
+        candidates += [
+            // Packaging may ship a standalone arm64 Python runtime here.
+            Bundle.main.resourceURL?.appendingPathComponent("RuntimeBridge/python/bin/python3.13"),
+            Bundle.main.resourceURL?.appendingPathComponent("RuntimeBridge/python/bin/python3"),
+            Bundle.main.resourceURL?.appendingPathComponent("RuntimeBridge/python/bin/python"),
+            Bundle.main.resourceURL?.appendingPathComponent("Resources/RuntimeBridge/python/bin/python3"),
+            Bundle.main.resourceURL?.appendingPathComponent("Resources/RuntimeBridge/python/bin/python"),
+            Bundle.main.resourceURL?.appendingPathComponent("RuntimeBridge/.runtime-venv/bin/python"),
+            Bundle.main.resourceURL?.appendingPathComponent("Resources/RuntimeBridge/.runtime-venv/bin/python"),
+            root.appendingPathComponent("RuntimeBridge/python/bin/python3.13"),
+            root.appendingPathComponent("RuntimeBridge/.runtime-venv/bin/python"),
+            root.appendingPathComponent(".runtime-venv/bin/python"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/python3"),
+            URL(fileURLWithPath: "/usr/local/bin/python3"),
+            URL(fileURLWithPath: "/usr/bin/python3"),
+        ].compactMap { $0 }
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    private nonisolated static func drain(stderr handle: FileHandle, consumer: @escaping (String) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            var captured = Data()
+            while true {
+                let keepReading: Bool = autoreleasepool {
+                    do {
+                        guard let data = try handle.read(upToCount: 4096), !data.isEmpty else { return false }
+                        // Keep stderr drained so a verbose Python/grpc diagnostic
+                        // cannot block the frame stream. Capture only a bounded
+                        // prefix; credentials are redacted before UI exposure.
+                        if captured.count < orbitMaxDiagnosticBytes {
+                            captured.append(contentsOf: data.prefix(orbitMaxDiagnosticBytes - captured.count))
+                        }
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+                if !keepReading { break }
+            }
+            guard var diagnostic = String(data: captured, encoding: .utf8), !diagnostic.isEmpty else { return }
+            diagnostic = Self.redactedDiagnostic(diagnostic)
+            if !diagnostic.isEmpty {
+                consumer(diagnostic)
+            }
+        }
+    }
+
+    private nonisolated static func redactedDiagnostic(_ text: String) -> String {
+        let lines = text.split(whereSeparator: \.isNewline).map { rawLine -> String in
+            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = line.lowercased()
+            if lower.contains("grpc.token") || lower.contains("authorization") || lower.contains("bearer ") || lower.contains("the token `") {
+                return "[RuntimeBridge diagnostic redacted]"
+            }
+            return line
+        }
+        return String(lines.joined(separator: "\n").prefix(2_000))
+    }
+
+    private nonisolated static func readFrames(
+        from handle: FileHandle,
+        sessionID: String,
+        mmapBuffer: NativeMMapBuffer?,
+        inputWriter: BridgeInputWriter?,
+        transportUpdate: @escaping (Bool) -> Void,
+        consumer: @escaping (WireHeader, Data) -> Void,
+        failure: @escaping (Error) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            do {
+                var lastMMapSequence: Int?
+                while true {
+                    try autoreleasepool {
+                        let lengthData = try Self.readExactly(handle, count: 4)
+                        let length = lengthData.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+                        guard length > 0, length <= 1_048_576 else { throw DisplayBridgeError.invalidWireHeader }
+                        let headerData = try Self.readExactly(handle, count: Int(length))
+                        let header = try JSONDecoder().decode(WireHeader.self, from: headerData)
+                        let payloadLength = header.payloadLength
+                        guard payloadLength >= 0, payloadLength <= orbitMaxFramePayload else {
+                            throw DisplayBridgeError.payloadTooLarge(payloadLength)
+                        }
+                        if header.type == "frame" {
+                            let dimensionsAreValid = header.width.map { $0 > 0 && $0 <= orbitMaxFrameDimension } == true
+                                && header.height.map { $0 > 0 && $0 <= orbitMaxFrameDimension } == true
+                            if !dimensionsAreValid {
+                                if header.transport == "mmap" {
+                                    if payloadLength > 0 {
+                                        _ = try Self.readExactly(handle, count: payloadLength)
+                                    }
+                                    return
+                                }
+                                throw DisplayBridgeError.invalidFrame("frame dimensions are outside the accepted bound")
+                            }
+                            if (header.format ?? "rgba8888").lowercased() == "rgba8888",
+                               checkedRGBAByteCount(width: header.width!, height: header.height!) == nil {
+                                if header.transport == "mmap" {
+                                    if payloadLength > 0 {
+                                        _ = try Self.readExactly(handle, count: payloadLength)
+                                    }
+                                    return
+                                }
+                                throw DisplayBridgeError.invalidFrame("RGBA dimensions exceed the frame memory bound")
+                            }
+                        }
+                        let payload: Data
+                        if header.type == "frame", header.transport == "mmap" {
+                            // A shared frame has no pipe payload. Invalid or stale
+                            // metadata is dropped without terminating the reader;
+                            // Python's finite ACK timeout then switches to pipe.
+                            if payloadLength > 0 {
+                                _ = try Self.readExactly(handle, count: payloadLength)
+                            }
+                            guard (header.session == nil || header.session == sessionID),
+                                  (header.format ?? "rgba8888").lowercased() == "rgba8888",
+                                  payloadLength == 0,
+                                  let width = header.width,
+                                  let height = header.height,
+                                  let sequence = header.sequence,
+                                  sequence >= 0,
+                                  lastMMapSequence.map({ sequence > $0 }) ?? true,
+                                  let mmapBuffer,
+                                  let inputWriter,
+                                  let copied = mmapBuffer.copyRGBA(width: width, height: height) else {
+                                return
+                            }
+                            guard inputWriter.send(["type": "frame-consumed", "seq": sequence]) else {
+                                return
+                            }
+                            lastMMapSequence = sequence
+                            transportUpdate(true)
+                            payload = copied
+                        } else {
+                            payload = payloadLength == 0 ? Data() : try Self.readExactly(handle, count: payloadLength)
+                            if header.type == "frame" {
+                                transportUpdate(false)
+                            }
+                        }
+                        if header.session == nil || header.session == sessionID {
+                            consumer(header, payload)
+                        }
+                    }
+                }
+            } catch {
+                failure(error)
+            }
+        }
+    }
+
+    private nonisolated static func readExactly(_ handle: FileHandle, count: Int) throws -> Data {
+        guard count >= 0 else { throw DisplayBridgeError.invalidWireHeader }
+        var result = Data()
+        result.reserveCapacity(count)
+        while result.count < count {
+            guard let chunk = try handle.read(upToCount: count - result.count), !chunk.isEmpty else {
+                throw DisplayBridgeError.wireEOF
+            }
+            result.append(chunk)
+        }
+        return result
+    }
+}
+
+private struct WireHeader: Decodable, Sendable {
+    let type: String
+    let session: String?
+    let status: String?
+    let message: String?
+    let width: Int?
+    let height: Int?
+    let format: String?
+    let sequence: Int?
+    let transport: String?
+    let payloadLength: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type, session, status, message, width, height, format, sequence = "seq", transport
+        case payloadLength = "payload_length"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        type = try values.decode(String.self, forKey: .type)
+        session = try values.decodeIfPresent(String.self, forKey: .session)
+        status = try values.decodeIfPresent(String.self, forKey: .status)
+        message = try values.decodeIfPresent(String.self, forKey: .message)
+        width = try values.decodeIfPresent(Int.self, forKey: .width)
+        height = try values.decodeIfPresent(Int.self, forKey: .height)
+        format = try values.decodeIfPresent(String.self, forKey: .format)
+        sequence = try values.decodeIfPresent(Int.self, forKey: .sequence)
+        transport = try values.decodeIfPresent(String.self, forKey: .transport)
+        payloadLength = try values.decodeIfPresent(Int.self, forKey: .payloadLength) ?? 0
+    }
+}

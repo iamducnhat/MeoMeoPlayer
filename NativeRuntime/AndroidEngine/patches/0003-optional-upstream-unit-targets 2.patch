@@ -1,0 +1,70 @@
+diff --git a/android/build/cmake/android.cmake b/android/build/cmake/android.cmake
+--- a/android/build/cmake/android.cmake
++++ b/android/build/cmake/android.cmake
+@@ -20,6 +20,11 @@ include(prebuilts)
+ include(symbols)
+ 
+ # We want to make sure all the cross targets end up in a unique location
+ set(ANDROID_CROSS_BUILD_DIRECTORY ${CMAKE_BINARY_DIR}/build/${ANDROID_HOST_TAG})
+ 
++option(
++  MEOMEOPLAYER_BUILD_UPSTREAM_TESTS
++  "Build upstream emulator test executables as part of the default target."
++  ON)
++
+ set(ANDROID_XCODE_SIGN_ADHOC FALSE)
+ 
+ if(APPLE)
+@@ -445,7 +450,7 @@ function(_register_target)
+ # ~~~
+ function(_register_target)
+-  set(options NODISTRIBUTE)
++  set(options EXCLUDE_FROM_ALL NODISTRIBUTE)
+   set(oneValueArgs
+       TARGET
+       LICENSE
+@@ -966,6 +971,7 @@ function(android_install_as_debug_info name)
+ # ~~~
+ # Adds the given executable, by calculating the source set and registering the license
+ #
++# ``EXCLUDE_FROM_ALL`` Option indicating that this target is not built by the default target.
+ # ``SHARED``  Option indicating that this is a shared library.
+ # ``NODISTRIBUTE`` Option indicating that we will not distribute this.
+ # ``INSTALL`` Location where this executable should be installed if needed.
+@@ -978,13 +984,19 @@ function(android_add_executable)
+ # ~~~
+ function(android_add_executable)
+   _register_target(${ARGN})
+-  set(options "")
++  set(options EXCLUDE_FROM_ALL)
+   set(oneValueArgs TARGET INSTALL)
+   set(multiValueArgs DEPS)
+   cmake_parse_arguments(build "${options}" "${oneValueArgs}"
+                         "${multiValueArgs}" ${ARGN})
+ 
+-  add_executable(${build_TARGET} ${REGISTERED_SRC})
++  if(build_EXCLUDE_FROM_ALL)
++    add_executable(${build_TARGET} EXCLUDE_FROM_ALL ${REGISTERED_SRC})
++  else()
++    add_executable(${build_TARGET} ${REGISTERED_SRC})
++  endif()
+   target_link_libraries(${build_TARGET} PRIVATE ${build_DEPS})
+ 
+@@ -920,10 +932,16 @@ function(android_add_test)
+         endif()
+     endforeach()
+   endif()
+ 
++  set(test_target_options NODISTRIBUTE)
++  if(NOT MEOMEOPLAYER_BUILD_UPSTREAM_TESTS)
++    list(APPEND test_target_options EXCLUDE_FROM_ALL)
++  endif()
++
+   android_add_executable(
+     TARGET ${build_TARGET} SOURCE_DIR ${build_SOURCE_DIR} SRC ${build_SRC}
+     LINUX ${build_LINUX} DARWIN ${build_DARWIN} WINDOWS ${build_WINDOWS}
+-    NODISTRIBUTE)
++    ${test_target_options})
+ 
+   android_target_dependency(${build_TARGET} linux TCMALLOC_OS_DEPENDENCIES)
+   add_test(

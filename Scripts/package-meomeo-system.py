@@ -1,0 +1,1977 @@
+#!/usr/bin/env python3
+"""Build one self-contained, provenance-checked MeoMeo Android distribution.
+
+The package produced by this script is the input consumed by
+``ManagedAndroidSystem.load``.  It deliberately joins two independently
+built artifacts only after checking their provenance:
+
+* the Apple Silicon host engine prepared by ``prepare-android-engine.py``;
+* the Linux AOSP ``meomeo_arm64`` product and its emulator-format images.
+
+The script never downloads AOSP, boots a VM, edits an SDK image, installs a
+Google package, or claims that Play Store, Play Integrity, or a game works.
+It creates a private package atomically outside ``Documents``.  A failed
+package leaves the source inputs untouched and removes only its own staging
+directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+import shutil
+import stat
+import sys
+import uuid
+from typing import Any, NoReturn
+
+
+SYSTEM_SCHEMA = "meomeoplayer.managed-android-system.v1"
+GUEST_WRAPPER_SCHEMA = "meomeoplayer.managed-android-guest-provenance.v1"
+HOST_WRAPPER_SCHEMA = "meomeoplayer.managed-android-host-provenance.v1"
+HOST_RECEIPT_SCHEMA = "meomeoplayer.android-engine-receipt.v1"
+HOST_BUILD_SCHEMA = "meomeoplayer.android-engine-build-provenance.v1"
+HOST_SOURCE_SCHEMA = "meomeoplayer.android-engine-source-provenance.v1"
+GUEST_FORMAT_SCHEMA = "meomeoplayer.emulator-format-provenance.v1"
+
+PRODUCT = "MeoMeoPlayer"
+PRODUCT_ID = "meomeo_arm64"
+VARIANT = "userdebug"
+ABI = "arm64-v8a"
+API_LEVEL = 36
+IMAGE_PACKAGE = "system-images;android-36;meomeo;arm64-v8a"
+PACKAGE_ID = "meomeoplayer;android-16;arm64-v8a"
+DISPLAY_NAME = "MeoMeo Android"
+# These are emitted by the Android Emulator image export alongside the core
+# QEMU images.  They are part of the boot contract, not optional decoration.
+# ``system/build.prop`` is flattened to ``build.prop`` in the managed image
+# root to match the canonical emulator ZIP layout.
+HARD_BOOT_FILE_SPECS = (
+    ("verified_boot_params", "VerifiedBootParams.textproto", "VerifiedBootParams.textproto"),
+    ("advanced_features", "advancedFeatures.ini", "advancedFeatures.ini"),
+    ("encryption_key", "encryptionkey.img", "encryptionkey.img"),
+    ("kernel_cmdline", "kernel_cmdline.txt", "kernel_cmdline.txt"),
+    ("build_properties", "system/build.prop", "build.prop"),
+    ("notice", "NOTICE.txt", "NOTICE.txt"),
+)
+HARD_BOOT_DIRECTORY_SPEC = ("data", "data")
+EMULATOR_ROOT_RELATIVE = PurePosixPath("emulator") / "arm64-v8a"
+EMULATOR_INPUT_HASHES_FILENAME = "meomeoplayer-emulator-inputs.sha256"
+GUEST_PROVENANCE_FILENAME = "meomeoplayer-provenance.txt"
+GUEST_MANIFEST_FILENAME = "meomeoplayer-manifest.lock.xml"
+GUEST_SOURCE_HASHES_FILENAME = "meomeoplayer-source.sha256"
+GUEST_ARTIFACT_HASHES_FILENAME = "meomeoplayer-artifacts.sha256"
+APP_RESOURCE_PROOF_FILENAME = "meomeoplayer-app-resources.json"
+SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
+SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
+SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
+SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
+GUEST_RECORDED_PATHS = (
+    ("manifest_lock", "manifest_lock", GUEST_MANIFEST_FILENAME),
+    ("source_hashes", "source_hashes", GUEST_SOURCE_HASHES_FILENAME),
+    ("artifact_hashes", "artifact_hashes", GUEST_ARTIFACT_HASHES_FILENAME),
+    ("emulator_inputs", "emulator_inputs", EMULATOR_INPUT_HASHES_FILENAME),
+    ("app_resources", "app_resources", APP_RESOURCE_PROOF_FILENAME),
+    (
+        "safety_center_patch_report_export",
+        "safety_center_patch_report_export",
+        SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
+    ),
+)
+AOSP_TAG = "android-16.0.0_r4"
+AOSP_MANIFEST_COMMIT = "15128c9e27cfa599c48d294babd39286ee8f1426"
+AOSP_GOLDFISH_COMMIT = "f3487b53aafe47000f08501243f5924526f1809a"
+
+HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ANDROID_API_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$")
+SAFE_RELEASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,255}$")
+CHUNK_BYTES = 1024 * 1024
+MAX_INVENTORY = 100_000
+MAX_JSON_BYTES = 4 * 1024 * 1024
+
+
+class PackagingError(RuntimeError):
+    """A caller or input failed the package contract."""
+
+
+def fail(message: str) -> NoReturn:
+    raise PackagingError(message)
+
+
+def absolute(path_value: str | os.PathLike[str], label: str) -> Path:
+    path = Path(path_value).expanduser()
+    if not path.is_absolute():
+        fail(f"{label} must be an absolute path: {path}")
+    if "\x00" in os.fspath(path) or "\\" in os.fspath(path):
+        fail(f"{label} contains an unsafe path spelling: {path}")
+    return Path(os.path.abspath(os.fspath(path)))
+
+
+def resolved(path: Path) -> Path:
+    return path.resolve(strict=False)
+
+
+def is_within(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve(strict=False).relative_to(parent.resolve(strict=False))
+        return True
+    except ValueError:
+        return False
+
+
+def under_documents(path: Path) -> bool:
+    return is_within(path, Path.home() / "Documents")
+
+
+def lexists(path: Path) -> bool:
+    return os.path.lexists(path)
+
+
+def reject_symlink(path: Path, label: str) -> Path:
+    if path.is_symlink():
+        fail(f"{label} must not be a symlink: {path}")
+    return path
+
+
+def regular_file(path: Path, label: str) -> Path:
+    reject_symlink(path, label)
+    if not path.is_file():
+        fail(f"{label} is not a regular file: {path}")
+    return path
+
+
+def directory(path: Path, label: str) -> Path:
+    reject_symlink(path, label)
+    if not path.is_dir():
+        fail(f"{label} is not a directory: {path}")
+    return path
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as source:
+            for block in iter(lambda: source.read(CHUNK_BYTES), b""):
+                digest.update(block)
+    except OSError as exc:
+        fail(f"could not hash {path}: {exc}")
+    return digest.hexdigest()
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def load_json(path: Path, label: str) -> dict[str, Any]:
+    regular_file(path, label)
+    size = path.stat().st_size
+    if size > MAX_JSON_BYTES:
+        fail(f"{label} is too large ({size} bytes): {path}")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read {label} {path}: {exc}")
+    if not isinstance(value, dict):
+        fail(f"{label} must contain a JSON object: {path}")
+    return value
+
+
+def required_string(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        fail(f"{label} must be a non-empty string")
+    return value
+
+
+def required_hash(value: Any, label: str) -> str:
+    result = required_string(value, label).lower()
+    if not HASH_RE.fullmatch(result):
+        fail(f"{label} must be a SHA-256 digest")
+    return result
+
+
+def recorded_file(path_value: Any, hash_value: Any, label: str, base: Path | None = None) -> tuple[Path, str]:
+    raw = Path(required_string(path_value, f"{label}.path")).expanduser()
+    if not raw.is_absolute():
+        if base is None:
+            fail(f"{label}.path must be absolute")
+        raw = base / raw
+    path = absolute(raw, f"{label}.path")
+    regular_file(path, label)
+    expected = required_hash(hash_value, f"{label}.sha256")
+    actual = sha256_file(path)
+    if actual != expected:
+        fail(f"{label} SHA-256 mismatch: expected {expected}, got {actual}")
+    return path, actual
+
+
+def named_guest_input(path_value: Path, expected_basename: str, label: str) -> Path:
+    """Bind one explicitly supplied local guest input to its role basename."""
+    path = absolute(path_value, label)
+    if path.name != expected_basename:
+        fail(f"{label} must use basename {expected_basename!r}; got {path.name!r}")
+    return regular_file(path, label)
+
+
+def recorded_guest_path(value: Any, field: str, expected_basename: str) -> str:
+    """Validate a build-recorded path without trying to open the old host path.
+
+    Linux guest provenance is copied to the Mac together with separately
+    supplied inventories.  The recorded path is evidence from the guest, not
+    a path the Mac may follow after relocation.  We therefore validate its
+    spelling and role basename only, then bind it to the validated local input.
+    """
+    raw = required_string(value, f"guest provenance {field}")
+    if "\x00" in raw or "\\" in raw:
+        fail(f"guest provenance {field} contains an unsafe path spelling: {raw!r}")
+    candidate = PurePosixPath(raw)
+    if not candidate.is_absolute() or ".." in candidate.parts:
+        fail(f"guest provenance {field} must be an absolute path without parent traversal: {raw!r}")
+    if candidate.name != expected_basename:
+        fail(
+            f"guest provenance {field} must end with {expected_basename!r}; "
+            f"got {candidate.name!r}"
+        )
+    return raw
+
+
+def validate_app_resource_proof(
+    path: Path,
+    recorded_sha256: Any,
+    label: str = "guest APK resource proof",
+) -> tuple[Path, str, dict[str, Any]]:
+    """Validate the build-produced proof before it enters a managed package.
+
+    The APK bytes are not copied into the macOS package.  The Linux builder
+    therefore has to prove the compiled resource table and platform signer,
+    and this export gate binds that proof to the raw build provenance hash.
+    Keeping the check on the structured proof prevents a stale or handwritten
+    text marker from satisfying the export contract.
+    """
+    proof = named_guest_input(path, APP_RESOURCE_PROOF_FILENAME, label)
+    expected_hash = required_hash(recorded_sha256, f"{label}.sha256")
+    actual_hash = sha256_file(proof)
+    if actual_hash != expected_hash:
+        fail(f"{label} SHA-256 mismatch: expected {expected_hash}, got {actual_hash}")
+    try:
+        if proof.stat().st_size > 128 * 1024:
+            fail(f"{label} exceeds 128 KiB: {proof}")
+        value = json.loads(proof.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read {label} {proof}: {exc}")
+    if not isinstance(value, dict):
+        fail(f"{label} must contain a JSON object")
+    if value.get("schema") != "meomeoplayer.android-app-resource-proof.v1" or value.get("status") != "PASSED":
+        fail(f"{label} is not a passed compiled APK resource proof")
+    platform_cert = value.get("platform_cert_sha256")
+    if not isinstance(platform_cert, str) or not HASH_RE.fullmatch(platform_cert):
+        fail(f"{label} has no valid platform certificate digest")
+    apps = value.get("apps")
+    if not isinstance(apps, dict) or set(apps) != {"home", "root"}:
+        fail(f"{label} must contain exactly Home and Root app records")
+    contracts = {
+        "home": {
+            "package": "dev.meomeoplayer.home",
+            "version_code": 2026102101,
+            "version_name": "0.9.0",
+            "activity": "dev.meomeoplayer.home.MainActivity",
+            "resources": {
+                "drawable/meomeo_root",
+                "drawable/meomeo_settings",
+                "drawable/meomeo_folder",
+                "anim/meomeo_home_enter",
+                "anim/meomeo_home_exit",
+            },
+        },
+        "root": {
+            "package": "dev.meomeoplayer.root",
+            "version_code": 2026102101,
+            "version_name": "0.5.0",
+            "activity": "dev.meomeoplayer.root.MainActivity",
+            "resources": set(),
+        },
+    }
+    for role, contract in contracts.items():
+        record = apps[role]
+        if not isinstance(record, dict):
+            fail(f"{label} {role} record is not an object")
+        for field in ("apk_path", "apk_sha256", "package", "version_name", "launchable_activity", "signer_cert_sha256"):
+            if not isinstance(record.get(field), str) or not record[field]:
+                fail(f"{label} {role} record is missing {field}")
+        if not Path(record["apk_path"]).is_absolute() or not HASH_RE.fullmatch(record["apk_sha256"]):
+            fail(f"{label} {role} APK path/digest is invalid")
+        if (
+            record["package"] != contract["package"]
+            or record.get("version_code") != contract["version_code"]
+            or record["version_name"] != contract["version_name"]
+            or record["launchable_activity"] != contract["activity"]
+        ):
+            fail(f"{label} {role} package/version/activity does not match the export contract")
+        if record["signer_cert_sha256"].lower() != platform_cert.lower():
+            fail(f"{label} {role} signer does not match platform_cert_sha256")
+        if record.get("v3_verified") is not True:
+            fail(f"{label} {role} was not verified with APK Signature Scheme v3")
+        compiled = record.get("compiled_resources")
+        if not isinstance(compiled, list) or not contract["resources"].issubset(set(compiled)):
+            fail(f"{label} {role} compiled resource IDs are incomplete")
+        payloads = record.get("payload_entries")
+        if not isinstance(payloads, dict):
+            fail(f"{label} {role} has no compiled payload entry map")
+        for resource in contract["resources"]:
+            resource_type, resource_name = resource.split("/", 1)
+            expected_suffix = ".png" if resource_type == "drawable" else ".xml"
+            entry = payloads.get(resource)
+            if not isinstance(entry, str) or not entry.startswith(f"res/{resource_type}") or Path(entry).name != resource_name + expected_suffix:
+                fail(f"{label} {role} is missing payload for {resource}")
+    if apps["home"]["signer_cert_sha256"].lower() != apps["root"]["signer_cert_sha256"].lower():
+        fail(f"{label} Home and Root signer certificates differ")
+    return proof, actual_hash, value
+
+
+def parse_key_value_file(path: Path, label: str) -> dict[str, str]:
+    regular_file(path, label)
+    result: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        fail(f"could not read {label} {path}: {exc}")
+    for line in lines:
+        if not line or line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        result[key.strip()] = value.strip()
+    return result
+
+
+def parse_android_api_version(value: str, label: str) -> tuple[int, int | None]:
+    """Parse the Android API spelling used by ``source.properties``.
+
+    Android 16 has a minor API level (for example ``36.1``).  The managed
+    image identity still binds to the major SDK API (36), so callers must
+    retain the raw spelling while comparing the parsed major/minor pair.
+    Leading zeroes, suffixes, and additional components are rejected rather
+    than silently normalized.
+    """
+    match = ANDROID_API_VERSION_RE.fullmatch(value)
+    if match is None:
+        fail(f"{label} must be a decimal Android API version in major[.minor] form; got {value!r}")
+    major = int(match.group(1))
+    minor = int(match.group(2)) if match.group(2) is not None else None
+    return major, minor
+
+
+def validate_api_version_binding(
+    source_properties: dict[str, str],
+    label: str,
+    build_properties_path: Path | None = None,
+) -> None:
+    """Bind source metadata to the base and full SDK values in ``build.prop``.
+
+    ``AndroidVersion.ApiLevel`` is the package metadata spelling and may be
+    ``36`` or ``36.1``.  ``ro.build.version.sdk`` is the major SDK value,
+    while ``ro.build.version.sdk_full`` carries the minor level when one is
+    present.  This keeps API 36.1 intact and rejects a source metadata file
+    paired with a different minor or major SDK.
+    """
+    raw_source = source_properties.get("AndroidVersion.ApiLevel")
+    if raw_source is None:
+        fail(f"{label} AndroidVersion.ApiLevel must be present")
+    source_major, source_minor = parse_android_api_version(raw_source, f"{label} AndroidVersion.ApiLevel")
+    if source_major != API_LEVEL:
+        fail(
+            f"{label} AndroidVersion.ApiLevel major must be {API_LEVEL}; "
+            f"got {source_major} from {raw_source!r}"
+        )
+    if build_properties_path is None:
+        return
+
+    build = parse_key_value_file(build_properties_path, f"{label} build properties")
+    base_values = [
+        (key, build[key])
+        for key in ("ro.build.version.sdk", "ro.system.build.version.sdk")
+        if key in build
+    ]
+    if not base_values:
+        fail(
+            f"{label} build properties must include ro.build.version.sdk or "
+            "ro.system.build.version.sdk to bind AndroidVersion.ApiLevel"
+        )
+    parsed_base: list[tuple[str, int]] = []
+    for key, raw in base_values:
+        major, minor = parse_android_api_version(raw, f"{label} build property {key}")
+        if minor is not None:
+            fail(f"{label} build property {key} must contain the base major API only; got {raw!r}")
+        if major != API_LEVEL:
+            fail(f"{label} build property {key} must be {API_LEVEL}; got {raw!r}")
+        parsed_base.append((key, major))
+    if len({major for _key, major in parsed_base}) != 1:
+        fail(f"{label} build properties disagree on the base SDK API")
+
+    full_values = [
+        (key, build[key])
+        for key in ("ro.build.version.sdk_full", "ro.system.build.version.sdk_full")
+        if key in build
+    ]
+    if source_minor is not None and not full_values:
+        fail(
+            f"{label} build properties must include ro.build.version.sdk_full or "
+            "ro.system.build.version.sdk_full for a minor Android API"
+        )
+    parsed_full: list[tuple[str, int, int | None, str]] = []
+    for key, raw in full_values:
+        major, minor = parse_android_api_version(raw, f"{label} build property {key}")
+        if major != API_LEVEL:
+            fail(f"{label} build property {key} must have major API {API_LEVEL}; got {raw!r}")
+        parsed_full.append((key, major, minor, raw))
+    if len({(major, minor, raw) for _key, major, minor, raw in parsed_full}) > 1:
+        fail(f"{label} build properties disagree on the full SDK API")
+    if parsed_full:
+        _key, _major, full_minor, full_raw = parsed_full[0]
+        if source_minor is None:
+            if full_minor not in (None, 0):
+                fail(
+                    f"{label} AndroidVersion.ApiLevel {raw_source!r} does not identify "
+                    f"the full SDK API {full_raw!r}"
+                )
+        elif full_raw != raw_source:
+            fail(
+                f"{label} AndroidVersion.ApiLevel {raw_source!r} does not match "
+                f"the full SDK API {full_raw!r}"
+            )
+
+
+def validate_source_properties_input(
+    path: Path,
+    label: str,
+    build_properties_path: Path | None = None,
+) -> dict[str, str]:
+    """Validate the upstream source-built metadata before packaging it.
+
+    AOSP's goldfish ``emu_img_zip`` rule expands the standard ARM64 system
+    image template.  That template identifies a normal AOSP image with
+    ``SystemImage.TagId=default`` and normally has no ``Pkg.Path`` field.  It
+    is still the correct source-built input when the surrounding product and
+    provenance identify ``meomeo_arm64``.  SDK/GMS tags remain rejected here;
+    the package writer adds the managed MeoMeo tag below after this check.
+    """
+    properties = parse_key_value_file(path, label)
+    if properties.get("SystemImage.Abi") != ABI:
+        fail(f"{label} SystemImage.Abi must be {ABI!r}; got {properties.get('SystemImage.Abi')!r}")
+    validate_api_version_binding(properties, label, build_properties_path)
+    tag = properties.get("SystemImage.TagId")
+    if tag not in {None, "default", "meomeo"}:
+        fail(f"{label} has an unsupported system-image tag {tag!r}")
+    package_path = properties.get("Pkg.Path")
+    if package_path is not None and package_path != IMAGE_PACKAGE:
+        fail(f"{label} Pkg.Path must be {IMAGE_PACKAGE!r} when present; got {package_path!r}")
+    return properties
+
+
+MANAGED_SOURCE_PROPERTY_OVERRIDES = {
+    "Pkg.Desc": "MeoMeoPlayer Android 16 ARM64",
+    "Pkg.Path": IMAGE_PACKAGE,
+    "SystemImage.TagId": "meomeo",
+    "SystemImage.TagDisplay": "MeoMeo Android",
+    "SystemImage.Source": "meomeoplayer-aosp-product",
+}
+
+
+def write_managed_source_properties(
+    source: Path,
+    destination: Path,
+    label: str,
+    build_properties_path: Path | None = None,
+) -> None:
+    """Write package metadata with an explicit MeoMeo identity.
+
+    The source file is retained as a hashed input under the emulator export;
+    this output is the package-facing metadata consumed by the loader.  Only
+    identity fields are normalized.  Other AOSP fields, such as dependency or
+    GPU metadata, are preserved verbatim for the emulator runtime.
+    """
+    if build_properties_path is None:
+        candidate = source.parent / "build.prop"
+        if lexists(candidate):
+            build_properties_path = candidate
+    validate_source_properties_input(source, label, build_properties_path)
+    regular_file(source, label)
+    try:
+        lines = source.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        fail(f"could not read {label} {source}: {exc}")
+    output: list[str] = []
+    override_keys = set(MANAGED_SOURCE_PROPERTY_OVERRIDES)
+    for line in lines:
+        key = line.split("=", 1)[0].strip() if "=" in line else None
+        if key in override_keys:
+            continue
+        output.append(line)
+    output.extend(f"{key}={value}" for key, value in MANAGED_SOURCE_PROPERTY_OVERRIDES.items())
+    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    destination.write_text("\n".join(output) + "\n", encoding="utf-8")
+    os.chmod(destination, 0o644)
+
+
+def parse_hash_inventory(path: Path, label: str) -> dict[str, str]:
+    regular_file(path, label)
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2 or not HASH_RE.fullmatch(parts[0]):
+            fail(f"{label} has an invalid hash line: {line!r}")
+        digest, name = parts
+        result[Path(name.strip().lstrip("*" )).name] = digest.lower()
+    if not result:
+        fail(f"{label} is empty")
+    return result
+
+
+def parse_emulator_input_inventory(path: Path, label: str = "emulator input hashes") -> dict[str, str]:
+    """Parse the hash list emitted from inside PRODUCT_OUT/emulator.
+
+    The final Linux builder writes paths such as ``./arm64-v8a/system.img``
+    and currently emits the same line twice while assembling the report.  A
+    duplicate with the same digest is harmless; conflicting duplicates are a
+    provenance failure.  The returned keys are relative to the ABI root, for
+    example ``system.img`` or ``data/userdata.img``.
+    """
+    regular_file(path, label)
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2 or not HASH_RE.fullmatch(parts[0]):
+            fail(f"{label} has an invalid hash line: {line!r}")
+        raw_name = parts[1].strip()
+        if raw_name.startswith("./"):
+            raw_name = raw_name[2:]
+        candidate = PurePosixPath(raw_name)
+        if candidate.is_absolute() or "\\" in raw_name or ".." in candidate.parts:
+            fail(f"{label} contains an unsafe path: {raw_name!r}")
+        parts_tuple = candidate.parts
+        if parts_tuple[:1] != ("arm64-v8a",) or len(parts_tuple) == 1:
+            fail(f"{label} path must be under arm64-v8a: {raw_name!r}")
+        relative = PurePosixPath(*parts_tuple[1:]).as_posix()
+        digest = parts[0].lower()
+        previous = result.get(relative)
+        if previous is not None and previous != digest:
+            fail(f"{label} contains conflicting hashes for {relative}")
+        result[relative] = digest
+    if not result:
+        fail(f"{label} is empty")
+    return result
+
+
+def validate_emulator_input_tree(root: Path, hashes: dict[str, str]) -> None:
+    """Bind every regular canonical emulator input to its separate inventory."""
+    root = directory(root, "canonical emulator input root")
+    seen: set[str] = set()
+    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = sorted(dirs)
+        files[:] = sorted(files)
+        for name in files:
+            source = current_path / name
+            if source.is_symlink():
+                fail(f"canonical emulator input tree contains a symlink: {source}")
+            regular_file(source, "canonical emulator input")
+            relative = source.relative_to(root).as_posix()
+            expected = hashes.get(relative)
+            if expected is None:
+                fail(f"emulator input hash record does not contain {relative}")
+            actual = sha256_file(source)
+            if actual != expected:
+                fail(f"canonical emulator input {relative} SHA-256 mismatch: expected {expected}, got {actual}")
+            seen.add(relative)
+    missing = sorted(set(hashes) - seen)
+    if missing:
+        fail(f"emulator input hash record names missing files: {missing[0]}")
+
+
+def canonical_emulator_context(
+    product_out: Path,
+    supplied_hashes: Path | None,
+) -> tuple[Path | None, dict[str, str], Path | None]:
+    """Locate the final builder's emulator/arm64-v8a export, if present."""
+    root = product_out / EMULATOR_ROOT_RELATIVE
+    if not lexists(root):
+        return None, {}, None
+    directory(root, "canonical emulator input root")
+    inventory_path = named_guest_input(
+        supplied_hashes or (product_out / EMULATOR_INPUT_HASHES_FILENAME),
+        EMULATOR_INPUT_HASHES_FILENAME,
+        "emulator input hashes",
+    )
+    hashes = parse_emulator_input_inventory(inventory_path)
+    validate_emulator_input_tree(root, hashes)
+    validate_source_properties_input(
+        root / "source.properties",
+        "canonical emulator source.properties",
+        root / "build.prop",
+    )
+    return root, hashes, inventory_path
+
+
+GUEST_SOURCE_TREE_PATHS = {
+    "overlay": "GuestOS/device/meomeo/meomeo_arm64",
+    "guest-home": "GuestTools/MeoMeoHome",
+    "guest-root": "GuestTools/MeoMeoRoot",
+    "systemui": "GuestOS/systemui",
+}
+GUEST_SOURCE_FILE_PATHS = {
+    "safety-center-patch-script": "Scripts/patch-guest-safety-center.py",
+    "safety-center-patch-report": ".meomeoplayer-safety-center-patch.json",
+    "safety-center-patch-report-export": SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
+    "safety-center-config": SAFETY_CENTER_CONFIG_RELATIVE,
+    "safety-center-strings": SAFETY_CENTER_STRINGS_RELATIVE,
+    "goldfish-emu-img-zip-base": "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk@HEAD",
+    "goldfish-emu-img-zip-patched": "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk",
+    "goldfish-emu-img-zip-patch": "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk.meomeoplayer.patch",
+}
+GUEST_SOURCE_SUFFIX_PATHS = {
+    "safety-center-patch-script",
+    "safety-center-patch-report",
+    "safety-center-patch-report-export",
+}
+
+
+def _validate_guest_source_path(role: str, raw_path: str, expected_suffix: str) -> None:
+    """Validate a producer path while retaining it exactly as recorded.
+
+    The tree records contain the builder's absolute Linux paths, while
+    the goldfish records intentionally contain repository-relative paths.  We
+    validate the role-specific suffix instead of rewriting either form or
+    checking the old remote path on the Mac.
+    """
+    if not raw_path or "\x00" in raw_path or "\\" in raw_path or any(character.isspace() for character in raw_path):
+        fail(f"guest source hashes has an unsafe path for {role}: {raw_path!r}")
+    path = PurePosixPath(raw_path)
+    if ".." in path.parts or "." in path.parts:
+        fail(f"guest source hashes has an unsafe path for {role}: {raw_path!r}")
+    if role in GUEST_SOURCE_TREE_PATHS or role in GUEST_SOURCE_SUFFIX_PATHS:
+        if not (raw_path == expected_suffix or raw_path.endswith("/" + expected_suffix)):
+            fail(f"guest source hashes has an unexpected {role} path: {raw_path!r}")
+        return
+    if raw_path != expected_suffix:
+        fail(f"guest source hashes has an unexpected {role} path: {raw_path!r}")
+
+
+def parse_guest_source_inventory(path: Path) -> dict[str, str]:
+    """Parse the typed records emitted by ``build-android-guest.sh``.
+
+    Tree hashes identify the product, apps and SystemUI source roots. The Safety Center
+    records identify the exact patch helper, its raw and exported receipts,
+    and the two patched AOSP resources.  The goldfish records identify the
+    pinned upstream file at ``HEAD``, the patched file, and the exact patch
+    payload.  Paths are checked for their role-specific spelling but are
+    never replaced with a local or synthetic path.
+    """
+    regular_file(path, "guest source hashes")
+    result: dict[str, str] = {}
+    expected_paths = {**GUEST_SOURCE_TREE_PATHS, **GUEST_SOURCE_FILE_PATHS}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        fail(f"could not read guest source hashes {path}: {exc}")
+    for raw_line in lines:
+        if not raw_line:
+            continue
+        if raw_line != raw_line.strip():
+            fail(f"guest source hashes has an invalid line: {raw_line!r}")
+        parts = raw_line.split(maxsplit=2)
+        if len(parts) != 3:
+            fail(f"guest source hashes has an invalid line: {raw_line!r}")
+        role, digest, recorded_path = parts
+        expected_suffix = expected_paths.get(role)
+        if expected_suffix is None or not HASH_RE.fullmatch(digest):
+            fail(f"guest source hashes has an invalid line: {raw_line!r}")
+        if role in result:
+            fail(f"guest source hashes contains a duplicate record: {role}")
+        _validate_guest_source_path(role, recorded_path, expected_suffix)
+        result[role] = digest.lower()
+    missing = sorted(set(expected_paths) - set(result))
+    if missing:
+        fail(f"guest source hashes is missing record: {missing[0]}")
+    return result
+
+
+def validate_safety_center_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the exported Safety Center receipt against build inventories.
+
+    The builder keeps the raw receipt in the AOSP checkout and copies the same
+    bytes into PRODUCT_OUT.  The package carries only that exported receipt,
+    while this gate binds its digest to the source inventory, artifact
+    inventory, and raw provenance.  The two patched resource hashes are then
+    checked against the receipt's own source records.  The patch helper hash is
+    retained in the source inventory and wrapper input bindings; newer receipts
+    may additionally expose ``patch_script_sha256`` and are checked when
+    present, without changing the existing v1 receipt shape.
+    """
+    receipt = named_guest_input(path, SAFETY_CENTER_PATCH_RECEIPT_FILENAME, "Safety Center patch receipt")
+    actual_receipt_sha = sha256_file(receipt)
+    recorded_export_sha = required_hash(
+        guest_fields.get("safety_center_patch_report_export_sha256"),
+        "guest provenance safety_center_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != recorded_export_sha:
+        fail(
+            "Safety Center patch receipt export SHA-256 mismatch: "
+            f"expected {recorded_export_sha}, got {actual_receipt_sha}"
+        )
+    inventory_export_sha = required_hash(
+        source_records.get("safety-center-patch-report-export"),
+        "guest source hashes safety-center-patch-report-export",
+    )
+    if actual_receipt_sha != inventory_export_sha:
+        fail(
+            "Safety Center patch receipt does not match the source inventory: "
+            f"expected {inventory_export_sha}, got {actual_receipt_sha}"
+        )
+    artifact_export_sha = artifact_hashes.get(SAFETY_CENTER_PATCH_RECEIPT_FILENAME)
+    if artifact_export_sha is None:
+        fail(
+            "guest artifact hashes is missing "
+            f"{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}"
+        )
+    if actual_receipt_sha != artifact_export_sha:
+        fail(
+            "Safety Center patch receipt does not match the artifact inventory: "
+            f"expected {artifact_export_sha}, got {actual_receipt_sha}"
+        )
+
+    for role, field in (
+        ("safety-center-patch-script", "safety_center_patch_script_sha256"),
+        ("safety-center-patch-report", "safety_center_patch_report_sha256"),
+        ("safety-center-config", "safety_center_config_sha256"),
+        ("safety-center-strings", "safety_center_strings_sha256"),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field),
+            f"guest provenance {field}",
+        )
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    value = load_json(receipt, "Safety Center patch receipt")
+    if value.get("schema") != SAFETY_CENTER_PATCH_RECEIPT_SCHEMA:
+        fail(
+            "Safety Center patch receipt has an unsupported schema: "
+            f"{value.get('schema')!r}"
+        )
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("Safety Center patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("Safety Center patch receipt has an unexpected AOSP tag")
+
+    source = value.get("source")
+    if not isinstance(source, list) or len(source) != 2:
+        fail("Safety Center patch receipt must contain exactly two source records")
+    expected_sources = {
+        SAFETY_CENTER_CONFIG_RELATIVE: "safety-center-config",
+        SAFETY_CENTER_STRINGS_RELATIVE: "safety-center-strings",
+    }
+    seen_paths: set[str] = set()
+    for item in source:
+        if not isinstance(item, dict):
+            fail("Safety Center patch receipt has a malformed source record")
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or raw_path not in expected_sources:
+            fail(f"Safety Center patch receipt has an unexpected source path: {raw_path!r}")
+        if raw_path in seen_paths:
+            fail(f"Safety Center patch receipt contains a duplicate source: {raw_path}")
+        seen_paths.add(raw_path)
+        role = expected_sources[raw_path]
+        patched_hash = required_hash(
+            item.get("patched_sha256"),
+            f"Safety Center patch receipt {raw_path}.patched_sha256",
+        )
+        expected_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        if patched_hash != expected_hash:
+            fail(
+                f"Safety Center patch receipt {raw_path} hash does not match "
+                f"source role {role}: expected {expected_hash}, got {patched_hash}"
+            )
+        required_hash(
+            item.get("original_sha256"),
+            f"Safety Center patch receipt {raw_path}.original_sha256",
+        )
+        required_hash(
+            item.get("observed_before_sha256"),
+            f"Safety Center patch receipt {raw_path}.observed_before_sha256",
+        )
+        if item.get("state") not in {"applied", "already_applied"}:
+            fail(f"Safety Center patch receipt {raw_path} has an invalid state")
+    if seen_paths != set(expected_sources):
+        fail("Safety Center patch receipt does not cover both patched resources")
+
+    optional_script_hash = value.get("patch_script_sha256")
+    if optional_script_hash is not None:
+        if required_hash(optional_script_hash, "Safety Center patch receipt patch_script_sha256") != source_records["safety-center-patch-script"]:
+            fail("Safety Center patch receipt patch_script_sha256 does not match the source helper")
+    return value
+
+
+def require_guest_provenance(
+    product_out: Path,
+    supplied: Path | None,
+    google_input_sha256: str | None = None,
+) -> tuple[Path, dict[str, str], str]:
+    path = named_guest_input(
+        supplied or (product_out / GUEST_PROVENANCE_FILENAME),
+        GUEST_PROVENANCE_FILENAME,
+        "guest provenance",
+    )
+    fields = parse_key_value_file(path, "guest provenance")
+    expected = {
+        "status": "BUILT_NOT_BOOT_VERIFIED",
+        "source_tag": AOSP_TAG,
+        "manifest_commit": AOSP_MANIFEST_COMMIT,
+        "goldfish_commit": AOSP_GOLDFISH_COMMIT,
+        "product": PRODUCT_ID,
+        "lunch": "meomeo_arm64 aosp_current userdebug",
+        "play_integrity": "not verified",
+    }
+    for key, value in expected.items():
+        if fields.get(key) != value:
+            fail(f"guest provenance {key} must be {value!r}; got {fields.get(key)!r}")
+    recorded_guest_path(fields.get("app_resources"), "app_resources", APP_RESOURCE_PROOF_FILENAME)
+    required_hash(fields.get("app_resources_sha256"), "guest provenance app_resources_sha256")
+    recorded_guest_path(
+        fields.get("safety_center_patch_report_export"),
+        "safety_center_patch_report_export",
+        SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
+    )
+    required_hash(
+        fields.get("safety_center_patch_report_export_sha256"),
+        "guest provenance safety_center_patch_report_export_sha256",
+    )
+    root_record = fields.get("root", "")
+    # This is a source-build contract, not a label the packager may invent.
+    # Keep the positive route at the beginning so text such as "not
+    # meomeorootd" cannot satisfy the check merely by containing the token.
+    if not root_record.startswith("meomeorootd plus app-facing su"):
+        fail("guest provenance must identify meomeorootd plus the app-facing su root route")
+    if google_input_sha256 is not None:
+        if fields.get("google_bundle_status") != "PREBAKED_IN_GUEST":
+            fail("--google-bundle requires guest provenance google_bundle_status=PREBAKED_IN_GUEST; it cannot be sideloaded at package time")
+        play_store = fields.get("play_store", "")
+        if play_store not in {"prebaked in guest", "operator-provided bundle staged and lineage-validated", "included in guest"}:
+            fail("Google package export requires guest provenance play_store to identify a prebaked guest component")
+        recorded_google_hash = required_hash(fields.get("google_bundle_sha256"), "guest provenance google_bundle_sha256")
+        if recorded_google_hash != google_input_sha256:
+            fail("guest provenance Google bundle hash does not match --google-bundle")
+    else:
+        if fields.get("play_store") != "not included":
+            fail("engineering export without Google requires guest provenance play_store=not included")
+        if fields.get("google_bundle_status") == "PREBAKED_IN_GUEST":
+            fail("guest provenance says Google is prebaked, but --google-bundle was not supplied for hash verification")
+    return path, fields, sha256_file(path)
+
+
+def require_guest_supporting_provenance(product_out: Path, args: argparse.Namespace) -> tuple[Path, Path, Path, dict[str, str], Path]:
+    lock = named_guest_input(
+        args.guest_manifest or (product_out / GUEST_MANIFEST_FILENAME),
+        GUEST_MANIFEST_FILENAME,
+        "guest locked manifest",
+    )
+    source = named_guest_input(
+        args.guest_source_hashes or (product_out / GUEST_SOURCE_HASHES_FILENAME),
+        GUEST_SOURCE_HASHES_FILENAME,
+        "guest source hashes",
+    )
+    artifacts = named_guest_input(
+        args.guest_artifact_hashes or (product_out / GUEST_ARTIFACT_HASHES_FILENAME),
+        GUEST_ARTIFACT_HASHES_FILENAME,
+        "guest artifact hashes",
+    )
+    app_resources = named_guest_input(
+        args.guest_app_resources or (product_out / APP_RESOURCE_PROOF_FILENAME),
+        APP_RESOURCE_PROOF_FILENAME,
+        "guest APK resource proof",
+    )
+    if not lock.read_text(encoding="utf-8", errors="replace").lstrip().startswith("<?xml") and "<manifest" not in lock.read_text(encoding="utf-8", errors="replace"):
+        fail("guest locked manifest is not a repo manifest XML file")
+    lock_text = lock.read_text(encoding="utf-8", errors="replace")
+    if AOSP_GOLDFISH_COMMIT not in lock_text:
+        fail("guest locked manifest does not contain the pinned goldfish revision")
+    parse_guest_source_inventory(source)
+    artifact_hashes = parse_hash_inventory(artifacts, "guest artifact hashes")
+    return lock, source, artifacts, artifact_hashes, app_resources
+
+
+def reject_sdk_like_input(path: Path, label: str) -> None:
+    lower_parts = {part.lower() for part in path.parts}
+    if "system-images" in lower_parts:
+        fail(f"{label} looks like an official SDK system-image package; it cannot be relabeled as MeoMeo Android: {path}")
+    package_xml = path / "package.xml"
+    if package_xml.is_file() or package_xml.is_symlink():
+        fail(f"{label} contains an SDK package.xml; it cannot be relabeled as MeoMeo Android: {path}")
+    source_properties = path / "source.properties"
+    if source_properties.is_file() and not source_properties.is_symlink():
+        text = source_properties.read_text(encoding="utf-8", errors="replace")
+        tag = next((line.split("=", 1)[1].strip() for line in text.splitlines() if line.startswith("SystemImage.TagId=") and "=" in line), None)
+        if tag is not None and tag not in {"default", "meomeo"}:
+            fail(f"{label} has an official SDK source.properties tag {tag!r}; it cannot be relabeled as MeoMeo Android")
+
+
+def validate_guest_product(
+    product_out: Path,
+    fields: dict[str, str],
+    effective_inputs: dict[str, Path],
+) -> dict[str, dict[str, str]]:
+    """Bind guest-recorded Linux paths to validated local files.
+
+    The raw provenance is copied unchanged, so its absolute Linux paths remain
+    useful build evidence.  They are never reopened on the Mac.  Each role is
+    instead bound to the explicit local file (or the exact product-root
+    basename default) that was validated by the supporting inventory checks.
+    """
+    reject_sdk_like_input(product_out, "guest product output")
+    try:
+        product_out.resolve(strict=True).relative_to((product_out.parent / "out" / "target" / "product").resolve(strict=False))
+    except ValueError:
+        # Linux builders may export the product output into a run-scoped
+        # directory.  The provenance fields and image hash checks are the
+        # authoritative identity; path spelling alone is not.
+        pass
+    bindings: dict[str, dict[str, str]] = {}
+    for role, field, expected_basename in GUEST_RECORDED_PATHS:
+        recorded = recorded_guest_path(fields.get(field), field, expected_basename)
+        effective = effective_inputs.get(role)
+        if effective is None:
+            fail(f"guest provenance {field} has no validated local relocation")
+        local = named_guest_input(effective, expected_basename, f"effective guest {role}")
+        bindings[role] = {
+            "recorded_path": recorded,
+            "effective_path": str(local),
+            "sha256": sha256_file(local),
+        }
+    return bindings
+
+
+def validate_image_hash(name: str, path: Path, artifact_hashes: dict[str, str]) -> str:
+    regular_file(path, f"guest image {name}")
+    expected = artifact_hashes.get(path.name)
+    if expected is None:
+        fail(f"guest artifact hash record does not contain {path.name}")
+    actual = sha256_file(path)
+    if actual != expected:
+        fail(f"guest image {path.name} SHA-256 mismatch: expected {expected}, got {actual}")
+    return actual
+
+
+def image_inputs(
+    product_out: Path,
+    artifact_hashes: dict[str, str],
+    format_root: Path | None,
+    guest_sha: str,
+    emulator_root: Path | None = None,
+    emulator_hashes: dict[str, str] | None = None,
+) -> dict[str, tuple[Path, str, str]]:
+    """Return role -> (source path, hash, source label).
+
+    The AOSP product output is accepted directly only when it contains the
+    explicit QEMU composite images.  A raw ``system.img`` is never promoted
+    to a complete emulator system by this script.
+    """
+    if format_root is None and emulator_root is not None:
+        hashes = emulator_hashes or {}
+        reject_sdk_like_input(emulator_root, "canonical emulator input root")
+        source_properties = emulator_root / "source.properties"
+        if not source_properties.is_file() or source_properties.is_symlink():
+            fail("canonical emulator input root is missing source.properties")
+        canonical = {
+            "kernel": emulator_root / "kernel-ranchu",
+            "ramdisk": emulator_root / "ramdisk.img",
+            "system": emulator_root / "system.img",
+            "vendor": emulator_root / "vendor.img",
+        }
+        result: dict[str, tuple[Path, str, str]] = {}
+        for role, source in canonical.items():
+            relative = source.relative_to(emulator_root).as_posix()
+            expected = hashes.get(relative)
+            if expected is None:
+                fail(f"emulator input hash record does not contain {relative}")
+            actual = sha256_file(source)
+            if actual != expected:
+                fail(f"canonical emulator image {relative} SHA-256 mismatch")
+            result[role] = (source, actual, "aosp-emulator-export")
+        userdata = product_out / "userdata.img"
+        result["userdata"] = (userdata, validate_image_hash("userdata", userdata, artifact_hashes), "aosp-product-artifact")
+        return result
+
+    direct = {
+        "kernel": product_out / "kernel-ranchu",
+        "ramdisk": product_out / "ramdisk-qemu.img",
+        "system": product_out / "system-qemu.img",
+        "vendor": product_out / "vendor-qemu.img",
+        "userdata": product_out / "userdata.img",
+    }
+    if all(path.is_file() and not path.is_symlink() for path in direct.values()):
+        return {
+            role: (path, validate_image_hash(role, path, artifact_hashes), "aosp-product-composite")
+            for role, path in direct.items()
+        }
+    if format_root is None and ((product_out / "system.img").is_file() or (product_out / "ramdisk.img").is_file() or (product_out / "vendor.img").is_file()):
+        fail("AOSP product output has only raw system.img/ramdisk.img/vendor.img; export system-qemu.img, ramdisk-qemu.img, and vendor-qemu.img or provide a prevalidated emulator-format root")
+    if format_root is None:
+        fail("guest product output lacks the required composite QEMU images and no --emulator-format-root was supplied")
+
+    root = directory(absolute(format_root, "emulator-format root"), "emulator-format root")
+    reject_sdk_like_input(root, "emulator-format root")
+    provenance_path = root / "emulator-format-provenance.json"
+    record = load_json(provenance_path, "emulator-format provenance")
+    if record.get("schema") != GUEST_FORMAT_SCHEMA:
+        fail(f"unsupported emulator-format provenance schema: {record.get('schema')!r}")
+    if record.get("status") != "passed" or record.get("product") != PRODUCT:
+        fail("emulator-format provenance is not a passed MeoMeoPlayer product record")
+    if record.get("guest_provenance_sha256", "").lower() != guest_sha:
+        fail("emulator-format provenance is for a different guest provenance file")
+    if record.get("origin") != "aosp_meomeo_product":
+        fail("emulator-format provenance does not identify the AOSP MeoMeo product")
+    images = record.get("images")
+    if not isinstance(images, dict):
+        fail("emulator-format provenance must contain an images object")
+    result: dict[str, tuple[Path, str, str]] = {}
+    for role in ("kernel", "ramdisk", "system", "vendor", "userdata"):
+        item = images.get(role)
+        if not isinstance(item, dict):
+            fail(f"emulator-format provenance is missing image role {role}")
+        filename = required_string(item.get("path"), f"emulator-format images.{role}.path")
+        if Path(filename).is_absolute() or "\\" in filename or ".." in Path(filename).parts:
+            fail(f"emulator-format image path is unsafe for {role}: {filename}")
+        source = root / Path(filename)
+        if not is_within(source, root):
+            fail(f"emulator-format image path escapes its root: {filename}")
+        expected = required_hash(item.get("sha256"), f"emulator-format images.{role}.sha256")
+        regular_file(source, f"emulator-format image {role}")
+        actual = sha256_file(source)
+        if actual != expected:
+            fail(f"emulator-format image {role} SHA-256 mismatch")
+        result[role] = (source, actual, "prevalidated-emulator-format")
+    return result
+
+
+def _boot_input_roots(product_out: Path, format_root: Path | None) -> list[tuple[Path, str]]:
+    """Return candidate roots for the canonical emulator ZIP assets.
+
+    A direct AOSP product normally places the files at PRODUCT_OUT.  A Linux
+    export job may stage the same files under ``emulator/arm64-v8a`` or pass
+    that staged directory as ``--emulator-format-root``.  A prevalidated root
+    is self-contained: falling back to PRODUCT_OUT would silently combine its
+    images with support files from a different export.  The paths are fixed
+    relative names; no caller-controlled path is accepted here.
+    """
+    if format_root is not None:
+        return [
+            (format_root, "prevalidated-emulator-format"),
+            (format_root / "emulator" / "arm64-v8a", "prevalidated-emulator-format-staging"),
+        ]
+    return [
+        (product_out, "aosp-product-composite"),
+        (product_out / "emulator" / "arm64-v8a", "aosp-product-staging"),
+    ]
+
+
+def _find_boot_input(relative: str, roots: list[tuple[Path, str]], label: str) -> tuple[Path, Path, str]:
+    for root, source_kind in roots:
+        candidate = root / PurePosixPath(relative)
+        if lexists(candidate):
+            return candidate, root, source_kind
+    fail(f"guest export is missing required {label}: {relative}")
+
+
+def _format_boot_input_hashes(format_root: Path | None) -> dict[str, tuple[str, str, int | None]]:
+    """Read optional hard-boot hashes from a prevalidated export record.
+
+    Direct product files are checked against the AOSP artifact inventory.  A
+    separately exported emulator root has no AOSP artifact inventory beside
+    it, so its provenance must carry the same per-asset hash records.  This
+    keeps the format-root escape hatch tied to the exact staged files.
+    """
+    if format_root is None:
+        return {}
+    record_path = format_root / "emulator-format-provenance.json"
+    if not record_path.is_file() or record_path.is_symlink():
+        return {}
+    record = load_json(record_path, "emulator-format provenance")
+    raw = record.get("boot_inputs")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        fail("emulator-format provenance boot_inputs must be an object")
+    result: dict[str, tuple[str, str, int | None]] = {}
+    for role, item in raw.items():
+        if not isinstance(role, str) or not isinstance(item, dict):
+            fail("emulator-format provenance boot_inputs has an invalid record")
+        relative = required_string(item.get("path"), f"emulator-format boot_inputs.{role}.path")
+        if Path(relative).is_absolute() or "\\" in relative or ".." in Path(relative).parts:
+            fail(f"emulator-format boot input path is unsafe for {role}: {relative}")
+        digest = required_hash(item.get("sha256"), f"emulator-format boot_inputs.{role}.sha256")
+        count_value = item.get("entry_count")
+        if count_value is not None and (not isinstance(count_value, int) or count_value < 0):
+            fail(f"emulator-format boot_inputs.{role}.entry_count must be a non-negative integer")
+        result[role] = (relative, digest, count_value)
+    return result
+
+
+def _boot_hash_for(
+    role: str,
+    source: Path,
+    source_root: Path,
+    product_out: Path,
+    artifact_hashes: dict[str, str],
+    format_root: Path | None,
+    format_hashes: dict[str, tuple[str, str, int | None]],
+) -> str:
+    if format_root is not None and is_within(source, format_root):
+        record = format_hashes.get(role)
+        if record is None:
+            fail(f"emulator-format provenance is missing hard boot input {role}")
+        relative, expected, _ = record
+        if source != format_root / PurePosixPath(relative):
+            fail(f"emulator-format provenance path does not match hard boot input {role}")
+        return expected
+    expected = artifact_hashes.get(source.name)
+    if expected is None:
+        fail(f"guest artifact hash record does not contain required hard boot input {source.name}")
+    return expected
+
+
+def hard_boot_inputs(
+    product_out: Path,
+    artifact_hashes: dict[str, str],
+    format_root: Path | None,
+    emulator_root: Path | None = None,
+    emulator_hashes: dict[str, str] | None = None,
+) -> dict[str, tuple[Path, str, str, int | None]]:
+    """Validate and return the canonical emulator ZIP support assets.
+
+    The result maps a stable role to ``(source, sha256, source_kind,
+    entry_count)``.  ``entry_count`` is used for the ``data/`` tree and is
+    ``None`` for regular files.  Every regular input file is hash-checked
+    before it is copied into the package.
+    """
+    if format_root is None and emulator_root is not None:
+        hashes = emulator_hashes or {}
+        result: dict[str, tuple[Path, str, str, int | None]] = {}
+        for role, _legacy_relative, destination in HARD_BOOT_FILE_SPECS:
+            source = emulator_root / PurePosixPath(destination)
+            relative = source.relative_to(emulator_root).as_posix()
+            expected = hashes.get(relative)
+            if expected is None:
+                fail(f"emulator input hash record does not contain {relative}")
+            regular_file(source, f"canonical emulator hard boot input {role}")
+            actual = sha256_file(source)
+            if actual != expected:
+                fail(f"canonical emulator hard boot input {relative} SHA-256 mismatch")
+            result[role] = (source, actual, "aosp-emulator-export", None)
+
+        data_source = emulator_root / "data"
+        directory(data_source, "canonical emulator hard boot data directory")
+        data_digest, data_entries, _ = external_input_digest(data_source)
+        for member in sorted(data_source.rglob("*")):
+            if member.is_dir():
+                continue
+            if member.is_symlink():
+                fail(f"canonical emulator data tree contains a symlink: {member}")
+            relative = member.relative_to(emulator_root).as_posix()
+            expected = hashes.get(relative)
+            if expected is None:
+                fail(f"emulator input hash record does not contain {relative}")
+            actual = sha256_file(member)
+            if actual != expected:
+                fail(f"canonical emulator data member {relative} SHA-256 mismatch")
+        result["data"] = (data_source, data_digest, "aosp-emulator-export", data_entries)
+        return result
+
+    roots = _boot_input_roots(product_out, format_root)
+    format_hashes = _format_boot_input_hashes(format_root)
+    result: dict[str, tuple[Path, str, str, int | None]] = {}
+    for role, relative, _destination in HARD_BOOT_FILE_SPECS:
+        # The upstream product tree keeps build.prop under system/, while a
+        # prevalidated emulator-format export already contains the flattened
+        # ZIP layout consumed by the loader.
+        if format_root is not None and role == "build_properties":
+            relative = "build.prop"
+        source, source_root, source_kind = _find_boot_input(relative, roots, role)
+        expected = _boot_hash_for(role, source, source_root, product_out, artifact_hashes, format_root, format_hashes)
+        regular_file(source, f"guest hard boot input {role}")
+        actual = sha256_file(source)
+        if actual != expected:
+            fail(f"guest hard boot input {relative} SHA-256 mismatch: expected {expected}, got {actual}")
+        result[role] = (source, actual, source_kind, None)
+
+    data_source, data_root, data_kind = _find_boot_input(HARD_BOOT_DIRECTORY_SPEC[0], roots, "data directory")
+    directory(data_source, "guest hard boot data directory")
+    data_digest, data_entries, _ = external_input_digest(data_source)
+    if format_root is None or not is_within(data_source, format_root):
+        # AOSP's ordinary sha256 inventory records files rather than a tree
+        # aggregate.  Verify every regular member against that inventory and
+        # use the canonical tree digest in the managed wrapper.
+        for member in sorted(data_source.rglob("*")):
+            if member.is_symlink() or member.is_dir():
+                continue
+            regular_file(member, "guest hard boot data member")
+            expected_member = artifact_hashes.get(member.name)
+            if expected_member is None:
+                fail(f"guest artifact hash record does not contain data member {member.relative_to(data_source)}")
+            actual_member = sha256_file(member)
+            if actual_member != expected_member:
+                fail(f"guest hard boot data member {member} SHA-256 mismatch")
+        expected_data = data_digest
+    else:
+        expected_data = _boot_hash_for("data", data_source, data_root, product_out, artifact_hashes, format_root, format_hashes)
+    if expected_data != data_digest:
+        fail(f"guest hard boot data tree SHA-256 mismatch: expected {expected_data}, got {data_digest}")
+    if format_root is not None and is_within(data_source, format_root):
+        record = format_hashes.get("data")
+        if record is None:
+            fail("emulator-format provenance is missing hard boot input data")
+        _relative, _digest, expected_count = record
+        if expected_count is not None and expected_count != data_entries:
+            fail(f"emulator-format data entry count mismatch: expected {expected_count}, got {data_entries}")
+    result["data"] = (data_source, data_digest, data_kind, data_entries)
+    return result
+
+
+def macho_magic(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) in {
+                b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+            }
+    except OSError:
+        return False
+
+
+def validate_host_receipt(receipt_path: Path) -> dict[str, Any]:
+    receipt = load_json(receipt_path, "Android engine receipt")
+    if receipt.get("schema") != HOST_RECEIPT_SCHEMA:
+        fail(f"unsupported Android engine receipt schema: {receipt.get('schema')!r}")
+    for key, expected in (("product", PRODUCT), ("component", "aosp-android-emulator-host-engine"), ("target", "darwin_aarch64"), ("configuration", "release")):
+        if receipt.get(key) != expected:
+            fail(f"Android engine receipt {key} must be {expected!r}")
+    for key in ("sdk_binary_copy", "custom_guest_built", "game_compatibility", "play_store", "play_integrity"):
+        if receipt.get(key) is True:
+            fail(f"Android engine receipt contains a prohibited claim: {key}")
+    archive_root = directory(absolute(required_string(receipt.get("archive_root"), "archive_root"), "archive_root"), "archive root")
+    if under_documents(archive_root):
+        fail("host engine archive root must be outside Documents")
+    mode = stat.S_IMODE(archive_root.stat().st_mode)
+    if mode & 0o077 or not mode & 0o700:
+        fail("host engine archive root must be private (0700 or stricter)")
+    engine_relative = required_string(receipt.get("engine_relative_path"), "engine_relative_path")
+    if engine_relative != "emulator/emulator":
+        fail("host engine receipt must point to emulator/emulator")
+    engine_path = archive_root / PurePosixPath(engine_relative)
+    regular_file(engine_path, "host engine")
+    if not os.access(engine_path, os.X_OK) or not macho_magic(engine_path):
+        fail("host engine is not an executable Mach-O")
+    engine_hash = required_hash(receipt.get("engine_sha256"), "engine_sha256")
+    if sha256_file(engine_path) != engine_hash:
+        fail("host engine hash does not match its receipt")
+    source_path, source_hash = recorded_file(receipt.get("source_provenance_path"), receipt.get("source_provenance_sha256"), "host source provenance")
+    source_record = load_json(source_path, "host source provenance")
+    if source_record.get("schema") != HOST_SOURCE_SCHEMA or source_record.get("product") != PRODUCT:
+        fail("host source provenance is not the pinned MeoMeoPlayer engine record")
+    pinned_path, pinned_hash = recorded_file(receipt.get("pinned_manifest_path"), receipt.get("pinned_manifest_sha256"), "host pinned manifest")
+    if not pinned_path.read_bytes().strip():
+        fail("host pinned manifest is empty")
+    build_value = receipt.get("build_provenance_path")
+    if not build_value:
+        fail("host engine receipt must include build_provenance_path")
+    build_path = absolute(build_value, "host build provenance")
+    build_record = load_json(build_path, "host build provenance")
+    if build_record.get("schema") != HOST_BUILD_SCHEMA or build_record.get("product") != PRODUCT:
+        fail("host build provenance is not the pinned MeoMeoPlayer engine record")
+    artifact = build_record.get("artifact")
+    if not isinstance(artifact, dict):
+        fail("host build provenance is missing its artifact record")
+    artifact_path, artifact_hash = recorded_file(artifact.get("path"), artifact.get("sha256"), "host engine archive", build_path.parent)
+    if receipt.get("zip_sha256", "").lower() != artifact_hash:
+        fail("host engine ZIP hash differs between receipt and build provenance")
+    source_recorded = build_record.get("source_provenance")
+    pinned_recorded = build_record.get("pinned_manifest")
+    if not isinstance(source_recorded, dict) or source_recorded.get("sha256", "").lower() != source_hash:
+        fail("host build provenance source hash is inconsistent")
+    if not isinstance(pinned_recorded, dict) or pinned_recorded.get("sha256", "").lower() != pinned_hash:
+        fail("host build provenance pinned-manifest hash is inconsistent")
+    receipt["_archive_root_path"] = str(archive_root)
+    receipt["_source_path"] = str(source_path)
+    receipt["_pinned_path"] = str(pinned_path)
+    receipt["_build_path"] = str(build_path)
+    receipt["_artifact_path"] = str(artifact_path)
+    return receipt
+
+
+def ensure_relative_target(source: Path, root: Path, label: str) -> str:
+    target = os.readlink(source)
+    if os.path.isabs(target):
+        fail(f"{label} has an absolute symlink target: {source}")
+    resolved_target = (source.parent / target).resolve(strict=False)
+    if not is_within(resolved_target, root):
+        fail(f"{label} symlink escapes its source root: {source} -> {target}")
+    if not os.path.lexists(resolved_target):
+        fail(f"{label} symlink target does not exist: {source} -> {target}")
+    return target
+
+
+def copy_entry(source: Path, target: Path, source_root: Path, label: str) -> None:
+    if source.is_symlink():
+        target_text = ensure_relative_target(source, source_root, label)
+        target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        os.symlink(target_text, target)
+        return
+    mode = source.stat().st_mode
+    if stat.S_ISDIR(mode):
+        target.mkdir(mode=0o755, parents=False, exist_ok=False)
+        for child in sorted(source.iterdir(), key=lambda item: item.name):
+            copy_entry(child, target / child.name, source_root, label)
+        os.chmod(target, 0o755)
+        return
+    if not stat.S_ISREG(mode):
+        fail(f"{label} contains an unsupported special file: {source}")
+    target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    os.chmod(target, stat.S_IMODE(mode) & 0o777 or 0o644)
+
+
+def copy_tree_contents(source: Path, destination: Path, label: str) -> None:
+    source = directory(source, label)
+    if lexists(destination):
+        if destination.is_symlink() or not destination.is_dir():
+            fail(f"{label} destination is not a directory: {destination}")
+    else:
+        destination.mkdir(mode=0o755, parents=True, exist_ok=False)
+    for child in sorted(source.iterdir(), key=lambda item: item.name):
+        copy_entry(child, destination / child.name, source, label)
+
+
+def copy_one(source: Path, destination: Path, label: str) -> None:
+    source = regular_file(source, label)
+    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+    os.chmod(destination, stat.S_IMODE(source.stat().st_mode) & 0o777 or 0o644)
+
+
+def add_provenance_file(source: Path, destination: Path, label: str) -> str:
+    copy_one(source, destination, label)
+    return sha256_file(destination)
+
+
+def external_input_digest(source: Path) -> tuple[str, int, str]:
+    """Hash an optional Google input without copying or installing it.
+
+    A directory is represented by a canonical list of its regular files and
+    internal relative symlinks.  The content is used only to bind guest build
+    provenance to the input; no Google APK or image is copied into the
+    managed runtime package.
+    """
+    source = absolute(source, "Google bundle")
+    if not lexists(source) or source.is_symlink():
+        fail(f"Google bundle must be an existing non-symlink file or directory: {source}")
+    if source.is_file():
+        return sha256_file(source), 1, "file"
+    if not source.is_dir():
+        fail(f"Google bundle is not a regular file or directory: {source}")
+
+    records: list[dict[str, Any]] = []
+
+    def visit(path: Path) -> None:
+        if len(records) >= MAX_INVENTORY:
+            fail(f"Google bundle inventory exceeds {MAX_INVENTORY} entries")
+        if path.is_symlink():
+            target = ensure_relative_target(path, source, "Google bundle")
+            target_data = target.encode("utf-8")
+            records.append({
+                "path": path.relative_to(source).as_posix(),
+                "kind": "symlink",
+                "size": len(target_data),
+                "sha256": sha256_bytes(target_data),
+                "target": target,
+            })
+            return
+        if path.is_dir():
+            for child in sorted(path.iterdir(), key=lambda item: item.name):
+                visit(child)
+            return
+        if path.is_file():
+            records.append({
+                "path": path.relative_to(source).as_posix(),
+                "kind": "regular",
+                "size": path.stat().st_size,
+                "sha256": sha256_file(path),
+            })
+            return
+        fail(f"Google bundle contains an unsupported special file: {path}")
+
+    visit(source)
+    payload = json.dumps(sorted(records, key=lambda item: item["path"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256_bytes(payload), len(records), "directory"
+
+
+def google_bundle_metadata(source: Path | None) -> dict[str, Any] | None:
+    if source is None:
+        return None
+    digest, entries, kind = external_input_digest(source)
+    return {
+        "schema": "meomeoplayer.google-bundle-input-provenance.v1",
+        "source_name": source.name,
+        "source_kind": kind,
+        "source_sha256": digest,
+        "entry_count": entries,
+        "status": "PREBAKED_IN_GUEST",
+        "runtime_injected": False,
+        "play_store_verified": False,
+        "play_integrity_verified": False,
+        "note": "Input hash only. Google components must already be prebaked by the Linux guest build.",
+    }
+
+
+def write_guest_wrapper(
+    destination: Path,
+    raw_path: str,
+    raw_sha256: str,
+    lock_path: str,
+    lock_sha256: str,
+    source_hash_path: str,
+    source_hash_sha256: str,
+    artifact_hash_path: str,
+    artifact_hash_sha256: str,
+    image_inputs_by_role: dict[str, tuple[Path, str, str]],
+    boot_inputs_by_role: dict[str, tuple[Path, str, str, int | None]],
+    emulator_inputs_path: str | None,
+    emulator_inputs_sha256: str | None,
+    app_resources_path: str,
+    app_resources_sha256: str,
+    safety_center_receipt_path: str,
+    safety_center_receipt_sha256: str,
+    safety_center_source_hashes: dict[str, str],
+    input_bindings: dict[str, dict[str, str]],
+    google: dict[str, Any] | None,
+    development_without_google: bool,
+) -> None:
+    images = {
+        role: {
+            "package_path": "system-images/android-36/meomeo/arm64-v8a/" + filename,
+            "source_name": source.name,
+            "sha256": digest,
+            "format": source_kind,
+        }
+        for role, filename in (("kernel", "kernel-ranchu"), ("ramdisk", "ramdisk.img"), ("system", "system.img"), ("vendor", "vendor.img"), ("userdata", "userdata.img"))
+        for source, digest, source_kind in [image_inputs_by_role[role]]
+    }
+    wrapper: dict[str, Any] = {
+        "schema": GUEST_WRAPPER_SCHEMA,
+        "product": PRODUCT,
+        "product_id": PRODUCT_ID,
+        "variant": VARIANT,
+        "abi": ABI,
+        "api_level": API_LEVEL,
+        "source_tag": AOSP_TAG,
+        "manifest_commit": AOSP_MANIFEST_COMMIT,
+        "goldfish_commit": AOSP_GOLDFISH_COMMIT,
+        "raw_build_provenance_path": raw_path,
+        "raw_build_provenance_sha256": raw_sha256,
+        "locked_manifest_path": lock_path,
+        "locked_manifest_sha256": lock_sha256,
+        "source_hashes_path": source_hash_path,
+        "source_hashes_sha256": source_hash_sha256,
+        "artifact_hashes_path": artifact_hash_path,
+        "artifact_hashes_sha256": artifact_hash_sha256,
+        "emulator_inputs_path": emulator_inputs_path,
+        "emulator_inputs_sha256": emulator_inputs_sha256,
+        "app_resources_path": app_resources_path,
+        "app_resources_sha256": app_resources_sha256,
+        "safety_center_patch": {
+            "receipt_path": safety_center_receipt_path,
+            "receipt_sha256": safety_center_receipt_sha256,
+            "source_hashes": safety_center_source_hashes,
+        },
+        # Recorded Linux paths stay in the raw text provenance.  This
+        # additional role map records the exact package-relative file each
+        # validated input was relocated to without changing the v1 wrapper
+        # schema or making the loader follow host paths.
+        "input_bindings": input_bindings,
+        # The system image role identifies the export format.  ``userdata``
+        # intentionally comes from the product artifact inventory for the
+        # canonical export, so deriving this from every role would mislabel a
+        # valid AOSP emulator export as a prevalidated fallback.
+        "image_format": image_inputs_by_role["system"][2],
+        "images": images,
+        "boot_inputs": {
+            role: {
+                "package_path": "system-images/android-36/meomeo/arm64-v8a/" + ("data" if role == "data" else next(destination for input_role, _source, destination in HARD_BOOT_FILE_SPECS if input_role == role)),
+                "source_name": source.name,
+                "sha256": digest,
+                "format": source_kind,
+                **({"entry_count": entry_count} if entry_count is not None else {}),
+            }
+            for role, (source, digest, source_kind, entry_count) in boot_inputs_by_role.items()
+        },
+        "root_route": "meomeorootd broker with su client; runtime root validation pending",
+        "root_service": "meomeorootd",
+        "root_client": "su",
+        "google_bundle_status": "PREBAKED_IN_GUEST" if google is not None else "NOT_PROVIDED",
+        "google_bundle_sha256": google["source_sha256"] if google is not None else None,
+        "development_without_google": development_without_google,
+        "play_store": False,
+        "play_integrity": False,
+    }
+    if google is not None:
+        wrapper["google_bundle_input"] = google
+    write_json_atomic(destination, wrapper)
+
+
+def write_host_wrapper(
+    destination: Path,
+    source_path: str,
+    source_sha256: str,
+    pinned_path: str,
+    pinned_sha256: str,
+    build_path: str,
+    build_sha256: str,
+    receipt_path: str,
+    engine_sha256: str,
+    archive_sha256: str,
+) -> None:
+    write_json_atomic(destination, {
+        "schema": HOST_WRAPPER_SCHEMA,
+        "product": PRODUCT,
+        "source_schema": HOST_SOURCE_SCHEMA,
+        "source_path": source_path,
+        "source_sha256": source_sha256,
+        "pinned_manifest_path": pinned_path,
+        "pinned_manifest_sha256": pinned_sha256,
+        "build_provenance_path": build_path,
+        "build_provenance_sha256": build_sha256,
+        "engine_receipt_path": receipt_path,
+        "engine_path": "emulator/emulator",
+        "engine_sha256": engine_sha256,
+        "archive_sha256": archive_sha256,
+        "target": "darwin_aarch64",
+        "configuration": "release",
+        "sdk_binary_copy": False,
+        "custom_guest_built": False,
+        "play_store": False,
+        "play_integrity": False,
+    })
+
+
+def inventory(root: Path) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = sorted(dirs)
+        files[:] = sorted(files)
+        for name in list(dirs) + list(files):
+            path = current_path / name
+            relative = path.relative_to(root).as_posix()
+            if relative == "system.json":
+                continue
+            if path.is_symlink():
+                target = os.readlink(path)
+                ensure_relative_target(path, root, "package")
+                target_bytes = target.encode("utf-8")
+                entries.append({"path": relative, "kind": "symlink", "size": len(target_bytes), "sha256": sha256_bytes(target_bytes), "target": target})
+            elif path.is_file():
+                entries.append({"path": relative, "kind": "regular", "size": path.stat().st_size, "sha256": sha256_file(path)})
+            elif path.is_dir():
+                continue
+            else:
+                fail(f"package contains an unsupported special file: {path}")
+            if len(entries) > MAX_INVENTORY:
+                fail(f"package inventory exceeds {MAX_INVENTORY} entries")
+    return sorted(entries, key=lambda item: item["path"])
+
+
+def write_json_atomic(path: Path, value: dict[str, Any]) -> None:
+    payload = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(payload)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def default_output(release_id: str) -> Path:
+    return Path.home() / "Library" / "Developer" / "MeoMeoPlayer" / "ManagedAndroid" / f"meomeo-system-{release_id}"
+
+
+def acquire_output_lock(output: Path) -> Path:
+    parent = output.parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(parent, 0o700)
+    lock = parent / f".{output.name}.packaging.lock"
+    try:
+        descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(descriptor, f"pid={os.getpid()}\n".encode("utf-8"))
+        os.close(descriptor)
+    except FileExistsError:
+        fail(f"another package operation owns the output lock: {lock}")
+    except OSError as exc:
+        fail(f"could not create package lock {lock}: {exc}")
+    return lock
+
+
+def release_lock(lock: Path) -> None:
+    try:
+        lock.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def make_release_id(value: str | None) -> str:
+    if value:
+        if not SAFE_RELEASE_RE.fullmatch(value):
+            fail(f"release ID contains unsafe characters: {value!r}")
+        return value
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}-{uuid.uuid4().hex[:12]}"
+
+
+def package(args: argparse.Namespace) -> Path:
+    release_id = make_release_id(args.release_id)
+    output = absolute(args.output or default_output(release_id), "package output")
+    if under_documents(output):
+        fail(f"package output must be outside Documents: {output}")
+    if lexists(output):
+        fail(f"package output already exists; creation is create-only: {output}")
+    lock = acquire_output_lock(output)
+    staging: Path | None = None
+    try:
+        engine_receipt_path = absolute(args.engine_receipt, "Android engine receipt")
+        guest_product = directory(absolute(args.guest_product_out, "guest product output"), "guest product output")
+        platform_tools = directory(absolute(args.platform_tools, "platform-tools"), "platform-tools")
+        host_receipt = validate_host_receipt(engine_receipt_path)
+        google_source = absolute(args.google_bundle, "Google bundle") if args.google_bundle else None
+        if google_source is None and not args.development_without_google:
+            fail("normal MeoMeo Android packages require --google-bundle from the same Linux guest build; use --development-without-google only for an explicit engineering export")
+        if google_source is not None and args.development_without_google:
+            fail("--google-bundle and --development-without-google are mutually exclusive")
+        google = google_bundle_metadata(google_source)
+        guest_path, guest_fields, guest_sha = require_guest_provenance(
+            guest_product,
+            args.guest_provenance,
+            google["source_sha256"] if google is not None else None,
+        )
+        lock_path, source_hash_path, artifact_hash_path, artifact_hashes, app_resources_path = require_guest_supporting_provenance(guest_product, args)
+        _app_resources_path, _app_resources_sha256, _app_resources = validate_app_resource_proof(
+            app_resources_path,
+            guest_fields.get("app_resources_sha256"),
+        )
+        guest_source_records = parse_guest_source_inventory(source_hash_path)
+        safety_center_receipt_path = named_guest_input(
+            guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
+            SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
+            "Safety Center patch receipt",
+        )
+        validate_safety_center_patch_receipt(
+            safety_center_receipt_path,
+            guest_source_records,
+            artifact_hashes,
+            guest_fields,
+        )
+        format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
+        emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
+            guest_product,
+            args.guest_emulator_inputs,
+        ) if format_root is None else (None, {}, None)
+        if emulator_inputs_path is None:
+            # A legacy direct-product export has no canonical emulator tree,
+            # but the guest still records this inventory.  Validate its exact
+            # role and syntax so it can be relocated and preserved as evidence;
+            # image binding remains governed by the product artifact inventory.
+            emulator_inputs_path = named_guest_input(
+                args.guest_emulator_inputs or (guest_product / EMULATOR_INPUT_HASHES_FILENAME),
+                EMULATOR_INPUT_HASHES_FILENAME,
+                "emulator input hashes",
+            )
+            parse_emulator_input_inventory(emulator_inputs_path)
+        guest_input_paths = {
+            "manifest_lock": lock_path,
+            "source_hashes": source_hash_path,
+            "artifact_hashes": artifact_hash_path,
+            "emulator_inputs": emulator_inputs_path,
+            "app_resources": app_resources_path,
+            "safety_center_patch_report_export": safety_center_receipt_path,
+        }
+        input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
+        images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
+        boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
+
+        staging = output.parent / f".{output.name}.{uuid.uuid4().hex}.staging"
+        staging.mkdir(mode=0o700, parents=False, exist_ok=False)
+        (staging / ".meomeoplayer-package-staging").write_text("owned-by=MeoMeoPlayer\n", encoding="utf-8")
+        os.chmod(staging / ".meomeoplayer-package-staging", 0o600)
+
+        # Copy the full source-built host archive.  Its internal relative
+        # symlinks are preserved; no host binary is selected from the SDK.
+        copy_tree_contents(Path(host_receipt["_archive_root_path"]), staging, "source-built host engine archive")
+        for reserved in ("system.json", "platform-tools", "system-images", "provenance", "google-bundle"):
+            if lexists(staging / reserved):
+                fail(f"source-built host archive contains reserved managed-system path: {reserved}")
+
+        # The managed loader requires the adb executable and all of its
+        # sibling files to come from one tool directory.
+        copy_tree_contents(platform_tools, staging / "platform-tools", "platform-tools")
+        adb = staging / "platform-tools" / "adb"
+        regular_file(adb, "packaged adb")
+        if not os.access(adb, os.X_OK):
+            fail("platform-tools/adb is not executable")
+
+        image_root = staging / "system-images" / "android-36" / "meomeo" / "arm64-v8a"
+        image_root.mkdir(mode=0o755, parents=True, exist_ok=False)
+        for role, filename in (("kernel", "kernel-ranchu"), ("ramdisk", "ramdisk.img"), ("system", "system.img"), ("vendor", "vendor.img"), ("userdata", "userdata.img")):
+            source, digest, _ = images[role]
+            copy_one(source, image_root / filename, f"guest image {role}")
+        for role, relative, destination in HARD_BOOT_FILE_SPECS:
+            source, _digest, _source_kind, _entry_count = boot_inputs[role]
+            copy_one(source, image_root / destination, f"guest hard boot input {role}")
+        data_source, _data_digest, _data_source_kind, _data_entry_count = boot_inputs["data"]
+        copy_tree_contents(data_source, image_root / "data", "guest hard boot data directory")
+        source_properties_source: Path | None = None
+        if emulator_root is not None:
+            source_properties_source = emulator_root / "source.properties"
+        elif format_root is not None and (format_root / "source.properties").is_file():
+            source_properties_source = format_root / "source.properties"
+        if source_properties_source is not None:
+            write_managed_source_properties(
+                source_properties_source,
+                image_root / "source.properties",
+                "guest source.properties",
+            )
+        else:
+            source_properties = (
+                "Pkg.Desc=MeoMeoPlayer Android 16 ARM64\n"
+                "Pkg.Revision=1\n"
+                f"Pkg.Path={IMAGE_PACKAGE}\n"
+                f"SystemImage.Abi={ABI}\n"
+                "SystemImage.TagId=meomeo\n"
+                f"AndroidVersion.ApiLevel={API_LEVEL}\n"
+                "SystemImage.Source=meomeoplayer-aosp-product\n"
+            )
+            (image_root / "source.properties").write_text(source_properties, encoding="utf-8")
+            os.chmod(image_root / "source.properties", 0o644)
+
+        guest_prov_dest = staging / "provenance" / "guest" / "aosp-build-provenance.txt"
+        guest_lock_dest = staging / "provenance" / "guest" / "aosp-manifest.lock.xml"
+        guest_source_dest = staging / "provenance" / "guest" / "aosp-source.sha256"
+        guest_artifact_dest = staging / "provenance" / "guest" / "aosp-artifacts.sha256"
+        guest_emulator_inputs_dest = staging / "provenance" / "guest" / "aosp-emulator-inputs.sha256"
+        guest_app_resources_dest = staging / "provenance" / "guest" / APP_RESOURCE_PROOF_FILENAME
+        guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
+        guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
+        host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
+        host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
+        host_build_dest = staging / "provenance" / "host" / "engine-build-provenance.json"
+        host_receipt_dest = staging / "provenance" / "host" / "engine-receipt.json"
+        host_wrapper_dest = staging / "provenance" / "host" / "managed-host-provenance.json"
+        copied_hashes: dict[Path, str] = {}
+        for source, dest, label in (
+            (guest_path, guest_prov_dest, "guest provenance"),
+            (lock_path, guest_lock_dest, "guest locked manifest"),
+            (source_hash_path, guest_source_dest, "guest source hashes"),
+            (artifact_hash_path, guest_artifact_dest, "guest artifact hashes"),
+            (app_resources_path, guest_app_resources_dest, "guest APK resource proof"),
+            (safety_center_receipt_path, guest_safety_center_dest, "Safety Center patch receipt"),
+            (Path(host_receipt["_source_path"]), host_source_dest, "host source provenance"),
+            (Path(host_receipt["_pinned_path"]), host_pinned_dest, "host pinned manifest"),
+            (Path(host_receipt["_build_path"]), host_build_dest, "host build provenance"),
+            (engine_receipt_path, host_receipt_dest, "host engine receipt"),
+        ):
+            copied_hashes[dest] = add_provenance_file(source, dest, label)
+        if emulator_inputs_path is not None:
+            copied_hashes[guest_emulator_inputs_dest] = add_provenance_file(
+                emulator_inputs_path,
+                guest_emulator_inputs_dest,
+                "emulator input hashes",
+            )
+
+        package_input_paths = {
+            "manifest_lock": "provenance/guest/aosp-manifest.lock.xml",
+            "source_hashes": "provenance/guest/aosp-source.sha256",
+            "artifact_hashes": "provenance/guest/aosp-artifacts.sha256",
+            "emulator_inputs": "provenance/guest/aosp-emulator-inputs.sha256",
+            "app_resources": f"provenance/guest/{APP_RESOURCE_PROOF_FILENAME}",
+            "safety_center_patch_report_export": f"provenance/guest/{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}",
+        }
+        packaged_input_bindings = {
+            role: {
+                "recorded_path": binding["recorded_path"],
+                "effective_path": package_input_paths[role],
+                "sha256": copied_hashes[
+                    {
+                        "manifest_lock": guest_lock_dest,
+                        "source_hashes": guest_source_dest,
+                        "artifact_hashes": guest_artifact_dest,
+                        "emulator_inputs": guest_emulator_inputs_dest,
+                        "app_resources": guest_app_resources_dest,
+                        "safety_center_patch_report_export": guest_safety_center_dest,
+                    }[role]
+                ],
+            }
+            for role, binding in input_bindings.items()
+        }
+
+        write_guest_wrapper(
+            guest_wrapper_dest,
+            "provenance/guest/aosp-build-provenance.txt",
+            copied_hashes[guest_prov_dest],
+            "provenance/guest/aosp-manifest.lock.xml",
+            copied_hashes[guest_lock_dest],
+            "provenance/guest/aosp-source.sha256",
+            copied_hashes[guest_source_dest],
+            "provenance/guest/aosp-artifacts.sha256",
+            copied_hashes[guest_artifact_dest],
+            images,
+            boot_inputs,
+            "provenance/guest/aosp-emulator-inputs.sha256" if emulator_inputs_path is not None else None,
+            copied_hashes.get(guest_emulator_inputs_dest),
+            f"provenance/guest/{APP_RESOURCE_PROOF_FILENAME}",
+            copied_hashes[guest_app_resources_dest],
+            f"provenance/guest/{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}",
+            copied_hashes[guest_safety_center_dest],
+            {
+                "safety-center-patch-script": guest_source_records["safety-center-patch-script"],
+                "safety-center-patch-report": guest_source_records["safety-center-patch-report"],
+                "safety-center-patch-report-export": guest_source_records["safety-center-patch-report-export"],
+                "safety-center-config": guest_source_records["safety-center-config"],
+                "safety-center-strings": guest_source_records["safety-center-strings"],
+            },
+            packaged_input_bindings,
+            google,
+            args.development_without_google,
+        )
+        staged_engine = staging / "emulator" / "emulator"
+        write_host_wrapper(
+            host_wrapper_dest,
+            "provenance/host/engine-source-provenance.json",
+            copied_hashes[host_source_dest],
+            "provenance/host/engine-pinned-manifest.xml",
+            copied_hashes[host_pinned_dest],
+            "provenance/host/engine-build-provenance.json",
+            copied_hashes[host_build_dest],
+            "provenance/host/engine-receipt.json",
+            sha256_file(staged_engine),
+            host_receipt["zip_sha256"].lower(),
+        )
+
+        # This private marker exists only while the staging tree is owned by
+        # this invocation.  It must not become an undocumented package file.
+        (staging / ".meomeoplayer-package-staging").unlink()
+        inventory_entries = inventory(staging)
+        manifest = {
+            "schema": SYSTEM_SCHEMA,
+            "release_id": release_id,
+            "display_name": DISPLAY_NAME,
+            "package_id": PACKAGE_ID,
+            "product": PRODUCT,
+            "product_id": PRODUCT_ID,
+            "variant": VARIANT,
+            "abi": ABI,
+            "api_level": API_LEVEL,
+            "guest_source_provenance": {
+                "path": "provenance/guest/managed-guest-provenance.json",
+                "sha256": sha256_file(guest_wrapper_dest),
+            },
+            "host_source_provenance": {
+                "path": "provenance/host/managed-host-provenance.json",
+                "sha256": sha256_file(host_wrapper_dest),
+            },
+            "files": inventory_entries,
+        }
+        write_json_atomic(staging / "system.json", manifest)
+        os.chmod(staging, 0o700)
+        # The lock prevents another invocation targeting the same basename;
+        # the final existence check protects the create-only contract before
+        # publishing the fully checked tree.
+        if lexists(output):
+            fail(f"package output appeared during build; refusing to replace it: {output}")
+        os.replace(staging, output)
+        staging = None
+        os.chmod(output, 0o700)
+        return output
+    finally:
+        if staging is not None and staging.exists():
+            # ``inventory`` runs after the ownership marker is removed so the
+            # marker cannot leak into a successful package.  A failure at
+            # that point must still remove this invocation's private staging
+            # tree; ``staging`` is a freshly-created, UUID-scoped path owned
+            # by this call, so retaining the marker as a cleanup gate would
+            # leave a boot image and host archive behind after a packaging
+            # error.
+            shutil.rmtree(staging)
+        release_lock(lock)
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine-receipt", required=True, type=Path, help="verified prepare-android-engine receipt")
+    parser.add_argument("--guest-product-out", required=True, type=Path, help="Linux AOSP meomeo_arm64 product output")
+    parser.add_argument("--guest-provenance", type=Path, help="guest provenance (default: product-out/meomeoplayer-provenance.txt)")
+    parser.add_argument("--guest-manifest", type=Path, help="locked repo manifest (default: product-out/meomeoplayer-manifest.lock.xml)")
+    parser.add_argument("--guest-source-hashes", type=Path, help="guest source hash inventory")
+    parser.add_argument("--guest-artifact-hashes", type=Path, help="guest image hash inventory")
+    parser.add_argument("--guest-emulator-inputs", type=Path, help="canonical emulator/arm64-v8a hash inventory (default: product-out/meomeoplayer-emulator-inputs.sha256)")
+    parser.add_argument("--guest-app-resources", type=Path, help="compiled Home/Root APK resource proof (default: product-out/meomeoplayer-app-resources.json)")
+    parser.add_argument("--platform-tools", required=True, type=Path, help="one complete platform-tools directory containing adb")
+    parser.add_argument("--emulator-format-root", type=Path, help="optional prevalidated emulator-format image root")
+    parser.add_argument("--google-bundle", type=Path, help="Google build input; required for a normal package, must be prebaked by the same Linux guest build and is recorded by hash only")
+    parser.add_argument("--development-without-google", action="store_true", help="explicit engineering export only; produces NOT_PROVIDED Google provenance and is not an installable MeoMeo Android system")
+    parser.add_argument("--output", type=Path, help="new private package directory outside Documents")
+    parser.add_argument("--release-id", help="safe immutable release ID")
+    parser.add_argument("--json", action="store_true", help="print a JSON result")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        effective_argv = sys.argv[1:] if argv is None else argv
+        arguments = parse_args(effective_argv)
+        output = package(arguments)
+        result = {"status": "packaged", "package": str(output), "manifest": str(output / "system.json")}
+        print(json.dumps(result, sort_keys=True) if arguments.json else output)
+        return 0
+    except PackagingError as exc:
+        print(f"package-meomeo-system: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, UnicodeError) as exc:
+        print(f"package-meomeo-system: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

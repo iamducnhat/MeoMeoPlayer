@@ -1,0 +1,124 @@
+{
+  "schema": "meomeoplayer-runtime-scope-v1",
+  "updated_at_utc": "2026-10-15T13:59:20.187109+00:00",
+  "user_requirement": "Independent Apple Silicon Android player comparable in architecture scope to MuMu; root and memory access in the same live guest; polished native macOS UX",
+  "product_runtime": {
+    "route": "single_verified_managed_meomeo_system",
+    "package_root": "~/Library/Application Support/MeoMeoPlayer/Systems/MeoMeoAndroid.meomeosystem",
+    "package_schema": "meomeoplayer.managed-android-system.v1",
+    "new_start_policy": "A new device requires ManagedAndroidSystem verification of one immutable package; no SDK discovery, SDK image enumeration, or source-engine fallback is a product path.",
+    "legacy_sdk_recovery": "Read-only recovery of an already-owned legacy SDK session is engineering compatibility only and is not a new-device start path.",
+    "prebaked_google_policy": "Normal packaging requires the guest Google build input to be prebaked and recorded as PREBAKED_IN_GUEST; package presence does not prove functional Store, certification, or Play Integrity."
+  },
+  "current_implementation": {
+    "status": "managed_package_source_path_implemented_not_product_ready",
+    "host_ui": "Project-owned SwiftUI/AppKit source with managed package install, refresh and recovery guidance",
+    "virtual_machine": "New starts bind the verified host engine, Linux AOSP guest, platform-tools and userdata contract from one immutable ARM64 managed package",
+    "guest": "Linux AOSP meomeo_arm64 Android 16 userdebug guest with prebaked Google build input; package contract exists but the guest has not been independently built and booted",
+    "display": "Authenticated unary gRPC metadata + private MMAP -> native owned pixel copy + sequence ACK; authenticated RGBA pipe fallback",
+    "root": "Same-guest app-facing root is a required acceptance target; current ADB/debug evidence is not managed-package root evidence",
+    "google_play_store": "Prebaked Google build input is part of the package contract; functional Store, certification and Play Integrity remain unverified"
+  },
+  "target_ownership": [
+    {
+      "component": "VM runtime",
+      "required": "Verified ARM64 host engine and Linux AOSP guest bound into one immutable managed package; open-source source reuse is allowed",
+      "implemented": false
+    },
+    {
+      "component": "Android guest",
+      "required": "Reproducible Linux-built meomeo_arm64 Android 16 userdebug guest, kernel/init, HAL/services, app-facing root and guest agent, signed/versioned package updates",
+      "implemented": false
+    },
+    {
+      "component": "Graphics",
+      "required": "GPU rendering with explicit buffer ownership and synchronization into native macOS presentation; measured input/frame latency in the managed guest",
+      "implemented": false
+    },
+    {
+      "component": "Store and services",
+      "required": "Compatible supported Google services integration and observed functional Store in the managed package; no inference of certification or integrity from package presence",
+      "implemented": false
+    },
+    {
+      "component": "Host UX",
+      "required": "Native device lifecycle/settings/input/install/snapshot/recovery",
+      "implemented": "partial"
+    }
+  ],
+  "acceptance_boundary": "A product-ready new start requires one verified MeoMeoAndroid.meomeosystem plus observed boot, display, input, same-guest root and memory evidence; a host build or debug-image smoke alone does not satisfy the managed package boundary.",
+  "mumu_observation_source": "research/mumu-inspection/runtime-static.json",
+  "mumu_evidence_limit": "Bundled artifacts and linkages show packaged components, not the full proprietary source or proportion of original code",
+  "hard_requirement": "Do not replace same-guest root with separate non-root Store profile as a substitute",
+  "native_runtime_development": {
+    "direct_hvf": {
+      "status": "verified_bare_metal",
+      "source": "NativeRuntime/Hypervisor",
+      "report": "output/native/hvf-report.json",
+      "android_boot": false
+    },
+    "swift_qmp": {
+      "status": "implemented_and_bare_metal_verified",
+      "source": "Sources/EmulatorNative",
+      "report": "output/native/qemu-source-smoke.json",
+      "diagnostic_engine": "Project source-built QEMU 10.1.5",
+      "observed": [
+        "QMP handshake",
+        "UART",
+        "pause",
+        "physical RAM sentinel",
+        "resume",
+        "quit",
+        "cleanup"
+      ]
+    },
+    "upstream_qemu_build": {
+      "status": "built_and_bare_metal_verified",
+      "script": "Scripts/build-native-qemu.sh",
+      "report": "output/native/qemu-source-smoke.json",
+      "provenance": "output/native/qemu-build-provenance.json"
+    },
+    "android_host_engine": {
+      "status": "source_build_running_engineering_only",
+      "script": "Scripts/build-android-engine.sh",
+      "log": "output/native/android-engine-build.log",
+      "checkout_report": "output/native/android-checkout-repair-complete.json",
+      "qt_repair_report": "output/native/android-qt-repair.json",
+      "optional_archive_report": "output/native/android-archive-repair-deferred.json",
+      "product_readiness": false,
+      "engineering_smoke": "Separate debug-image host smoke for source bring-up; not managed package acceptance",
+      "managed_guest_build": "not_built_linux",
+      "root_verified": false,
+      "play_store_verified": false,
+      "play_integrity_verified": false
+    },
+    "independent_android_guest_boot_observed": false,
+    "frontend_backend": "ManagedAndroidSystem is the only new-start product route; source host-engine and debug-image smoke remain engineering evidence.",
+    "display_transport": {
+      "status": "native_mmap_attach_verified",
+      "source": "Sources/EmulatorPlatform/DisplayBridge.swift",
+      "tests": "output/native-tests.log",
+      "buffer_ownership_test": "shared file overwritten after ACK; retained CGImage stays unchanged",
+      "zero_copy_gpu": false
+    },
+    "custom_guest_definition": {
+      "status": "defined_not_built_linux_required",
+      "source": "GuestOS/device/meomeo/meomeo_arm64",
+      "script": "Scripts/build-android-guest.sh",
+      "source_tag": "android-16.0.0_r4",
+      "variant": "userdebug",
+      "build_host": "Linux",
+      "android_image_boot_observed": false,
+      "package_route": "MeoMeoAndroid.meomeosystem",
+      "root_verified": false,
+      "store_verified": false,
+      "play_integrity_verified": false
+    },
+    "disk_overlay": {
+      "status": "source_built_qemu_write_readback_verified",
+      "source": "Sources/EmulatorNative/NativeDiskOverlay.swift",
+      "report": "output/native/qemu-disk-smoke.json",
+      "integrated_into_android_provider": false
+    }
+  }
+}

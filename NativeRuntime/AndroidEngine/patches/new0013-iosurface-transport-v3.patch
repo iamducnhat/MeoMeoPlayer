@@ -1,0 +1,344 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -92,6 +92,11 @@
+     uint64_t requestId = 0;
+     pid_t peerPid = 0;
+     uint32_t peerPidversion = 0;
++    // Preserve the complete kernel-authenticated identity for the exact
++    // process instance that owns a lease.  PID and pidversion are enough for
++    // ACK matching, but the audit token is required for safe dead-peer
++    // reclamation without ever relying on numeric PID liveness.
++    mm_surface_peer_t peer{};
+     // Set when an authenticated ABANDON races the producer between request
+     // reservation and insertion of the GPU fence.  The slot stays occupied
+     // until the fence signals; this flag only changes publication semantics.
+@@ -229,6 +234,7 @@
+     slot.requestId = 0;
+     slot.peerPid = 0;
+     slot.peerPidversion = 0;
++    std::memset(&slot.peer, 0, sizeof(slot.peer));
+     slot.sequence = 0;
+     slot.abandonRequested = false;
+ }
+@@ -803,7 +809,15 @@
+             return;
+         }
+ 
+-        const pid_t peerPid = fence.event.peer.pid;
++        // mm_surface_server_reply consumes and clears the request event.  A
++        // successful reply therefore must use an immutable snapshot for
++        // every lease identity field that is retained after the call.
++        const mm_surface_server_event_t leaseEvent = fence.event;
++        const mm_surface_peer_t leasePeer = leaseEvent.peer;
++        const pid_t peerPid = leasePeer.pid;
++        const uint32_t peerPidversion = leasePeer.pidversion;
++        const uint64_t sessionNonce = leaseEvent.session_nonce;
++        const uint64_t requestId = leaseEvent.request_id;
+         const mm_surface_result_t result = mm_surface_server_reply(
+             m_server, &fence.event, MM_SURFACE_RESULT_OK, surfacePort, &fence.metadata);
+         (void)mach_port_deallocate(mach_task_self(), surfacePort);
+@@ -815,6 +829,7 @@
+         uint64_t fenceTimeouts = 0;
+         uint64_t fenceFailures = 0;
+         uint64_t allSlotsLeasedSkips = 0;
++        uint64_t deadPeerReclaims = 0;
+         uint64_t residentBytes = 0;
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+@@ -822,9 +837,10 @@
+             if (result == MM_SURFACE_RESULT_OK) {
+                 slot.state = SlotState::Leased;
+                 slot.peerPid = peerPid;
+-                slot.peerPidversion = fence.event.peer.pidversion;
+-                slot.sessionNonce = fence.event.session_nonce;
+-                slot.requestId = fence.event.request_id;
++                slot.peerPidversion = peerPidversion;
++                slot.sessionNonce = sessionNonce;
++                slot.requestId = requestId;
++                slot.peer = leasePeer;
+                 slot.sequence = fence.metadata.sequence;
+                 ++m_publishedFrames;
+                 if (m_publishedFrames == 1 || m_publishedFrames % 240 == 0) {
+@@ -835,6 +851,7 @@
+                     fenceTimeouts = m_fenceTimeouts;
+                     fenceFailures = m_fenceFailures;
+                     allSlotsLeasedSkips = m_allSlotsLeasedSkips;
++                    deadPeerReclaims = m_deadPeerReclaims;
+                     residentBytes = m_residentBytes;
+                 }
+             } else {
+@@ -846,7 +863,7 @@
+             GFXSTREAM_INFO(
+                 "MeoMeoPlayer IOSurface transport: published=%llu gpu_copies=%llu "
+                 "gpu_copy_bytes=%llu fence_timeouts=%llu fence_failures=%llu "
+-                "all_slots_leased=%llu resident_iosurface_bytes=%llu "
++                "all_slots_leased=%llu dead_peer_reclaims=%llu resident_iosurface_bytes=%llu "
+                 "cpu_readback_bytes=0",
+                 static_cast<unsigned long long>(publishedFrames),
+                 static_cast<unsigned long long>(gpuCopies),
+@@ -854,7 +871,113 @@
+                 static_cast<unsigned long long>(fenceTimeouts),
+                 static_cast<unsigned long long>(fenceFailures),
+                 static_cast<unsigned long long>(allSlotsLeasedSkips),
++                static_cast<unsigned long long>(deadPeerReclaims),
+                 static_cast<unsigned long long>(residentBytes));
++        }
++    }
++
++    void pollPeerLiveness() {
++        const auto now = std::chrono::steady_clock::now();
++        struct Candidate {
++            size_t slot = 0;
++            SlotState state = SlotState::Free;
++            mm_surface_peer_t peer{};
++            uint64_t sessionNonce = 0;
++            uint64_t requestId = 0;
++            uint64_t generation = 0;
++            uint64_t sequence = 0;
++        };
++        std::vector<Candidate> candidates;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (now < m_nextPeerLivenessCheck) {
++                return;
++            }
++            m_nextPeerLivenessCheck = now + std::chrono::seconds(1);
++
++            if (m_pendingRequest.valid) {
++                Candidate candidate;
++                candidate.slot = m_pendingRequest.slot;
++                candidate.state = SlotState::Producing;
++                candidate.peer = m_pendingRequest.event.peer;
++                candidate.sessionNonce = m_pendingRequest.event.session_nonce;
++                candidate.requestId = m_pendingRequest.event.request_id;
++                candidate.generation = m_slots[candidate.slot].generation;
++                candidates.push_back(candidate);
++            }
++            for (size_t index = 0; index < m_slots.size(); ++index) {
++                const Slot& slot = m_slots[index];
++                if ((slot.state == SlotState::Leased || slot.state == SlotState::Producing) &&
++                    slot.peer.pid > 0 && slot.peer.pidversion != 0) {
++                    Candidate candidate;
++                    candidate.slot = index;
++                    candidate.state = slot.state;
++                    candidate.peer = slot.peer;
++                    candidate.sessionNonce = slot.sessionNonce;
++                    candidate.requestId = slot.requestId;
++                    candidate.generation = slot.generation;
++                    candidate.sequence = slot.sequence;
++                    candidates.push_back(candidate);
++                }
++            }
++            for (const PendingFence& fence : m_fences) {
++                if (fence.event.peer.pid > 0 && fence.event.peer.pidversion != 0) {
++                    Candidate candidate;
++                    candidate.slot = fence.slot;
++                    candidate.state = m_slots[fence.slot].state;
++                    candidate.peer = fence.event.peer;
++                    candidate.sessionNonce = fence.event.session_nonce;
++                    candidate.requestId = fence.event.request_id;
++                    candidate.generation = fence.metadata.generation;
++                    candidate.sequence = fence.metadata.sequence;
++                    candidates.push_back(candidate);
++                }
++            }
++        }
++
++        for (const Candidate& candidate : candidates) {
++            // This helper returns true only for an exact audit-token instance
++            // whose proc_pidpath query failed with ESRCH.  EPERM, malformed
++            // tokens, and all other errors deliberately retain the lease.
++            if (!mm_surface_peer_is_dead(&candidate.peer)) {
++                continue;
++            }
++
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (candidate.slot >= m_slots.size()) {
++                    continue;
++                }
++                Slot& slot = m_slots[candidate.slot];
++                if (slot.peer.pid != candidate.peer.pid ||
++                    slot.peer.pidversion != candidate.peer.pidversion ||
++                    slot.sessionNonce != candidate.sessionNonce ||
++                    slot.requestId != candidate.requestId ||
++                    slot.generation != candidate.generation ||
++                    (candidate.state == SlotState::Leased &&
++                     slot.sequence != candidate.sequence)) {
++                    continue;
++                }
++
++                if (candidate.state == SlotState::Leased && slot.state == SlotState::Leased) {
++                    slot.state = SlotState::Free;
++                    ClearLeaseIdentity(slot);
++                    ++m_deadPeerReclaims;
++                    m_wakeup.notify_one();
++                } else if (slot.state == SlotState::Producing) {
++                    // The render thread may still be using the slot.  Mark
++                    // the request abandoned and let the fence completion
++                    // path perform the eventual safe recycle.
++                    slot.abandonRequested = true;
++                    for (PendingFence& fence : m_fences) {
++                        if (fence.slot == candidate.slot &&
++                            fence.event.session_nonce == candidate.sessionNonce &&
++                            fence.event.request_id == candidate.requestId) {
++                            fence.abandonRequested = true;
++                        }
++                    }
++                }
++            }
+         }
+     }
+ 
+@@ -871,6 +994,7 @@
+ 
+             pollFences();
+             expirePendingRequest();
++            pollPeerLiveness();
+ 
+             std::unique_lock<std::mutex> lock(m_mutex);
+             if (m_stopping.load(std::memory_order_acquire)) {
+@@ -901,6 +1025,8 @@
+     uint64_t m_fenceFailures = 0;
+     uint64_t m_allSlotsLeasedSkips = 0;
+     uint64_t m_publishedFrames = 0;
++    uint64_t m_deadPeerReclaims = 0;
++    std::chrono::steady_clock::time_point m_nextPeerLivenessCheck{};
+     std::mutex m_mutex;
+     std::condition_variable m_wakeup;
+     std::thread m_worker;
+--- a/host/meomeo_surface_transport.c
++++ b/host/meomeo_surface_transport.c
+@@ -7,6 +7,7 @@
+ #include <mach/mach_error.h>
+ #include <mach/message.h>
+ #include <mach/mach_time.h>
++#include <libproc.h>
+ 
+ #include <errno.h>
+ #include <stdbool.h>
+@@ -140,9 +141,10 @@
+     mach_msg_size_t message_size,
+     uid_t *out_euid,
+     pid_t *out_pid,
+-    uint32_t *out_pidversion) {
++    uint32_t *out_pidversion,
++    audit_token_t *out_audit_token) {
+     if (storage == NULL || out_euid == NULL || out_pid == NULL ||
+-        out_pidversion == NULL) {
++        out_pidversion == NULL || out_audit_token == NULL) {
+         return false;
+     }
+ 
+@@ -165,6 +167,7 @@
+         return false;
+     }
+     *out_pidversion = (uint32_t)pidversion;
++    *out_audit_token = trailer->msgh_audit;
+     return true;
+ }
+ 
+@@ -439,8 +442,14 @@
+     uid_t peer_euid = (uid_t)-1;
+     pid_t peer_pid = -1;
+     uint32_t peer_pidversion = 0;
++    audit_token_t peer_audit_token = {0};
+     if (!mm_receive_audit(
+-            &storage, header->msgh_size, &peer_euid, &peer_pid, &peer_pidversion)) {
++            &storage,
++            header->msgh_size,
++            &peer_euid,
++            &peer_pid,
++            &peer_pidversion,
++            &peer_audit_token)) {
+         mm_destroy_received_message(&storage, true);
+         return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+     }
+@@ -474,6 +483,7 @@
+         out_event->peer.euid = peer_euid;
+         out_event->peer.pid = peer_pid;
+         out_event->peer.pidversion = peer_pidversion;
++        out_event->peer.audit_token = peer_audit_token;
+         out_event->session_nonce = message->session_nonce;
+         out_event->request_id = message->request_id;
+         out_event->reply_port = header->msgh_remote_port;
+@@ -502,6 +512,7 @@
+         out_event->peer.euid = peer_euid;
+         out_event->peer.pid = peer_pid;
+         out_event->peer.pidversion = peer_pidversion;
++        out_event->peer.audit_token = peer_audit_token;
+         out_event->session_nonce = message->session_nonce;
+         out_event->request_id = message->request_id;
+         out_event->slot = message->slot;
+@@ -532,6 +543,7 @@
+         out_event->peer.euid = peer_euid;
+         out_event->peer.pid = peer_pid;
+         out_event->peer.pidversion = peer_pidversion;
++        out_event->peer.audit_token = peer_audit_token;
+         out_event->session_nonce = message->session_nonce;
+         out_event->request_id = message->request_id;
+         return MM_SURFACE_RESULT_OK;
+@@ -710,8 +722,14 @@
+     uid_t peer_euid = (uid_t)-1;
+     pid_t peer_pid = -1;
+     uint32_t peer_pidversion = 0;
++    audit_token_t peer_audit_token = {0};
+     if (!mm_receive_audit(
+-            &storage, header->msgh_size, &peer_euid, &peer_pid, &peer_pidversion)) {
++            &storage,
++            header->msgh_size,
++            &peer_euid,
++            &peer_pid,
++            &peer_pidversion,
++            &peer_audit_token)) {
+         mm_destroy_received_message(&storage, true);
+         return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+     }
+@@ -996,6 +1014,18 @@
+     uint64_t request_id,
+     uint32_t timeout_ms) {
+     return mm_client_send_abandon(client, request_id, timeout_ms);
++}
++
++bool mm_surface_peer_is_dead(const mm_surface_peer_t *peer) {
++    if (peer == NULL || peer->pid <= 0 || peer->pidversion == 0) {
++        return false;
++    }
++
++    char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
++    audit_token_t token = peer->audit_token;
++    errno = 0;
++    int result = proc_pidpath_audittoken(&token, path, sizeof(path));
++    return result <= 0 && errno == ESRCH;
+ }
+ 
+ void mm_surface_frame_release(mm_surface_frame_t *frame) {
+--- a/host/meomeo_surface_transport.h
++++ b/host/meomeo_surface_transport.h
+@@ -18,6 +18,7 @@
+ #include <mach/mach.h>
+ #include <sys/types.h>
+ 
++#include <stdbool.h>
+ #include <stdint.h>
+ 
+ #ifdef __cplusplus
+@@ -81,7 +82,7 @@
+     uid_t expected_client_euid;
+     /*
+      * 0 accepts any PID with the expected euid.  When set, this PID is
+-     * authenticated on both frame requests and ACK events; the server must
++     * authenticated on frame requests, ACK, and ABANDON events; the server must
+      * use mm_surface_server_event_t.peer before releasing a matching lease.
+      */
+     pid_t expected_client_pid;
+@@ -191,7 +192,8 @@
+  * A failed receive is followed by a bounded ABANDON before the reply right is
+  * destroyed.  If that send is temporarily back-pressured, the receive right
+  * remains in a ledger capped at MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER and
+- * later requests are blocked until it can be abandoned.
++ * later requests are blocked until it can be abandoned.  Request, ACK, and
++ * ABANDON calls for one client must be serialized by the caller.
+  */
+ mm_surface_result_t mm_surface_client_request(
+     mm_surface_client_t *client,

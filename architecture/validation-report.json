@@ -1,0 +1,14 @@
+{
+  "status": "passed",
+  "design_only": true,
+  "runtime_actions": 0,
+  "structures": 24,
+  "settings": 160,
+  "bindings": 160,
+  "json_files": 16,
+  "schema_example": "passed supported subset",
+  "html_links": 620,
+  "unresolved_record_refs": [],
+  "broken_local_links": [],
+  "validator_scope": "Documentation syntax, structure/source/record/setting references, example scalar/object/enum/range contract subset and local HTML anchors. No emulator, hardware, game, performance or full JSON-Schema conformance validation."
+}

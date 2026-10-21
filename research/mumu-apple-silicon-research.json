@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "research_date": "2026-10-15",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "question": "Có thể xây Android emulator đầy đủ tính năng tương đương MuMuPlayer Pro trên Apple Silicon không?",
+  "scope": {
+    "target": "MuMuPlayer for Mac / MuMuPlayer Pro on Apple Silicon",
+    "method": "Primary-source documentation research and a bounded read-only local plist observation",
+    "not_performed": ["Game benchmarks", "Live Play Store certification inspection", "Server-verified Play Integrity test", "Hardware key attestation verification", "Binary decompilation"],
+    "limits": [
+      "Vendor documentation establishes documented features, not measured runtime behavior.",
+      "The unified MuMu homepage mixes platforms; Android 15 and maximum FPS claims are not assigned to Mac without Mac-specific evidence.",
+      "Architecture diagram describes a proposed independent implementation; it does not recover MuMu internals.",
+      "Published support documents can describe older versions. Missing documentation is not proof that a feature is absent."
+    ]
+  },
+  "user_priorities": {
+    "updated_date": "2026-10-15",
+    "mandatory": ["Root access in the Android guest", "Read process memory from the Android guest and expose it to macOS tools"],
+    "ordering": "Root and process-memory access drive the architecture and image choice. General MuMu feature parity is secondary.",
+    "requested_response": "Concrete implementation capabilities, not a research-validation project."
+  },
+  "root_memory_design": {
+    "status": "Implementation specification; not implemented yet",
+    "guest": "Controllable ARM64 Android development image with root adbd and a dedicated privileged memory service; add app-facing su if required",
+    "access_control": "Set the memory service's capabilities and SELinux domain/policy explicitly. UID 0 alone does not grant every cross-process operation.",
+    "required_operations": ["Enumerate processes and modules", "Read memory mappings", "Read mapped process memory by address and size", "Dump selected readable regions", "Search bytes and typed values", "Repeat scans and watch selected values", "Export results and provide a local macOS CLI/API"],
+    "transport": "Root service inside Android; framed IPC carried over ADB forwarding or an equivalent local VM channel; macOS controller outside the guest",
+    "memory_scope": "Ordinary Android process virtual memory in the controlled VM. Full guest physical-memory inspection is a separate VMM-level feature.",
+    "data_semantics": "Reading bytes does not by itself decode all managed objects or reveal plaintext for data encrypted by the app.",
+    "image_choice": "Use an image whose root access and policies are controlled by the project. Do not base mandatory root on an unmodified Google Play release image.",
+    "local_prerequisites_observed": {"android_sdk_emulator": true, "adb": true, "qemu_aarch64": true, "arm64_google_apis_image": true, "ndk_in_default_sdk": false},
+    "execution_boundary": "No target application was attached and no application memory was read during this research."
+  },
+  "assessment": {
+    "engineering_judgment": "An ARM64 Android runtime and most user-facing emulator utilities are technically buildable by reusing suitable open-source components and adding native macOS integration.",
+    "not_yet_demonstrated": "MuMu-equivalent game compatibility, rendering performance, long-term reliability, or comprehensive feature parity.",
+    "external_dependencies": "GMS and Play distribution rights, certification eligibility and approval, accepted attestation, DRM provisioning, and app-publisher emulator policies cannot be created solely by local code.",
+    "project_status": "Research only; no emulator implementation or certification claim."
+  },
+  "local_observation": {
+    "evidence_type": "ordinary_shell_plist_read",
+    "path_at_observation": "/Applications/MuMuPlayer Pro.app/Contents/Info.plist",
+    "display_name": "MuMuPlayer Pro",
+    "bundle_id": "com.netease.mumu.nemux-global",
+    "short_version": "1.4.44",
+    "build": "2087",
+    "plist_minimum_macos": "11.0",
+    "declared_document_extension": "gmad",
+    "declared_usage_descriptions": ["camera", "microphone", "location", "AppleEvents for Terminal/ADB"],
+    "limitations": "Usage descriptions are permission declarations, not evidence those integrations worked. A later read found the bundle path unavailable, so this is a point-in-time observation, not a claim about the presently installed version. No REA evidence ID was produced."
+  },
+  "sources": {
+    "mumu_mac_home": {"url": "https://www.mumuplayer.com/mac/official1/", "kind": "vendor_official", "supports": "Apple Silicon target; multi-instance and smart controls marketing"},
+    "mumu_mac_help": {"url": "https://www.mumuplayer.com/help/mac/", "kind": "vendor_official", "supports": "Mac-specific support index"},
+    "mumu_releases": {"url": "https://www.mumuplayer.com/update/mac/", "kind": "vendor_official", "supports": "Highest entry on the public page at research time: macOS V1.8.11 dated 2026-04-30; not proof that an updater/CDN cannot offer another build"},
+    "mumu_game_install": {"url": "https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html", "kind": "vendor_official", "document_date": "2025-12-02", "supports": "Preinstalled Play Store, manual APK installation, Mac-specific up-to-240-FPS vendor claim; not a benchmark"},
+    "mumu_multi": {"url": "https://www.mumuplayer.com/help/mac/multi-instance.html", "kind": "vendor_official", "document_date": "2024-08-31", "supports": "Create/run/clone devices, model settings, resource allocation, display, background FPS, disk cleanup"},
+    "mumu_mapping": {"url": "https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html", "kind": "vendor_official", "supports": "Mac explicitly included in keyboard/mouse/gamepad mapping guide"},
+    "mumu_developer": {"url": "https://www.mumuplayer.com/help/mac/developer-support-function.html", "kind": "vendor_official", "document_date": "2024-06-03", "supports": "Version 1.5.4+ CLI, ADB, network state, device config, root flag, location fields"},
+    "mumu_files": {"url": "https://www.mumuplayer.com/help/mac/transfer-files.html", "kind": "vendor_official", "document_date": "2024-03-26", "supports": "Shared folders between Finder and guest Android"},
+    "mumu_storage": {"url": "https://www.mumuplayer.com/help/mac/customize-your-device-storage-directory.html", "kind": "vendor_official", "document_date": "2024-07-05", "supports": "Custom storage directory, Add from .gmad, migration/external drive; adding an existing file is not cloning"},
+    "mumu_audio": {"url": "https://www.mumuplayer.com/help/mac/adjust-volume.html", "kind": "vendor_official", "supports": "Device and application volume controls"},
+    "mumu_gestures": {"url": "https://www.mumuplayer.com/help/mac/use-gesture-navigation.html", "kind": "vendor_official", "supports": "macOS trackpad gesture navigation"},
+    "mumu_graphics": {"url": "https://www.mumuplayer.com/help/mac/graphics-enhancement.html", "kind": "vendor_official", "document_date": "2024-03-26", "supports": "Selected-game graphics enhancement and update-related visual regressions"},
+    "mumu_ca": {"url": "https://www.mumuplayer.com/help/mac/certificates-and-packet-capture.html", "kind": "vendor_official", "document_date": "2024-03-28", "supports": "Installing a proxy CA certificate for packet inspection; distinct from device certification"},
+    "mumu_abi": {"url": "https://www.mumuplayer.com/help/mac/install-32-bit-apps.html", "kind": "vendor_official", "document_date": "2024-07-30", "supports": "Documented ARM64-only app support and no 32-bit support"},
+    "mumu_compatibility": {"url": "https://www.mumuplayer.com/help/mac/notice-of-membership-purchase.html", "kind": "vendor_official", "document_date": "2024-05-22", "supports": "Vendor acknowledges compatibility issues and publisher restrictions; old per-game list is not a current benchmark"},
+    "avd": {"url": "https://developer.android.com/studio/run/managing-avds", "kind": "platform_official", "supports": "AVD profiles versus system images; Google Play images; release signing; root differences"},
+    "compatibility": {"url": "https://source.android.com/docs/compatibility/overview", "kind": "platform_official", "supports": "AOSP implementation, CDD and CTS; then consider GMS licensing"},
+    "compatibility_faq": {"url": "https://source.android.com/docs/compatibility/compatibility-faq", "kind": "platform_official", "supports": "Compatibility does not automatically provide Google Play"},
+    "play_certification": {"url": "https://support.google.com/googleplay/answer/7165974?hl=en", "kind": "platform_official", "supports": "Play Protect certification definition and inspection in Play Store About"},
+    "integrity": {"url": "https://developer.android.com/google/play/integrity/verdicts", "kind": "platform_official", "supports": "BASIC, DEVICE, STRONG and conditional VIRTUAL verdicts; per-version conditions"},
+    "key_attestation": {"url": "https://developer.android.com/privacy-and-security/security-key-attestation", "kind": "platform_official", "supports": "Attestation certificate chain, trusted roots, security levels and revocation checks"},
+    "widevine": {"url": "https://developers.google.com/widevine/access", "kind": "platform_official", "supports": "Widevine licensing/access and OEMCrypto requirements for Level 1"},
+    "sdk_terms": {"url": "https://developer.android.com/studio/terms", "kind": "platform_official", "supports": "SDK purpose and redistribution limits; separate open-source component licenses"},
+    "android_selinux": {"url": "https://source.android.com/docs/security/features/selinux", "kind": "platform_official", "supports": "SELinux mandatory access control also applies to root processes"},
+    "linux_process_memory": {"url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html", "kind": "upstream_manual", "supports": "Cross-process memory reads, permission checks, partial reads and non-atomic transfers"},
+    "linux_proc_mem": {"url": "https://man7.org/linux/man-pages/man5/proc_pid_mem.5.html", "kind": "upstream_manual", "supports": "Process memory access through procfs and ptrace permission checks"},
+    "emulator_acceleration": {"url": "https://developer.android.com/studio/run/emulator-acceleration", "kind": "platform_official", "supports": "ARM64 host/guest acceleration, macOS hypervisor and graphics modes including host GPU/MoltenVK"},
+    "emulator_source": {"url": "https://android.googlesource.com/platform/external/qemu/+/emu-dev/", "kind": "upstream_source", "supports": "Android-specific QEMU source; Android drivers and Mac M1 build support"},
+    "gfxstream": {"url": "https://android.googlesource.com/platform/hardware/google/gfxstream/+/refs/heads/main/README.md", "kind": "upstream_source", "supports": "Graphics call streaming building blocks; not a promise of complete Mac game compatibility"},
+    "emulator_cli": {"url": "https://developer.android.com/studio/run/emulator-commandline", "kind": "platform_official", "supports": "Emulator lifecycle and device settings including camera, audio, networking and snapshot-related options"},
+    "emulator_snapshots": {"url": "https://developer.android.com/studio/run/emulator-snapshots", "kind": "platform_official", "supports": "Snapshot/Quick Boot facilities and constraints"},
+    "apple_hypervisor": {"url": "https://developer.apple.com/documentation/Hypervisor", "kind": "platform_official", "supports": "Low-level virtual CPU and guest memory APIs, not an Android platform implementation"},
+    "apple_virtualization": {"url": "https://developer.apple.com/documentation/virtualization", "kind": "platform_official", "supports": "Higher-level VM facilities; no documented turnkey Android platform"},
+    "android_pages": {"url": "https://developer.android.com/guide/practices/page-sizes", "kind": "platform_official", "supports": "Android guest page-size compatibility; separate from host mapping alignment"}
+  },
+  "feature_map": [
+    {"id": "root_memory", "name": "Mandatory root and process memory inspection", "mumu_mac_status": "root_config_documented_memory_reader_not_established", "source_ids": ["mumu_developer", "avd", "android_selinux", "linux_process_memory", "linux_proc_mem"], "build_assessment": "Core implementation requirement: controllable rooted guest, privileged memory service, maps/read/dump/scan/watch and local macOS CLI/API. Not implemented yet."},
+    {"id": "app_installation", "name": "Preinstalled Play Store and APK/APKS/XAPK installation", "mumu_mac_status": "documented", "source_ids": ["mumu_game_install", "mumu_developer"], "build_assessment": "APK installation is buildable. Google Play/GMS redistribution and certification require a separately confirmed path."},
+    {"id": "vm_lifecycle", "name": "Create/start/stop/clone multiple devices", "mumu_mac_status": "documented", "source_ids": ["mumu_multi", "mumu_developer"], "build_assessment": "Buildable; storage consistency and resource isolation need testing."},
+    {"id": "device_profile", "name": "Model, identifiers, display and resource profiles", "mumu_mac_status": "documented", "source_ids": ["mumu_multi", "mumu_developer"], "build_assessment": "Buildable configuration; does not create certification or accepted attestation."},
+    {"id": "controls", "name": "Keyboard/mouse/gamepad mapping, aiming, repeated tap and skill casting", "mumu_mac_status": "documented", "source_ids": ["mumu_mapping"], "build_assessment": "Buildable; low-latency multi-touch, relative mouse and per-game profiles require work."},
+    {"id": "files", "name": "Host/guest shared folder", "mumu_mac_status": "documented", "source_ids": ["mumu_files"], "build_assessment": "Buildable."},
+    {"id": "portable_storage", "name": "Custom storage, external drives and .gmad migration", "mumu_mac_status": "documented", "source_ids": ["mumu_storage"], "build_assessment": "Buildable with a chosen independent data format; running-state consistency and migration need tests."},
+    {"id": "audio_control", "name": "Per-device and per-app volume", "mumu_mac_status": "documented", "source_ids": ["mumu_audio"], "build_assessment": "Buildable; host/guest audio routing and latency need end-to-end validation."},
+    {"id": "trackpad", "name": "Native Mac trackpad navigation", "mumu_mac_status": "documented", "source_ids": ["mumu_gestures"], "build_assessment": "Buildable."},
+    {"id": "developer_tools", "name": "ADB, CLI lifecycle/app control, network toggles and optional root", "mumu_mac_status": "documented_version_gated", "source_ids": ["mumu_developer"], "build_assessment": "Buildable; keep debug capabilities explicit and distinct from release trust claims."},
+    {"id": "location", "name": "Configurable simulated location and shake/sensor actions", "mumu_mac_status": "documented", "source_ids": ["mumu_developer", "mumu_mapping"], "build_assessment": "Buildable virtual sensor integration."},
+    {"id": "graphics", "name": "Selected-game graphics enhancement, FPS display, resource tuning", "mumu_mac_status": "documented", "source_ids": ["mumu_graphics", "mumu_multi", "mumu_game_install"], "build_assessment": "High engineering risk; GPU API/driver behavior and game updates require empirical compatibility work. Mac-specific documentation claims up to 240 FPS; this is not measured performance."},
+    {"id": "background_fps", "name": "Reduce background frame rate", "mumu_mac_status": "documented", "source_ids": ["mumu_multi"], "build_assessment": "Buildable; measure timers, audio and input on focus changes."},
+    {"id": "ca_certificate", "name": "Install developer proxy CA certificates", "mumu_mac_status": "documented", "source_ids": ["mumu_ca"], "build_assessment": "Buildable for a suitable development image; unrelated to Google certification."},
+    {"id": "camera_microphone", "name": "Camera and microphone integration", "mumu_mac_status": "local_permission_declarations_only", "source_ids": [], "build_assessment": "Technically buildable; declarations do not verify end-to-end operation."},
+    {"id": "snapshots", "name": "Save/restore live VM snapshots", "mumu_mac_status": "not_established_in_bounded_mac_docs", "source_ids": ["mumu_multi"], "build_assessment": "Buildable in a suitable runtime; GPU state and version compatibility are hard. Device clone is not proof of live snapshots."},
+    {"id": "macro_sync", "name": "Full macro recorder and synchronized control across instances", "mumu_mac_status": "not_established_in_bounded_mac_docs", "source_ids": ["mumu_mac_help", "mumu_mapping"], "build_assessment": "Buildable feature proposal; repeated tap and multi-instance do not establish a complete macro/synchronizer feature."},
+    {"id": "certification", "name": "Google Play certification and services", "mumu_mac_status": "not_runtime_verified", "source_ids": ["play_certification", "compatibility", "compatibility_faq"], "build_assessment": "Requires a confirmed licensing/certification path; no blanket eligibility or approval claim."},
+    {"id": "integrity_drm", "name": "Accepted Play Integrity, hardware attestation and Widevine", "mumu_mac_status": "not_runtime_verified", "source_ids": ["integrity", "key_attestation", "widevine"], "build_assessment": "Separate trust systems and external dependencies; not promises that local software alone can fulfill."},
+    {"id": "abi", "name": "App ABI compatibility", "mumu_mac_status": "documented_ARM64_only", "source_ids": ["mumu_abi"], "build_assessment": "ARM64 is the initial target. ARM32/x86 require separate proven support and may require translation."},
+    {"id": "publisher_compatibility", "name": "Game/app acceptance, login and continued compatibility", "mumu_mac_status": "vendor_acknowledges_limits", "source_ids": ["mumu_compatibility", "mumu_graphics"], "build_assessment": "Must be validated per title and version; certification does not override a publisher's emulator policy."}
+  ],
+  "device_cert_disambiguation": [
+    {"term": "Device profile/fingerprint", "meaning": "Configured device identity and capabilities", "relationship": "Not Google certification", "source_ids": ["avd", "mumu_multi"]},
+    {"term": "CA certificate", "meaning": "Certificate trusted by the guest for a development proxy or network authentication", "relationship": "Not Google certification", "source_ids": ["mumu_ca"]},
+    {"term": "Play Protect certification", "meaning": "Google's device compatibility/licensing certification state", "relationship": "Does not imply every Play Integrity verdict or DRM capability", "source_ids": ["play_certification", "compatibility_faq"]},
+    {"term": "Play Integrity", "meaning": "Google-returned verdict evaluated for an app/request; BASIC, DEVICE, STRONG and conditional VIRTUAL have different criteria", "relationship": "VIRTUAL is documented for the Google Play Games on PC context, not a self-issued flag for independent Mac emulators", "source_ids": ["integrity"]},
+    {"term": "Hardware key attestation", "meaning": "Cryptographically verified certificate chain and security environment", "relationship": "An emulated API or Apple's Secure Enclave alone does not establish Google-recognized Android attestation; engineering inference", "source_ids": ["key_attestation"]},
+    {"term": "Widevine provisioning", "meaning": "DRM-specific licensing and trusted implementation", "relationship": "Separate from Play certification and Integrity", "source_ids": ["widevine"]}
+  ],
+  "proposed_paths": [
+    {"id": "managed_backend_prototype", "description": "Native macOS shell controlling an existing user-managed Android Emulator/AVD to validate input, lifecycle, integration and target workloads", "limits": "Technical development prototype only. SDK/image terms must be checked; do not infer a consumer redistribution license from a working local installation.", "source_ids": ["avd", "emulator_acceleration", "emulator_cli", "emulator_snapshots", "sdk_terms"]},
+    {"id": "independent_runtime", "description": "Own AOSP ARM64 image, reusable Android QEMU virtual-device components and HVF, graphics transport/renderer and native macOS product layers", "limits": "Component license obligations, GPU compatibility, images/OTA, guest HALs and externally approved Google services remain separate workstreams. Virtualization.framework is not a turnkey Android device model.", "source_ids": ["emulator_source", "gfxstream", "apple_hypervisor", "apple_virtualization", "compatibility", "sdk_terms"]}
+  ],
+  "technical_risks": [
+    {"risk": "Graphics correctness and speed", "detail": "CPU ISA match does not expose an Android GPU automatically. The guest GLES/Vulkan stack, virtual GPU transport and host renderer must work together.", "source_ids": ["emulator_acceleration", "emulator_source", "gfxstream"]},
+    {"risk": "Guest ABI", "detail": "ARM64 is a justified first target. ARM32 and x86 support cannot be inferred from ARM64 acceleration.", "source_ids": ["mumu_abi", "emulator_acceleration"]},
+    {"risk": "Page sizes", "detail": "Host memory mapping alignment and guest kernel page size are separate. Validate the selected image and native libraries rather than assuming Apple host page size forces the guest page size.", "source_ids": ["apple_hypervisor", "android_pages"]},
+    {"risk": "Persistent state", "detail": "Multi-instance cloning and live VM snapshots require different correctness guarantees. Guest GPU state, storage overlays, version compatibility and restart behavior need testing.", "source_ids": ["mumu_multi", "mumu_storage", "emulator_snapshots"]},
+    {"risk": "Publisher policy", "detail": "An app may reject emulators independently of Play certification and of technical rendering compatibility.", "source_ids": ["mumu_compatibility", "integrity"]}
+  ],
+  "validation_gates": [
+    {"gate": "Runtime", "required_evidence": "Repeatable accelerated boot, ARM64 APK execution, input, storage, networking and guest logs on the intended Mac."},
+    {"gate": "Graphics and target workloads", "required_evidence": "Named apps/games and versions; render correctness, frame-time behavior, input delay, audio, resource use and stability compared under the same conditions."},
+    {"gate": "Product features", "required_evidence": "Test mapping, multi-instance isolation, clone/backup, file transfer, IME, camera/mic, location, ADB and restore behavior."},
+    {"gate": "Google trust and distribution", "required_evidence": "Confirm intended license/eligibility, certification state, server-verified Integrity result, attestation chain and DRM capability separately; do not replace these with a model name or Store installation."},
+    {"gate": "Maintenance", "required_evidence": "Update and rollback of runtime/image, clean install/restart checks, macOS compatibility and per-game regression results."}
+  ],
+  "unresolved": [
+    "The exact UI or API result meant by the user's phrase 'device cert'.",
+    "Exact latest downloadable/updater build and Android image version for MuMu Mac. The public release-note page's highest entry is V1.8.11 dated 2026-04-30; this does not verify every distribution channel.",
+    "MuMu's proprietary implementation and current Google partner/licensing arrangements.",
+    "Actual certification, Integrity, hardware-attestation and DRM results of the user's MuMu device.",
+    "Target game/app list and acceptable performance/feature parity needed for an implementation commitment."
+  ]
+}

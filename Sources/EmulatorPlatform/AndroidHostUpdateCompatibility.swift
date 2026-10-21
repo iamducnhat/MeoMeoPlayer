@@ -1,0 +1,3853 @@
+import CryptoKit
+import Foundation
+
+/// The only managed-package update that may reuse existing Android userdata.
+///
+/// A host-only update is deliberately much narrower than a normal package
+/// replacement.  The guest inventory, guest provenance, ADB binary, emulator
+/// executable, and image directory must remain identical.  The candidate
+/// package must carry one of the explicit, reviewed host-only provenance
+/// records recognized below: the existing ANGLE/Metal delta, the narrow
+/// native QEMU shutdown-regression proof, the async-capture delta layered
+/// on top of the already-reviewed host package, or the strict IOSurface
+/// successor layered on canonical async-capture v6.
+public enum AndroidHostUpdateCompatibility {
+    public enum SnapshotPolicy: String, Codable, Equatable, Sendable {
+        /// Existing snapshots have not been proven across a changed host
+        /// backend.  The caller must archive them before applying the update.
+        case archiveBeforeMigration = "archive_before_migration"
+    }
+
+    /// Evidence returned to the caller before it writes a new applied
+    /// configuration.  This is an audit record, not a statement that an
+    /// Android snapshot is compatible with the new host renderer.
+    public struct Review: Codable, Equatable, Sendable {
+        public let from: AndroidRuntimeDistributionIdentity
+        public let to: AndroidRuntimeDistributionIdentity
+        public let baseManifestSHA256: String
+        public let candidateManifestSHA256: String
+        public let changedPaths: [String]
+        public let guestInventoryPreserved: Bool
+        public let snapshotPolicy: SnapshotPolicy
+
+        public init(
+            from: AndroidRuntimeDistributionIdentity,
+            to: AndroidRuntimeDistributionIdentity,
+            baseManifestSHA256: String,
+            candidateManifestSHA256: String,
+            changedPaths: [String],
+            guestInventoryPreserved: Bool,
+            snapshotPolicy: SnapshotPolicy
+        ) {
+            self.from = from
+            self.to = to
+            self.baseManifestSHA256 = baseManifestSHA256
+            self.candidateManifestSHA256 = candidateManifestSHA256
+            self.changedPaths = changedPaths
+            self.guestInventoryPreserved = guestInventoryPreserved
+            self.snapshotPolicy = snapshotPolicy
+        }
+    }
+
+    public enum Error: Swift.Error, LocalizedError, Equatable, Sendable {
+        case identityMismatch(field: String, expected: String, actual: String)
+        case packageLayoutMismatch(String)
+        case guestChanged(String)
+        case inventoryMismatch(String)
+        case invalidMarker(String)
+        case invalidDelta(String)
+        case invalidProvenance(String)
+        case unreadable(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .identityMismatch(let field, let expected, let actual):
+                return "Host-only Android update identity mismatch for \(field) (expected \(expected), got \(actual))."
+            case .packageLayoutMismatch(let reason):
+                return "Host-only Android update package layout mismatch: \(reason)."
+            case .guestChanged(let reason):
+                return "Host-only Android update changed guest content: \(reason)."
+            case .inventoryMismatch(let reason):
+                return "Host-only Android update inventory mismatch: \(reason)."
+            case .invalidMarker(let reason):
+                return "Host-only Android update has an invalid ANGLE/Metal marker: \(reason)."
+            case .invalidDelta(let reason):
+                return "Host-only Android update has invalid host delta provenance: \(reason)."
+            case .invalidProvenance(let reason):
+                return "Host-only Android update has invalid host provenance: \(reason)."
+            case .unreadable(let path):
+                return "Host-only Android update provenance could not be read: \(path)."
+            }
+        }
+    }
+
+    private static let deltaSchema = "meomeoplayer.angle-metal-host-delta-provenance.v1"
+    private static let hostDeltaSchema = "meomeoplayer.managed-android-host-delta-reference.v1"
+    private static let markerSchema = "meomeoplayer.angle-metal-loader.v1"
+    private static let markerBackend = "angle-metal"
+    private static let backendPath = "emulator/lib64/libgfxstream_backend.dylib"
+    private static let markerPath = "emulator/lib64/meomeo-angle-metal.json"
+    private static let deltaPath = "provenance/host/angle-metal-delta-provenance.json"
+    private static let nativeShutdownProofPath = "provenance/host/native-shutdown-regression.json"
+    private static let nativeShutdownProofSchema = "meomeoplayer.native-shutdown-regression.v1"
+    private static let nativeQEMUPath = "emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless"
+    private static let asyncDeltaSchema = "meomeoplayer.async-native-capture-host-delta-provenance.v1"
+    private static let asyncHostReferenceSchema = "meomeoplayer.managed-android-host-async-reference.v1"
+    private static let asyncDeltaPath = "provenance/host/async-native-capture-delta-provenance.json"
+    private static let asyncSourceSchema = "meomeoplayer.android-engine.async-native-capture.v3"
+    private static let asyncCandidateFreezeSchema = "meomeoplayer.async-native-capture.candidate-source-freeze.v2"
+    private static let asyncCandidateSourcePaths: Set<String> = [
+        "host/common/include/gfxstream/host/readback_worker.h",
+        "host/frame_buffer.cpp",
+        "host/frame_buffer.h",
+        "host/gl/color_buffer_gl.cpp",
+        "host/gl/color_buffer_gl.h",
+        "host/gl/readback_worker_gl.cpp",
+        "host/gl/readback_worker_gl.h",
+        "host/renderer_impl.cpp",
+    ]
+    private static let asyncPatchSuffix = "/NativeRuntime/AndroidEngine/patches/new0010-async-native-capture.patch"
+    private static let iosurfaceDeltaSchema = "meomeoplayer.iosurface-transport-host-delta-provenance.v1"
+    private static let iosurfaceHostReferenceSchema = "meomeoplayer.managed-android-host-iosurface-reference.v1"
+    private static let iosurfaceDeltaPath = "provenance/host/iosurface-transport-delta-provenance.json"
+    private static let iosurfaceSourceSchemas: Set<String> = [
+        "meomeoplayer.android-engine.iosurface-transport.v1",
+        "meomeoplayer.android-engine.iosurface-transport.v2",
+        "meomeoplayer.android-engine.iosurface-transport.composed.v1",
+        "meomeoplayer.android-engine.iosurface-native-capture.v1",
+        "meomeoplayer.android-engine.iosurface-native-capture.v2",
+    ]
+    private static let iosurfaceBuildSchemas: Set<String> = [
+        "meomeoplayer.async-native-capture-build-receipt.v1",
+        "meomeoplayer.iosurface-transport-build-receipt.v1",
+        "meomeoplayer.android-engine.iosurface-transport-build-receipt.v2",
+        "meomeoplayer.android-engine.iosurface-transport-build-receipt.composed.v1",
+    ]
+    private static let iosurfaceFreezeSchemas: Set<String> = [
+        "meomeoplayer.async-native-capture.candidate-source-freeze.v2",
+        "meomeoplayer.iosurface-transport.candidate-source-freeze.v1",
+        "meomeoplayer.android-engine.iosurface-transport-source-freeze.v2",
+        "meomeoplayer.android-engine.iosurface-transport-source-freeze.composed.v1",
+    ]
+    private static let iosurfaceBaseManifestSHA256 = "c7b03d63df9cb53e2cb1497501af54695ea0c471d767187231128c83eb8a57c7"
+    private static let iosurfaceBaseBackendSHA256 = "d3250a37766f0459f8b5c5cce1162c738325672970b58ca6c416bdc8e29b6c8c"
+    private static let iosurfaceBaseAngleDeltaSHA256 = "fd67e426e62bb95e6ebb751106f34850099cd022f7674c5db38df79b6f2c3e53"
+    private static let iosurfaceBaseAsyncDeltaSHA256 = "43570c709894ec10339b39044169e585a1683276903c65bb27a205ed558aa804"
+    private static let iosurfaceBaseAngleMarkerSHA256 = "5f159deb47476952d97327c3582b49152771d696a679634d4208e6008bad8fae"
+    private static let iosurfaceBaseReleaseID = "meomeo-android-async-capture-v6-20261020"
+    private static let imageRelativePath = "system-images/android-36/meomeo/arm64-v8a"
+    private static let requiredPatchNames: Set<String> = [
+        "new0004-explicit-angle-libraries.patch",
+        "new0005-egl-on-egl-es-profile.patch",
+    ]
+
+    private enum IOSurfaceModernBuildMode: Equatable {
+        case incrementalV2
+        case composed
+    }
+
+    /// Review whether `candidate` is the reviewed host-only ANGLE/Metal
+    /// migration for the package that created `existing` userdata.
+    ///
+    /// Both `base` and `candidate` must have already been loaded with
+    /// `ManagedAndroidSystem.load`.  That loader performs the complete normal
+    /// package inventory, provenance, executable, and source-image checks;
+    /// this method adds the migration-specific checks on top of that normal
+    /// validation.  It does not mutate either package or any userdata.
+    public static func review(
+        existing: AndroidRuntimeDistributionIdentity,
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem
+    ) throws -> Review {
+        let baseIdentity = base.runtimeDistributionIdentity
+        let candidateIdentity = candidate.runtimeDistributionIdentity
+
+        try requireIdentity(existing, matches: baseIdentity, label: "existing userdata")
+        try requireEqual(base.releaseID, candidate.releaseID, field: "release_id", differing: true)
+        try requireEqual(baseIdentity.engineSHA256, candidateIdentity.engineSHA256, field: "engine_sha256")
+        try requireEqual(baseIdentity.adbSHA256, candidateIdentity.adbSHA256, field: "adb_sha256")
+        try requireEqual(baseIdentity.imageSHA256, candidateIdentity.imageSHA256, field: "image_sha256")
+        try requireEqual(base.image.package, candidate.image.package, field: "image_package")
+        try requireEqual(base.image.apiLevel, candidate.image.apiLevel, field: "image_api_level")
+        try requireEqual(base.image.abi, candidate.image.abi, field: "image_abi")
+        try requireEqual(base.image.variant, candidate.image.variant, field: "image_variant")
+
+        let baseImageRelative = relativePath(base.image.directory, from: base.root)
+        let candidateImageRelative = relativePath(candidate.image.directory, from: candidate.root)
+        guard baseImageRelative == imageRelativePath, candidateImageRelative == imageRelativePath else {
+            throw Error.packageLayoutMismatch("the managed image directory is not the fixed MeoMeo Android image path")
+        }
+
+        guard base.manifest.guestSourceProvenance == candidate.manifest.guestSourceProvenance else {
+            throw Error.guestChanged("guest source provenance record differs")
+        }
+        guard base.manifest.packageID == candidate.manifest.packageID,
+              base.manifest.product == candidate.manifest.product,
+              base.manifest.productID == candidate.manifest.productID,
+              base.manifest.variant == candidate.manifest.variant,
+              base.manifest.abi == candidate.manifest.abi,
+              base.manifest.apiLevel == candidate.manifest.apiLevel else {
+            throw Error.guestChanged("managed Android product metadata differs")
+        }
+
+        let baseEntries = Dictionary(uniqueKeysWithValues: base.manifest.files.map { ($0.path, $0) })
+        let candidateEntries = Dictionary(uniqueKeysWithValues: candidate.manifest.files.map { ($0.path, $0) })
+
+        // IOSurface is a successor host layer over the canonical async v6
+        // package.  Dispatch it before the older async family so a candidate
+        // carrying both the preserved v6 delta and the new IOSurface delta
+        // cannot be misclassified as a fresh async update.  Upgrading an
+        // already-IOSurface package is intentionally outside this bounded
+        // family; it must go through a new reviewed delta.
+        let baseHasIOSurfaceDelta = baseEntries[iosurfaceDeltaPath] != nil
+        let candidateHasIOSurfaceDelta = candidateEntries[iosurfaceDeltaPath] != nil
+        if baseHasIOSurfaceDelta || candidateHasIOSurfaceDelta {
+            guard candidateHasIOSurfaceDelta, !baseHasIOSurfaceDelta else {
+                throw Error.invalidProvenance(
+                    "\(iosurfaceDeltaPath) must be present only in the candidate package"
+                )
+            }
+            return try reviewIOSurfaceTransportUpdate(
+                existing: existing,
+                base: base,
+                candidate: candidate,
+                baseEntries: baseEntries,
+                candidateEntries: candidateEntries
+            )
+        }
+
+        // Async native capture is an additive host layer over the already
+        // reviewed ANGLE/Metal package (which may itself retain the native
+        // QEMU shutdown proof). Dispatch before the native-QEMU family so a
+        // candidate that preserves that proof is not mistaken for a QEMU-only
+        // update. A delta may be introduced exactly once; upgrading an
+        // already-async package is intentionally outside this bounded path.
+        let baseHasAsyncDelta = baseEntries[asyncDeltaPath] != nil
+        let candidateHasAsyncDelta = candidateEntries[asyncDeltaPath] != nil
+        if baseHasAsyncDelta || candidateHasAsyncDelta {
+            guard candidateHasAsyncDelta, !baseHasAsyncDelta else {
+                throw Error.invalidProvenance(
+                    "\(asyncDeltaPath) must be present only in the candidate package"
+                )
+            }
+            return try reviewAsyncCaptureUpdate(
+                existing: existing,
+                base: base,
+                candidate: candidate,
+                baseEntries: baseEntries,
+                candidateEntries: candidateEntries
+            )
+        }
+
+        // A native QEMU regression repair is a separate, deliberately narrow
+        // update family.  Dispatch on the candidate's explicit proof before
+        // the ANGLE derived-layer guard below.  If either side advertises the
+        // proof path, require it to be present only in the candidate; this
+        // prevents a malformed native package from falling through into the
+        // older ANGLE migration rules.
+        let baseHasNativeProof = baseEntries[nativeShutdownProofPath] != nil
+        let candidateHasNativeProof = candidateEntries[nativeShutdownProofPath] != nil
+        if baseHasNativeProof || candidateHasNativeProof {
+            guard candidateHasNativeProof, !baseHasNativeProof else {
+                throw Error.invalidProvenance(
+                    "\(nativeShutdownProofPath) must be present only in the candidate package"
+                )
+            }
+            return try reviewNativeShutdownUpdate(
+                existing: existing,
+                base: base,
+                candidate: candidate,
+                baseEntries: baseEntries,
+                candidateEntries: candidateEntries
+            )
+        }
+
+        let baseHostPath = base.manifest.hostSourceProvenance.path
+        let candidateHostPath = candidate.manifest.hostSourceProvenance.path
+        guard baseHostPath == candidateHostPath else {
+            throw Error.invalidProvenance("host provenance path changed")
+        }
+        let baseHost = try object(at: base.root.appendingPathComponent(baseHostPath, isDirectory: false))
+        let candidateHost = try object(at: candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false))
+        guard baseHost["derived_host_layer"] == nil else {
+            throw Error.invalidProvenance("the base package is already a derived host layer")
+        }
+        try requireHostBaseFieldsPreserved(base: baseHost, candidate: candidateHost)
+
+        let hostLayer = try dictionary(candidateHost["derived_host_layer"], name: "derived_host_layer")
+        try requireString(hostLayer, key: "schema", equals: hostDeltaSchema, name: "derived_host_layer.schema")
+        try requireString(hostLayer, key: "release_id", equals: candidate.releaseID, name: "derived_host_layer.release_id")
+        try requireString(hostLayer, key: "base_release_id", equals: base.releaseID, name: "derived_host_layer.base_release_id")
+        try requireString(hostLayer, key: "base_manifest_sha256", equals: base.manifestSHA256, name: "derived_host_layer.base_manifest_sha256")
+        try requireString(hostLayer, key: "base_backend_path", equals: backendPath, name: "derived_host_layer.base_backend_path")
+        try requireString(hostLayer, key: "derived_backend_path", equals: backendPath, name: "derived_host_layer.derived_backend_path")
+        try requireString(hostLayer, key: "delta_provenance_path", equals: deltaPath, name: "derived_host_layer.delta_provenance_path")
+        try requireString(hostLayer, key: "angle_metal_marker_path", equals: markerPath, name: "derived_host_layer.angle_metal_marker_path")
+        try requireBool(hostLayer, key: "base_archive_preserved", equals: true, name: "derived_host_layer.base_archive_preserved")
+        try requireBool(hostLayer, key: "base_receipts_preserved", equals: true, name: "derived_host_layer.base_receipts_preserved")
+
+        try requireCurrentFileMatches(
+            candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false),
+            entry: candidateEntries[candidateHostPath],
+            name: candidateHostPath
+        )
+
+        let deltaURL = candidate.root.appendingPathComponent(deltaPath, isDirectory: false)
+        let delta = try object(at: deltaURL)
+        try requireCurrentFileMatches(deltaURL, entry: candidateEntries[deltaPath], name: deltaPath)
+        try validateDelta(
+            delta,
+            base: base,
+            candidate: candidate,
+            existing: existing,
+            baseHostPath: baseHostPath,
+            candidateHostPath: candidateHostPath,
+            baseHost: baseHost,
+            candidateHost: candidateHost
+        )
+
+        let markerURL = candidate.root.appendingPathComponent(markerPath, isDirectory: false)
+        let marker = try object(at: markerURL)
+        try requireCurrentFileMatches(markerURL, entry: candidateEntries[markerPath], name: markerPath)
+        try requireString(marker, key: "schema", equals: markerSchema, name: "marker.schema", marker: true)
+        try requireString(marker, key: "backend", equals: markerBackend, name: "marker.backend", marker: true)
+
+        let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter { baseEntries[$0] != candidateEntries[$0] }
+        let expectedChanged: Set<String> = [backendPath, markerPath, deltaPath, baseHostPath]
+        guard Set(changed) == expectedChanged else {
+            throw Error.inventoryMismatch("only the reviewed backend, marker, delta, and host provenance paths may differ; got \(changed.sorted())")
+        }
+        guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(stringValue(hostLayer["derived_backend_sha256"])) == .orderedSame else {
+            throw Error.inventoryMismatch("candidate backend inventory does not match derived_host_layer")
+        }
+        guard baseEntries[backendPath]?.sha256.caseInsensitiveCompare(stringValue(hostLayer["base_backend_sha256"])) == .orderedSame else {
+            throw Error.inventoryMismatch("base backend inventory does not match derived_host_layer")
+        }
+
+        return Review(
+            from: existing,
+            to: candidateIdentity,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: changed.sorted(),
+            guestInventoryPreserved: true,
+            snapshotPolicy: .archiveBeforeMigration
+        )
+    }
+
+    /// Review the async native-capture layer.  This family changes only the
+    /// gfxstream backend and its host provenance, while retaining the ANGLE
+    /// marker/delta and any native-QEMU proof already present in the base
+    /// package.  The package is therefore safe to migrate only through the
+    /// same archive-before-migration path as the other host-only updates.
+    ///
+    /// The provenance gates below check structural and static build evidence
+    /// only.  Runtime pixel, throughput, or fallback claims remain runtime
+    /// validation concerns and are deliberately not inferred from metadata.
+    private static func reviewAsyncCaptureUpdate(
+        existing: AndroidRuntimeDistributionIdentity,
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws -> Review {
+        let baseHostPath = base.manifest.hostSourceProvenance.path
+        let candidateHostPath = candidate.manifest.hostSourceProvenance.path
+        guard baseHostPath == candidateHostPath else {
+            throw Error.invalidProvenance("host provenance path changed")
+        }
+
+        guard baseEntries[asyncDeltaPath] == nil,
+              let asyncDeltaEntry = candidateEntries[asyncDeltaPath],
+              asyncDeltaEntry.kind == .regular else {
+            throw Error.invalidProvenance(
+                "\(asyncDeltaPath) must be a new regular file in the candidate package"
+            )
+        }
+
+        let baseHostURL = base.root.appendingPathComponent(baseHostPath, isDirectory: false)
+        let candidateHostURL = candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false)
+        let baseHost = try object(at: baseHostURL)
+        let candidateHost = try object(at: candidateHostURL)
+
+        guard baseHost["derived_async_capture_layer"] == nil else {
+            throw Error.invalidProvenance("the base package already contains an async capture layer")
+        }
+        let baseAngleLayer = try provenanceDictionary(
+            baseHost["derived_host_layer"],
+            name: "host.derived_host_layer"
+        )
+        let candidateAngleLayer = try provenanceDictionary(
+            candidateHost["derived_host_layer"],
+            name: "host.derived_host_layer"
+        )
+        try validatePreservedAngleLayer(baseAngleLayer, base: base, baseEntries: baseEntries)
+        try requireJSONEqual(
+            baseAngleLayer,
+            candidateAngleLayer,
+            name: "host.derived_host_layer"
+        )
+        try requireHostFieldsPreserved(
+            base: baseHost,
+            candidate: candidateHost,
+            excluding: ["derived_async_capture_layer"]
+        )
+
+        let asyncLayer = try provenanceDictionary(
+            candidateHost["derived_async_capture_layer"],
+            name: "host.derived_async_capture_layer"
+        )
+        try validateAsyncHostLayer(
+            asyncLayer,
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+
+        try requireCurrentFileMatches(
+            candidateHostURL,
+            entry: candidateEntries[candidateHostPath],
+            name: candidateHostPath
+        )
+
+        let asyncDeltaURL = candidate.root.appendingPathComponent(asyncDeltaPath, isDirectory: false)
+        let asyncDelta = try object(at: asyncDeltaURL)
+        try requireCurrentFileMatches(asyncDeltaURL, entry: asyncDeltaEntry, name: asyncDeltaPath)
+        try validateAsyncDelta(
+            asyncDelta,
+            base: base,
+            candidate: candidate,
+            existing: existing,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries,
+            baseHost: baseHost,
+            candidateHost: candidateHost,
+            baseHostPath: baseHostPath,
+            candidateHostPath: candidateHostPath
+        )
+
+        let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
+            baseEntries[$0] != candidateEntries[$0]
+        }
+        let expectedChanged: Set<String> = [backendPath, asyncDeltaPath, baseHostPath]
+        guard Set(changed) == expectedChanged else {
+            throw Error.inventoryMismatch(
+                "only the reviewed async backend, delta, and host provenance paths may differ; got \(changed.sorted())"
+            )
+        }
+        guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(
+            stringValue(asyncLayer["derived_backend_sha256"])
+        ) == .orderedSame else {
+            throw Error.inventoryMismatch("candidate backend inventory does not match derived_async_capture_layer")
+        }
+        guard baseEntries[backendPath]?.sha256.caseInsensitiveCompare(
+            stringValue(asyncLayer["base_backend_sha256"])
+        ) == .orderedSame else {
+            throw Error.inventoryMismatch("base backend inventory does not match derived_async_capture_layer")
+        }
+
+        return Review(
+            from: existing,
+            to: candidate.runtimeDistributionIdentity,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: changed.sorted(),
+            guestInventoryPreserved: true,
+            snapshotPolicy: .archiveBeforeMigration
+        )
+    }
+
+    private static func validatePreservedAngleLayer(
+        _ layer: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        expectedDerivedBackendSHA256: String? = nil
+    ) throws {
+        try requireString(layer, key: "schema", equals: hostDeltaSchema, name: "host.derived_host_layer.schema", provenance: true)
+        try requireString(layer, key: "base_backend_path", equals: backendPath, name: "host.derived_host_layer.base_backend_path", provenance: true)
+        try requireString(layer, key: "derived_backend_path", equals: backendPath, name: "host.derived_host_layer.derived_backend_path", provenance: true)
+        try requireString(layer, key: "delta_provenance_path", equals: deltaPath, name: "host.derived_host_layer.delta_provenance_path", provenance: true)
+        try requireString(layer, key: "angle_metal_marker_path", equals: markerPath, name: "host.derived_host_layer.angle_metal_marker_path", provenance: true)
+        // This is the manifest that created the existing ANGLE layer, not the
+        // manifest of the current (already-derived) base package.  Bind its
+        // shape and preserve the exact object; the async delta binds the
+        // current base manifest separately.
+        _ = try requireSHA256(layer, key: "base_manifest_sha256", name: "host.derived_host_layer.base_manifest_sha256", provenance: true)
+        try requireBoolProvenance(layer, key: "base_archive_preserved", equals: true, name: "host.derived_host_layer.base_archive_preserved")
+        try requireBoolProvenance(layer, key: "base_receipts_preserved", equals: true, name: "host.derived_host_layer.base_receipts_preserved")
+
+        guard let angleDeltaEntry = baseEntries[deltaPath], angleDeltaEntry.kind == .regular,
+              let markerEntry = baseEntries[markerPath], markerEntry.kind == .regular else {
+            throw Error.inventoryMismatch("the base package must retain the reviewed ANGLE/Metal marker and delta")
+        }
+        // The ANGLE layer's base hash points to the backend before that
+        // layer was applied.  The current base package must instead match its
+        // recorded derived hash below.
+        _ = try requireSHA256(layer, key: "base_backend_sha256", name: "host.derived_host_layer.base_backend_sha256", provenance: true)
+        try requireString(
+            layer,
+            key: "derived_backend_sha256",
+            equals: expectedDerivedBackendSHA256 ?? (try inventoryHash(baseEntries, path: backendPath)),
+            name: "host.derived_host_layer.derived_backend_sha256",
+            provenance: true
+        )
+        try requireString(layer, key: "angle_metal_marker_sha256", equals: markerEntry.sha256, name: "host.derived_host_layer.angle_metal_marker_sha256", provenance: true)
+        _ = angleDeltaEntry
+    }
+
+    /// Review the IOSurface transport as a successor host layer over the
+    /// canonical async-capture v6 package.  The old ANGLE, native-QEMU, and
+    /// async provenance are treated as immutable lineage here; their runtime
+    /// claims are not re-evaluated as if they were the current IOSurface
+    /// candidate.  Only the new IOSurface provenance and build evidence are
+    /// interpreted for this family.
+    private static func reviewIOSurfaceTransportUpdate(
+        existing: AndroidRuntimeDistributionIdentity,
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws -> Review {
+        try requireEqual(
+            base.releaseID,
+            iosurfaceBaseReleaseID,
+            field: "iosurface.base.release_id"
+        )
+        try requireEqual(
+            base.manifestSHA256,
+            iosurfaceBaseManifestSHA256,
+            field: "iosurface.base.manifest_sha256"
+        )
+        try requireEqual(
+            try inventoryHash(baseEntries, path: backendPath),
+            iosurfaceBaseBackendSHA256,
+            field: "iosurface.base.backend_sha256"
+        )
+
+        let baseHostPath = base.manifest.hostSourceProvenance.path
+        let candidateHostPath = candidate.manifest.hostSourceProvenance.path
+        guard baseHostPath == candidateHostPath else {
+            throw Error.invalidProvenance("host provenance path changed")
+        }
+        guard let iosurfaceDeltaEntry = candidateEntries[iosurfaceDeltaPath],
+              iosurfaceDeltaEntry.kind == .regular,
+              baseEntries[iosurfaceDeltaPath] == nil else {
+            throw Error.invalidProvenance(
+                "\(iosurfaceDeltaPath) must be a new regular file in the candidate package"
+            )
+        }
+
+        // These checks establish that the package being upgraded really is
+        // the reviewed v6 stack and that the successor did not rewrite any
+        // earlier host layer or QEMU artifact.
+        try validatePreservedIOSurfaceLineage(
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+
+        let baseHostURL = base.root.appendingPathComponent(baseHostPath, isDirectory: false)
+        let candidateHostURL = candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false)
+        let baseHost = try object(at: baseHostURL)
+        let candidateHost = try object(at: candidateHostURL)
+        guard baseHost["derived_iosurface_transport_layer"] == nil else {
+            throw Error.invalidProvenance("the base package already contains an IOSurface transport layer")
+        }
+        try requireHostFieldsPreserved(
+            base: baseHost,
+            candidate: candidateHost,
+            excluding: ["derived_iosurface_transport_layer"]
+        )
+        try requireJSONEqual(
+            try provenanceDictionary(baseHost["derived_host_layer"], name: "host.derived_host_layer"),
+            try provenanceDictionary(candidateHost["derived_host_layer"], name: "host.derived_host_layer"),
+            name: "host.derived_host_layer"
+        )
+        try requireJSONEqual(
+            try provenanceDictionary(baseHost["derived_async_capture_layer"], name: "host.derived_async_capture_layer"),
+            try provenanceDictionary(candidateHost["derived_async_capture_layer"], name: "host.derived_async_capture_layer"),
+            name: "host.derived_async_capture_layer"
+        )
+
+        let iosurfaceLayer = try provenanceDictionary(
+            candidateHost["derived_iosurface_transport_layer"],
+            name: "host.derived_iosurface_transport_layer"
+        )
+        try validateIOSurfaceHostLayer(
+            iosurfaceLayer,
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+        try requireCurrentFileMatches(
+            candidateHostURL,
+            entry: candidateEntries[candidateHostPath],
+            name: candidateHostPath
+        )
+
+        let deltaURL = candidate.root.appendingPathComponent(iosurfaceDeltaPath, isDirectory: false)
+        let delta = try object(at: deltaURL)
+        try requireCurrentFileMatches(
+            deltaURL,
+            entry: iosurfaceDeltaEntry,
+            name: iosurfaceDeltaPath
+        )
+        try validateIOSurfaceDelta(
+            delta,
+            base: base,
+            candidate: candidate,
+            existing: existing,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries,
+            baseHost: baseHost,
+            candidateHost: candidateHost,
+            baseHostPath: baseHostPath
+        )
+
+        let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
+            baseEntries[$0] != candidateEntries[$0]
+        }
+        let expectedChanged: Set<String> = [backendPath, iosurfaceDeltaPath, baseHostPath]
+        guard Set(changed) == expectedChanged else {
+            throw Error.inventoryMismatch(
+                "only the reviewed IOSurface backend, delta, and host provenance paths may differ; got \(changed.sorted())"
+            )
+        }
+        guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(
+            stringValue(iosurfaceLayer["derived_backend_sha256"])
+        ) == .orderedSame else {
+            throw Error.inventoryMismatch(
+                "candidate backend inventory does not match derived_iosurface_transport_layer"
+            )
+        }
+        guard baseEntries[backendPath]?.sha256.caseInsensitiveCompare(
+            stringValue(iosurfaceLayer["base_backend_sha256"])
+        ) == .orderedSame else {
+            throw Error.inventoryMismatch(
+                "base backend inventory does not match derived_iosurface_transport_layer"
+            )
+        }
+
+        return Review(
+            from: existing,
+            to: candidate.runtimeDistributionIdentity,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: changed.sorted(),
+            guestInventoryPreserved: true,
+            snapshotPolicy: .archiveBeforeMigration
+        )
+    }
+
+    private static func validatePreservedIOSurfaceLineage(
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        let preservedFiles = [
+            markerPath,
+            deltaPath,
+            asyncDeltaPath,
+            nativeShutdownProofPath,
+            nativeQEMUPath,
+        ]
+        for path in preservedFiles {
+            guard let baseEntry = baseEntries[path],
+                  let candidateEntry = candidateEntries[path],
+                  baseEntry.kind == .regular,
+                  candidateEntry.kind == .regular,
+                  baseEntry == candidateEntry else {
+                throw Error.inventoryMismatch(
+                    "preserved v6 lineage changed or is missing: \(path)"
+                )
+            }
+            try requireCurrentFileMatches(
+                base.root.appendingPathComponent(path, isDirectory: false),
+                entry: baseEntry,
+                name: "base.\(path)"
+            )
+            try requireCurrentFileMatches(
+                candidate.root.appendingPathComponent(path, isDirectory: false),
+                entry: candidateEntry,
+                name: "candidate.\(path)"
+            )
+        }
+        try requireEqual(
+            try inventoryHash(baseEntries, path: deltaPath),
+            iosurfaceBaseAngleDeltaSHA256,
+            field: "iosurface.base.angle_delta_sha256"
+        )
+        try requireEqual(
+            try inventoryHash(baseEntries, path: asyncDeltaPath),
+            iosurfaceBaseAsyncDeltaSHA256,
+            field: "iosurface.base.async_delta_sha256"
+        )
+        try requireEqual(
+            try inventoryHash(baseEntries, path: markerPath),
+            iosurfaceBaseAngleMarkerSHA256,
+            field: "iosurface.base.angle_marker_sha256"
+        )
+
+        let baseHostPath = base.manifest.hostSourceProvenance.path
+        let candidateHostPath = candidate.manifest.hostSourceProvenance.path
+        guard baseHostPath == candidateHostPath else {
+            throw Error.invalidProvenance("host provenance path changed")
+        }
+        let baseHost = try object(at: base.root.appendingPathComponent(baseHostPath, isDirectory: false))
+        let candidateHost = try object(at: candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false))
+        let asyncLayer = try provenanceDictionary(
+            baseHost["derived_async_capture_layer"],
+            name: "host.derived_async_capture_layer"
+        )
+        // The ANGLE reference layer records the backend produced before the
+        // async-capture layer was added. On a v6 base package that historical
+        // digest is therefore the async layer's base backend, rather than the
+        // package's current (async) backend.
+        let asyncBaseBackendSHA = try requireSHA256(
+            asyncLayer,
+            key: "base_backend_sha256",
+            name: "iosurface.base.derived_async_capture_layer.base_backend_sha256",
+            provenance: true
+        )
+        let angleLayer = try provenanceDictionary(
+            baseHost["derived_host_layer"],
+            name: "host.derived_host_layer"
+        )
+        try validatePreservedAngleLayer(
+            angleLayer,
+            base: base,
+            baseEntries: baseEntries,
+            expectedDerivedBackendSHA256: asyncBaseBackendSHA
+        )
+        try validatePreservedAsyncCaptureLayer(
+            asyncLayer,
+            base: base,
+            baseEntries: baseEntries
+        )
+        guard candidateHost["derived_host_layer"] is [String: Any],
+              candidateHost["derived_async_capture_layer"] is [String: Any] else {
+            throw Error.invalidProvenance(
+                "candidate host provenance lost the v6 ANGLE or async layer"
+            )
+        }
+
+        let nativeProof = try object(
+            at: base.root.appendingPathComponent(nativeShutdownProofPath, isDirectory: false)
+        )
+        try requireString(
+            nativeProof,
+            key: "schema",
+            equals: nativeShutdownProofSchema,
+            name: "iosurface.base.native_shutdown.schema",
+            provenance: true
+        )
+        let nativeIdentity = try provenanceDictionary(
+            nativeProof["engine_identity"],
+            name: "iosurface.base.native_shutdown.engine_identity"
+        )
+        try requireString(
+            nativeIdentity,
+            key: "qemu_relative_path",
+            equals: nativeQEMUPath,
+            name: "iosurface.base.native_shutdown.qemu_relative_path",
+            provenance: true
+        )
+        try requireString(
+            nativeIdentity,
+            key: "package_qemu_sha256",
+            equals: try inventoryHash(baseEntries, path: nativeQEMUPath),
+            name: "iosurface.base.native_shutdown.package_qemu_sha256",
+            provenance: true
+        )
+        try requireString(
+            nativeIdentity,
+            key: "package_emulator_sha256",
+            equals: base.engineSHA256,
+            name: "iosurface.base.native_shutdown.package_emulator_sha256",
+            provenance: true
+        )
+        try requireString(
+            nativeIdentity,
+            key: "angle_backend_sha256",
+            // The native-QEMU proof predates async capture and names the
+            // ANGLE backend that existed when that proof was created.
+            equals: asyncBaseBackendSHA,
+            name: "iosurface.base.native_shutdown.angle_backend_sha256",
+            provenance: true
+        )
+        try requireString(
+            nativeIdentity,
+            key: "angle_marker_sha256",
+            equals: try inventoryHash(baseEntries, path: markerPath),
+            name: "iosurface.base.native_shutdown.angle_marker_sha256",
+            provenance: true
+        )
+    }
+
+    private static func validatePreservedAsyncCaptureLayer(
+        _ layer: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(
+            layer,
+            key: "schema",
+            equals: asyncHostReferenceSchema,
+            name: "iosurface.base.derived_async_capture_layer.schema",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "release_id",
+            equals: base.releaseID,
+            name: "iosurface.base.derived_async_capture_layer.release_id",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "base_angle_delta_path",
+            equals: deltaPath,
+            name: "iosurface.base.derived_async_capture_layer.base_angle_delta_path",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "base_angle_delta_sha256",
+            equals: try inventoryHash(baseEntries, path: deltaPath),
+            name: "iosurface.base.derived_async_capture_layer.base_angle_delta_sha256",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "base_backend_path",
+            equals: backendPath,
+            name: "iosurface.base.derived_async_capture_layer.base_backend_path",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "derived_backend_path",
+            equals: backendPath,
+            name: "iosurface.base.derived_async_capture_layer.derived_backend_path",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "derived_backend_sha256",
+            equals: try inventoryHash(baseEntries, path: backendPath),
+            name: "iosurface.base.derived_async_capture_layer.derived_backend_sha256",
+            provenance: true
+        )
+        try requireString(
+            layer,
+            key: "delta_provenance_path",
+            equals: asyncDeltaPath,
+            name: "iosurface.base.derived_async_capture_layer.delta_provenance_path",
+            provenance: true
+        )
+        try requireBoolProvenance(
+            layer,
+            key: "base_engine_lineage_preserved",
+            equals: true,
+            name: "iosurface.base.derived_async_capture_layer.base_engine_lineage_preserved"
+        )
+        try requireBoolProvenance(
+            layer,
+            key: "base_guest_preserved",
+            equals: true,
+            name: "iosurface.base.derived_async_capture_layer.base_guest_preserved"
+        )
+        try requireNonEmptyString(
+            layer,
+            key: "source_provenance_path",
+            name: "iosurface.base.derived_async_capture_layer.source_provenance_path",
+            provenance: true
+        )
+        _ = try requireSHA256(
+            layer,
+            key: "source_provenance_sha256",
+            name: "iosurface.base.derived_async_capture_layer.source_provenance_sha256",
+            provenance: true
+        )
+        try requireNonEmptyString(
+            layer,
+            key: "build_receipt_path",
+            name: "iosurface.base.derived_async_capture_layer.build_receipt_path",
+            provenance: true
+        )
+        _ = try requireSHA256(
+            layer,
+            key: "build_receipt_sha256",
+            name: "iosurface.base.derived_async_capture_layer.build_receipt_sha256",
+            provenance: true
+        )
+        _ = base
+    }
+
+    private static func validateIOSurfaceHostLayer(
+        _ layer: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(
+            layer,
+            key: "schema",
+            equals: iosurfaceHostReferenceSchema,
+            name: "host.derived_iosurface_transport_layer.schema",
+            provenance: true
+        )
+        try requireString(layer, key: "release_id", equals: candidate.releaseID, name: "host.derived_iosurface_transport_layer.release_id", provenance: true)
+        try requireString(layer, key: "base_release_id", equals: base.releaseID, name: "host.derived_iosurface_transport_layer.base_release_id", provenance: true)
+        try requireString(layer, key: "delta_provenance_path", equals: iosurfaceDeltaPath, name: "host.derived_iosurface_transport_layer.delta_provenance_path", provenance: true)
+        try requireString(layer, key: "base_manifest_sha256", equals: base.manifestSHA256, name: "host.derived_iosurface_transport_layer.base_manifest_sha256", provenance: true)
+        try requireString(layer, key: "base_host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "host.derived_iosurface_transport_layer.base_host_provenance_sha256", provenance: true)
+        try requireString(layer, key: "base_angle_delta_path", equals: deltaPath, name: "host.derived_iosurface_transport_layer.base_angle_delta_path", provenance: true)
+        try requireString(layer, key: "base_angle_delta_sha256", equals: try inventoryHash(baseEntries, path: deltaPath), name: "host.derived_iosurface_transport_layer.base_angle_delta_sha256", provenance: true)
+        try requireString(layer, key: "base_async_delta_path", equals: asyncDeltaPath, name: "host.derived_iosurface_transport_layer.base_async_delta_path", provenance: true)
+        try requireString(layer, key: "base_async_delta_sha256", equals: try inventoryHash(baseEntries, path: asyncDeltaPath), name: "host.derived_iosurface_transport_layer.base_async_delta_sha256", provenance: true)
+        try requireString(layer, key: "base_backend_path", equals: backendPath, name: "host.derived_iosurface_transport_layer.base_backend_path", provenance: true)
+        try requireString(layer, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "host.derived_iosurface_transport_layer.base_backend_sha256", provenance: true)
+        try requireString(layer, key: "derived_backend_path", equals: backendPath, name: "host.derived_iosurface_transport_layer.derived_backend_path", provenance: true)
+        try requireString(layer, key: "derived_backend_sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "host.derived_iosurface_transport_layer.derived_backend_sha256", provenance: true)
+        try requireNonEmptyString(layer, key: "source_provenance_path", name: "host.derived_iosurface_transport_layer.source_provenance_path", provenance: true)
+        _ = try requireSHA256(layer, key: "source_provenance_sha256", name: "host.derived_iosurface_transport_layer.source_provenance_sha256", provenance: true)
+        try requireNonEmptyString(layer, key: "build_receipt_path", name: "host.derived_iosurface_transport_layer.build_receipt_path", provenance: true)
+        _ = try requireSHA256(layer, key: "build_receipt_sha256", name: "host.derived_iosurface_transport_layer.build_receipt_sha256", provenance: true)
+        try requireBoolProvenance(layer, key: "base_engine_lineage_preserved", equals: true, name: "host.derived_iosurface_transport_layer.base_engine_lineage_preserved")
+        try requireBoolProvenance(layer, key: "base_guest_preserved", equals: true, name: "host.derived_iosurface_transport_layer.base_guest_preserved")
+        try requireBoolProvenance(layer, key: "host_gpu_required", equals: true, name: "host.derived_iosurface_transport_layer.host_gpu_required")
+        try requireBoolProvenance(layer, key: "zero_copy_candidate", equals: true, name: "host.derived_iosurface_transport_layer.zero_copy_candidate")
+        try validateIOSurfaceTransportDescriptor(layer["transport"], name: "host.derived_iosurface_transport_layer.transport")
+    }
+
+    private static func validateIOSurfaceDelta(
+        _ delta: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        existing: AndroidRuntimeDistributionIdentity,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile],
+        baseHost: [String: Any],
+        candidateHost: [String: Any],
+        baseHostPath: String
+    ) throws {
+        try requireString(delta, key: "schema", equals: iosurfaceDeltaSchema, name: "iosurface_delta.schema", delta: true)
+        try requireString(delta, key: "release_id", equals: candidate.releaseID, name: "iosurface_delta.release_id", delta: true)
+        try requireString(delta, key: "base_release_id", equals: base.releaseID, name: "iosurface_delta.base_release_id", delta: true)
+
+        let clone = try dictionary(delta["clone"], name: "iosurface_delta.clone")
+        try requireString(clone, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "iosurface_delta.clone.base_manifest_sha256", delta: true)
+        try requireBool(clone, key: "base_guest_unchanged", equals: true, name: "iosurface_delta.clone.base_guest_unchanged", delta: true)
+        try requireBool(clone, key: "base_engine_lineage_preserved", equals: true, name: "iosurface_delta.clone.base_engine_lineage_preserved", delta: true)
+        try requireNonEmptyString(clone, key: "method", name: "iosurface_delta.clone.method")
+
+        let angle = try dictionary(delta["base_angle_lineage"], name: "iosurface_delta.base_angle_lineage")
+        try requireString(angle, key: "delta_path", equals: deltaPath, name: "iosurface_delta.base_angle_lineage.delta_path", delta: true)
+        try requireString(angle, key: "delta_sha256", equals: try inventoryHash(baseEntries, path: deltaPath), name: "iosurface_delta.base_angle_lineage.delta_sha256", delta: true)
+        try requireString(angle, key: "marker_path", equals: markerPath, name: "iosurface_delta.base_angle_lineage.marker_path", delta: true)
+        try requireString(angle, key: "marker_sha256", equals: try inventoryHash(baseEntries, path: markerPath), name: "iosurface_delta.base_angle_lineage.marker_sha256", delta: true)
+        try requireString(angle, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "iosurface_delta.base_angle_lineage.base_backend_sha256", delta: true)
+
+        let async = try dictionary(delta["base_async_capture_lineage"], name: "iosurface_delta.base_async_capture_lineage")
+        try requireString(async, key: "delta_path", equals: asyncDeltaPath, name: "iosurface_delta.base_async_capture_lineage.delta_path", delta: true)
+        try requireString(async, key: "delta_sha256", equals: try inventoryHash(baseEntries, path: asyncDeltaPath), name: "iosurface_delta.base_async_capture_lineage.delta_sha256", delta: true)
+        try requireString(async, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "iosurface_delta.base_async_capture_lineage.base_backend_sha256", delta: true)
+
+        let engineLineage = try dictionary(delta["base_engine_lineage"], name: "iosurface_delta.base_engine_lineage")
+        let enginePathFields: [(String, String)] = [
+            ("build_provenance_path", "build_provenance_path"),
+            ("engine_path", "engine_path"),
+            ("engine_receipt_path", "engine_receipt_path"),
+            ("pinned_manifest_path", "pinned_manifest_path"),
+            ("source_path", "source_path"),
+        ]
+        for (key, hostKey) in enginePathFields {
+            guard let expected = baseHost[hostKey] as? String, !expected.isEmpty else {
+                throw Error.invalidProvenance("base host provenance is missing \(hostKey)")
+            }
+            try requireString(engineLineage, key: key, equals: expected, name: "iosurface_delta.base_engine_lineage.\(key)", delta: true)
+        }
+        let engineHashFields: [(String, String)] = [
+            ("build_provenance_sha256", "build_provenance_sha256"),
+            ("engine_receipt_sha256", "engine_receipt_sha256"),
+            ("pinned_manifest_sha256", "pinned_manifest_sha256"),
+            ("source_sha256", "source_sha256"),
+        ]
+        for (key, hostKey) in engineHashFields {
+            if let expected = baseHost[hostKey] as? String, isSHA256(expected) {
+                try requireString(engineLineage, key: key, equals: expected, name: "iosurface_delta.base_engine_lineage.\(key)", delta: true)
+            } else if key == "engine_receipt_sha256",
+                      let receiptPath = baseHost["engine_receipt_path"] as? String,
+                      let receiptEntry = baseEntries[receiptPath] {
+                try requireString(engineLineage, key: key, equals: receiptEntry.sha256, name: "iosurface_delta.base_engine_lineage.\(key)", delta: true)
+            } else {
+                _ = try requireSHA256(engineLineage, key: key, name: "iosurface_delta.base_engine_lineage.\(key)")
+            }
+        }
+        try requireString(engineLineage, key: "engine_sha256", equals: base.engineSHA256, name: "iosurface_delta.base_engine_lineage.engine_sha256", delta: true)
+
+        let backend = try dictionary(delta["backend_delta"], name: "iosurface_delta.backend_delta")
+        try requireString(backend, key: "path", equals: backendPath, name: "iosurface_delta.backend_delta.path", delta: true)
+        try requireString(backend, key: "base_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "iosurface_delta.backend_delta.base_sha256", delta: true)
+        try requireString(backend, key: "derived_sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "iosurface_delta.backend_delta.derived_sha256", delta: true)
+        try requireNonEmptyString(backend, key: "staged_backend_path", name: "iosurface_delta.backend_delta.staged_backend_path")
+
+        let source = try dictionary(delta["iosurface_source"], name: "iosurface_delta.iosurface_source")
+        try validateIOSurfaceSourceSummary(source)
+        let evidence = try dictionary(delta["build_evidence"], name: "iosurface_delta.build_evidence")
+        try validateIOSurfaceBuildEvidence(
+            evidence,
+            source: source,
+            candidateEntries: candidateEntries
+        )
+        try requireString(
+            delta,
+            key: "build_receipt_reference_sha256",
+            equals: try nonEmptyString(evidence["receipt_sha256"], name: "iosurface_delta.build_evidence.receipt_sha256"),
+            name: "iosurface_delta.build_receipt_reference_sha256",
+            delta: true
+        )
+
+        let derivedHost = try dictionary(delta["derived_host_provenance"], name: "iosurface_delta.derived_host_provenance")
+        try requireString(derivedHost, key: "path", equals: baseHostPath, name: "iosurface_delta.derived_host_provenance.path", delta: true)
+        try requireString(derivedHost, key: "base_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "iosurface_delta.derived_host_provenance.base_sha256", delta: true)
+        try requireString(derivedHost, key: "derived_sha256", equals: candidate.manifest.hostSourceProvenance.sha256, name: "iosurface_delta.derived_host_provenance.derived_sha256", delta: true)
+
+        let changed = try stringArray(delta["changed_paths"], name: "iosurface_delta.changed_paths")
+        let expectedChanged = Set([backendPath, iosurfaceDeltaPath, baseHostPath, ManagedAndroidSystem.manifestFilename])
+        guard Set(changed) == expectedChanged else {
+            throw Error.invalidDelta("changed_paths is not the reviewed IOSurface host-only path set")
+        }
+
+        let policy = try dictionary(delta["policy"], name: "iosurface_delta.policy")
+        for key in [
+            "canonical_system_mutated",
+            "canonical_receipts_mutated",
+            "base_angle_delta_preserved",
+            "base_async_capture_delta_preserved",
+            "base_engine_lineage_preserved",
+            "guest_files_changed",
+            "angle_marker_changed",
+            "software_rendering_fallback_added",
+            "installation_performed",
+            "runtime_launched",
+        ] {
+            let expected = [
+                "base_angle_delta_preserved",
+                "base_async_capture_delta_preserved",
+                "base_engine_lineage_preserved",
+            ].contains(key)
+            try requireBool(policy, key: key, equals: expected, name: "iosurface_delta.policy.\(key)", delta: true)
+        }
+        try requireBool(policy, key: "host_gpu_required", equals: true, name: "iosurface_delta.policy.host_gpu_required", delta: true)
+        try requireBool(policy, key: "zero_copy_transport_candidate", equals: true, name: "iosurface_delta.policy.zero_copy_transport_candidate", delta: true)
+
+        guard candidateHost["derived_iosurface_transport_layer"] is [String: Any],
+              candidateHost["derived_host_layer"] is [String: Any],
+              candidateHost["derived_async_capture_layer"] is [String: Any] else {
+            throw Error.invalidProvenance(
+                "candidate host provenance layers are not the expected v6-plus-IOSurface shape"
+            )
+        }
+    }
+
+    private static func validateIOSurfaceTransportDescriptor(
+        _ value: Any?,
+        name: String
+    ) throws {
+        let descriptor: [String: Any]
+        if let string = value as? String {
+            descriptor = ["name": string]
+        } else if let object = value as? [String: Any] {
+            descriptor = object
+        } else {
+            throw Error.invalidDelta("\(name) must be a string or object")
+        }
+        let transportName = (descriptor["name"] as? String)
+            ?? (descriptor["kind"] as? String)
+            ?? (descriptor["mode"] as? String)
+            ?? (descriptor["protocol"] as? String)
+            ?? ""
+        let normalized = transportName.lowercased().replacingOccurrences(of: "_", with: "-")
+        let accepted: Set<String> = [
+            "native-iosurface-mach-send-right",
+            "iosurface-mach-send-right",
+            "native-iosurface",
+            "iosurface",
+        ]
+        guard accepted.contains(normalized) else {
+            throw Error.invalidDelta(
+                "\(name) must identify the native IOSurface Mach-send-right transport"
+            )
+        }
+        for key in [
+            "software_rendering_fallback",
+            "software_fallback",
+            "software_renderer",
+            "software_rendering",
+            "cpu_readback",
+            "gpu_to_cpu_readback",
+            "copy_to_cpu",
+            "transport_fallback",
+            "cpu_buffer",
+            "rgba_mmap",
+            "upload_frame_ring",
+        ] {
+            if descriptor[key] as? Bool == true {
+                throw Error.invalidDelta("\(name).\(key) must not be true")
+            }
+        }
+        if let nested = descriptor["descriptor"] as? [String: Any] {
+            try validateIOSurfaceTransportDescriptor(nested, name: "\(name).descriptor")
+        }
+        for key in ["zero_copy", "gpu_resident", "metal_surface_backed"] {
+            if let value = descriptor[key] as? Bool, !value {
+                throw Error.invalidDelta("\(name).\(key) must be true when declared")
+            }
+        }
+    }
+
+    private static func validateIOSurfaceSourceSummary(
+        _ source: [String: Any]
+    ) throws {
+        guard let schema = source["schema"] as? String,
+              iosurfaceSourceSchemas.contains(schema) else {
+            throw Error.invalidDelta("iosurface_delta.iosurface_source.schema is not a reviewed IOSurface source schema")
+        }
+        if schema == "meomeoplayer.android-engine.iosurface-transport.v2" {
+            try validateIOSurfaceV2SourceSummary(source)
+            return
+        }
+        if schema == "meomeoplayer.android-engine.iosurface-transport.composed.v1" {
+            try validateIOSurfaceComposedSourceSummary(source)
+            return
+        }
+        try requireNonEmptyString(
+            source,
+            key: "provenance_path",
+            name: "iosurface_delta.iosurface_source.provenance_path"
+        )
+        _ = try requireSHA256(
+            source,
+            key: "provenance_sha256",
+            name: "iosurface_delta.iosurface_source.provenance_sha256"
+        )
+        try requireNonEmptyString(
+            source,
+            key: "repository",
+            name: "iosurface_delta.iosurface_source.repository"
+        )
+        if let baseline = source["baseline_commit"] as? String {
+            guard baseline.count == 40,
+                  baseline.unicodeScalars.allSatisfy(isHexScalar) else {
+                throw Error.invalidDelta(
+                    "iosurface_delta.iosurface_source.baseline_commit must be a 40-character commit hash"
+                )
+            }
+        }
+        try validateIOSurfaceTransportDescriptor(
+            source["transport"],
+            name: "iosurface_delta.iosurface_source.transport"
+        )
+
+        let candidate = try dictionary(
+            source["candidate"],
+            name: "iosurface_delta.iosurface_source.candidate"
+        )
+        let names = try stringArray(
+            source["candidate_source_names"],
+            name: "iosurface_delta.iosurface_source.candidate_source_names"
+        )
+        let affected = try stringArray(
+            source["affected_files"],
+            name: "iosurface_delta.iosurface_source.affected_files"
+        )
+        guard Set(names) == Set(candidate.keys),
+              Set(affected) == Set(candidate.keys),
+              names.count == candidate.count,
+              affected.count == candidate.count else {
+            throw Error.invalidDelta(
+                "IOSurface source candidate names and affected files must bind exactly the candidate map"
+            )
+        }
+        let main = try nonEmptyString(
+            source["main_candidate_source"],
+            name: "iosurface_delta.iosurface_source.main_candidate_source"
+        )
+        guard candidate.keys.contains(main),
+              URL(fileURLWithPath: main).lastPathComponent == "frame_buffer.cpp" else {
+            throw Error.invalidDelta(
+                "IOSurface source main_candidate_source must identify frame_buffer.cpp"
+            )
+        }
+        for key in candidate.keys {
+            guard !key.hasPrefix("/"),
+                  !key.split(separator: "/").contains("..") else {
+                throw Error.invalidDelta(
+                    "IOSurface source candidate path escapes its repository: \(key)"
+                )
+            }
+            let record = try dictionary(
+                candidate[key],
+                name: "iosurface_delta.iosurface_source.candidate.\(key)"
+            )
+            try requireString(
+                record,
+                key: "relative_path",
+                equals: key,
+                name: "iosurface_delta.iosurface_source.candidate.\(key).relative_path",
+                delta: true
+            )
+            try requireNonEmptyString(
+                record,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).sha256"
+            )
+            guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "iosurface_delta.iosurface_source.candidate.\(key).size must be non-negative"
+                )
+            }
+        }
+
+        let patch = try dictionary(source["patch"], name: "iosurface_delta.iosurface_source.patch")
+        try requireNonEmptyString(patch, key: "path", name: "iosurface_delta.iosurface_source.patch.path")
+        _ = try requireSHA256(patch, key: "sha256", name: "iosurface_delta.iosurface_source.patch.sha256")
+        guard let patchSize = patch["size"] as? NSNumber, patchSize.int64Value > 0 else {
+            throw Error.invalidDelta("iosurface_delta.iosurface_source.patch.size must be positive")
+        }
+        let existingChanges = try array(
+            source["existing_source_changes_required"],
+            name: "iosurface_delta.iosurface_source.existing_source_changes_required"
+        )
+        for (index, change) in existingChanges.enumerated() {
+            try requireNonEmptyString(
+                change,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.existing_source_changes_required[\(index)].path"
+            )
+            _ = try requireSHA256(
+                change,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.existing_source_changes_required[\(index)].sha256"
+            )
+            guard let size = change["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "iosurface_delta.iosurface_source.existing_source_changes_required[\(index)].size must be non-negative"
+                )
+            }
+        }
+        let verification = try dictionary(
+            source["verification"],
+            name: "iosurface_delta.iosurface_source.verification"
+        )
+        try requirePassStatus(
+            verification,
+            key: "patch_dry_run_against_preimage",
+            name: "iosurface_delta.iosurface_source.verification.patch_dry_run_against_preimage"
+        )
+        try requirePassStatus(
+            verification,
+            key: "git_diff_check",
+            name: "iosurface_delta.iosurface_source.verification.git_diff_check"
+        )
+    }
+
+    /// Validate the source summary emitted by the composed v2 engine proof.
+    ///
+    /// v2 is an incremental envelope: the current source map deliberately
+    /// omits the unchanged v1 files (including frame_buffer.cpp), so there is
+    /// no main candidate and there is no preimage map.  The final build proof
+    /// binds those omitted files and their current objects through its
+    /// predecessor/composed object records below.  Keeping this distinction
+    /// explicit prevents a v1 hash map from being silently treated as a v2
+    /// source proof.
+    private static func validateIOSurfaceV2SourceSummary(
+        _ source: [String: Any]
+    ) throws {
+        guard source["surface_v2_shape"] as? Bool == true else {
+            throw Error.invalidDelta(
+                "iosurface v2 source summary does not identify its v2 shape"
+            )
+        }
+        try requireNonEmptyString(
+            source,
+            key: "provenance_path",
+            name: "iosurface_delta.iosurface_source.provenance_path"
+        )
+        _ = try requireSHA256(
+            source,
+            key: "provenance_sha256",
+            name: "iosurface_delta.iosurface_source.provenance_sha256"
+        )
+        try requireNonEmptyString(
+            source,
+            key: "repository",
+            name: "iosurface_delta.iosurface_source.repository"
+        )
+        try validateIOSurfaceTransportDescriptor(
+            source["transport"],
+            name: "iosurface_delta.iosurface_source.transport"
+        )
+
+        let candidate = try dictionary(
+            source["candidate"],
+            name: "iosurface_delta.iosurface_source.candidate"
+        )
+        let names = try stringArray(
+            source["candidate_source_names"],
+            name: "iosurface_delta.iosurface_source.candidate_source_names"
+        )
+        let affected = try stringArray(
+            source["affected_files"],
+            name: "iosurface_delta.iosurface_source.affected_files"
+        )
+        guard Set(names) == Set(candidate.keys),
+              Set(affected) == Set(candidate.keys),
+              names.count == candidate.count,
+              affected.count == candidate.count else {
+            throw Error.invalidDelta(
+                "IOSurface v2 source names and affected files must bind exactly the candidate map"
+            )
+        }
+        guard source["main_candidate_source"] == nil || source["main_candidate_source"] is NSNull else {
+            throw Error.invalidDelta(
+                "IOSurface v2 source must not identify a main frame_buffer.cpp candidate"
+            )
+        }
+
+        let candidateSizes = try dictionary(
+            source["candidate_sizes"],
+            name: "iosurface_delta.iosurface_source.candidate_sizes"
+        )
+        guard Set(candidateSizes.keys) == Set(candidate.keys) else {
+            throw Error.invalidDelta(
+                "IOSurface v2 candidate_sizes must bind exactly the candidate map"
+            )
+        }
+        for key in candidate.keys {
+            guard !key.hasPrefix("/"),
+                  !key.split(separator: "/").contains("..") else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 candidate path escapes its repository: \(key)"
+                )
+            }
+            let record = try dictionary(
+                candidate[key],
+                name: "iosurface_delta.iosurface_source.candidate.\(key)"
+            )
+            try requireString(
+                record,
+                key: "relative_path",
+                equals: key,
+                name: "iosurface_delta.iosurface_source.candidate.\(key).relative_path",
+                delta: true
+            )
+            try requireNonEmptyString(
+                record,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).sha256"
+            )
+            guard let size = record["size"] as? NSNumber,
+                  size.int64Value >= 0,
+                  let expectedSize = candidateSizes[key] as? NSNumber,
+                  expectedSize.int64Value == size.int64Value else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 candidate size does not bind \(key)"
+                )
+            }
+        }
+
+        let patch = try dictionary(
+            source["patch"],
+            name: "iosurface_delta.iosurface_source.patch"
+        )
+        try requireNonEmptyString(
+            patch,
+            key: "path",
+            name: "iosurface_delta.iosurface_source.patch.path"
+        )
+        _ = try requireSHA256(
+            patch,
+            key: "sha256",
+            name: "iosurface_delta.iosurface_source.patch.sha256"
+        )
+        guard let patchSize = patch["size"] as? NSNumber,
+              patchSize.int64Value > 0 else {
+            throw Error.invalidDelta(
+                "IOSurface v2 source patch.size must be positive"
+            )
+        }
+
+        if let existingChanges = source["existing_source_changes_required"] {
+            guard let changes = existingChanges as? [[String: Any]], changes.isEmpty else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 source must not carry unbound existing source changes"
+                )
+            }
+        }
+        let incremental = try dictionary(
+            source["incremental_from"],
+            name: "iosurface_delta.iosurface_source.incremental_from"
+        )
+        let predecessorPatch = try nonEmptyString(
+            incremental["patch"],
+            name: "iosurface_delta.iosurface_source.incremental_from.patch"
+        )
+        let predecessorSource = try nonEmptyString(
+            incremental["source_candidate"],
+            name: "iosurface_delta.iosurface_source.incremental_from.source_candidate"
+        )
+        guard predecessorPatch.localizedCaseInsensitiveContains("new0011"),
+              predecessorSource.localizedCaseInsensitiveContains("new0011") else {
+            throw Error.invalidDelta(
+                "IOSurface v2 source does not bind the reviewed new0011 predecessor"
+            )
+        }
+        if let deltaSHA = incremental["delta_sha256"] {
+            guard let deltaSHA = deltaSHA as? String, isSHA256(deltaSHA) else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 incremental_from.delta_sha256 must be a SHA-256 digest"
+                )
+            }
+        }
+
+        let transportAPI = try dictionary(
+            source["transport_api"],
+            name: "iosurface_delta.iosurface_source.transport_api"
+        )
+        let transportC = try requireSHA256(
+            transportAPI,
+            key: "runtime_c_sha256",
+            name: "iosurface_delta.iosurface_source.transport_api.runtime_c_sha256"
+        )
+        let transportHeader = try requireSHA256(
+            transportAPI,
+            key: "runtime_header_sha256",
+            name: "iosurface_delta.iosurface_source.transport_api.runtime_header_sha256"
+        )
+        let cKey = "host/meomeo_surface_transport.c"
+        let headerKey = "host/meomeo_surface_transport.h"
+        guard transportC.caseInsensitiveCompare(
+            stringValue((candidate[cKey] as? [String: Any])?["sha256"])
+        ) == .orderedSame,
+              transportHeader.caseInsensitiveCompare(
+                stringValue((candidate[headerKey] as? [String: Any])?["sha256"])
+              ) == .orderedSame else {
+            throw Error.invalidDelta(
+                "IOSurface v2 transport_api does not bind the candidate C/header sources"
+            )
+        }
+
+        let verification = try dictionary(
+            source["verification"],
+            name: "iosurface_delta.iosurface_source.verification"
+        )
+        for key in ["delta_reconstruction", "patch_whitespace", "incremental_ninja"] {
+            try requirePassStatus(
+                verification,
+                key: key,
+                name: "iosurface_delta.iosurface_source.verification.\(key)"
+            )
+        }
+        let engineSDK = try nonEmptyString(
+            verification["engine_sdk"],
+            name: "iosurface_delta.iosurface_source.verification.engine_sdk"
+        ).lowercased()
+        guard engineSDK.contains("arm64"), engineSDK.contains("macosx26.5") else {
+            throw Error.invalidDelta(
+                "IOSurface v2 verification.engine_sdk does not bind the arm64 MacOSX26.5 build"
+            )
+        }
+        let softwareRendering = try nonEmptyString(
+            verification["software_rendering"],
+            name: "iosurface_delta.iosurface_source.verification.software_rendering"
+        ).lowercased()
+        guard softwareRendering.contains("not enabled") else {
+            throw Error.invalidDelta(
+                "IOSurface v2 verification does not record software rendering as disabled"
+            )
+        }
+        if let fullFreeze = source["full_composed_freeze"] {
+            let record = try dictionary(
+                fullFreeze,
+                name: "iosurface_delta.iosurface_source.full_composed_freeze"
+            )
+            _ = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.iosurface_source.full_composed_freeze.path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.full_composed_freeze.sha256"
+            )
+            // The composed freeze names this union count explicitly; older
+            // v2 producers used source_count for the same 27-file binding.
+            let count = (record["source_count"] as? NSNumber)
+                ?? (record["composed_union_count"] as? NSNumber)
+            guard count?.int64Value == 27 else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 full_composed_freeze must bind 27 sources"
+                )
+            }
+        }
+    }
+
+    /// Validate the normalized source summary emitted by the composed
+    /// new0011...new0015 proof.  The raw composed provenance has a different
+    /// envelope from the v2 incremental provenance; by the time it is inside
+    /// a managed delta, however, it is normalized to the same candidate-record
+    /// shape.  Keep the 27-file union and the ordered patch chain explicit so
+    /// a stale predecessor map cannot be substituted for the current source.
+    private static func validateIOSurfaceComposedSourceSummary(
+        _ source: [String: Any]
+    ) throws {
+        guard source["surface_composed_shape"] as? Bool == true else {
+            throw Error.invalidDelta(
+                "composed IOSurface source summary does not identify its composed shape"
+            )
+        }
+        try requireNonEmptyString(
+            source,
+            key: "provenance_path",
+            name: "iosurface_delta.iosurface_source.provenance_path"
+        )
+        _ = try requireSHA256(
+            source,
+            key: "provenance_sha256",
+            name: "iosurface_delta.iosurface_source.provenance_sha256"
+        )
+        try requireNonEmptyString(
+            source,
+            key: "repository",
+            name: "iosurface_delta.iosurface_source.repository"
+        )
+        try validateIOSurfaceTransportDescriptor(
+            source["transport"],
+            name: "iosurface_delta.iosurface_source.transport"
+        )
+
+        let candidate = try dictionary(
+            source["candidate"],
+            name: "iosurface_delta.iosurface_source.candidate"
+        )
+        guard candidate.count == 27 else {
+            throw Error.invalidDelta(
+                "composed IOSurface source candidate must bind exactly 27 files"
+            )
+        }
+        let names = try stringArray(
+            source["candidate_source_names"],
+            name: "iosurface_delta.iosurface_source.candidate_source_names"
+        )
+        let affected = try stringArray(
+            source["affected_files"],
+            name: "iosurface_delta.iosurface_source.affected_files"
+        )
+        guard Set(names) == Set(candidate.keys),
+              Set(affected) == Set(candidate.keys),
+              names.count == candidate.count,
+              affected.count == candidate.count else {
+            throw Error.invalidDelta(
+                "composed IOSurface source names and affected files must bind exactly the 27-file candidate map"
+            )
+        }
+        let main = try nonEmptyString(
+            source["main_candidate_source"],
+            name: "iosurface_delta.iosurface_source.main_candidate_source"
+        )
+        guard main == "host/frame_buffer.cpp",
+              candidate.keys.contains(main) else {
+            throw Error.invalidDelta(
+                "composed IOSurface source main_candidate_source must identify host/frame_buffer.cpp"
+            )
+        }
+
+        let candidateSizes = try dictionary(
+            source["candidate_sizes"],
+            name: "iosurface_delta.iosurface_source.candidate_sizes"
+        )
+        guard Set(candidateSizes.keys) == Set(candidate.keys) else {
+            throw Error.invalidDelta(
+                "composed IOSurface candidate_sizes must bind exactly the candidate map"
+            )
+        }
+        for key in candidate.keys {
+            guard !key.hasPrefix("/"),
+                  !key.split(separator: "/").contains("..") else {
+                throw Error.invalidDelta(
+                    "composed IOSurface candidate path escapes its repository: \(key)"
+                )
+            }
+            let record = try dictionary(
+                candidate[key],
+                name: "iosurface_delta.iosurface_source.candidate.\(key)"
+            )
+            try requireString(
+                record,
+                key: "relative_path",
+                equals: key,
+                name: "iosurface_delta.iosurface_source.candidate.\(key).relative_path",
+                delta: true
+            )
+            try requireNonEmptyString(
+                record,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.candidate.\(key).sha256"
+            )
+            guard let size = record["size"] as? NSNumber,
+                  size.int64Value >= 0,
+                  let expectedSize = candidateSizes[key] as? NSNumber,
+                  expectedSize.int64Value == size.int64Value else {
+                throw Error.invalidDelta(
+                    "composed IOSurface candidate size does not bind \(key)"
+                )
+            }
+        }
+
+        let patch = try dictionary(
+            source["patch"],
+            name: "iosurface_delta.iosurface_source.patch"
+        )
+        try requireNonEmptyString(
+            patch,
+            key: "path",
+            name: "iosurface_delta.iosurface_source.patch.path"
+        )
+        _ = try requireSHA256(
+            patch,
+            key: "sha256",
+            name: "iosurface_delta.iosurface_source.patch.sha256"
+        )
+        guard let patchSize = patch["size"] as? NSNumber,
+              patchSize.int64Value > 0 else {
+            throw Error.invalidDelta(
+                "composed IOSurface source patch.size must be positive"
+            )
+        }
+        let existingChanges = try array(
+            source["existing_source_changes_required"],
+            name: "iosurface_delta.iosurface_source.existing_source_changes_required"
+        )
+        for (index, change) in existingChanges.enumerated() {
+            try requireNonEmptyString(
+                change,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.existing_source_changes_required[\(index)].path"
+            )
+            _ = try requireSHA256(
+                change,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.existing_source_changes_required[\(index)].sha256"
+            )
+            guard let size = change["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface source change \(index).size must be non-negative"
+                )
+            }
+            if let affectedFiles = change["affected_files"] as? [String] {
+                guard !affectedFiles.isEmpty,
+                      Set(affectedFiles).isSubset(of: Set(candidate.keys)) else {
+                    throw Error.invalidDelta(
+                        "composed IOSurface source change \(index).affected_files is not a candidate subset"
+                    )
+                }
+            }
+        }
+
+        let patchChain = try array(
+            source["patch_chain"],
+            name: "iosurface_delta.iosurface_source.patch_chain"
+        )
+        var chainAffected = Set<String>()
+        for (index, record) in patchChain.enumerated() {
+            try requireNonEmptyString(
+                record,
+                key: "name",
+                name: "iosurface_delta.iosurface_source.patch_chain[\(index)].name"
+            )
+            try requireNonEmptyString(
+                record,
+                key: "path",
+                name: "iosurface_delta.iosurface_source.patch_chain[\(index)].path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.iosurface_source.patch_chain[\(index)].sha256"
+            )
+            guard let size = record["size"] as? NSNumber, size.int64Value > 0 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface source patch_chain[\(index)].size must be positive"
+                )
+            }
+            let files = try stringArray(
+                record["affected_files"],
+                name: "iosurface_delta.iosurface_source.patch_chain[\(index)].affected_files"
+            )
+            guard Set(files).isSubset(of: Set(candidate.keys)) else {
+                throw Error.invalidDelta(
+                    "composed IOSurface source patch_chain[\(index)] names a non-candidate file"
+                )
+            }
+            chainAffected.formUnion(files)
+        }
+        guard chainAffected == Set(candidate.keys) else {
+            throw Error.invalidDelta(
+                "composed IOSurface source patch_chain does not cover all 27 candidate files"
+            )
+        }
+
+        let verification = try dictionary(
+            source["verification"],
+            name: "iosurface_delta.iosurface_source.verification"
+        )
+        for key in ["full_chain_hash", "incremental_ninja", "runtime_pixel_gate"] {
+            try requirePassStatus(
+                verification,
+                key: key,
+                name: "iosurface_delta.iosurface_source.verification.\(key)"
+            )
+        }
+        let softwareRendering = try nonEmptyString(
+            verification["software_rendering"],
+            name: "iosurface_delta.iosurface_source.verification.software_rendering"
+        ).lowercased()
+        guard softwareRendering.contains("not enabled") else {
+            throw Error.invalidDelta(
+                "composed IOSurface verification does not record software rendering as disabled"
+            )
+        }
+    }
+
+    private static func validateIOSurfaceBuildEvidence(
+        _ evidence: [String: Any],
+        source: [String: Any],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        guard let schema = evidence["schema"] as? String,
+              iosurfaceBuildSchemas.contains(schema) else {
+            throw Error.invalidDelta("iosurface_delta.build_evidence.schema is not a reviewed IOSurface build schema")
+        }
+        if schema == "meomeoplayer.android-engine.iosurface-transport-build-receipt.v2" {
+            try validateIOSurfaceModernBuildEvidence(
+                evidence,
+                source: source,
+                candidateEntries: candidateEntries,
+                mode: .incrementalV2
+            )
+            return
+        }
+        if schema == "meomeoplayer.android-engine.iosurface-transport-build-receipt.composed.v1" {
+            try validateIOSurfaceModernBuildEvidence(
+                evidence,
+                source: source,
+                candidateEntries: candidateEntries,
+                mode: .composed
+            )
+            return
+        }
+        try requireString(evidence, key: "status", equals: "built", name: "iosurface_delta.build_evidence.status", delta: true)
+        try requireString(evidence, key: "engine_link", equals: "pass", name: "iosurface_delta.build_evidence.engine_link", delta: true)
+        try requireBool(evidence, key: "software_rendering_fallback", equals: false, name: "iosurface_delta.build_evidence.software_rendering_fallback", delta: true)
+        _ = try requireSHA256(evidence, key: "receipt_sha256", name: "iosurface_delta.build_evidence.receipt_sha256")
+        let sourceCandidates = try dictionary(source["candidate"], name: "iosurface_delta.iosurface_source.candidate")
+
+        let provenance = try dictionary(evidence["provenance"], name: "iosurface_delta.build_evidence.provenance")
+        try requireString(
+            provenance,
+            key: "path",
+            equals: try nonEmptyString(source["provenance_path"], name: "iosurface_delta.iosurface_source.provenance_path"),
+            name: "iosurface_delta.build_evidence.provenance.path",
+            delta: true
+        )
+        try requireString(
+            provenance,
+            key: "sha256",
+            equals: try nonEmptyString(source["provenance_sha256"], name: "iosurface_delta.iosurface_source.provenance_sha256"),
+            name: "iosurface_delta.build_evidence.provenance.sha256",
+            delta: true
+        )
+
+        let main = try nonEmptyString(source["main_candidate_source"], name: "iosurface_delta.iosurface_source.main_candidate_source")
+        let sourceRecord = try dictionary(evidence["source"], name: "iosurface_delta.build_evidence.source")
+        try requireSourceRecord(sourceRecord, matches: sourceCandidates, key: main, name: "iosurface_delta.build_evidence.source")
+        let receiptSources = try dictionary(evidence["sources"], name: "iosurface_delta.build_evidence.sources")
+        guard Set(receiptSources.keys) == Set(sourceCandidates.keys) else {
+            throw Error.invalidDelta("IOSurface build evidence sources do not cover the complete candidate map")
+        }
+        for key in sourceCandidates.keys {
+            let record = try dictionary(receiptSources[key], name: "iosurface_delta.build_evidence.sources.\(key)")
+            try requireSourceRecord(record, matches: sourceCandidates, key: key, name: "iosurface_delta.build_evidence.sources.\(key)")
+        }
+
+        if let candidateSources = evidence["candidate_sources"] {
+            let records = try dictionary(candidateSources, name: "iosurface_delta.build_evidence.candidate_sources")
+            guard Set(records.keys) == Set(sourceCandidates.keys) else {
+                throw Error.invalidDelta("IOSurface build evidence candidate_sources are incomplete")
+            }
+        }
+        if let preconditions = evidence["preconditions"] {
+            let preconditionObject = try dictionary(preconditions, name: "iosurface_delta.build_evidence.preconditions")
+            if let value = preconditionObject["sources"] {
+                let records = try dictionary(value, name: "iosurface_delta.build_evidence.preconditions.sources")
+                guard Set(records.keys) == Set(sourceCandidates.keys) else {
+                    throw Error.invalidDelta("IOSurface build evidence precondition sources are incomplete")
+                }
+            }
+        }
+        if let freezeHashes = evidence["source_freeze_hashes"],
+           !(freezeHashes is NSNull) {
+            let hashes = try stringDictionary(freezeHashes, name: "iosurface_delta.build_evidence.source_freeze_hashes")
+            guard Set(hashes.keys) == Set(sourceCandidates.keys) else {
+                throw Error.invalidDelta("IOSurface build evidence source freeze hashes are incomplete")
+            }
+            for key in sourceCandidates.keys {
+                guard hashes[key]?.caseInsensitiveCompare(stringValue((sourceCandidates[key] as? [String: Any])?["sha256"])) == .orderedSame else {
+                    throw Error.invalidDelta("IOSurface build evidence source freeze hash mismatch for \(key)")
+                }
+            }
+        }
+
+        let freeze = try dictionary(evidence["candidate_freeze"], name: "iosurface_delta.build_evidence.candidate_freeze")
+        guard let freezeSchema = freeze["schema"] as? String,
+              iosurfaceFreezeSchemas.contains(freezeSchema) else {
+            throw Error.invalidDelta("iosurface_delta.build_evidence.candidate_freeze.schema is not reviewed")
+        }
+        try requireString(freeze, key: "status", equals: "frozen", name: "iosurface_delta.build_evidence.candidate_freeze.status", delta: true)
+        try requireNonEmptyString(freeze, key: "path", name: "iosurface_delta.build_evidence.candidate_freeze.path")
+        _ = try requireSHA256(freeze, key: "sha256", name: "iosurface_delta.build_evidence.candidate_freeze.sha256")
+        let freezeSources = try dictionary(freeze["sources"], name: "iosurface_delta.build_evidence.candidate_freeze.sources")
+        guard Set(freezeSources.keys) == Set(sourceCandidates.keys) else {
+            throw Error.invalidDelta("candidate freeze sources do not cover the complete candidate map")
+        }
+        for key in sourceCandidates.keys {
+            let record = try dictionary(freezeSources[key], name: "iosurface_delta.build_evidence.candidate_freeze.sources.\(key)")
+            try requireSourceRecord(record, matches: sourceCandidates, key: key, name: "iosurface_delta.build_evidence.candidate_freeze.sources.\(key)")
+        }
+        let preimages = try stringDictionary(freeze["preimages"], name: "iosurface_delta.build_evidence.candidate_freeze.preimages")
+        guard Set(preimages.keys) == Set(sourceCandidates.keys),
+              preimages.values.allSatisfy(isSHA256) else {
+            throw Error.invalidDelta("candidate freeze preimages are incomplete or malformed")
+        }
+        let freezePatch = try dictionary(freeze["patch"], name: "iosurface_delta.build_evidence.candidate_freeze.patch")
+        try requireNonEmptyString(freezePatch, key: "path", name: "iosurface_delta.build_evidence.candidate_freeze.patch.path")
+        _ = try requireSHA256(freezePatch, key: "sha256", name: "iosurface_delta.build_evidence.candidate_freeze.patch.sha256")
+        let freezeAffected = try stringArray(freeze["affected_files"], name: "iosurface_delta.build_evidence.candidate_freeze.affected_files")
+        guard Set(freezeAffected) == Set(sourceCandidates.keys) else {
+            throw Error.invalidDelta("candidate freeze affected_files do not cover the complete candidate map")
+        }
+
+        // The IOSurface receipt has an explicit candidate-object map and a
+        // GL-server archive in addition to the backend archive and dylib.  The
+        // older async-capture validator required a renderer_impl.cpp object;
+        // that translation unit is not part of this candidate and must not be
+        // invented or aliased here.  Bind every actual IOSurface translation
+        // unit instead.
+        let translationUnitNames = Set(sourceCandidates.keys.filter { key in
+            switch URL(fileURLWithPath: key).pathExtension.lowercased() {
+            case "c", "cc", "cpp", "cxx", "m", "mm":
+                return true
+            default:
+                return false
+            }
+        })
+        guard !translationUnitNames.isEmpty else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence has no candidate translation units"
+            )
+        }
+
+        let candidateObjects = try dictionary(
+            evidence["candidate_objects"],
+            name: "iosurface_delta.build_evidence.candidate_objects"
+        )
+        guard Set(candidateObjects.keys) == translationUnitNames else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence candidate_objects must bind every candidate translation unit"
+            )
+        }
+        var candidateObjectPaths = Set<String>()
+        let sourcePaths = Set(sourceCandidates.values.compactMap { value in
+            (value as? [String: Any])?["path"] as? String
+        })
+        for key in translationUnitNames {
+            let record = try dictionary(
+                candidateObjects[key],
+                name: "iosurface_delta.build_evidence.candidate_objects.\(key)"
+            )
+            let objectPath = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.build_evidence.candidate_objects.\(key).path"
+            )
+            guard candidateObjectPaths.insert(objectPath).inserted else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence candidate objects reuse one output path"
+                )
+            }
+            guard !sourcePaths.contains(objectPath) else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence candidate object points at a source file: \(key)"
+                )
+            }
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.build_evidence.candidate_objects.\(key).sha256"
+            )
+            guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "iosurface_delta.build_evidence.candidate_objects.\(key).size must be non-negative"
+                )
+            }
+        }
+
+        let outputs = try dictionary(
+            evidence["outputs"],
+            name: "iosurface_delta.build_evidence.outputs"
+        )
+        let requiredOutputs = ["static_archive", "gl_archive", "backend_dylib"]
+        var outputPaths = Set<String>()
+        for name in requiredOutputs {
+            let record = try dictionary(
+                outputs[name],
+                name: "iosurface_delta.build_evidence.outputs.\(name)"
+            )
+            let outputPath = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.build_evidence.outputs.\(name).path"
+            )
+            guard outputPaths.insert(outputPath).inserted else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence archive/backend outputs reuse one path"
+                )
+            }
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.build_evidence.outputs.\(name).sha256"
+            )
+            guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "iosurface_delta.build_evidence.outputs.\(name).size must be non-negative"
+                )
+            }
+        }
+        guard candidateObjectPaths.isDisjoint(with: outputPaths) else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence candidate objects overlap archive/backend outputs"
+            )
+        }
+        let backendOutput = try dictionary(
+            outputs["backend_dylib"],
+            name: "iosurface_delta.build_evidence.outputs.backend_dylib"
+        )
+        try requireString(
+            backendOutput,
+            key: "sha256",
+            equals: try inventoryHash(candidateEntries, path: backendPath),
+            name: "iosurface_delta.build_evidence.outputs.backend_dylib.sha256",
+            delta: true
+        )
+
+        let evidenceRecords = try dictionary(
+            evidence["evidence"],
+            name: "iosurface_delta.build_evidence.evidence"
+        )
+        // These are the IOSurface build's real command/log records.  The
+        // static and link logs contain the exact compiler/linker invocations;
+        // ninja_commands is the complete command manifest and the no-op log
+        // proves the final dependency check.  Keep source_freeze as an
+        // evidence role as well as the structured candidate_freeze object.
+        let requiredRoles: Set<String> = [
+            "forced_incremental_static_build_log",
+            "forced_incremental_backend_link_log",
+            "final_noop_dependency_check_log",
+            "ninja_commands",
+            "source_freeze",
+        ]
+        guard requiredRoles.isSubset(of: Set(evidenceRecords.keys)) else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence is missing command/log roles"
+            )
+        }
+        var evidencePaths = Set<String>()
+        for role in requiredRoles {
+            let record = try dictionary(
+                evidenceRecords[role],
+                name: "iosurface_delta.build_evidence.evidence.\(role)"
+            )
+            let evidencePath = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.build_evidence.evidence.\(role).path"
+            )
+            guard evidencePaths.insert(evidencePath).inserted else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence command/log roles reuse one path"
+                )
+            }
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.build_evidence.evidence.\(role).sha256"
+            )
+            guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence evidence.\(role).size must be non-negative"
+                )
+            }
+        }
+        try requireNonEmptyString(evidence, key: "file_description", name: "iosurface_delta.build_evidence.file_description")
+    }
+
+    /// Validate the current v2/composed build envelopes.  These receipts do
+    /// not use the legacy role-based evidence layout: v2 carries a delta
+    /// object map plus a composed predecessor union, while the composed
+    /// receipt carries all 11 current translation-unit objects directly.
+    /// The historical v1 object record is never used as the current object;
+    /// the composed map must bind the bytes that the new backend was actually
+    /// linked from.
+    private static func validateIOSurfaceModernBuildEvidence(
+        _ evidence: [String: Any],
+        source: [String: Any],
+        candidateEntries: [String: ManagedAndroidSystemFile],
+        mode: IOSurfaceModernBuildMode
+    ) throws {
+        let isComposed = mode == .composed
+        // The v2 source proof carries the complete 27-file union, while its
+        // build receipt binds only the current incremental candidate map.
+        // Use that receipt map for object/source/freeze binding; the union
+        // helper below separately checks the omitted historical frame unit.
+        let sourceCandidates: [String: Any]
+        if isComposed {
+            sourceCandidates = try dictionary(
+                source["candidate"],
+                name: "iosurface_delta.iosurface_source.candidate"
+            )
+        } else if let receiptCandidates = evidence["candidate_sources"] {
+            sourceCandidates = try dictionary(
+                receiptCandidates,
+                name: "iosurface_delta.build_evidence.candidate_sources"
+            )
+        } else {
+            sourceCandidates = try dictionary(
+                source["candidate"],
+                name: "iosurface_delta.iosurface_source.candidate"
+            )
+        }
+        if isComposed {
+            guard source["surface_composed_shape"] as? Bool == true,
+                  sourceCandidates.count == 27 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface build evidence is not paired with the full 27-file source proof"
+                )
+            }
+        } else {
+            guard source["surface_v2_shape"] as? Bool == true else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 build evidence is not paired with the v2 source proof"
+                )
+            }
+        }
+
+        if isComposed {
+            try requireString(
+                evidence,
+                key: "status",
+                equals: "frozen-current-engine-build",
+                name: "iosurface_delta.build_evidence.status",
+                delta: true
+            )
+        } else {
+            try requireString(
+                evidence,
+                key: "status",
+                equals: "built",
+                name: "iosurface_delta.build_evidence.status",
+                delta: true
+            )
+        }
+        if evidence["engine_link"] != nil {
+            try requireString(
+                evidence,
+                key: "engine_link",
+                equals: "pass",
+                name: "iosurface_delta.build_evidence.engine_link",
+                delta: true
+            )
+        } else if !isComposed {
+            throw Error.invalidDelta(
+                "IOSurface v2 build evidence has no passed engine link"
+            )
+        }
+        try requireBool(
+            evidence,
+            key: "software_rendering_fallback",
+            equals: false,
+            name: "iosurface_delta.build_evidence.software_rendering_fallback",
+            delta: true
+        )
+        _ = try requireSHA256(
+            evidence,
+            key: "receipt_sha256",
+            name: "iosurface_delta.build_evidence.receipt_sha256"
+        )
+
+        let provenance = try dictionary(
+            evidence["provenance"],
+            name: "iosurface_delta.build_evidence.provenance"
+        )
+        try requireString(
+            provenance,
+            key: "path",
+            equals: try nonEmptyString(
+                source["provenance_path"],
+                name: "iosurface_delta.iosurface_source.provenance_path"
+            ),
+            name: "iosurface_delta.build_evidence.provenance.path",
+            delta: true
+        )
+        try requireString(
+            provenance,
+            key: "sha256",
+            equals: try nonEmptyString(
+                source["provenance_sha256"],
+                name: "iosurface_delta.iosurface_source.provenance_sha256"
+            ),
+            name: "iosurface_delta.build_evidence.provenance.sha256",
+            delta: true
+        )
+
+        let receiptSources = try dictionary(
+            evidence["sources"],
+            name: "iosurface_delta.build_evidence.sources"
+        )
+        try validateIOSurfaceSourceBindingMap(
+            receiptSources,
+            candidates: sourceCandidates,
+            name: "iosurface_delta.build_evidence.sources"
+        )
+        if isComposed {
+            let sourceRecord = try dictionary(
+                evidence["source"],
+                name: "iosurface_delta.build_evidence.source"
+            )
+            try requireSourceRecord(
+                sourceRecord,
+                matches: sourceCandidates,
+                key: "host/frame_buffer.cpp",
+                name: "iosurface_delta.build_evidence.source"
+            )
+        } else if let sourceRecord = evidence["source"] {
+            guard sourceRecord is NSNull else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 build evidence must not reintroduce a legacy main source record"
+                )
+            }
+        }
+
+        if let candidateSources = evidence["candidate_sources"] {
+            let records = try dictionary(
+                candidateSources,
+                name: "iosurface_delta.build_evidence.candidate_sources"
+            )
+            try validateIOSurfaceSourceBindingMap(
+                records,
+                candidates: sourceCandidates,
+                name: "iosurface_delta.build_evidence.candidate_sources"
+            )
+        }
+        if let preconditions = evidence["preconditions"] {
+            let object = try dictionary(
+                preconditions,
+                name: "iosurface_delta.build_evidence.preconditions"
+            )
+            if let value = object["sources"] {
+                let records = try dictionary(
+                    value,
+                    name: "iosurface_delta.build_evidence.preconditions.sources"
+                )
+                try validateIOSurfaceSourceBindingMap(
+                    records,
+                    candidates: sourceCandidates,
+                    name: "iosurface_delta.build_evidence.preconditions.sources"
+                )
+            }
+        }
+        if let freezeHashes = evidence["source_freeze_hashes"],
+           !(freezeHashes is NSNull) {
+            let hashes = try stringDictionary(
+                freezeHashes,
+                name: "iosurface_delta.build_evidence.source_freeze_hashes"
+            )
+            guard Set(hashes.keys) == Set(sourceCandidates.keys) else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence source freeze hashes are incomplete"
+                )
+            }
+            for key in sourceCandidates.keys {
+                let expected = try nonEmptyString(
+                    (sourceCandidates[key] as? [String: Any])?["sha256"],
+                    name: "iosurface_delta.iosurface_source.candidate.\(key).sha256"
+                )
+                guard hashes[key]?.caseInsensitiveCompare(expected) == .orderedSame else {
+                    throw Error.invalidDelta(
+                        "IOSurface build evidence source freeze hash mismatch for \(key)"
+                    )
+                }
+            }
+        }
+
+        let freeze = try dictionary(
+            evidence["candidate_freeze"],
+            name: "iosurface_delta.build_evidence.candidate_freeze"
+        )
+        let expectedFreezeSchema = isComposed
+            ? "meomeoplayer.android-engine.iosurface-transport-source-freeze.composed.v1"
+            : "meomeoplayer.android-engine.iosurface-transport-source-freeze.v2"
+        try requireString(
+            freeze,
+            key: "schema",
+            equals: expectedFreezeSchema,
+            name: "iosurface_delta.build_evidence.candidate_freeze.schema",
+            delta: true
+        )
+        let expectedFreezeStatus = isComposed ? "frozen-current-engine-source" : "frozen"
+        try requireString(
+            freeze,
+            key: "status",
+            equals: expectedFreezeStatus,
+            name: "iosurface_delta.build_evidence.candidate_freeze.status",
+            delta: true
+        )
+        try requireNonEmptyString(
+            freeze,
+            key: "path",
+            name: "iosurface_delta.build_evidence.candidate_freeze.path"
+        )
+        _ = try requireSHA256(
+            freeze,
+            key: "sha256",
+            name: "iosurface_delta.build_evidence.candidate_freeze.sha256"
+        )
+        let freezeSources = try dictionary(
+            freeze["sources"],
+            name: "iosurface_delta.build_evidence.candidate_freeze.sources"
+        )
+        try validateIOSurfaceSourceBindingMap(
+            freezeSources,
+            candidates: sourceCandidates,
+            name: "iosurface_delta.build_evidence.candidate_freeze.sources"
+        )
+        guard let preimages = freeze["preimages"] as? [String: Any],
+              preimages.isEmpty else {
+            throw Error.invalidDelta(
+                "current IOSurface source freeze must have an empty preimages map"
+            )
+        }
+        let freezePatch = try dictionary(
+            freeze["patch"],
+            name: "iosurface_delta.build_evidence.candidate_freeze.patch"
+        )
+        let sourcePatch = try dictionary(
+            source["patch"],
+            name: "iosurface_delta.iosurface_source.patch"
+        )
+        try requireString(
+            freezePatch,
+            key: "path",
+            equals: try nonEmptyString(sourcePatch["path"], name: "iosurface_delta.iosurface_source.patch.path"),
+            name: "iosurface_delta.build_evidence.candidate_freeze.patch.path",
+            delta: true
+        )
+        try requireString(
+            freezePatch,
+            key: "sha256",
+            equals: try nonEmptyString(sourcePatch["sha256"], name: "iosurface_delta.iosurface_source.patch.sha256"),
+            name: "iosurface_delta.build_evidence.candidate_freeze.patch.sha256",
+            delta: true
+        )
+        if let freezePatchSize = freezePatch["size"] as? NSNumber,
+           let sourcePatchSize = sourcePatch["size"] as? NSNumber {
+            guard freezePatchSize.int64Value == sourcePatchSize.int64Value else {
+                throw Error.invalidDelta(
+                    "IOSurface candidate freeze patch size does not bind source provenance"
+                )
+            }
+        }
+        let freezeAffected = try stringArray(
+            freeze["affected_files"],
+            name: "iosurface_delta.build_evidence.candidate_freeze.affected_files"
+        )
+        guard Set(freezeAffected) == Set(sourceCandidates.keys) else {
+            throw Error.invalidDelta(
+                "current IOSurface source freeze affected_files do not cover its candidate map"
+            )
+        }
+        try requireBool(
+            freeze,
+            key: "source_content_unchanged_during_build",
+            equals: true,
+            name: "iosurface_delta.build_evidence.candidate_freeze.source_content_unchanged_during_build",
+            delta: true
+        )
+        if !isComposed {
+            let predecessor = try dictionary(
+                source["incremental_from"],
+                name: "iosurface_delta.build_evidence.candidate_freeze.incremental_from"
+            )
+            let predecessorText = try nonEmptyString(
+                predecessor["source_candidate"],
+                name: "iosurface_delta.build_evidence.candidate_freeze.incremental_from.source_candidate"
+            )
+            guard predecessorText.localizedCaseInsensitiveContains("new0011") else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 source freeze does not bind the new0011 predecessor"
+                )
+            }
+        } else {
+            guard let unionCount = freeze["composed_union_count"] as? NSNumber,
+                  unionCount.int64Value == 27 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface source freeze does not bind the 27-file union"
+                )
+            }
+            let chain = try array(
+                freeze["patch_chain"],
+                name: "iosurface_delta.build_evidence.candidate_freeze.patch_chain"
+            )
+            guard chain.count >= 2 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface source freeze has no ordered patch chain"
+                )
+            }
+        }
+
+        let translationUnitNames = Set(sourceCandidates.keys.filter { key in
+            switch URL(fileURLWithPath: key).pathExtension.lowercased() {
+            case "c", "cc", "cpp", "cxx", "m", "mm":
+                return true
+            default:
+                return false
+            }
+        })
+        guard !translationUnitNames.isEmpty else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence has no candidate translation units"
+            )
+        }
+        if isComposed {
+            guard translationUnitNames.count == 11 else {
+                throw Error.invalidDelta(
+                    "composed IOSurface build evidence must bind 11 translation units"
+                )
+            }
+        }
+
+        let candidateObjects = try dictionary(
+            evidence["candidate_objects"],
+            name: "iosurface_delta.build_evidence.candidate_objects"
+        )
+        guard Set(candidateObjects.keys) == translationUnitNames else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence candidate_objects must bind every current translation unit"
+            )
+        }
+        let sourcePaths = Set(sourceCandidates.values.compactMap { value in
+            (value as? [String: Any])?["path"] as? String
+        })
+        var candidateObjectRecords: [String: [String: Any]] = [:]
+        var candidateObjectPaths = Set<String>()
+        for key in translationUnitNames {
+            let record = try validateIOSurfaceArtifact(
+                candidateObjects[key],
+                name: "iosurface_delta.build_evidence.candidate_objects.\(key)",
+                disallowedPaths: sourcePaths
+            )
+            guard candidateObjectPaths.insert(record["path"] as! String).inserted else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence candidate objects reuse one output path"
+                )
+            }
+            candidateObjectRecords[key] = record
+        }
+
+        let outputs = try dictionary(
+            evidence["outputs"],
+            name: "iosurface_delta.build_evidence.outputs"
+        )
+        let requiredOutputs = ["static_archive", "backend_dylib"]
+        var outputRecords: [String: [String: Any]] = [:]
+        var outputPaths = Set<String>()
+        for name in requiredOutputs {
+            let record = try validateIOSurfaceArtifact(
+                outputs[name],
+                name: "iosurface_delta.build_evidence.outputs.\(name)",
+                disallowedPaths: sourcePaths
+            )
+            let path = record["path"] as! String
+            guard outputPaths.insert(path).inserted else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence outputs reuse one path"
+                )
+            }
+            outputRecords[name] = record
+        }
+        guard candidateObjectPaths.isDisjoint(with: outputPaths) else {
+            throw Error.invalidDelta(
+                "IOSurface build evidence candidate objects overlap archive/backend outputs"
+            )
+        }
+        try requireIOSurfaceArtifactMatches(
+            outputRecords["backend_dylib"]!,
+            expected: [
+                "path": outputRecords["backend_dylib"]!["path"]!,
+                "sha256": try inventoryHash(candidateEntries, path: backendPath),
+                "size": outputRecords["backend_dylib"]!["size"]!,
+            ],
+            name: "iosurface_delta.build_evidence.outputs.backend_dylib"
+        )
+
+        let buildMetadata = try dictionary(
+            source["build_metadata"],
+            name: "iosurface_delta.iosurface_source.build_metadata"
+        )
+        let sourceOutputs = try dictionary(
+            buildMetadata["outputs"],
+            name: "iosurface_delta.iosurface_source.build_metadata.outputs"
+        )
+        for name in requiredOutputs {
+            let record = try dictionary(
+                sourceOutputs[name],
+                name: "iosurface_delta.iosurface_source.build_metadata.outputs.\(name)"
+            )
+            try requireIOSurfaceArtifactMatches(
+                outputRecords[name]!,
+                expected: record,
+                name: "iosurface_delta.iosurface_source.build_metadata.outputs.\(name)"
+            )
+        }
+        let sourceBuildObjects = try dictionary(
+            buildMetadata["candidate_objects"],
+            name: "iosurface_delta.iosurface_source.build_metadata.candidate_objects"
+        )
+        guard Set(sourceBuildObjects.keys) == Set(translationUnitNames) else {
+            throw Error.invalidDelta(
+                "IOSurface source build metadata object map is incomplete"
+            )
+        }
+        for key in translationUnitNames {
+            let record = try validateIOSurfaceArtifact(
+                sourceBuildObjects[key],
+                name: "iosurface_delta.iosurface_source.build_metadata.candidate_objects.\(key)",
+                disallowedPaths: sourcePaths
+            )
+            try requireIOSurfaceArtifactMatches(
+                candidateObjectRecords[key]!,
+                expected: record,
+                name: "iosurface_delta.iosurface_source.build_metadata.candidate_objects.\(key)"
+            )
+        }
+        let sourceBuildLog = try dictionary(
+            buildMetadata["log"],
+            name: "iosurface_delta.iosurface_source.build_metadata.log"
+        )
+        _ = try validateIOSurfaceArtifact(
+            sourceBuildLog,
+            name: "iosurface_delta.iosurface_source.build_metadata.log"
+        )
+        let toolchain = try dictionary(
+            buildMetadata["toolchain"],
+            name: "iosurface_delta.iosurface_source.build_metadata.toolchain"
+        )
+        try requireString(
+            toolchain,
+            key: "architecture",
+            equals: "arm64",
+            name: "iosurface_delta.iosurface_source.build_metadata.toolchain.architecture",
+            delta: true
+        )
+        try requireBool(
+            toolchain,
+            key: "software_rendering_fallback",
+            equals: false,
+            name: "iosurface_delta.iosurface_source.build_metadata.toolchain.software_rendering_fallback",
+            delta: true
+        )
+        if let install = toolchain["install"] as? Bool, install {
+            throw Error.invalidDelta(
+                "IOSurface source build metadata records an install"
+            )
+        }
+        if let launched = toolchain["runtime_launch"] as? Bool, launched {
+            throw Error.invalidDelta(
+                "IOSurface source build metadata records a runtime launch"
+            )
+        }
+        if let sdk = toolchain["macos_sdk"] as? String, sdk != "26.5" {
+            throw Error.invalidDelta(
+                "IOSurface source build metadata does not bind MacOSX26.5"
+            )
+        }
+
+        let buildIdentity = try dictionary(
+            evidence["build_identity"],
+            name: "iosurface_delta.build_evidence.build_identity"
+        )
+        try requireString(
+            buildIdentity,
+            key: "architecture",
+            equals: "arm64",
+            name: "iosurface_delta.build_evidence.build_identity.architecture",
+            delta: true
+        )
+        guard let declaredTranslationUnits = buildIdentity["candidate_translation_units"] as? NSNumber,
+              declaredTranslationUnits.int64Value == Int64(translationUnitNames.count) else {
+            throw Error.invalidDelta(
+                "IOSurface build identity candidate_translation_units does not match the source map"
+            )
+        }
+        try requireString(
+            buildIdentity,
+            key: "target",
+            equals: "lib64/libgfxstream_backend.dylib",
+            name: "iosurface_delta.build_evidence.build_identity.target",
+            delta: true
+        )
+        let staticArchivePath = try nonEmptyString(
+            buildIdentity["static_archive"],
+            name: "iosurface_delta.build_evidence.build_identity.static_archive"
+        )
+        guard staticArchivePath == outputRecords["static_archive"]!["path"] as! String else {
+            throw Error.invalidDelta(
+                "IOSurface build identity static_archive does not bind the output"
+            )
+        }
+
+        if let rawCommandMap = evidence["command_map"],
+           !(rawCommandMap is NSNull) {
+            let commandMap = try dictionary(
+                rawCommandMap,
+                name: "iosurface_delta.build_evidence.command_map"
+            )
+            let incrementalCommand = try nonEmptyString(
+                commandMap["incremental"],
+                name: "iosurface_delta.build_evidence.command_map.incremental"
+            ).lowercased()
+            guard incrementalCommand.contains("ninja"),
+                  incrementalCommand.contains("gfxstream_backend_static"),
+                  incrementalCommand.contains("lib64/libgfxstream_backend.dylib") else {
+                throw Error.invalidDelta(
+                    "IOSurface command_map.incremental does not bind the backend build"
+                )
+            }
+            let finalCheck = try nonEmptyString(
+                commandMap["final_dependency_check"],
+                name: "iosurface_delta.build_evidence.command_map.final_dependency_check"
+            ).lowercased()
+            guard finalCheck.contains("ninja") || finalCheck.contains("hash") else {
+                throw Error.invalidDelta(
+                    "IOSurface command_map.final_dependency_check does not bind the final dependency check"
+                )
+            }
+        } else {
+            // The new0016 receipt omits the legacy command_map field. Its
+            // path-keyed evidence still binds the actual build log, while
+            // build_identity and engine_link bind the target and link result.
+            let records = try dictionary(
+                evidence["evidence"],
+                name: "iosurface_delta.build_evidence.evidence"
+            )
+            let hasBuildLog = records.values.contains { value in
+                guard let record = value as? [String: Any],
+                      let path = record["path"] as? String else { return false }
+                return path.lowercased().contains("build.log")
+            }
+            guard hasBuildLog,
+                  evidence["engine_link"] as? String == "pass" else {
+                throw Error.invalidDelta(
+                    "IOSurface build evidence lacks an explicit command map and bound build log"
+                )
+            }
+        }
+
+        if mode == .incrementalV2 {
+            try validateIOSurfaceComposedObjectUnion(
+                evidence,
+                sourceCandidates: sourceCandidates,
+                candidateObjectRecords: candidateObjectRecords,
+                sourcePaths: sourcePaths
+            )
+        } else if let composed = evidence["composed_candidate_objects"] {
+            let composedRecords = try dictionary(
+                composed,
+                name: "iosurface_delta.build_evidence.composed_candidate_objects"
+            )
+            guard Set(composedRecords.keys) == Set(translationUnitNames) else {
+                throw Error.invalidDelta(
+                    "composed IOSurface candidate object map is incomplete"
+                )
+            }
+            for key in translationUnitNames {
+                let record = try validateIOSurfaceArtifact(
+                    composedRecords[key],
+                    name: "iosurface_delta.build_evidence.composed_candidate_objects.\(key)",
+                    disallowedPaths: sourcePaths
+                )
+                try requireIOSurfaceArtifactMatches(
+                    record,
+                    expected: candidateObjectRecords[key]!,
+                    name: "iosurface_delta.build_evidence.composed_candidate_objects.\(key)"
+                )
+            }
+        }
+
+        if let fullFreeze = evidence["full_composed_freeze"] {
+            let record = try dictionary(
+                fullFreeze,
+                name: "iosurface_delta.build_evidence.full_composed_freeze"
+            )
+            _ = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.build_evidence.full_composed_freeze.path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.build_evidence.full_composed_freeze.sha256"
+            )
+            guard let count = record["source_count"] as? NSNumber, count.int64Value == 27 else {
+                throw Error.invalidDelta(
+                    "IOSurface full_composed_freeze must bind 27 sources"
+                )
+            }
+        }
+
+        let evidenceRecords = try dictionary(
+            evidence["evidence"],
+            name: "iosurface_delta.build_evidence.evidence"
+        )
+        if mode == .incrementalV2 {
+            // v2's current candidate_freeze is the incremental v3 freeze;
+            // the third path-keyed evidence record is the complete composed
+            // predecessor freeze carried by the source proof.
+            let freezeEvidence = (source["full_composed_freeze"] as? [String: Any]) ?? freeze
+            let freezeEvidencePath = try nonEmptyString(
+                freezeEvidence["path"],
+                name: "IOSurface v2 composed freeze.path"
+            )
+            guard evidenceRecords.count == 3 else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 build evidence must contain exactly the build log, freeze, and patch"
+                )
+            }
+            let expectedLog = try dictionary(
+                buildMetadata["log"],
+                name: "iosurface_delta.iosurface_source.build_metadata.log"
+            )
+            let expectedPatch = sourcePatch
+            let expectedPaths = Set([
+                try nonEmptyString(expectedLog["path"], name: "IOSurface v2 build log.path"),
+                try nonEmptyString(expectedPatch["path"], name: "IOSurface v2 build patch.path"),
+                freezeEvidencePath,
+            ])
+            var seen = Set<String>()
+            for (key, value) in evidenceRecords {
+                let record = try validateIOSurfaceArtifact(
+                    value,
+                    name: "iosurface_delta.build_evidence.evidence.\(key)"
+                )
+                let path = record["path"] as! String
+                guard key == path, expectedPaths.contains(path), seen.insert(path).inserted else {
+                    throw Error.invalidDelta(
+                        "IOSurface v2 build evidence contains an undeclared or duplicate path"
+                    )
+                }
+                if path == (expectedLog["path"] as? String) {
+                    try requireIOSurfaceArtifactMatches(
+                        record,
+                        expected: expectedLog,
+                        name: "iosurface_delta.build_evidence.evidence.\(path)"
+                    )
+                } else if path == (expectedPatch["path"] as? String) {
+                    try requireIOSurfaceArtifactMatches(
+                        record,
+                        expected: expectedPatch,
+                        name: "iosurface_delta.build_evidence.evidence.\(path)"
+                    )
+                } else {
+                    let freezeSHA = try requireSHA256(
+                        freezeEvidence,
+                        key: "sha256",
+                        name: "IOSurface v2 composed freeze.sha256"
+                    )
+                    guard path == freezeEvidencePath,
+                          (record["sha256"] as? String)?.caseInsensitiveCompare(freezeSHA) == .orderedSame else {
+                        throw Error.invalidDelta(
+                            "IOSurface v2 build evidence freeze record does not bind candidate_freeze"
+                        )
+                    }
+                }
+            }
+            guard seen == expectedPaths else {
+                throw Error.invalidDelta(
+                    "IOSurface v2 build evidence does not cover its log and patch exactly"
+                )
+            }
+        } else {
+            guard evidenceRecords["build_log"] != nil,
+                  evidenceRecords["static_archive"] != nil,
+                  evidenceRecords["backend_dylib"] != nil else {
+                throw Error.invalidDelta(
+                    "composed IOSurface build evidence is missing build/output records"
+                )
+            }
+            let buildLog = try validateIOSurfaceArtifact(
+                evidenceRecords["build_log"],
+                name: "iosurface_delta.build_evidence.evidence.build_log"
+            )
+            try requireIOSurfaceArtifactMatches(
+                buildLog,
+                expected: sourceBuildLog,
+                name: "iosurface_delta.build_evidence.evidence.build_log"
+            )
+            try requireIOSurfaceArtifactMatches(
+                try validateIOSurfaceArtifact(
+                    evidenceRecords["static_archive"],
+                    name: "iosurface_delta.build_evidence.evidence.static_archive"
+                ),
+                expected: outputRecords["static_archive"]!,
+                name: "iosurface_delta.build_evidence.evidence.static_archive"
+            )
+            try requireIOSurfaceArtifactMatches(
+                try validateIOSurfaceArtifact(
+                    evidenceRecords["backend_dylib"],
+                    name: "iosurface_delta.build_evidence.evidence.backend_dylib"
+                ),
+                expected: outputRecords["backend_dylib"]!,
+                name: "iosurface_delta.build_evidence.evidence.backend_dylib"
+            )
+        }
+        try requireNonEmptyString(
+            evidence,
+            key: "file_description",
+            name: "iosurface_delta.build_evidence.file_description"
+        )
+    }
+
+    private static func validateIOSurfaceSourceBindingMap(
+        _ records: [String: Any],
+        candidates: [String: Any],
+        name: String
+    ) throws {
+        guard Set(records.keys) == Set(candidates.keys) else {
+            throw Error.invalidDelta("\(name) must bind exactly the complete candidate source map")
+        }
+        for key in candidates.keys {
+            let record = try dictionary(records[key], name: "\(name).\(key)")
+            try requireSourceRecord(
+                record,
+                matches: candidates,
+                key: key,
+                name: "\(name).\(key)"
+            )
+        }
+    }
+
+    private static func validateIOSurfaceArtifact(
+        _ value: Any?,
+        name: String,
+        disallowedPaths: Set<String> = []
+    ) throws -> [String: Any] {
+        let record = try dictionary(value, name: name)
+        let path = try nonEmptyString(record["path"], name: "\(name).path")
+        guard !disallowedPaths.contains(path) else {
+            throw Error.invalidDelta("\(name) points at a source file")
+        }
+        let sha256 = try requireSHA256(record, key: "sha256", name: "\(name).sha256")
+        guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+            throw Error.invalidDelta("\(name).size must be a non-negative integer")
+        }
+        return ["path": path, "sha256": sha256, "size": size.int64Value]
+    }
+
+    private static func requireIOSurfaceArtifactMatches(
+        _ actual: [String: Any],
+        expected: [String: Any],
+        name: String
+    ) throws {
+        let actualPath = try nonEmptyString(actual["path"], name: "\(name).path")
+        let expectedPath = try nonEmptyString(expected["path"], name: "\(name).expected_path")
+        let actualSHA = try nonEmptyString(actual["sha256"], name: "\(name).sha256")
+        let expectedSHA = try nonEmptyString(expected["sha256"], name: "\(name).expected_sha256")
+        guard actualPath == expectedPath,
+              actualSHA.caseInsensitiveCompare(expectedSHA) == .orderedSame,
+              let actualSize = actual["size"] as? NSNumber,
+              let expectedSize = expected["size"] as? NSNumber,
+              actualSize.int64Value == expectedSize.int64Value else {
+            throw Error.invalidDelta("\(name) does not bind the expected artifact")
+        }
+    }
+
+    private static func validateIOSurfaceComposedObjectUnion(
+        _ evidence: [String: Any],
+        sourceCandidates: [String: Any],
+        candidateObjectRecords: [String: [String: Any]],
+        sourcePaths: Set<String>
+    ) throws {
+        let predecessor = try dictionary(
+            evidence["predecessor"],
+            name: "iosurface_delta.build_evidence.predecessor"
+        )
+        try requireString(
+            predecessor,
+            key: "release_id",
+            equals: "meomeo-android-iosurface-transport-v1",
+            name: "iosurface_delta.build_evidence.predecessor.release_id",
+            delta: true
+        )
+        _ = try requireSHA256(
+            predecessor,
+            key: "manifest_sha256",
+            name: "iosurface_delta.build_evidence.predecessor.manifest_sha256"
+        )
+        for key in ["provenance", "build_receipt", "source_freeze"] {
+            let record = try dictionary(
+                predecessor[key],
+                name: "iosurface_delta.build_evidence.predecessor.\(key)"
+            )
+            _ = try nonEmptyString(
+                record["path"],
+                name: "iosurface_delta.build_evidence.predecessor.\(key).path"
+            )
+            _ = try requireSHA256(
+                record,
+                key: "sha256",
+                name: "iosurface_delta.build_evidence.predecessor.\(key).sha256"
+            )
+        }
+        if let backend = predecessor["backend_sha256"] {
+            guard let backend = backend as? String, isSHA256(backend) else {
+                throw Error.invalidDelta(
+                    "IOSurface predecessor backend_sha256 must be a SHA-256 digest"
+                )
+            }
+        }
+        let rebinding = try nonEmptyString(
+            predecessor["object_rebinding"],
+            name: "iosurface_delta.build_evidence.predecessor.object_rebinding"
+        ).lowercased()
+        guard rebinding.contains("composed"), rebinding.contains("current") else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor object proof is not rebound to the current composed receipt"
+            )
+        }
+
+        let v1OnlyTUs = try stringArray(
+            predecessor["v1_only_translation_units"],
+            name: "iosurface_delta.build_evidence.predecessor.v1_only_translation_units"
+        )
+        guard Set(v1OnlyTUs) == Set(["host/frame_buffer.cpp"]) else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor must identify host/frame_buffer.cpp as its only omitted translation unit"
+            )
+        }
+        let unchangedSources = try dictionary(
+            predecessor["unchanged_sources"],
+            name: "iosurface_delta.build_evidence.predecessor.unchanged_sources"
+        )
+        let unchangedKeys = Set(unchangedSources.keys)
+        guard !unchangedKeys.isEmpty,
+              unchangedKeys.isDisjoint(with: Set(sourceCandidates.keys)),
+              unchangedKeys.union(Set(sourceCandidates.keys)).count == 27,
+              unchangedKeys.contains("host/frame_buffer.cpp") else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor unchanged_sources does not complete the 27-file source union"
+            )
+        }
+        let frameSource = try dictionary(
+            unchangedSources["host/frame_buffer.cpp"],
+            name: "iosurface_delta.build_evidence.predecessor.unchanged_sources.host/frame_buffer.cpp"
+        )
+        let frameSourcePath = try nonEmptyString(
+            frameSource["path"],
+            name: "IOSurface predecessor frame_buffer.cpp source.path"
+        )
+        let frameSourceSHA = try requireSHA256(
+            frameSource,
+            key: "sha256",
+            name: "IOSurface predecessor frame_buffer.cpp source.sha256"
+        )
+
+        let overlappingSources = try dictionary(
+            predecessor["overlapping_sources"],
+            name: "iosurface_delta.build_evidence.predecessor.overlapping_sources"
+        )
+        guard Set(overlappingSources.keys).isSubset(of: Set(sourceCandidates.keys)),
+              Set(overlappingSources.keys).isDisjoint(with: unchangedKeys) else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor overlapping_sources is inconsistent with the source union"
+            )
+        }
+
+        let v1Objects = try dictionary(
+            predecessor["v1_only_objects"],
+            name: "iosurface_delta.build_evidence.predecessor.v1_only_objects"
+        )
+        guard Set(v1Objects.keys) == Set(v1OnlyTUs) else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor v1_only_objects does not bind its omitted translation unit"
+            )
+        }
+        let frameObjectRaw = try dictionary(
+            v1Objects["host/frame_buffer.cpp"],
+            name: "iosurface_delta.build_evidence.predecessor.v1_only_objects.host/frame_buffer.cpp"
+        )
+        _ = try validateIOSurfaceArtifact(
+            frameObjectRaw,
+            name: "iosurface_delta.build_evidence.predecessor.v1_only_objects.host/frame_buffer.cpp",
+            disallowedPaths: sourcePaths
+        )
+        if let sourceSHA = frameObjectRaw["source_sha256"] as? String {
+            guard isSHA256(sourceSHA), sourceSHA.caseInsensitiveCompare(frameSourceSHA) == .orderedSame else {
+                throw Error.invalidDelta(
+                    "IOSurface predecessor frame_buffer.cpp object does not bind its source digest"
+                )
+            }
+        } else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor frame_buffer.cpp object has no source digest binding"
+            )
+        }
+        guard frameSourcePath.hasSuffix("/frame_buffer.cpp") || frameSourcePath == "host/frame_buffer.cpp" else {
+            throw Error.invalidDelta(
+                "IOSurface predecessor frame source path is not frame_buffer.cpp"
+            )
+        }
+
+        let composedObjects = try dictionary(
+            evidence["composed_candidate_objects"],
+            name: "iosurface_delta.build_evidence.composed_candidate_objects"
+        )
+        let currentTranslationUnits = Set(candidateObjectRecords.keys)
+        let union = currentTranslationUnits.union(Set(v1OnlyTUs))
+        guard Set(composedObjects.keys) == union else {
+            throw Error.invalidDelta(
+                "IOSurface composed candidate objects do not bind the complete v1/v2 translation-unit union"
+            )
+        }
+        for key in currentTranslationUnits {
+            let composed = try validateIOSurfaceArtifact(
+                composedObjects[key],
+                name: "iosurface_delta.build_evidence.composed_candidate_objects.\(key)",
+                disallowedPaths: sourcePaths
+            )
+            try requireIOSurfaceArtifactMatches(
+                composed,
+                expected: candidateObjectRecords[key]!,
+                name: "IOSurface composed object \(key)"
+            )
+        }
+        let composedFrame = try validateIOSurfaceArtifact(
+            composedObjects["host/frame_buffer.cpp"],
+            name: "iosurface_delta.build_evidence.composed_candidate_objects.host/frame_buffer.cpp",
+            disallowedPaths: sourcePaths
+        )
+        // ``v1_only_objects`` is the immutable historical receipt.  Its
+        // digest may legitimately differ after a header-triggered rebuild;
+        // the current bytes are bound by composed_candidate_objects above.
+        // If the packager emits an explicit current-object map, bind that map
+        // to the same current composed record without rewriting the history.
+        for key in ["current_objects", "composed_current_objects", "current_v1_only_objects"] {
+            guard let value = predecessor[key] else { continue }
+            let currentObjects = try dictionary(
+                value,
+                name: "iosurface_delta.build_evidence.predecessor.\(key)"
+            )
+            guard Set(currentObjects.keys) == Set(v1OnlyTUs) else {
+                throw Error.invalidDelta(
+                    "IOSurface predecessor \(key) does not bind its omitted translation unit"
+                )
+            }
+            let currentFrame = try validateIOSurfaceArtifact(
+                currentObjects["host/frame_buffer.cpp"],
+                name: "iosurface_delta.build_evidence.predecessor.\(key).host/frame_buffer.cpp",
+                disallowedPaths: sourcePaths
+            )
+            try requireIOSurfaceArtifactMatches(
+                currentFrame,
+                expected: composedFrame,
+                name: "IOSurface predecessor current frame_buffer.cpp object"
+            )
+            break
+        }
+    }
+
+    private static func requireSourceRecord(
+        _ record: [String: Any],
+        matches candidates: [String: Any],
+        key: String,
+        name: String
+    ) throws {
+        let candidate = try dictionary(candidates[key], name: "\(name).candidate")
+        try requireString(record, key: "path", equals: try nonEmptyString(candidate["path"], name: "\(name).candidate.path"), name: "\(name).path", delta: true)
+        try requireString(record, key: "sha256", equals: try nonEmptyString(candidate["sha256"], name: "\(name).candidate.sha256"), name: "\(name).sha256", delta: true)
+        guard let expectedSize = candidate["size"] as? NSNumber,
+              let actualSize = record["size"] as? NSNumber,
+              expectedSize.int64Value == actualSize.int64Value else {
+            throw Error.invalidDelta("\(name).size does not bind the candidate source")
+        }
+    }
+
+    private static func validateAsyncHostLayer(
+        _ layer: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(layer, key: "schema", equals: asyncHostReferenceSchema, name: "host.derived_async_capture_layer.schema", provenance: true)
+        try requireString(layer, key: "release_id", equals: candidate.releaseID, name: "host.derived_async_capture_layer.release_id", provenance: true)
+        try requireString(layer, key: "base_release_id", equals: base.releaseID, name: "host.derived_async_capture_layer.base_release_id", provenance: true)
+        try requireString(layer, key: "base_manifest_sha256", equals: base.manifestSHA256, name: "host.derived_async_capture_layer.base_manifest_sha256", provenance: true)
+        try requireString(layer, key: "base_angle_delta_path", equals: deltaPath, name: "host.derived_async_capture_layer.base_angle_delta_path", provenance: true)
+        try requireString(layer, key: "base_angle_delta_sha256", equals: try inventoryHash(baseEntries, path: deltaPath), name: "host.derived_async_capture_layer.base_angle_delta_sha256", provenance: true)
+        try requireString(layer, key: "base_backend_path", equals: backendPath, name: "host.derived_async_capture_layer.base_backend_path", provenance: true)
+        try requireString(layer, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "host.derived_async_capture_layer.base_backend_sha256", provenance: true)
+        try requireString(layer, key: "derived_backend_path", equals: backendPath, name: "host.derived_async_capture_layer.derived_backend_path", provenance: true)
+        try requireString(layer, key: "derived_backend_sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "host.derived_async_capture_layer.derived_backend_sha256", provenance: true)
+        try requireString(layer, key: "delta_provenance_path", equals: asyncDeltaPath, name: "host.derived_async_capture_layer.delta_provenance_path", provenance: true)
+        try requireString(layer, key: "base_host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "host.derived_async_capture_layer.base_host_provenance_sha256", provenance: true)
+        try requireBoolProvenance(layer, key: "base_engine_lineage_preserved", equals: true, name: "host.derived_async_capture_layer.base_engine_lineage_preserved")
+        try requireBoolProvenance(layer, key: "base_guest_preserved", equals: true, name: "host.derived_async_capture_layer.base_guest_preserved")
+        try requireNonEmptyString(layer, key: "source_provenance_path", name: "host.derived_async_capture_layer.source_provenance_path", provenance: true)
+        _ = try requireSHA256(layer, key: "source_provenance_sha256", name: "host.derived_async_capture_layer.source_provenance_sha256", provenance: true)
+        try requireNonEmptyString(layer, key: "build_receipt_path", name: "host.derived_async_capture_layer.build_receipt_path", provenance: true)
+        _ = try requireSHA256(layer, key: "build_receipt_sha256", name: "host.derived_async_capture_layer.build_receipt_sha256", provenance: true)
+    }
+
+    private static func validateAsyncDelta(
+        _ delta: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        existing: AndroidRuntimeDistributionIdentity,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile],
+        baseHost: [String: Any],
+        candidateHost: [String: Any],
+        baseHostPath: String,
+        candidateHostPath: String
+    ) throws {
+        try requireString(delta, key: "schema", equals: asyncDeltaSchema, name: "async_delta.schema", delta: true)
+        try requireString(delta, key: "release_id", equals: candidate.releaseID, name: "async_delta.release_id", delta: true)
+        try requireString(delta, key: "base_release_id", equals: base.releaseID, name: "async_delta.base_release_id", delta: true)
+
+        let clone = try dictionary(delta["clone"], name: "async_delta.clone")
+        try requireString(clone, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "async_delta.clone.base_manifest_sha256", delta: true)
+        try requireBool(clone, key: "base_engine_lineage_preserved", equals: true, name: "async_delta.clone.base_engine_lineage_preserved", delta: true)
+        try requireBool(clone, key: "base_guest_unchanged", equals: true, name: "async_delta.clone.base_guest_unchanged", delta: true)
+        try requireNonEmptyString(clone, key: "method", name: "async_delta.clone.method")
+
+        let angleLineage = try dictionary(delta["base_angle_lineage"], name: "async_delta.base_angle_lineage")
+        try requireString(angleLineage, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "async_delta.base_angle_lineage.base_backend_sha256", delta: true)
+        try requireString(angleLineage, key: "delta_path", equals: deltaPath, name: "async_delta.base_angle_lineage.delta_path", delta: true)
+        try requireString(angleLineage, key: "delta_sha256", equals: try inventoryHash(baseEntries, path: deltaPath), name: "async_delta.base_angle_lineage.delta_sha256", delta: true)
+        try requireString(angleLineage, key: "marker_path", equals: markerPath, name: "async_delta.base_angle_lineage.marker_path", delta: true)
+        try requireString(angleLineage, key: "marker_sha256", equals: try inventoryHash(baseEntries, path: markerPath), name: "async_delta.base_angle_lineage.marker_sha256", delta: true)
+
+        let engineLineage = try dictionary(delta["base_engine_lineage"], name: "async_delta.base_engine_lineage")
+        let engineLineageFields: [(String, String)] = [
+            ("build_provenance_path", "build_provenance_path"),
+            ("engine_path", "engine_path"),
+            ("engine_receipt_path", "engine_receipt_path"),
+            ("pinned_manifest_path", "pinned_manifest_path"),
+            ("source_path", "source_path"),
+        ]
+        for (key, hostKey) in engineLineageFields {
+            guard let expected = baseHost[hostKey] as? String, !expected.isEmpty else {
+                throw Error.invalidProvenance("base host provenance is missing \(hostKey)")
+            }
+            try requireString(engineLineage, key: key, equals: expected, name: "async_delta.base_engine_lineage.\(key)", delta: true)
+        }
+        let engineHashFields: [(String, String)] = [
+            ("build_provenance_sha256", "build_provenance_sha256"),
+            ("engine_receipt_sha256", "engine_receipt_sha256"),
+            ("pinned_manifest_sha256", "pinned_manifest_sha256"),
+            ("source_sha256", "source_sha256"),
+        ]
+        for (key, hostKey) in engineHashFields {
+            if let expected = baseHost[hostKey] as? String, isSHA256(expected) {
+                try requireString(engineLineage, key: key, equals: expected, name: "async_delta.base_engine_lineage.\(key)", delta: true)
+            } else if key == "engine_receipt_sha256",
+                      let receiptPath = baseHost["engine_receipt_path"] as? String,
+                      let receiptEntry = baseEntries[receiptPath] {
+                try requireString(engineLineage, key: key, equals: receiptEntry.sha256, name: "async_delta.base_engine_lineage.\(key)", delta: true)
+            } else {
+                _ = try requireSHA256(engineLineage, key: key, name: "async_delta.base_engine_lineage.\(key)")
+            }
+        }
+        try requireString(engineLineage, key: "engine_sha256", equals: base.engineSHA256, name: "async_delta.base_engine_lineage.engine_sha256", delta: true)
+
+        let backend = try dictionary(delta["backend_delta"], name: "async_delta.backend_delta")
+        try requireString(backend, key: "path", equals: backendPath, name: "async_delta.backend_delta.path", delta: true)
+        let baseBackendHash = try string(backend["base_sha256"], name: "async_delta.backend_delta.base_sha256")
+        let derivedBackendHash = try string(backend["derived_sha256"], name: "async_delta.backend_delta.derived_sha256")
+        guard baseEntries[backendPath]?.sha256.caseInsensitiveCompare(baseBackendHash) == .orderedSame,
+              candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(derivedBackendHash) == .orderedSame else {
+            throw Error.inventoryMismatch("async delta backend hashes do not match the verified package inventories")
+        }
+        try requireNonEmptyString(backend, key: "staged_backend_path", name: "async_delta.backend_delta.staged_backend_path")
+
+        let changed = try stringArray(delta["changed_paths"], name: "async_delta.changed_paths")
+        let expectedChanged = Set([backendPath, asyncDeltaPath, baseHostPath, ManagedAndroidSystem.manifestFilename])
+        guard Set(changed) == expectedChanged else {
+            throw Error.invalidDelta("changed_paths is not the reviewed async host-only path set")
+        }
+
+        let policy = try dictionary(delta["policy"], name: "async_delta.policy")
+        for key in [
+            "angle_marker_changed",
+            "canonical_receipts_mutated",
+            "canonical_system_mutated",
+            "guest_files_changed",
+            "installation_performed",
+            "runtime_launched",
+            "software_rendering_fallback_added",
+        ] {
+            try requireBool(policy, key: key, equals: false, name: "async_delta.policy.\(key)", delta: true)
+        }
+        try requireBool(policy, key: "base_angle_delta_preserved", equals: true, name: "async_delta.policy.base_angle_delta_preserved", delta: true)
+        try requireBool(policy, key: "base_engine_lineage_preserved", equals: true, name: "async_delta.policy.base_engine_lineage_preserved", delta: true)
+
+        let derivedHost = try dictionary(delta["derived_host_provenance"], name: "async_delta.derived_host_provenance")
+        try requireString(derivedHost, key: "path", equals: baseHostPath, name: "async_delta.derived_host_provenance.path", delta: true)
+        try requireString(derivedHost, key: "base_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "async_delta.derived_host_provenance.base_sha256", delta: true)
+        try requireString(derivedHost, key: "derived_sha256", equals: candidate.manifest.hostSourceProvenance.sha256, name: "async_delta.derived_host_provenance.derived_sha256", delta: true)
+
+        let source = try dictionary(delta["async_source"], name: "async_delta.async_source")
+        try validateAsyncSource(source)
+
+        let buildEvidence = try dictionary(delta["build_evidence"], name: "async_delta.build_evidence")
+        try validateAsyncBuildEvidence(
+            buildEvidence,
+            delta: delta,
+            candidateEntries: candidateEntries
+        )
+
+        // The package's host provenance is allowed to add exactly one async
+        // layer.  All engine/guest fields were compared before this helper;
+        // retain an explicit binding here so a future producer cannot hide a
+        // second layer inside the delta record.
+        guard candidateHost["derived_async_capture_layer"] is [String: Any],
+              candidateHost["derived_host_layer"] is [String: Any],
+              baseHost["derived_async_capture_layer"] == nil else {
+            throw Error.invalidProvenance("async host provenance layers are not the expected base-plus-one shape")
+        }
+        _ = candidateHostPath
+    }
+
+    private static func validateAsyncSource(_ source: [String: Any]) throws {
+        try requireString(source, key: "schema", equals: asyncSourceSchema, name: "async_delta.async_source.schema", delta: true)
+        let baseline = try nonEmptyString(source["baseline_commit"], name: "async_delta.async_source.baseline_commit")
+        guard baseline.count == 40, baseline.unicodeScalars.allSatisfy({ isHexScalar($0) }) else {
+            throw Error.invalidDelta("async_delta.async_source.baseline_commit must be a 40-character commit hash")
+        }
+        try requireString(source, key: "main_candidate_source", equals: "host/frame_buffer.cpp", name: "async_delta.async_source.main_candidate_source", delta: true)
+        _ = try nonEmptyString(source["repository"], name: "async_delta.async_source.repository")
+        _ = try requireSHA256(source, key: "provenance_sha256", name: "async_delta.async_source.provenance_sha256")
+
+        guard let affected = source["affected_files"] as? [String],
+              Set(affected) == asyncCandidateSourcePaths,
+              affected.count == asyncCandidateSourcePaths.count else {
+            throw Error.invalidDelta("async_delta.async_source.affected_files is not the frozen eight-file source set")
+        }
+        guard let names = source["candidate_source_names"] as? [String],
+              Set(names) == asyncCandidateSourcePaths,
+              names.count == asyncCandidateSourcePaths.count else {
+            throw Error.invalidDelta("async_delta.async_source.candidate_source_names is not the frozen eight-file source set")
+        }
+
+        let candidate = try dictionary(source["candidate"], name: "async_delta.async_source.candidate")
+        let verification = try dictionary(source["verification"], name: "async_delta.async_source.verification")
+        let candidateHashes = try stringDictionary(verification["candidate_source_hashes"], name: "async_delta.async_source.verification.candidate_source_hashes")
+        guard Set(candidate.keys) == asyncCandidateSourcePaths,
+              Set(candidateHashes.keys) == asyncCandidateSourcePaths else {
+            throw Error.invalidDelta("async source candidate hashes do not cover the frozen source set")
+        }
+        for path in asyncCandidateSourcePaths {
+            let record = try dictionary(candidate[path], name: "async_delta.async_source.candidate.\(path)")
+            try requireString(record, key: "relative_path", equals: path, name: "async_delta.async_source.candidate.\(path).relative_path", delta: true)
+            let hash = try requireSHA256(record, key: "sha256", name: "async_delta.async_source.candidate.\(path).sha256")
+            guard candidateHashes[path]?.caseInsensitiveCompare(hash) == .orderedSame else {
+                throw Error.invalidDelta("candidate source hash mismatch for \(path)")
+            }
+            guard let size = record["size"] as? NSNumber, size.int64Value >= 0 else {
+                throw Error.invalidDelta("async_delta.async_source.candidate.\(path).size must be non-negative")
+            }
+        }
+
+        let patch = try dictionary(source["patch"], name: "async_delta.async_source.patch")
+        let patchPath = try nonEmptyString(patch["path"], name: "async_delta.async_source.patch.path")
+        guard patchPath.hasSuffix(asyncPatchSuffix) else {
+            throw Error.invalidDelta("async_delta.async_source.patch.path is not the reviewed new0010 patch")
+        }
+        _ = try requireSHA256(patch, key: "sha256", name: "async_delta.async_source.patch.sha256")
+        guard let patchSize = patch["size"] as? NSNumber, patchSize.int64Value > 0 else {
+            throw Error.invalidDelta("async_delta.async_source.patch.size must be positive")
+        }
+
+        let activation = try dictionary(source["activation"], name: "async_delta.async_source.activation")
+        // v5 recorded an explicit opt-in assignment, while v6 records the
+        // variable name and describes its default/rollback policy separately.
+        // These are provenance shapes, not a request to evaluate the runtime
+        // gate here.  Accept only the two known families so a package cannot
+        // smuggle an unrelated environment switch into this update path.
+        let environment = try nonEmptyString(
+            activation["environment"],
+            name: "async_delta.async_source.activation.environment"
+        )
+        if environment == "MEOMEOPLAYER_ASYNC_CAPTURE=1" {
+            // v5 opt-in metadata.
+        } else if environment == "MEOMEOPLAYER_ASYNC_CAPTURE" {
+            try requireNonEmptyString(
+                activation,
+                key: "explicit_disable",
+                name: "async_delta.async_source.activation.explicit_disable"
+            )
+            try requireString(
+                activation,
+                key: "rollback",
+                equals: "MEOMEOPLAYER_ASYNC_CAPTURE=0",
+                name: "async_delta.async_source.activation.rollback",
+                delta: true
+            )
+        } else {
+            throw Error.invalidDelta(
+                "async_delta.async_source.activation.environment must identify MEOMEOPLAYER_ASYNC_CAPTURE"
+            )
+        }
+        try requireNonEmptyString(activation, key: "default", name: "async_delta.async_source.activation.default")
+        try requireNonEmptyString(activation, key: "mode_log", name: "async_delta.async_source.activation.mode_log")
+        try requireNonEmptyString(activation, key: "readback_type_policy", name: "async_delta.async_source.activation.readback_type_policy")
+
+        // v5 used one aggregate digest here.  v6 records the frozen
+        // per-file digest map so the provenance can be reproduced without a
+        // second opaque aggregate.  Bind the map to candidate_source_hashes
+        // when that newer shape is present.
+        if let aggregate = verification["candidate_source_sha256"] as? String {
+            guard isSHA256(aggregate) else {
+                throw Error.invalidDelta("async_delta.async_source.verification.candidate_source_sha256 must be a valid SHA-256")
+            }
+        } else {
+            let aggregate = try stringDictionary(
+                verification["candidate_source_sha256"],
+                name: "async_delta.async_source.verification.candidate_source_sha256"
+            )
+            guard aggregate == candidateHashes else {
+                throw Error.invalidDelta("async source aggregate candidate hashes differ from candidate_source_hashes")
+            }
+        }
+        _ = try requireSHA256(verification, key: "patch_sha256", name: "async_delta.async_source.verification.patch_sha256")
+        _ = try requireSHA256(verification, key: "preimage_sha256", name: "async_delta.async_source.verification.preimage_sha256")
+        for key in ["git_diff_check", "patch_dry_run_against_preimage", "runtime_eligibility_static"] {
+            try requirePassStatus(verification, key: key, name: "async_delta.async_source.verification.\(key)")
+        }
+    }
+
+    private static func validateAsyncBuildEvidence(
+        _ evidence: [String: Any],
+        delta: [String: Any],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(evidence, key: "schema", equals: "meomeoplayer.async-native-capture-build-receipt.v1", name: "async_delta.build_evidence.schema", delta: true)
+        try requireString(evidence, key: "status", equals: "built", name: "async_delta.build_evidence.status", delta: true)
+        try requireString(evidence, key: "engine_link", equals: "pass", name: "async_delta.build_evidence.engine_link", delta: true)
+        try requireBool(evidence, key: "software_rendering_fallback", equals: false, name: "async_delta.build_evidence.software_rendering_fallback", delta: true)
+        _ = try requireSHA256(evidence, key: "receipt_sha256", name: "async_delta.build_evidence.receipt_sha256")
+
+        let freeze = try dictionary(evidence["candidate_freeze"], name: "async_delta.build_evidence.candidate_freeze")
+        try requireString(freeze, key: "schema", equals: asyncCandidateFreezeSchema, name: "async_delta.build_evidence.candidate_freeze.schema", delta: true)
+        try requireString(freeze, key: "status", equals: "frozen", name: "async_delta.build_evidence.candidate_freeze.status", delta: true)
+        let affected = try stringArray(freeze["affected_files"], name: "async_delta.build_evidence.candidate_freeze.affected_files")
+        guard Set(affected) == asyncCandidateSourcePaths else {
+            throw Error.invalidDelta("candidate freeze affected_files is not the frozen eight-file source set")
+        }
+        _ = try requireSHA256(freeze, key: "sha256", name: "async_delta.build_evidence.candidate_freeze.sha256")
+
+        let source = try dictionary(delta["async_source"], name: "async_delta.async_source")
+        let patch = try dictionary(source["patch"], name: "async_delta.async_source.patch")
+        let freezePatch = try dictionary(freeze["patch"], name: "async_delta.build_evidence.candidate_freeze.patch")
+        try requireString(freezePatch, key: "path", equals: try nonEmptyString(patch["path"], name: "async_delta.async_source.patch.path"), name: "async_delta.build_evidence.candidate_freeze.patch.path", delta: true)
+        try requireString(freezePatch, key: "sha256", equals: try nonEmptyString(patch["sha256"], name: "async_delta.async_source.patch.sha256"), name: "async_delta.build_evidence.candidate_freeze.patch.sha256", delta: true)
+        _ = try requireSHA256(freezePatch, key: "sha256", name: "async_delta.build_evidence.candidate_freeze.patch.sha256")
+
+        let freezeHashes = try stringDictionary(evidence["source_freeze_hashes"], name: "async_delta.build_evidence.source_freeze_hashes")
+        let verification = try dictionary(source["verification"], name: "async_delta.async_source.verification")
+        let candidateHashes = try stringDictionary(verification["candidate_source_hashes"], name: "async_delta.async_source.verification.candidate_source_hashes")
+        guard freezeHashes == candidateHashes else {
+            throw Error.invalidDelta("candidate freeze source hashes differ from async source verification")
+        }
+        guard Set(freezeHashes.keys) == asyncCandidateSourcePaths else {
+            throw Error.invalidDelta("candidate freeze source hashes do not cover the frozen source set")
+        }
+        let preimages = try stringDictionary(freeze["preimages"], name: "async_delta.build_evidence.candidate_freeze.preimages")
+        guard Set(preimages.keys) == asyncCandidateSourcePaths,
+              preimages.values.allSatisfy(isSHA256) else {
+            throw Error.invalidDelta("candidate freeze preimages are incomplete or malformed")
+        }
+
+        let outputs = try dictionary(evidence["outputs"], name: "async_delta.build_evidence.outputs")
+        let backendOutput = try dictionary(outputs["backend_dylib"], name: "async_delta.build_evidence.outputs.backend_dylib")
+        let backendHash = try requireSHA256(backendOutput, key: "sha256", name: "async_delta.build_evidence.outputs.backend_dylib.sha256")
+        guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(backendHash) == .orderedSame else {
+            throw Error.inventoryMismatch("build evidence backend hash does not match candidate inventory")
+        }
+    }
+
+    /// Review the native QEMU shutdown-regression repair.  This path is kept
+    /// separate from the ANGLE/Metal migration because the existing ANGLE
+    /// package may already carry a derived host layer.  The native repair is
+    /// authorized only by its dedicated provenance record and may replace one
+    /// fixed QEMU executable while preserving every other managed inventory
+    /// entry.
+    private static func reviewNativeShutdownUpdate(
+        existing: AndroidRuntimeDistributionIdentity,
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws -> Review {
+        guard base.manifest.guestSourceProvenance == candidate.manifest.guestSourceProvenance else {
+            throw Error.guestChanged("guest source provenance record differs")
+        }
+        guard base.manifest.hostSourceProvenance == candidate.manifest.hostSourceProvenance else {
+            throw Error.invalidProvenance("host source provenance record differs")
+        }
+
+        guard let baseQEMUEntry = baseEntries[nativeQEMUPath],
+              let candidateQEMUEntry = candidateEntries[nativeQEMUPath],
+              baseQEMUEntry.kind == .regular,
+              candidateQEMUEntry.kind == .regular else {
+            throw Error.inventoryMismatch(
+                "\(nativeQEMUPath) must be a regular file in both packages"
+            )
+        }
+
+        let baseQEMUURL = base.root.appendingPathComponent(nativeQEMUPath, isDirectory: false)
+        let candidateQEMUURL = candidate.root.appendingPathComponent(nativeQEMUPath, isDirectory: false)
+        try requireCurrentFileMatches(baseQEMUURL, entry: baseQEMUEntry, name: nativeQEMUPath)
+        try requireCurrentFileMatches(candidateQEMUURL, entry: candidateQEMUEntry, name: nativeQEMUPath)
+
+        let proofURL = candidate.root.appendingPathComponent(nativeShutdownProofPath, isDirectory: false)
+        guard let proofEntry = candidateEntries[nativeShutdownProofPath], proofEntry.kind == .regular else {
+            throw Error.invalidProvenance("\(nativeShutdownProofPath) must be a regular file")
+        }
+        try requireCurrentFileMatches(proofURL, entry: proofEntry, name: nativeShutdownProofPath)
+        let proof = try object(at: proofURL)
+        try requireNativeString(
+            proof,
+            key: "schema",
+            equals: nativeShutdownProofSchema,
+            name: "native_shutdown.schema"
+        )
+
+        let clone = try nativeDictionary(proof["clone"], name: "native_shutdown.clone")
+        try requireNativeString(
+            clone,
+            key: "base_manifest_sha256",
+            equals: base.manifestSHA256,
+            name: "native_shutdown.clone.base_manifest_sha256"
+        )
+        try requireNativeBool(
+            clone,
+            key: "canonical_mutated",
+            equals: false,
+            name: "native_shutdown.clone.canonical_mutated"
+        )
+
+        let policy = try nativeDictionary(proof["policy"], name: "native_shutdown.policy")
+        try requireNativeBool(policy, key: "only_qemu_replaced", equals: true, name: "native_shutdown.policy.only_qemu_replaced")
+        try requireNativeBool(policy, key: "backend_replaced", equals: false, name: "native_shutdown.policy.backend_replaced")
+        try requireNativeBool(policy, key: "guest_files_changed", equals: false, name: "native_shutdown.policy.guest_files_changed")
+        try requireNativeBool(policy, key: "software_fallback", equals: false, name: "native_shutdown.policy.software_fallback")
+        try requireNativeBool(policy, key: "installed", equals: false, name: "native_shutdown.policy.installed")
+        // The shipped proof records canonical_mutated under `clone`.  Accept
+        // the same assertion under policy when a producer duplicates it, but
+        // never allow a true value to weaken the clone-level assertion.
+        if policy["canonical_mutated"] != nil {
+            try requireNativeBool(policy, key: "canonical_mutated", equals: false, name: "native_shutdown.policy.canonical_mutated")
+        }
+
+        let engineIdentity = try nativeDictionary(
+            proof["engine_identity"],
+            name: "native_shutdown.engine_identity"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "qemu_relative_path",
+            equals: nativeQEMUPath,
+            name: "native_shutdown.engine_identity.qemu_relative_path"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "canonical_qemu_sha256",
+            equals: baseQEMUEntry.sha256,
+            name: "native_shutdown.engine_identity.canonical_qemu_sha256"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "package_qemu_sha256",
+            equals: candidateQEMUEntry.sha256,
+            name: "native_shutdown.engine_identity.package_qemu_sha256"
+        )
+        guard baseQEMUEntry.sha256.caseInsensitiveCompare(candidateQEMUEntry.sha256) != .orderedSame else {
+            throw Error.inventoryMismatch("the native QEMU update did not replace \(nativeQEMUPath)")
+        }
+
+        // These additional identity fields are present in the reviewed proof
+        // and bind the native repair to the already-reviewed ANGLE/Metal host
+        // layer and to the exact pre-regression package manifest.
+        try requireNativeString(
+            engineIdentity,
+            key: "package_emulator_sha256",
+            equals: base.engineSHA256,
+            name: "native_shutdown.engine_identity.package_emulator_sha256"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "package_manifest_sha256_before_regression",
+            equals: base.manifestSHA256,
+            name: "native_shutdown.engine_identity.package_manifest_sha256_before_regression"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "angle_backend_sha256",
+            equals: try inventoryHash(candidateEntries, path: backendPath),
+            name: "native_shutdown.engine_identity.angle_backend_sha256"
+        )
+        try requireNativeString(
+            engineIdentity,
+            key: "angle_marker_sha256",
+            equals: try inventoryHash(candidateEntries, path: markerPath),
+            name: "native_shutdown.engine_identity.angle_marker_sha256"
+        )
+
+        let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
+            baseEntries[$0] != candidateEntries[$0]
+        }
+        let expectedChanged: Set<String> = [nativeQEMUPath, nativeShutdownProofPath]
+        guard Set(changed) == expectedChanged else {
+            throw Error.inventoryMismatch(
+                "only \(nativeQEMUPath) and \(nativeShutdownProofPath) may differ; got \(changed.sorted())"
+            )
+        }
+        guard baseEntries[nativeShutdownProofPath] == nil else {
+            throw Error.invalidProvenance(
+                "\(nativeShutdownProofPath) must be new in the candidate package"
+            )
+        }
+
+        return Review(
+            from: existing,
+            to: candidate.runtimeDistributionIdentity,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: changed.sorted(),
+            guestInventoryPreserved: true,
+            snapshotPolicy: .archiveBeforeMigration
+        )
+    }
+
+    private static func requireIdentity(
+        _ actual: AndroidRuntimeDistributionIdentity,
+        matches expected: AndroidRuntimeDistributionIdentity,
+        label: String
+    ) throws {
+        try requireEqual(actual.releaseID, expected.releaseID, field: "\(label).release_id")
+        try requireEqual(actual.manifestSHA256, expected.manifestSHA256, field: "\(label).manifest_sha256")
+        try requireEqual(actual.engineSHA256, expected.engineSHA256, field: "\(label).engine_sha256")
+        try requireEqual(actual.adbSHA256, expected.adbSHA256, field: "\(label).adb_sha256")
+        try requireEqual(actual.imageSHA256, expected.imageSHA256, field: "\(label).image_sha256")
+        if let actualRoot = actual.packageRoot, let expectedRoot = expected.packageRoot {
+            try requireEqual(
+                actualRoot.standardizedFileURL.resolvingSymlinksInPath().path,
+                expectedRoot.standardizedFileURL.resolvingSymlinksInPath().path,
+                field: "\(label).package_root"
+            )
+        }
+    }
+
+    private static func requireEqual<T: Equatable>(_ actual: T, _ expected: T, field: String, differing: Bool = false) throws {
+        if differing {
+            guard actual != expected else {
+                throw Error.identityMismatch(field: field, expected: "a different value", actual: String(describing: actual))
+            }
+        } else if actual != expected {
+            throw Error.identityMismatch(field: field, expected: String(describing: expected), actual: String(describing: actual))
+        }
+    }
+
+    private static func validateDelta(
+        _ delta: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        existing: AndroidRuntimeDistributionIdentity,
+        baseHostPath: String,
+        candidateHostPath: String,
+        baseHost: [String: Any],
+        candidateHost: [String: Any]
+    ) throws {
+        try requireString(delta, key: "schema", equals: deltaSchema, name: "delta.schema", delta: true)
+        try requireString(delta, key: "release_id", equals: candidate.releaseID, name: "delta.release_id", delta: true)
+        try requireString(delta, key: "base_release_id", equals: base.releaseID, name: "delta.base_release_id", delta: true)
+
+        let clone = try dictionary(delta["clone"], name: "delta.clone")
+        try requireString(clone, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "delta.clone.base_manifest_sha256", delta: true)
+        try requireBool(clone, key: "base_guest_unchanged", equals: true, name: "delta.clone.base_guest_unchanged", delta: true)
+
+        let lineage = try dictionary(delta["base_archive_lineage"], name: "delta.base_archive_lineage")
+        try requireString(lineage, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "delta.base_archive_lineage.base_manifest_sha256", delta: true)
+        try requireString(lineage, key: "engine_sha256", equals: base.engineSHA256, name: "delta.base_archive_lineage.engine_sha256", delta: true)
+        try requireString(lineage, key: "guest_provenance_path", equals: base.manifest.guestSourceProvenance.path, name: "delta.base_archive_lineage.guest_provenance_path", delta: true)
+        try requireString(lineage, key: "host_provenance_path", equals: baseHostPath, name: "delta.base_archive_lineage.host_provenance_path", delta: true)
+        try requireString(lineage, key: "guest_provenance_sha256", equals: base.manifest.guestSourceProvenance.sha256, name: "delta.base_archive_lineage.guest_provenance_sha256", delta: true)
+        try requireString(lineage, key: "host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "delta.base_archive_lineage.host_provenance_sha256", delta: true)
+
+        let backend = try dictionary(delta["backend_delta"], name: "delta.backend_delta")
+        try requireString(backend, key: "path", equals: backendPath, name: "delta.backend_delta.path", delta: true)
+        let baseBackendHash = try string(backend["base_sha256"], name: "delta.backend_delta.base_sha256")
+        let derivedBackendHash = try string(backend["derived_sha256"], name: "delta.backend_delta.derived_sha256")
+        guard let baseEntry = base.manifest.files.first(where: { $0.path == backendPath }),
+              let candidateEntry = candidate.manifest.files.first(where: { $0.path == backendPath }),
+              baseEntry.sha256.caseInsensitiveCompare(baseBackendHash) == .orderedSame,
+              candidateEntry.sha256.caseInsensitiveCompare(derivedBackendHash) == .orderedSame else {
+            throw Error.inventoryMismatch("delta backend hashes do not match the verified package inventories")
+        }
+
+        let marker = try dictionary(delta["angle_metal_marker"], name: "delta.angle_metal_marker")
+        try requireString(marker, key: "path", equals: markerPath, name: "delta.angle_metal_marker.path", delta: true)
+        try requireString(marker, key: "schema", equals: markerSchema, name: "delta.angle_metal_marker.schema", delta: true)
+        try requireString(marker, key: "backend", equals: markerBackend, name: "delta.angle_metal_marker.backend", delta: true)
+        let markerHash = try string(marker["sha256"], name: "delta.angle_metal_marker.sha256")
+        guard let markerEntry = candidate.manifest.files.first(where: { $0.path == markerPath }), markerEntry.sha256.caseInsensitiveCompare(markerHash) == .orderedSame else {
+            throw Error.inventoryMismatch("delta marker hash does not match the verified package inventory")
+        }
+
+        let changed = try stringArray(delta["changed_paths"], name: "delta.changed_paths")
+        let expectedChanged = Set([backendPath, markerPath, deltaPath, baseHostPath, ManagedAndroidSystem.manifestFilename])
+        guard Set(changed) == expectedChanged else {
+            throw Error.invalidDelta("changed_paths is not the reviewed host-only path set")
+        }
+
+        let policy = try dictionary(delta["policy"], name: "delta.policy")
+        for key in ["canonical_system_mutated", "canonical_receipts_mutated", "base_archive_falsified", "guest_files_changed", "software_rendering_fallback_added", "installation_performed"] {
+            try requireBool(policy, key: key, equals: false, name: "delta.policy.\(key)", delta: true)
+        }
+
+        let source = try dictionary(delta["source_delta"], name: "delta.source_delta")
+        try requireString(source, key: "project", equals: "hardware/google/gfxstream", name: "delta.source_delta.project", delta: true)
+        let patches = try array(source["patch_chain"], name: "delta.source_delta.patch_chain")
+        let patchNames = Set(patches.compactMap { ($0 as? [String: Any])?["name"] as? String })
+        guard patchNames == requiredPatchNames, patches.count == requiredPatchNames.count else {
+            throw Error.invalidDelta("source patch chain is not the reviewed explicit-loader and ES-profile pair")
+        }
+
+        // Candidate host provenance must point at the same reviewed delta and
+        // must not smuggle a guest or engine change through its wrapper.
+        try requireString(candidateHost, key: "engine_path", equals: baseHost["engine_path"] as? String ?? "", name: "host.engine_path", provenance: true)
+        try requireString(candidateHost, key: "engine_sha256", equals: base.engineSHA256, name: "host.engine_sha256", provenance: true)
+        guard candidateHost["derived_host_layer"] is [String: Any] else {
+            throw Error.invalidProvenance("host.derived_host_layer must be an object")
+        }
+        _ = candidateHostPath
+    }
+
+    private static func requireHostBaseFieldsPreserved(base: [String: Any], candidate: [String: Any]) throws {
+        try requireHostFieldsPreserved(base: base, candidate: candidate, excluding: ["derived_host_layer"])
+    }
+
+    private static func requireHostFieldsPreserved(
+        base: [String: Any],
+        candidate: [String: Any],
+        excluding keys: Set<String>
+    ) throws {
+        var baseWithoutLayers = base
+        var candidateWithoutLayers = candidate
+        for key in keys {
+            baseWithoutLayers.removeValue(forKey: key)
+            candidateWithoutLayers.removeValue(forKey: key)
+        }
+        try requireJSONEqual(
+            baseWithoutLayers,
+            candidateWithoutLayers,
+            name: "host provenance base fields"
+        )
+    }
+
+    private static func requireJSONEqual(
+        _ lhs: [String: Any],
+        _ rhs: [String: Any],
+        name: String
+    ) throws {
+        guard JSONSerialization.isValidJSONObject(lhs),
+              JSONSerialization.isValidJSONObject(rhs) else {
+            throw Error.invalidProvenance("\(name) is not serializable")
+        }
+        let lhsData = try JSONSerialization.data(withJSONObject: lhs, options: [.sortedKeys])
+        let rhsData = try JSONSerialization.data(withJSONObject: rhs, options: [.sortedKeys])
+        guard lhsData == rhsData else {
+            throw Error.invalidProvenance("\(name) changed")
+        }
+    }
+
+    private static func object(at url: URL) throws -> [String: Any] {
+        guard let data = try? Data(contentsOf: url),
+              let value = try? JSONSerialization.jsonObject(with: data, options: []),
+              let object = value as? [String: Any] else {
+            throw Error.unreadable(url.path)
+        }
+        return object
+    }
+
+    private static func requireCurrentFileMatches(
+        _ url: URL,
+        entry: ManagedAndroidSystemFile?,
+        name: String
+    ) throws {
+        guard let entry, entry.kind == .regular,
+              let data = try? Data(contentsOf: url) else {
+            throw Error.inventoryMismatch("\(name) is missing or is not a regular file")
+        }
+        let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard actual.caseInsensitiveCompare(entry.sha256) == .orderedSame else {
+            throw Error.inventoryMismatch("\(name) changed after its managed package was verified")
+        }
+    }
+
+    private static func inventoryHash(
+        _ entries: [String: ManagedAndroidSystemFile],
+        path: String
+    ) throws -> String {
+        guard let entry = entries[path], entry.kind == .regular else {
+            throw Error.inventoryMismatch("\(path) must be a regular file in the managed inventory")
+        }
+        return entry.sha256
+    }
+
+    private static func nativeDictionary(_ value: Any?, name: String) throws -> [String: Any] {
+        guard let value, let result = value as? [String: Any] else {
+            throw Error.invalidProvenance("\(name) must be an object")
+        }
+        return result
+    }
+
+    private static func provenanceDictionary(_ value: Any?, name: String) throws -> [String: Any] {
+        guard let value, let result = value as? [String: Any] else {
+            throw Error.invalidProvenance("\(name) must be an object")
+        }
+        return result
+    }
+
+    private static func requireNativeString(
+        _ object: [String: Any],
+        key: String,
+        equals expected: String,
+        name: String
+    ) throws {
+        guard let value = object[key] as? String,
+              !value.isEmpty,
+              value.caseInsensitiveCompare(expected) == .orderedSame else {
+            throw Error.invalidProvenance("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func requireNativeBool(
+        _ object: [String: Any],
+        key: String,
+        equals expected: Bool,
+        name: String
+    ) throws {
+        guard let value = object[key] as? Bool, value == expected else {
+            throw Error.invalidProvenance("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func requireBoolProvenance(
+        _ object: [String: Any],
+        key: String,
+        equals expected: Bool,
+        name: String
+    ) throws {
+        guard let value = object[key] as? Bool, value == expected else {
+            throw Error.invalidProvenance("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func dictionary(_ value: Any?, name: String) throws -> [String: Any] {
+        guard let value, let result = value as? [String: Any] else {
+            throw Error.invalidDelta("\(name) must be an object")
+        }
+        return result
+    }
+
+    private static func array(_ value: Any?, name: String) throws -> [[String: Any]] {
+        guard let value, let result = value as? [[String: Any]], !result.isEmpty else {
+            throw Error.invalidDelta("\(name) must be a non-empty array")
+        }
+        return result
+    }
+
+    private static func string(_ value: Any?, name: String) throws -> String {
+        guard let value = value as? String, !value.isEmpty else {
+            throw Error.invalidDelta("\(name) must be a non-empty string")
+        }
+        return value.lowercased()
+    }
+
+    private static func stringArray(_ value: Any?, name: String) throws -> [String] {
+        guard let value = value as? [String], !value.isEmpty else {
+            throw Error.invalidDelta("\(name) must be a non-empty string array")
+        }
+        return value
+    }
+
+    private static func stringDictionary(_ value: Any?, name: String) throws -> [String: String] {
+        guard let value = value as? [String: Any], !value.isEmpty else {
+            throw Error.invalidDelta("\(name) must be a non-empty string dictionary")
+        }
+        var result: [String: String] = [:]
+        for (key, rawValue) in value {
+            guard let string = rawValue as? String, !string.isEmpty else {
+                throw Error.invalidDelta("\(name).\(key) must be a non-empty string")
+            }
+            result[key] = string.lowercased()
+        }
+        return result
+    }
+
+    private static func stringValue(_ value: Any?) -> String {
+        (value as? String ?? "").lowercased()
+    }
+
+    private static func nonEmptyString(
+        _ value: Any?,
+        name: String,
+        provenance: Bool = false
+    ) throws -> String {
+        guard let value = value as? String, !value.isEmpty else {
+            throw (provenance ? Error.invalidProvenance(name) : Error.invalidDelta("\(name) must be a non-empty string"))
+        }
+        return value
+    }
+
+    private static func requireNonEmptyString(
+        _ object: [String: Any],
+        key: String,
+        name: String,
+        provenance: Bool = false
+    ) throws {
+        _ = try nonEmptyString(object[key], name: name, provenance: provenance)
+    }
+
+    private static func requireSHA256(
+        _ object: [String: Any],
+        key: String,
+        name: String,
+        provenance: Bool = false
+    ) throws -> String {
+        let value = try nonEmptyString(object[key], name: name, provenance: provenance)
+        guard isSHA256(value) else {
+            throw (provenance ? Error.invalidProvenance("\(name) must be a SHA-256 digest") : Error.invalidDelta("\(name) must be a SHA-256 digest"))
+        }
+        return value.lowercased()
+    }
+
+    private static func requirePassStatus(
+        _ object: [String: Any],
+        key: String,
+        name: String
+    ) throws {
+        let value = try nonEmptyString(object[key], name: name)
+        guard value.lowercased().hasPrefix("pass") else {
+            throw Error.invalidDelta("\(name) must start with pass")
+        }
+    }
+
+    private static func isSHA256(_ value: String) -> Bool {
+        value.count == 64 && value.unicodeScalars.allSatisfy(isHexScalar)
+    }
+
+    private static func isHexScalar(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 48...57, 65...70, 97...102:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func requireString(
+        _ object: [String: Any],
+        key: String,
+        equals expected: String,
+        name: String,
+        delta: Bool = false,
+        marker: Bool = false,
+        provenance: Bool = false,
+        allowDictionary: Bool = false
+    ) throws {
+        if allowDictionary {
+            guard object[key] is [String: Any] else {
+                throw (provenance ? Error.invalidProvenance(name) : Error.invalidDelta("\(name) must be an object"))
+            }
+            return
+        }
+        guard let value = object[key] as? String,
+              value.caseInsensitiveCompare(expected) == .orderedSame else {
+            if marker { throw Error.invalidMarker(name) }
+            if provenance { throw Error.invalidProvenance(name) }
+            throw Error.invalidDelta("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func requireBool(
+        _ object: [String: Any],
+        key: String,
+        equals expected: Bool,
+        name: String,
+        delta: Bool = false
+    ) throws {
+        guard let value = object[key] as? Bool, value == expected else {
+            throw Error.invalidDelta("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func relativePath(_ url: URL, from root: URL) -> String {
+        let rootPath = root.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+    }
+}

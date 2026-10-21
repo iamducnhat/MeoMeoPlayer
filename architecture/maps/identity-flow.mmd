@@ -1,0 +1,28 @@
+flowchart LR
+  user["User settings
+configuration.<group>.<id>"] --> control["S02 ControlPlane
+revision + provenance"]
+  control --> profile["S10 DeviceProfile
+model/build/display"]
+  profile --> identity["S11 IdentityBundle
+modem/SIM/link identities"]
+  identity --> appid["S12 App identity
+provider-scoped observations"]
+  profile --> trust["S21 Google integration
+verdict is observation"]
+  control --> boot["S03 BootPlan
+session_epoch"]
+  boot --> guest["S05/S06 Guest + image
+ARM64 root-capable design"]
+  guest --> root["S13 Root control
+policy + daemon"]
+  root --> reader["S14 Process reader
+read-only bounded path"]
+  guest --> adb["S20 ADB/agent
+handshake + fencing"]
+  reader --> game["S22 Game compatibility
+Liên Quân gate unresolved"]
+  trust --> game
+  appid --> game
+  game --> observation["telemetry.<group>.<id>
+external result observed"]

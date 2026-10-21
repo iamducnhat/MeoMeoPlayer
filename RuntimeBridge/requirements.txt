@@ -1,0 +1,5 @@
+# RuntimeBridge's Python dependencies. They are installed only in the project
+# virtual environment by bootstrap.sh; the host Python installation is not
+# modified.
+grpcio==1.76.0
+grpcio-tools==1.76.0

@@ -1,0 +1,1995 @@
+package dev.meomeoplayer.home;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ActivityOptions;
+import android.app.WallpaperManager;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.content.res.Configuration;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * A wallpaper-first native HOME activity for a MeoMeoPlayer guest.
+ *
+ * The guest HOME is intentionally composed like a launcher: real application
+ * icons, labels below them, and a full-width adaptive grid. The host toolbar
+ * owns physical Back/Home/Recent controls, so this surface does not add an
+ * Android navigation bar or system taskbar; its small favorites dock belongs
+ * only to this HOME activity.
+ */
+public final class MainActivity extends Activity {
+    private static final String PLAY_STORE_PACKAGE = "com.android.vending";
+    private static final String ROOT_MANAGER_PACKAGE = "dev.meomeoplayer.root";
+    private static final String DOCUMENTS_UI_PACKAGE = "com.google.android.documentsui";
+    private static final String PREFS_NAME = "meomeoplayer.home";
+    private static final String PREF_SHOW_ALL_APPS = "show_all_apps";
+    private static final String STATE_QUERY = "meomeo.home.query";
+    private static final String STATE_DRAWER_OPEN = "meomeo.home.drawer_open";
+    private static final String STATE_HOME_POSITION = "meomeo.home.position";
+    private static final String STATE_HOME_TOP = "meomeo.home.top";
+
+    private static final int ICON_NONE = 0;
+    private static final int ICON_SETTINGS = 1;
+    private static final int ICON_FILES = 2;
+    private static final int ICON_ROOT = 3;
+    private static final int ICON_CACHE_LIMIT = 96;
+
+    // These packages remain installed. They are hidden only from the default
+    // gaming grid so a fresh guest opens on the tools a user needs most often.
+    // The System apps switch exposes the complete launcher set.
+    private static final Set<String> DEFAULT_HIDDEN_PACKAGES = new HashSet<>();
+    static {
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.calendar");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.camera2");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.contacts");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.gallery3d");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.email");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.music");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.browser");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.documentsui");
+        DEFAULT_HIDDEN_PACKAGES.add(DOCUMENTS_UI_PACKAGE);
+        DEFAULT_HIDDEN_PACKAGES.add("com.google.android.apps.photos");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.deskclock");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.dialer");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.messaging");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.quicksearchbox");
+        DEFAULT_HIDDEN_PACKAGES.add("com.android.stk");
+        DEFAULT_HIDDEN_PACKAGES.add("org.chromium.webview_shell");
+    }
+
+    private PackageManager packageManager;
+    private SharedPreferences preferences;
+    private final ArrayList<AppEntry> allApps = new ArrayList<>();
+    private final ArrayList<AppEntry> visibleApps = new ArrayList<>();
+    private AppsAdapter appsAdapter;
+    private GridView appsGrid;
+    private FrameLayout.LayoutParams appsGridLayout;
+    private LinearLayout favoriteDock;
+    private FrameLayout.LayoutParams favoriteDockLayout;
+    private EditText searchField;
+    private FrameLayout searchOverlay;
+    private FrameLayout.LayoutParams searchOverlayLayout;
+    private View searchPill;
+    private FrameLayout.LayoutParams searchPillLayout;
+    private ImageButton clearSearchButton;
+    private TextView emptyState;
+    private FrameLayout drawerPanel;
+    private GridView drawerGrid;
+    private TextView drawerEmptyState;
+    private TextView drawerTitle;
+    private LinearLayout drawerHeader;
+    private ImageButton drawerHeaderClose;
+    private ImageButton drawerCompactClose;
+    private View drawerScrim;
+    private AlertDialog homeSettingsDialog;
+    private boolean showAllApps;
+    private AppEntry currentPlayStore;
+    private int wallpaperInsetTop;
+    private int systemBottomInset;
+    private int imeBottomInset;
+    private int gridBaseTopPadding;
+    private int lastGridBottomPadding;
+    private int lastGridBottomMargin;
+    private int pendingHomePosition;
+    private int pendingHomeTop;
+    private boolean pendingHomeRestore;
+    private boolean darkTheme;
+    private int onSurfaceColor;
+    private int onSurfaceVariantColor;
+    private int surfaceColor;
+    private int surfaceContainerColor;
+    private int surfaceContainerHighColor;
+    private int accentColor;
+    private int onAccentColor;
+    private GestureDetector homeGestureDetector;
+    private final android.os.Handler mainHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+
+    // A launcher icon is a decoded bitmap in most Android packages. Keep a
+    // small LRU of ConstantState objects instead of retaining every Drawable.
+    private final LinkedHashMap<String, Drawable.ConstantState> iconCache =
+            new LinkedHashMap<String, Drawable.ConstantState>(24, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, Drawable.ConstantState> eldest) {
+                    return size() > ICON_CACHE_LIMIT;
+                }
+            };
+
+    private final Runnable refreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isFinishing() && packageManager != null && appsGrid != null) {
+                refreshApps();
+            }
+        }
+    };
+
+    private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String packageName = null;
+            if (intent != null && intent.getData() != null) {
+                packageName = intent.getData().getSchemeSpecificPart();
+            }
+            if (packageName != null) {
+                invalidateIcon(packageName);
+            }
+            // Package installers can send several broadcasts in one
+            // transaction. Coalesce them into one query on the main loop.
+            mainHandler.removeCallbacks(refreshRunnable);
+            mainHandler.post(refreshRunnable);
+        }
+    };
+    private boolean packageReceiverRegistered;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        packageManager = getPackageManager();
+        preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        showAllApps = preferences.getBoolean(PREF_SHOW_ALL_APPS, false);
+        resolvePalette();
+        configureWindow();
+        configureActivityTransitions();
+        setContentView(buildContent());
+        hideSystemBars();
+        restoreSavedState(savedInstanceState);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (outState == null) {
+            return;
+        }
+        outState.putString(STATE_QUERY,
+                searchField == null ? "" : searchField.getText().toString());
+        outState.putBoolean(STATE_DRAWER_OPEN,
+                searchOverlay != null && searchOverlay.getVisibility() == View.VISIBLE);
+        if (appsGrid != null) {
+            outState.putInt(STATE_HOME_POSITION, appsGrid.getFirstVisiblePosition());
+            View firstChild = appsGrid.getChildAt(0);
+            outState.putInt(STATE_HOME_TOP, firstChild == null ? 0 : firstChild.getTop());
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (packageManager != null && appsGrid != null) {
+            hideSystemBars();
+            refreshApps();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        // The manifest keeps orientation/screen-size changes in this activity
+        // so the guest HOME does not lose its task. Rebuild the lightweight
+        // view tree with the new density/font/night palette and restore the
+        // user's current query and scroll position.
+        String query = searchField == null ? "" : searchField.getText().toString();
+        boolean drawerWasOpen = searchOverlay != null
+                && searchOverlay.getVisibility() == View.VISIBLE;
+        int homeFirstPosition = appsGrid == null ? 0 : appsGrid.getFirstVisiblePosition();
+        View homeFirstChild = appsGrid == null ? null : appsGrid.getChildAt(0);
+        int homeFirstTop = homeFirstChild == null ? 0 : homeFirstChild.getTop();
+        super.onConfigurationChanged(newConfig);
+        resolvePalette();
+        configureWindow();
+        configureActivityTransitions();
+        setContentView(buildContent());
+        hideSystemBars();
+        refreshApps();
+        if (query.length() > 0 && searchField != null) {
+            searchField.setText(query);
+            searchField.setSelection(searchField.length());
+        }
+        if (drawerWasOpen) {
+            openSearchOverlay();
+        }
+        final int restorePosition = homeFirstPosition;
+        final int restoreTop = homeFirstTop;
+        if (appsGrid != null && restorePosition > 0) {
+            appsGrid.post(() -> appsGrid.setSelectionFromTop(restorePosition, restoreTop));
+        }
+    }
+
+    private void restoreSavedState(Bundle savedInstanceState) {
+        if (savedInstanceState == null) {
+            return;
+        }
+        String query = savedInstanceState.getString(STATE_QUERY, "");
+        if (searchField != null && query.length() > 0) {
+            searchField.setText(query);
+            searchField.setSelection(searchField.length());
+        }
+        if (savedInstanceState.getBoolean(STATE_DRAWER_OPEN, false)) {
+            // Recreate the same native drawer and focus state after a density,
+            // font-scale, night-mode or process recreation. The existing
+            // openSearchOverlay path also restores the IME focus affordance.
+            openSearchOverlay();
+        }
+        pendingHomePosition = Math.max(0,
+                savedInstanceState.getInt(STATE_HOME_POSITION, 0));
+        pendingHomeTop = savedInstanceState.getInt(STATE_HOME_TOP, 0);
+        pendingHomeRestore = pendingHomePosition > 0;
+        restorePendingHomePosition();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (packageReceiverRegistered) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addDataScheme("package");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(packageReceiver, filter);
+        }
+        packageReceiverRegistered = true;
+    }
+
+    @Override
+    protected void onStop() {
+        mainHandler.removeCallbacks(refreshRunnable);
+        if (packageReceiverRegistered) {
+            unregisterReceiver(packageReceiver);
+            packageReceiverRegistered = false;
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            // Android navigation is hidden; the host toolbar owns the physical
+            // Back/Home/Recent controls. Leave the status bar available over
+            // the wallpaper so time and connectivity remain legible.
+            hideSystemBars();
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            boolean focusShortcut = event.getKeyCode() == KeyEvent.KEYCODE_K
+                    && event.isCtrlPressed();
+            boolean slashShortcut = event.getKeyCode() == KeyEvent.KEYCODE_SLASH
+                    && searchField != null
+                    && !searchField.hasFocus();
+            if (focusShortcut || slashShortcut) {
+                openSearchOverlay();
+                return true;
+            }
+            if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE && searchField != null
+                    && (searchOverlay != null && searchOverlay.getVisibility() == View.VISIBLE)) {
+                if (searchField.length() > 0) {
+                    searchField.setText("");
+                } else {
+                    closeSearchOverlay();
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void configureWindow() {
+        Window window = getWindow();
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Do not ask PhoneWindow for its insets controller here. On the
+            // first onCreate pass Android may not have installed a DecorView
+            // yet, and Android 16's PhoneWindow implementation dereferences
+            // that view while resolving getInsetsController(). The window
+            // flags below are safe before content is attached; appearance and
+            // transient-bar hiding are applied by hideSystemBars() after
+            // setContentView (and again when focus returns).
+            window.setDecorFitsSystemWindows(false);
+        }
+        window.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    }
+
+    private void hideSystemBars() {
+        Window window = getWindow();
+        View decor = null;
+        try {
+            // Calling getDecorView first ensures the controller lookup happens
+            // only after the window owns a decor. The extra guard keeps focus
+            // callbacks harmless during teardown/configuration replacement.
+            decor = window.getDecorView();
+        } catch (RuntimeException ignored) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = null;
+            try {
+                controller = window.getInsetsController();
+            } catch (RuntimeException ignored) {
+                // A focus callback can race a decor replacement. The legacy
+                // flags below still provide the same behavior when the
+                // platform controller is temporarily unavailable.
+            }
+            if (controller != null) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.setSystemBarsAppearance(
+                        // The HOME canvas is a photograph in both themes.
+                        // Keep status icons light over its top scrim instead
+                        // of selecting black icons from the dynamic palette.
+                        0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                controller.hide(WindowInsets.Type.navigationBars());
+            }
+        }
+        if (decor != null) {
+            // Draw behind the transparent status bar, hide only navigation
+            // bars. Keep the legacy path for guest builds whose framework
+            // controller is unavailable during a transient focus change.
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    /**
+     * Android's system dynamic palette is the source of truth for launcher
+     * surfaces. It follows the wallpaper-derived Monet palette when the guest
+     * image exposes it, and the neutral fallback keeps a minimal/headless
+     * image readable without introducing a second product colour system.
+     */
+    private void resolvePalette() {
+        int uiMode = getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
+        darkTheme = uiMode != Configuration.UI_MODE_NIGHT_NO;
+        int fallbackSurface = darkTheme ? Color.rgb(29, 27, 32) : Color.rgb(248, 246, 251);
+        int fallbackContainer = darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242);
+        int fallbackContainerHigh = darkTheme ? Color.rgb(65, 61, 72) : Color.rgb(226, 220, 231);
+        int fallbackOnSurface = darkTheme ? Color.rgb(235, 225, 229) : Color.rgb(31, 29, 34);
+        int fallbackVariant = darkTheme ? Color.rgb(205, 194, 200) : Color.rgb(76, 70, 80);
+        int fallbackAccent = darkTheme ? Color.rgb(211, 188, 255) : Color.rgb(99, 64, 160);
+        int fallbackOnAccent = darkTheme ? Color.rgb(52, 24, 87) : Color.WHITE;
+        surfaceColor = dynamicColor(darkTheme
+                ? android.R.color.system_surface_dark : android.R.color.system_surface_light,
+                fallbackSurface);
+        surfaceContainerColor = dynamicColor(darkTheme
+                ? android.R.color.system_surface_container_dark
+                : android.R.color.system_surface_container_light, fallbackContainer);
+        surfaceContainerHighColor = dynamicColor(darkTheme
+                ? android.R.color.system_surface_container_high_dark
+                : android.R.color.system_surface_container_high_light,
+                fallbackContainerHigh);
+        onSurfaceColor = dynamicColor(darkTheme
+                ? android.R.color.system_neutral1_100
+                : android.R.color.system_neutral1_900, fallbackOnSurface);
+        onSurfaceVariantColor = dynamicColor(darkTheme
+                ? android.R.color.system_neutral2_200
+                : android.R.color.system_neutral2_700, fallbackVariant);
+        accentColor = dynamicColor(darkTheme
+                ? android.R.color.system_accent1_200
+                : android.R.color.system_accent1_600, fallbackAccent);
+        onAccentColor = dynamicColor(darkTheme
+                ? android.R.color.system_accent1_800
+                : android.R.color.system_accent1_0, fallbackOnAccent);
+    }
+
+    private int dynamicColor(int resourceId, int fallback) {
+        try {
+            return getResources().getColor(resourceId);
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
+    private int withAlpha(int color, int alpha) {
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private View buildContent() {
+        // The view tree is rebuilt for orientation, density, font-scale and
+        // night-mode changes. Force the first layout pass to recompute the
+        // protected grid viewport for the new root and fixed-control bounds.
+        lastGridBottomPadding = -1;
+        lastGridBottomMargin = -1;
+        systemBottomInset = 0;
+        imeBottomInset = 0;
+        final FrameLayout root = new FrameLayout(this);
+        Drawable wallpaper = loadWallpaper();
+        root.setBackground(new WallpaperBackdropDrawable(
+                wallpaper, darkTheme ? Color.rgb(10, 10, 12) : Color.rgb(243, 241, 245)));
+        root.setFocusableInTouchMode(true);
+
+        // The source wallpaper remains the visual surface. These scrims only
+        // protect the white canvas labels and bottom controls from the
+        // supplied photograph's high-contrast areas; they do not replace or
+        // tint the wallpaper. The top scrim is consistent in both themes
+        // because the HOME canvas always uses light status icons.
+        View topScrim = new View(this);
+        topScrim.setBackground(verticalGradient(
+                withAlpha(Color.BLACK, 116), Color.TRANSPARENT));
+        topScrim.setClickable(false);
+        root.addView(topScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(148), Gravity.TOP));
+
+        View bottomScrim = new View(this);
+        bottomScrim.setBackground(verticalGradient(
+                Color.TRANSPARENT, withAlpha(Color.BLACK, 130)));
+        bottomScrim.setClickable(false);
+        FrameLayout.LayoutParams bottomScrimParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM);
+        root.addView(bottomScrim, bottomScrimParams);
+
+        appsGrid = new GridView(this);
+        // Pixel-style launcher rhythm: five stable columns on every HOME
+        // page. The cells stretch across the canvas, which keeps app labels
+        // usable on the emulator's rectangular landscape display.
+        appsGrid.setNumColumns(5);
+        appsGrid.setColumnWidth(dp(48));
+        appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        appsGrid.setHorizontalSpacing(dp(8));
+        appsGrid.setVerticalSpacing(dp(16));
+        // Insets are added from WindowInsets below. The 28dp rhythm keeps the
+        // first row away from the transparent status-bar edge without adding a
+        // fake title bar.
+        appsGrid.setPadding(dp(24), dp(18), dp(24), dp(24));
+        // The grid has its own viewport above the fixed HOME controls. Clip
+        // child drawing to that viewport so a scrolled tile can never paint
+        // under the dock or the search affordance.
+        appsGrid.setClipToPadding(true);
+        appsGrid.setClipChildren(true);
+        appsGrid.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        appsGrid.setSelector(android.R.color.transparent);
+        appsGrid.setVerticalScrollBarEnabled(false);
+        appsGrid.setFocusable(true);
+        appsAdapter = new AppsAdapter(this);
+        appsGrid.setAdapter(appsAdapter);
+        appsGrid.setLongClickable(true);
+        appsGrid.setOnLongClickListener(view -> {
+            openHomeSettingsPopup();
+            return true;
+        });
+        appsGridLayout = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        appsGridLayout.gravity = Gravity.TOP | Gravity.START;
+        root.addView(appsGrid, appsGridLayout);
+        gridBaseTopPadding = dp(18);
+
+        homeGestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(android.view.MotionEvent event) {
+                return true;
+            }
+
+            @Override
+            public boolean onFling(android.view.MotionEvent first,
+                    android.view.MotionEvent second, float velocityX, float velocityY) {
+                if (first != null && second != null
+                        && first.getY() - second.getY() > dp(72)
+                        && Math.abs(velocityY) > Math.abs(velocityX)) {
+                    openSearchOverlay();
+                    return true;
+                }
+                return false;
+            }
+        });
+        appsGrid.setOnTouchListener((view, event) -> {
+            if (homeGestureDetector != null) {
+                homeGestureDetector.onTouchEvent(event);
+            }
+            // Let GridView keep ownership of taps, keyboard focus, and the
+            // native ripple while the detector observes vertical flings.
+            return false;
+        });
+
+        favoriteDock = buildFavoritesDock();
+        favoriteDockLayout = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(dockHeightDp()),
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        favoriteDockLayout.bottomMargin = dp(16);
+        root.addView(favoriteDock, favoriteDockLayout);
+
+        searchPill = buildSearchPill();
+        searchPillLayout = new FrameLayout.LayoutParams(
+                dp(172), dp(50), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        searchPillLayout.bottomMargin = dp(106);
+        if (searchInDock()) {
+            // At short landscape heights the first tile row cannot coexist
+            // with a separate 50dp Search pill and still show its label. The
+            // dock receives a native Search action instead of shrinking either
+            // control below the 48dp touch target.
+            searchPill.setVisibility(View.GONE);
+        }
+        root.addView(searchPill, searchPillLayout);
+
+        searchOverlayLayout = searchOverlayParams();
+        root.addView(buildSearchOverlay(), searchOverlayLayout);
+
+        emptyState = label("No apps to show", 14, Color.WHITE);
+        emptyState.setGravity(Gravity.CENTER);
+        emptyState.setShadowLayer(dp(3), 0, dp(2), Color.BLACK);
+        emptyState.setContentDescription("No apps to show");
+        emptyState.setVisibility(View.GONE);
+        emptyState.setPadding(dp(16), dp(8), dp(16), dp(8));
+        FrameLayout.LayoutParams emptyParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        emptyParams.leftMargin = dp(16);
+        emptyParams.rightMargin = dp(16);
+        root.addView(emptyState, emptyParams);
+
+        // A long press on an unused HOME surface opens launcher preferences.
+        // Normal taps and the normal Settings tile still launch Android
+        // Settings; the launcher never hijacks that ordinary action.
+        root.setLongClickable(true);
+        root.setOnLongClickListener(view -> {
+            openHomeSettingsPopup();
+            return true;
+        });
+
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int[] safeInsets = safeContentInsets(insets);
+            int leftInset = safeInsets[0];
+            wallpaperInsetTop = safeInsets[1];
+            int rightInset = safeInsets[2];
+            int bottomInset = safeInsets[3];
+            systemBottomInset = bottomInset;
+            gridBaseTopPadding = dp(18) + wallpaperInsetTop;
+            appsGrid.setPadding(dp(24) + leftInset, dp(18) + wallpaperInsetTop,
+                    dp(24) + rightInset, dp(24));
+            if (favoriteDockLayout != null && favoriteDock != null) {
+                favoriteDockLayout.bottomMargin = dp(16) + bottomInset;
+                favoriteDock.setLayoutParams(favoriteDockLayout);
+            }
+            if (searchPillLayout != null && searchPill != null) {
+                searchPillLayout.bottomMargin = dp(104) + bottomInset;
+                searchPill.setLayoutParams(searchPillLayout);
+            }
+            imeBottomInset = imeBottomInset(insets);
+            if (searchOverlayLayout != null && searchOverlay != null) {
+                // With edge-to-edge guests, the IME may not resize the
+                // decor. Lift the whole drawer above the keyboard when an
+                // IME inset is reported; subtracting the navigation inset
+                // avoids applying the same safe area twice.
+                int drawerBottom = Math.max(0, imeBottomInset - bottomInset);
+                searchOverlayLayout.bottomMargin = drawerBottom;
+                searchOverlay.setLayoutParams(searchOverlayLayout);
+                searchOverlay.post(this::refreshDrawerChrome);
+            }
+            refreshAdaptiveColumns(root);
+            refreshGridProtection(root);
+            return insets;
+        });
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            refreshAdaptiveColumns(root);
+            refreshDrawerChrome();
+            refreshGridProtection(root);
+        });
+        return root;
+    }
+
+    /**
+     * The display may be a 300dp-high landscape guest, a 600dp-high guest, or
+     * have a user font scale above 1.0. Derive the protected grid tail from
+     * the actual dock/search positions instead of assuming one screen size.
+     */
+    private void refreshGridProtection(View root) {
+        if (appsGrid == null || root == null || root.getHeight() <= 0) {
+            return;
+        }
+        int rootHeight = root.getHeight();
+        int firstProtectedTop = rootHeight;
+        boolean fixedHomeControlVisible = false;
+        if (searchPill != null && searchPill.getVisibility() == View.VISIBLE
+                && searchPill.getHeight() > 0) {
+            firstProtectedTop = Math.min(firstProtectedTop, Math.max(0, searchPill.getTop()));
+            fixedHomeControlVisible = true;
+        }
+        if (favoriteDock != null && favoriteDock.getVisibility() == View.VISIBLE
+                && favoriteDock.getHeight() > 0) {
+            firstProtectedTop = Math.min(firstProtectedTop, Math.max(0, favoriteDock.getTop()));
+            fixedHomeControlVisible = true;
+        }
+        int safety = dp(compactLauncher() ? 10 : 14);
+        int protectedBottom = fixedHomeControlVisible
+                ? Math.max(0, firstProtectedTop - safety)
+                : rootHeight;
+        int desiredBottomMargin = fixedHomeControlVisible
+                ? Math.max(0, rootHeight - protectedBottom)
+                : 0;
+
+        // Keep this bound strict. A previous minimum-height clamp could make
+        // the grid extend underneath fixed controls on an exceptionally short
+        // guest. A partial row is preferable: GridView can scroll it when the
+        // viewport grows, while clipping guarantees no overlap.
+        int bottomMargin = desiredBottomMargin;
+        int gridHeight = Math.max(0, rootHeight - bottomMargin);
+        int topPadding = Math.min(gridBaseTopPadding,
+                Math.max(0, gridHeight - dp(1)));
+
+        // Keep only a small tail inside the clipped viewport. The large
+        // historical padding value made the effective content region vanish
+        // at high font scales and did not protect against child drawing when
+        // clipToPadding was disabled.
+        int desiredTail = Math.max(dp(compactLauncher() ? 20 : 28),
+                systemBottomInset + dp(8));
+        int maximumTail = Math.max(0, gridHeight - topPadding - dp(48));
+        int bottomPadding = Math.min(desiredTail, maximumTail);
+
+        boolean changed = bottomPadding != lastGridBottomPadding
+                || bottomMargin != lastGridBottomMargin;
+        if (!changed) {
+            return;
+        }
+        lastGridBottomPadding = bottomPadding;
+        lastGridBottomMargin = bottomMargin;
+        int[] current = new int[4];
+        current[0] = appsGrid.getPaddingLeft();
+        current[1] = topPadding;
+        current[2] = appsGrid.getPaddingRight();
+        appsGrid.setPadding(current[0], current[1], current[2], bottomPadding);
+        if (appsGridLayout != null) {
+            appsGridLayout.bottomMargin = bottomMargin;
+            appsGrid.setLayoutParams(appsGridLayout);
+        }
+    }
+
+    private int[] safeContentInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new int[] {safe.left, safe.top, safe.right, safe.bottom};
+        }
+        return new int[] {
+                insets.getSystemWindowInsetLeft(),
+                insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),
+                insets.getSystemWindowInsetBottom()
+        };
+    }
+
+    private void refreshAdaptiveColumns(View root) {
+        if (root == null) {
+            return;
+        }
+        adaptGridColumns(appsGrid, 5);
+        adaptGridColumns(drawerGrid, 5);
+    }
+
+    /**
+     * Five columns is the product default. A narrow portrait window is the
+     * only exception: reduce the count only when the measured content width
+     * cannot hold a 48dp touch target in every column plus the real spacing.
+     * This uses the laid-out window and inset-adjusted padding rather than
+     * DisplayMetrics' physical display width, so a resizable guest and RTL
+     * window follow the same accessibility rule. GridView keeps native
+     * keyboard focus traversal for the resulting rows.
+     */
+    private void adaptGridColumns(GridView grid, int maximumColumns) {
+        if (grid == null || grid.getWidth() <= 0) {
+            return;
+        }
+        int availableWidth = Math.max(0,
+                grid.getWidth() - grid.getPaddingLeft() - grid.getPaddingRight());
+        int minimumTouchWidth = dp(48);
+        int spacing = dp(8);
+        int columns = maximumColumns;
+        while (columns > 1
+                && availableWidth < columns * minimumTouchWidth + (columns - 1) * spacing) {
+            columns--;
+        }
+        if (grid.getNumColumns() != columns) {
+            grid.setNumColumns(columns);
+        }
+    }
+
+    private int imeBottomInset(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT < 30 || insets == null) {
+            return 0;
+        }
+        try {
+            return insets.getInsets(WindowInsets.Type.ime()).bottom;
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
+    private Drawable loadWallpaper() {
+        WallpaperManager manager = WallpaperManager.getInstance(this);
+        try {
+            Drawable wallpaper = manager.getDrawable();
+            if (wallpaper != null) {
+                return wallpaper;
+            }
+        } catch (SecurityException denied) {
+            // Android 16 restricts the current-wallpaper read. The managed
+            // HOME is platform-signed and declares READ_WALLPAPER_INTERNAL;
+            // if an older image still denies it, use its framework default
+            // rather than requesting broad storage access or going black.
+            try {
+                Drawable builtIn = manager.getBuiltInDrawable();
+                if (builtIn != null) {
+                    return builtIn;
+                }
+            } catch (RuntimeException ignored) {
+                // Continue to the neutral surface below.
+            }
+        } catch (RuntimeException ignored) {
+            // A headless or restricted guest may not expose WallpaperManager.
+            try {
+                Drawable builtIn = manager.getBuiltInDrawable();
+                if (builtIn != null) {
+                    return builtIn;
+                }
+            } catch (RuntimeException ignoredBuiltIn) {
+                // Continue to the neutral surface below.
+            }
+        }
+        return null;
+    }
+
+    private View buildSearchPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPaddingRelative(dp(16), 0, dp(18), 0);
+        pill.setBackground(interactiveBackground(
+                withAlpha(surfaceContainerHighColor, 234),
+                withAlpha(accentColor, darkTheme ? 190 : 42),
+                withAlpha(accentColor, 110), dp(25)));
+        pill.setElevation(dp(4));
+        pill.setFocusable(true);
+        pill.setClickable(true);
+        pill.setContentDescription("Search apps");
+
+        ImageView icon = new ImageView(this);
+        Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
+        if (searchIcon != null) {
+            searchIcon = searchIcon.mutate();
+            searchIcon.setTint(accentColor);
+        }
+        icon.setImageDrawable(searchIcon);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        pill.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        TextView title = label("Search apps", 14, onSurfaceColor);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(24));
+        titleParams.setMarginStart(dp(8));
+        pill.addView(title, titleParams);
+        pill.setOnClickListener(view -> openSearchOverlay());
+        return pill;
+    }
+
+    private View buildSearchOverlay() {
+        searchOverlay = new FrameLayout(this);
+        searchOverlay.setVisibility(View.GONE);
+        searchOverlay.setBackgroundColor(withAlpha(Color.BLACK, darkTheme ? 76 : 44));
+        searchOverlay.setClickable(true);
+        searchOverlay.setFocusable(true);
+        searchOverlay.setContentDescription("App drawer");
+
+        drawerPanel = new FrameLayout(this);
+        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, 246), dp(32)));
+        drawerPanel.setElevation(dp(8));
+        drawerPanel.setPadding(dp(16), dp(14), dp(16), dp(12));
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        panelParams.setMarginStart(dp(10));
+        panelParams.setMarginEnd(dp(10));
+        panelParams.topMargin = dp(62);
+        panelParams.bottomMargin = dp(10);
+        searchOverlay.addView(drawerPanel, panelParams);
+
+        LinearLayout drawerContent = new LinearLayout(this);
+        drawerContent.setOrientation(LinearLayout.VERTICAL);
+        drawerPanel.addView(drawerContent, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        drawerHeader = new LinearLayout(this);
+        drawerHeader.setGravity(Gravity.CENTER_VERTICAL);
+        drawerTitle = label("All apps", 22, onSurfaceColor);
+        drawerTitle.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        drawerTitle.setIncludeFontPadding(false);
+        drawerHeader.addView(drawerTitle, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        drawerHeaderClose = buildDrawerCloseButton();
+        drawerHeader.addView(drawerHeaderClose, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        drawerContent.addView(drawerHeader);
+
+        drawerCompactClose = buildDrawerCloseButton();
+        drawerCompactClose.setVisibility(View.GONE);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setPaddingRelative(dp(14), 0, dp(6), 0);
+        searchRow.setBackground(interactiveBackground(
+                withAlpha(surfaceContainerColor, 246),
+                withAlpha(surfaceContainerHighColor, 246),
+                withAlpha(accentColor, 100), dp(24)));
+        ImageView icon = new ImageView(this);
+        Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
+        if (searchIcon != null) {
+            searchIcon = searchIcon.mutate();
+            searchIcon.setTint(onSurfaceVariantColor);
+        }
+        icon.setImageDrawable(searchIcon);
+        searchRow.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        searchField = new EditText(this);
+        searchField.setSingleLine(true);
+        searchField.setTextColor(onSurfaceColor);
+        searchField.setHintTextColor(withAlpha(onSurfaceVariantColor, 210));
+        searchField.setTextSize(15);
+        searchField.setHint("Search apps");
+        // Keep the drawer visible in landscape even at large font scales.
+        // The default extract editor replaces the small guest window with a
+        // fullscreen IME surface, hiding the app results and close action.
+        // This is the native editor contract for an in-context launcher
+        // search, rather than a custom keyboard workaround.
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        searchField.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchField.setBackgroundColor(Color.TRANSPARENT);
+        searchField.setPaddingRelative(dp(10), 0, 0, 0);
+        searchField.setContentDescription("Search apps");
+        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(50), 1f));
+
+        clearSearchButton = new ImageButton(this);
+        Drawable clearIcon = getDrawableSafe(android.R.drawable.ic_menu_close_clear_cancel);
+        if (clearIcon != null) {
+            clearIcon = clearIcon.mutate();
+            clearIcon.setTint(onSurfaceVariantColor);
+        }
+        clearSearchButton.setImageDrawable(clearIcon);
+        clearSearchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        clearSearchButton.setPadding(dp(12), dp(12), dp(12), dp(12));
+        clearSearchButton.setContentDescription("Clear search");
+        clearSearchButton.setFocusable(true);
+        clearSearchButton.setClickable(true);
+        clearSearchButton.setVisibility(View.GONE);
+        clearSearchButton.setBackground(interactiveBackground(
+                Color.TRANSPARENT, withAlpha(accentColor, 34),
+                withAlpha(accentColor, 90), dp(18)));
+        clearSearchButton.setOnClickListener(view -> searchField.setText(""));
+        // The clear action is a real keyboard-focus target, not only an icon
+        // painted inside the text field. Keep all its dimensions >=48dp.
+        searchRow.addView(clearSearchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        // When the drawer has very little vertical room, the close action
+        // joins this same row so removing the title never removes a 48dp
+        // keyboard/touch target.
+        searchRow.addView(drawerCompactClose, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        drawerContent.addView(searchRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+
+        refreshDrawerChrome();
+
+        /*
+         * The drawer grid lives below the search row. It remains a native
+         * scroll view even when an IME inset reduces the available height.
+         */
+        drawerGrid = new GridView(this);
+        drawerGrid.setNumColumns(5);
+        drawerGrid.setColumnWidth(dp(48));
+        drawerGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        drawerGrid.setHorizontalSpacing(dp(8));
+        drawerGrid.setVerticalSpacing(dp(12));
+        drawerGrid.setPadding(dp(4), dp(18), dp(4), dp(12));
+        drawerGrid.setClipToPadding(true);
+        drawerGrid.setClipChildren(true);
+        drawerGrid.setSelector(android.R.color.transparent);
+        drawerGrid.setVerticalScrollBarEnabled(false);
+        drawerGrid.setFocusable(true);
+        drawerGrid.setAdapter(appsAdapter);
+        drawerContent.addView(drawerGrid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        drawerEmptyState = label("No matching apps", 15, onSurfaceVariantColor);
+        drawerEmptyState.setGravity(Gravity.CENTER);
+        drawerEmptyState.setPadding(dp(16), dp(8), dp(16), dp(8));
+        drawerEmptyState.setVisibility(View.GONE);
+        drawerPanel.addView(drawerEmptyState, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+
+        searchOverlay.setOnClickListener(view -> closeSearchOverlay());
+        drawerPanel.setOnClickListener(view -> { /* keep taps inside the drawer */ });
+
+        searchField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                boolean hasText = s != null && s.length() > 0;
+                clearSearchButton.setVisibility(hasText ? View.VISIBLE : View.GONE);
+                filterApps(s == null ? "" : s.toString());
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) { }
+        });
+        searchField.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                hideKeyboard(view);
+                view.clearFocus();
+                return true;
+            }
+            return false;
+        });
+        return searchOverlay;
+    }
+
+    private ImageButton buildDrawerCloseButton() {
+        ImageButton closeButton = new ImageButton(this);
+        Drawable closeIcon = getDrawableSafe(android.R.drawable.ic_menu_close_clear_cancel);
+        if (closeIcon != null) {
+            closeIcon = closeIcon.mutate();
+            closeIcon.setTint(onSurfaceVariantColor);
+        }
+        closeButton.setImageDrawable(closeIcon);
+        closeButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        closeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
+        closeButton.setContentDescription("Close app drawer");
+        closeButton.setFocusable(true);
+        closeButton.setClickable(true);
+        closeButton.setBackground(interactiveBackground(
+                Color.TRANSPARENT, withAlpha(accentColor, 34),
+                withAlpha(accentColor, 90), dp(20)));
+        closeButton.setOnClickListener(view -> closeSearchOverlay());
+        return closeButton;
+    }
+
+    private void refreshDrawerChrome() {
+        if (drawerPanel == null || drawerHeader == null || drawerCompactClose == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        float panelHeightDp = drawerPanel.getHeight() > 0 && density > 0f
+                ? drawerPanel.getHeight() / density
+                : currentWindowHeightDp();
+        boolean compact = panelHeightDp <= 360f;
+        // A 225dp portrait guest cannot fit a 24dp search glyph, a scaled
+        // EditText, and two 48dp actions on one row. Keep the close action in
+        // a title-less 48dp header at that width; the search row retains its
+        // clear action and enough measured space for keyboard input. At wider
+        // short windows the compact close remains in the same row.
+        boolean narrow = currentWindowWidthDp() < 280f;
+        boolean narrowCompact = compact && narrow;
+        drawerHeader.setVisibility(narrowCompact || !compact ? View.VISIBLE : View.GONE);
+        drawerTitle.setVisibility(narrowCompact ? View.GONE : View.VISIBLE);
+        drawerHeaderClose.setVisibility(narrowCompact || !compact ? View.VISIBLE : View.GONE);
+        drawerCompactClose.setVisibility(compact && !narrow ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * Home-owned favorites only. This is deliberately inside the launcher
+     * window, so it is not the Android taskbar and never appears over games or
+     * other foreground apps.
+     */
+    private LinearLayout buildFavoritesDock() {
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER);
+        dock.setPadding(dp(6), dp(5), dp(6), dp(5));
+        dock.setBackground(roundRect(withAlpha(surfaceContainerColor, 226), dp(28)));
+        dock.setElevation(dp(5));
+        dock.setContentDescription("Favorite apps");
+        return dock;
+    }
+
+    private void updateFavoritesDock() {
+        if (favoriteDock == null) {
+            return;
+        }
+        favoriteDock.removeAllViews();
+        ArrayList<AppEntry> favorites = new ArrayList<>();
+        AppEntry settings = null;
+        AppEntry files = null;
+        AppEntry root = null;
+        for (AppEntry app : allApps) {
+            if (app.productIconKind == ICON_SETTINGS) {
+                settings = app;
+            } else if (app.productIconKind == ICON_FILES) {
+                files = app;
+            } else if (app.productIconKind == ICON_ROOT) {
+                root = app;
+            }
+        }
+        if (settings != null) {
+            favorites.add(settings);
+        }
+        if (files != null) {
+            favorites.add(files);
+        }
+        if (root != null) {
+            favorites.add(root);
+        }
+        if (currentPlayStore != null) {
+            favorites.add(currentPlayStore);
+        }
+        // A fifth slot is useful when a real user app exists, while never
+        // inventing a game or a catalog tile for an empty guest.
+        for (AppEntry app : allApps) {
+            if (favorites.size() >= 5) {
+                break;
+            }
+            if (app.rank > 0 && !DEFAULT_HIDDEN_PACKAGES.contains(app.packageName)) {
+                favorites.add(app);
+            }
+        }
+        int favoriteLimit = dockButtonCapacity()
+                - (searchInDock() ? 1 : 0);
+        favoriteLimit = Math.max(0, Math.min(5, favoriteLimit));
+        if (favorites.size() > favoriteLimit) {
+            favorites.subList(favoriteLimit, favorites.size()).clear();
+        }
+        for (AppEntry app : favorites) {
+            ImageButton button = new ImageButton(this);
+            button.setImageDrawable(appIcon(app));
+            button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            button.setPadding(dp(compactLauncher() ? 5 : 6), dp(compactLauncher() ? 5 : 6),
+                    dp(compactLauncher() ? 5 : 6), dp(compactLauncher() ? 5 : 6));
+            button.setBackground(interactiveBackground(
+                    Color.TRANSPARENT, withAlpha(accentColor, darkTheme ? 64 : 34),
+                    withAlpha(accentColor, 96), dp(20)));
+            button.setContentDescription("Open " + app.label);
+            button.setFocusable(true);
+            button.setClickable(true);
+            button.setOnClickListener(view -> launch(app.launchIntent, view));
+            if (app.productIconKind == ICON_SETTINGS) {
+                button.setOnLongClickListener(view -> {
+                    openHomeSettingsPopup();
+                    return true;
+                });
+            } else {
+                button.setOnLongClickListener(null);
+            }
+            LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
+                    dp(dockIconDp()), dp(dockIconDp()));
+            buttonParams.leftMargin = dp(3);
+            buttonParams.rightMargin = dp(3);
+            favoriteDock.addView(button, buttonParams);
+        }
+        if (searchInDock()) {
+            ImageButton searchButton = new ImageButton(this);
+            Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
+            if (searchIcon != null) {
+                searchIcon = searchIcon.mutate();
+                searchIcon.setTint(accentColor);
+            }
+            searchButton.setImageDrawable(searchIcon);
+            searchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            searchButton.setPadding(dp(8), dp(8), dp(8), dp(8));
+            searchButton.setBackground(interactiveBackground(
+                    Color.TRANSPARENT, withAlpha(accentColor, darkTheme ? 64 : 34),
+                    withAlpha(accentColor, 96), dp(20)));
+            searchButton.setContentDescription("Search apps");
+            searchButton.setFocusable(true);
+            searchButton.setClickable(true);
+            searchButton.setOnClickListener(view -> openSearchOverlay());
+            LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
+                    dp(dockIconDp()), dp(dockIconDp()));
+            searchParams.leftMargin = dp(3);
+            searchParams.rightMargin = dp(3);
+            favoriteDock.addView(searchButton, searchParams);
+        }
+        favoriteDock.setVisibility(favorites.isEmpty() && !searchInDock()
+                ? View.GONE : View.VISIBLE);
+    }
+
+    private FrameLayout.LayoutParams searchOverlayParams() {
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        params.bottomMargin = 0;
+        return params;
+    }
+
+    private void openSearchOverlay() {
+        if (searchOverlay == null || searchField == null) {
+            return;
+        }
+        if (searchPill != null) {
+            searchPill.setVisibility(View.GONE);
+        }
+        if (favoriteDock != null) {
+            favoriteDock.setVisibility(View.GONE);
+        }
+        searchOverlay.setVisibility(View.VISIBLE);
+        // The Home empty state is a sibling of the drawer in the root frame.
+        // Bring the drawer above it even after restoring a no-match query.
+        searchOverlay.bringToFront();
+        if (emptyState != null) {
+            emptyState.setVisibility(View.GONE);
+        }
+        filterApps(searchField.getText().toString());
+        searchOverlay.post(this::refreshDrawerChrome);
+        searchField.requestFocus();
+        searchField.setSelection(searchField.length());
+        InputMethodManager manager =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (manager != null) {
+            manager.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void closeSearchOverlay() {
+        if (searchOverlay == null || searchField == null) {
+            return;
+        }
+        searchField.setText("");
+        searchField.clearFocus();
+        hideKeyboard(searchField);
+        searchOverlay.setVisibility(View.GONE);
+        if (searchPill != null) {
+            searchPill.setVisibility(searchInDock() ? View.GONE : View.VISIBLE);
+        }
+        updateFavoritesDock();
+        // The query change above was observed while the drawer was still
+        // visible. Re-evaluate once it is gone so a genuinely empty Home can
+        // show its own message without leaking the drawer state.
+        filterApps(searchField.getText().toString());
+    }
+
+    private void hideKeyboard(View view) {
+        InputMethodManager manager =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (manager != null && view != null) {
+            manager.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        }
+    }
+
+    private void openHomeSettingsPopup() {
+        if (isFinishing()) {
+            return;
+        }
+        if (homeSettingsDialog != null && homeSettingsDialog.isShowing()) {
+            return;
+        }
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int horizontal = dp(24);
+        int vertical = dp(4);
+        content.setPadding(horizontal, vertical, horizontal, 0);
+
+        TextView explanation = label(
+                "Choose which apps appear on Home.", 14,
+                Color.argb(205, 255, 255, 255));
+        explanation.setIncludeFontPadding(false);
+        explanation.setPadding(0, 0, 0, dp(12));
+        content.addView(explanation, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Switch systemApps = new Switch(this);
+        systemApps.setText("Show system apps");
+        systemApps.setTextSize(15);
+        systemApps.setChecked(showAllApps);
+        systemApps.setContentDescription("Show system and user apps");
+        systemApps.setOnCheckedChangeListener((buttonView, checked) -> {
+            showAllApps = checked;
+            if (preferences != null) {
+                preferences.edit().putBoolean(PREF_SHOW_ALL_APPS, checked).apply();
+            }
+            filterApps(searchField == null ? "" : searchField.getText().toString());
+        });
+        content.addView(systemApps, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Home settings")
+                .setView(content)
+                .setPositiveButton("Done", null)
+                .create();
+        homeSettingsDialog = dialog;
+        dialog.setOnDismissListener(value -> homeSettingsDialog = null);
+        dialog.show();
+    }
+
+    private void refreshApps() {
+        final Map<String, AppEntry> byPackage = new HashMap<>();
+        Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
+        launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved = packageManager.queryIntentActivities(launcherIntent, 0);
+        for (ResolveInfo resolveInfo : resolved) {
+            ActivityInfo activityInfo = resolveInfo.activityInfo;
+            if (activityInfo == null || activityInfo.packageName == null
+                    || getPackageName().equals(activityInfo.packageName)) {
+                continue;
+            }
+            String packageName = activityInfo.packageName;
+            if (byPackage.containsKey(packageName)) {
+                continue;
+            }
+            CharSequence loadedLabel = resolveInfo.loadLabel(packageManager);
+            String label = loadedLabel == null ? packageName : loadedLabel.toString();
+            Intent launchIntent = new Intent(Intent.ACTION_MAIN);
+            launchIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            launchIntent.setClassName(packageName, activityInfo.name);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            byPackage.put(packageName, new AppEntry(packageName, label, launchIntent, 1, ICON_NONE));
+        }
+
+        currentPlayStore = playStoreEntry();
+        if (currentPlayStore != null) {
+            byPackage.put(PLAY_STORE_PACKAGE, currentPlayStore);
+        }
+
+        Intent settingsIntent = new Intent(Settings.ACTION_SETTINGS);
+        if (settingsIntent.resolveActivity(packageManager) != null) {
+            byPackage.put("com.android.settings", new AppEntry(
+                    "com.android.settings", "Settings", settingsIntent, 0, ICON_SETTINGS));
+        }
+
+        Intent rootIntent = packageManager.getLaunchIntentForPackage(ROOT_MANAGER_PACKAGE);
+        if (rootIntent != null) {
+            rootIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            byPackage.put(ROOT_MANAGER_PACKAGE, new AppEntry(
+                    ROOT_MANAGER_PACKAGE, "MeoMeo Root", rootIntent, 0, ICON_ROOT));
+        }
+
+        Intent filesIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        filesIntent.addCategory(Intent.CATEGORY_OPENABLE);
+        filesIntent.setType("*/*");
+        ResolveInfo filesResolve = packageManager.resolveActivity(filesIntent, 0);
+        if (filesResolve != null && filesResolve.activityInfo != null) {
+            String filesPackage = filesResolve.activityInfo.packageName;
+            filesIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            byPackage.put(filesPackage, new AppEntry(
+                    filesPackage, "Files", filesIntent, 0, ICON_FILES));
+        }
+
+        allApps.clear();
+        allApps.addAll(byPackage.values());
+        Collections.sort(allApps, new Comparator<AppEntry>() {
+            @Override
+            public int compare(AppEntry left, AppEntry right) {
+                if (left.rank != right.rank) {
+                    return left.rank - right.rank;
+                }
+                int labelOrder = left.label.toLowerCase(Locale.ROOT)
+                        .compareTo(right.label.toLowerCase(Locale.ROOT));
+                return labelOrder != 0 ? labelOrder : left.packageName.compareTo(right.packageName);
+            }
+        });
+        updateFavoritesDock();
+        filterApps(searchField == null ? "" : searchField.getText().toString());
+        restorePendingHomePosition();
+    }
+
+    private void restorePendingHomePosition() {
+        if (!pendingHomeRestore || appsGrid == null || appsAdapter == null
+                || appsAdapter.getCount() == 0) {
+            return;
+        }
+        final int position = Math.min(pendingHomePosition, appsAdapter.getCount() - 1);
+        final int top = pendingHomeTop;
+        pendingHomeRestore = false;
+        appsGrid.post(() -> appsGrid.setSelectionFromTop(position, top));
+    }
+
+    private AppEntry playStoreEntry() {
+        Intent launchIntent = packageManager.getLaunchIntentForPackage(PLAY_STORE_PACKAGE);
+        if (launchIntent == null) {
+            return null;
+        }
+        try {
+            ApplicationInfo info = packageManager.getApplicationInfo(PLAY_STORE_PACKAGE, 0);
+            CharSequence loadedLabel = info.loadLabel(packageManager);
+            String label = loadedLabel == null ? "Play Store" : loadedLabel.toString();
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            return new AppEntry(PLAY_STORE_PACKAGE, label, launchIntent, 0, ICON_NONE);
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return null;
+        }
+    }
+
+    private void filterApps(String query) {
+        String normalized = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        visibleApps.clear();
+        for (AppEntry app : allApps) {
+            boolean hiddenByDefault = DEFAULT_HIDDEN_PACKAGES.contains(app.packageName);
+            if (!showAllApps && hiddenByDefault && app.productIconKind == ICON_NONE) {
+                continue;
+            }
+            if (normalized.length() == 0
+                    || app.label.toLowerCase(Locale.ROOT).contains(normalized)
+                    || app.packageName.toLowerCase(Locale.ROOT).contains(normalized)) {
+                visibleApps.add(app);
+            }
+        }
+        if (appsAdapter != null) {
+            appsAdapter.notifyDataSetChanged();
+        }
+        boolean drawerVisible = searchOverlay != null
+                && searchOverlay.getVisibility() == View.VISIBLE;
+        if (emptyState != null) {
+            boolean empty = visibleApps.isEmpty();
+            emptyState.setVisibility(empty && !drawerVisible ? View.VISIBLE : View.GONE);
+            if (empty) {
+                emptyState.setText(normalized.length() == 0
+                        ? "No apps to show"
+                        : "No matching apps");
+            }
+        }
+        if (drawerEmptyState != null) {
+            drawerEmptyState.setVisibility(visibleApps.isEmpty() && drawerVisible
+                    ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void launch(Intent intent, View source) {
+        if (intent == null) {
+            return;
+        }
+        try {
+            if (source != null && animationsEnabled()
+                    && source.getWidth() > 0 && source.getHeight() > 0) {
+                ActivityOptions options = ActivityOptions.makeScaleUpAnimation(
+                        source, 0, 0, source.getWidth(), source.getHeight());
+                startActivity(intent, options.toBundle());
+            } else {
+                startActivity(intent);
+            }
+        } catch (ActivityNotFoundException exception) {
+            Toast.makeText(this, "This app isn't available", Toast.LENGTH_SHORT).show();
+        } catch (SecurityException exception) {
+            Toast.makeText(this, "Android blocked this app", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Configure only the HOME activity's own top-of-task transitions. The
+     * product framework overlay owns the separate-task fallback transition;
+     * this activity does not fake a moving icon overlay or claim to control
+     * another package's window.
+     */
+    private void configureActivityTransitions() {
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        if (!animationsEnabled()) {
+            clearOverrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN);
+            clearOverrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE);
+            return;
+        }
+        int enter = getResources().getIdentifier(
+                "meomeo_home_enter", "anim", getPackageName());
+        int exit = getResources().getIdentifier(
+                "meomeo_home_exit", "anim", getPackageName());
+        if (enter == 0 || exit == 0) {
+            return;
+        }
+        // OPEN is used when HOME becomes visible. CLOSE removes the old
+        // slide when HOME itself leaves for a launched app; the incoming
+        // activity still receives the source-bounded scale-up bounds. The
+        // framework task overlay handles the separate-task fallback.
+        overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, enter, 0);
+        overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, exit);
+    }
+
+    private boolean animationsEnabled() {
+        return globalAnimationScale(Settings.Global.ANIMATOR_DURATION_SCALE)
+                > 0f
+                && globalAnimationScale(Settings.Global.TRANSITION_ANIMATION_SCALE)
+                > 0f
+                && globalAnimationScale(Settings.Global.WINDOW_ANIMATION_SCALE)
+                > 0f;
+    }
+
+    private float globalAnimationScale(String key) {
+        try {
+            return Settings.Global.getFloat(getContentResolver(), key, 1f);
+        } catch (RuntimeException ignored) {
+            return 1f;
+        }
+    }
+
+    private Drawable appIcon(AppEntry app) {
+        // Keep Android's installed package artwork as the source of truth.
+        // Adaptive icons retain their platform mask and safe zone; legacy
+        // artwork receives one neutral launcher container below.
+        Drawable icon = loadIconForPackage(app.packageName, android.R.drawable.sym_def_app_icon);
+        if (icon instanceof AdaptiveIconDrawable) {
+            return icon;
+        }
+        return new IconTileDrawable(icon, withAlpha(surfaceContainerHighColor, 242), 0.12f);
+    }
+
+    private Drawable loadIconForPackage(String packageName, int fallbackResource) {
+        Drawable.ConstantState cachedState;
+        synchronized (iconCache) {
+            cachedState = iconCache.get(packageName);
+        }
+        if (cachedState != null) {
+            return cachedState.newDrawable(getResources());
+        }
+        try {
+            ApplicationInfo info = packageManager.getApplicationInfo(packageName, 0);
+            Drawable icon = info.loadIcon(packageManager);
+            if (icon != null) {
+                Drawable.ConstantState state = icon.getConstantState();
+                if (state != null) {
+                    synchronized (iconCache) {
+                        iconCache.put(packageName, state);
+                    }
+                    return state.newDrawable(getResources());
+                }
+                return icon;
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // The entry remains visible only when it has a valid launch intent.
+        }
+        return fallbackResource == 0 ? null : getDrawableSafe(fallbackResource);
+    }
+
+    private void invalidateIcon(String packageName) {
+        synchronized (iconCache) {
+            iconCache.remove(packageName);
+        }
+    }
+
+    private Drawable tileBackground() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_pressed},
+                roundRect(withAlpha(accentColor, darkTheme ? 62 : 36), dp(18)));
+        states.addState(new int[] {android.R.attr.state_hovered},
+                roundRect(withAlpha(accentColor, darkTheme ? 36 : 24), dp(18)));
+        states.addState(new int[] {android.R.attr.state_focused}, strokeRect(
+                withAlpha(accentColor, darkTheme ? 20 : 14),
+                withAlpha(accentColor, darkTheme ? 190 : 150), dp(18)));
+        states.addState(new int[] {android.R.attr.state_enabled},
+                roundRect(Color.TRANSPARENT, dp(18)));
+        states.addState(new int[0], roundRect(Color.TRANSPARENT, dp(18)));
+        if (Build.VERSION.SDK_INT >= 21) {
+            return new RippleDrawable(
+                    ColorStateList.valueOf(withAlpha(accentColor, 96)), states, null);
+        }
+        return states;
+    }
+
+    private Drawable interactiveBackground(
+            int normalColor, int focusedColor, int ripple, int radius) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_pressed},
+                roundRect(focusedColor, radius));
+        states.addState(new int[] {android.R.attr.state_hovered},
+                roundRect(focusedColor, radius));
+        states.addState(new int[] {android.R.attr.state_focused},
+                roundRect(focusedColor, radius));
+        states.addState(new int[] {android.R.attr.state_enabled},
+                roundRect(normalColor, radius));
+        states.addState(new int[0], roundRect(normalColor, radius));
+        if (Build.VERSION.SDK_INT >= 21) {
+            return new RippleDrawable(ColorStateList.valueOf(ripple), states, null);
+        }
+        return states;
+    }
+
+    private TextView label(String text, float size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private GradientDrawable roundRect(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
+    private GradientDrawable strokeRect(int color, int strokeColor, int radius) {
+        GradientDrawable drawable = roundRect(color, radius);
+        drawable.setStroke(dp(1), strokeColor);
+        return drawable;
+    }
+
+    private Drawable getDrawableSafe(int resourceId) {
+        try {
+            return getDrawable(resourceId);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private float displayHeightDp() {
+        return getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density;
+    }
+
+    private float displayWidthDp() {
+        return getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density;
+    }
+
+    private float currentWindowWidthDp() {
+        float density = getResources().getDisplayMetrics().density;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
+                if (bounds.width() > 0 && density > 0f) {
+                    return bounds.width() / density;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back during a headless/configuration-transition window.
+            }
+        }
+        return displayWidthDp();
+    }
+
+    private float currentWindowHeightDp() {
+        float density = getResources().getDisplayMetrics().density;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
+                if (bounds.height() > 0 && density > 0f) {
+                    return bounds.height() / density;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back during a headless/configuration-transition window.
+            }
+        }
+        return displayHeightDp();
+    }
+
+    private boolean compactLauncher() {
+        // 420dp leaves enough room for two normal rows plus the home controls.
+        // Below that, compact cells preserve the five-column contract and
+        // keep labels above the dock/search protected region.
+        return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) < 420f;
+    }
+
+    private boolean searchInDock() {
+        // A 300dp-high guest is the observed 480px/480dpi class where a
+        // separate Search pill cuts through the first icon/label row. Move
+        // Search into the dock early enough to preserve the full row. The
+        // 225dp portrait case also uses this path; every action remains at
+        // least 48dp instead of being compressed or overlapped.
+        return currentWindowHeightDp() <= 360f;
+    }
+
+    private boolean singleLineLabels() {
+        // At or below 240dp, even the compact dock leaves too little vertical
+        // room for a second line. This rule is intentionally independent from
+        // the 360dp Search placement threshold.
+        return currentWindowHeightDp() < 240f;
+    }
+
+    private int launcherIconDp() {
+        if (compactLauncher()) {
+            return currentWindowWidthDp() < 500f ? 50 : 56;
+        }
+        return displayHeightDp() < 520f ? 60 : 68;
+    }
+
+    private int launcherTileHeightDp() {
+        return singleLineLabels() ? 84
+                : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108));
+    }
+
+    private float labelTextSizeSp() {
+        // TextView applies Android's nonlinear accessibility scaling to this
+        // sp value. Keep the base size modest; the measured label is allowed
+        // to grow and the surrounding GridView can scroll at larger sizes.
+        return compactLauncher() ? 11f : 12f;
+    }
+
+    private int launcherLabelColor() {
+        // Home labels sit directly on the user wallpaper. Keep this canvas
+        // legible in both dynamic themes; tonal text remains used by the
+        // drawer and other contained surfaces.
+        return Color.WHITE;
+    }
+
+    private int dockIconDp() {
+        if (compactLauncher()) {
+            return currentWindowWidthDp() < 480f ? 48 : 58;
+        }
+        return 64;
+    }
+
+    private int dockHeightDp() {
+        return compactLauncher() ? (currentWindowWidthDp() < 480f ? 60 : 70) : 78;
+    }
+
+    private int dockButtonCapacity() {
+        float widthDp = currentWindowWidthDp();
+        int slotDp = dockIconDp() + 6;
+        int horizontalPaddingDp = 12;
+        if (slotDp <= 0 || widthDp <= horizontalPaddingDp) {
+            return 1;
+        }
+        return Math.max(1, (int) Math.floor((widthDp - horizontalPaddingDp) / slotDp));
+    }
+
+    private GradientDrawable verticalGradient(int topColor, int bottomColor) {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {topColor, bottomColor});
+    }
+
+    private static final class AppEntry {
+        final String packageName;
+        final String label;
+        final Intent launchIntent;
+        final int rank;
+        final int productIconKind;
+
+        AppEntry(String packageName, String label, Intent launchIntent,
+                int rank, int productIconKind) {
+            this.packageName = packageName;
+            this.label = label;
+            this.launchIntent = launchIntent;
+            this.rank = rank;
+            this.productIconKind = productIconKind;
+        }
+    }
+
+    private final class AppsAdapter extends BaseAdapter {
+        private final Context context;
+
+        AppsAdapter(Context context) {
+            this.context = context;
+        }
+
+        @Override
+        public int getCount() {
+            return visibleApps.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return visibleApps.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            boolean drawerSurface = parent == drawerGrid;
+            AppTileHolder holder;
+            LinearLayout tile;
+            if (convertView instanceof LinearLayout
+                    && convertView.getTag() instanceof AppTileHolder) {
+                tile = (LinearLayout) convertView;
+                holder = (AppTileHolder) convertView.getTag();
+            } else {
+                tile = new LinearLayout(context);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                tile.setPadding(dp(4), dp(3), dp(4), dp(3));
+                tile.setMinimumHeight(dp(launcherTileHeightDp()));
+                tile.setBackground(tileBackground());
+                tile.setFocusable(true);
+                tile.setClickable(true);
+
+                ImageView image = new ImageView(context);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setContentDescription("App icon");
+                tile.addView(image, new LinearLayout.LayoutParams(
+                        dp(launcherIconDp()), dp(launcherIconDp())));
+
+                TextView text = label("", labelTextSizeSp(),
+                        drawerSurface ? onSurfaceColor : launcherLabelColor());
+                text.setGravity(Gravity.CENTER);
+                text.setIncludeFontPadding(false);
+                text.setShadowLayer(drawerSurface ? 0 : dp(2), 0,
+                        drawerSurface ? 0 : dp(1),
+                        drawerSurface ? Color.TRANSPARENT : Color.BLACK);
+                text.setMaxLines(singleLineLabels() ? 1 : 2);
+                text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                // Let TextView measure its actual scaled font metrics. Android
+                // 14+ uses nonlinear font scaling, so multiplying a dp height
+                // by Configuration.fontScale would clip or over-allocate at
+                // accessibility sizes. The GridView remains scrollable when
+                // a label needs the extra line height.
+                LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                textParams.topMargin = dp(3);
+                tile.addView(text, textParams);
+
+                holder = new AppTileHolder(image, text);
+                tile.setTag(holder);
+            }
+
+            AppEntry app = visibleApps.get(position);
+            holder.image.setImageDrawable(appIcon(app));
+            holder.image.setContentDescription(app.label + " icon");
+            holder.text.setTextColor(drawerSurface ? onSurfaceColor : launcherLabelColor());
+            holder.text.setShadowLayer(drawerSurface ? 0 : dp(2), 0,
+                    drawerSurface ? 0 : dp(1),
+                    drawerSurface ? Color.TRANSPARENT : Color.BLACK);
+            holder.text.setText(app.label);
+            tile.setContentDescription("Open " + app.label);
+            tile.setOnClickListener(view -> launch(app.launchIntent, view));
+            if (app.productIconKind == ICON_SETTINGS) {
+                tile.setOnLongClickListener(view -> {
+                    openHomeSettingsPopup();
+                    return true;
+                });
+            } else {
+                tile.setOnLongClickListener(null);
+            }
+            return tile;
+        }
+    }
+
+    private static final class AppTileHolder {
+        final ImageView image;
+        final TextView text;
+
+        AppTileHolder(ImageView image, TextView text) {
+            this.image = image;
+            this.text = text;
+        }
+    }
+
+    /**
+     * Draws the WallpaperManager drawable as a center-cropped full-bleed
+     * surface. The source is never edited or resampled into a new asset; only
+     * the display bounds are chosen so portrait photographs also look correct
+     * on the rectangular guest display.
+     */
+    private static final class WallpaperBackdropDrawable extends Drawable {
+        private final Drawable source;
+        private final Paint fallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF sourceBounds = new RectF();
+        private final int fallbackColor;
+
+        WallpaperBackdropDrawable(Drawable source, int fallbackColor) {
+            this.source = source;
+            this.fallbackColor = fallbackColor;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            if (source == null || bounds.width() <= 0 || bounds.height() <= 0) {
+                fallbackPaint.setColor(fallbackColor);
+                canvas.drawRect(bounds, fallbackPaint);
+                return;
+            }
+            int intrinsicWidth = source.getIntrinsicWidth();
+            int intrinsicHeight = source.getIntrinsicHeight();
+            if (intrinsicWidth <= 0 || intrinsicHeight <= 0) {
+                source.setBounds(bounds);
+                source.draw(canvas);
+                return;
+            }
+            float scale = Math.max(
+                    bounds.width() / (float) intrinsicWidth,
+                    bounds.height() / (float) intrinsicHeight);
+            float width = intrinsicWidth * scale;
+            float height = intrinsicHeight * scale;
+            float left = bounds.left + (bounds.width() - width) / 2f;
+            float top = bounds.top + (bounds.height() - height) / 2f;
+            sourceBounds.set(left, top, left + width, top + height);
+            source.setBounds(Math.round(sourceBounds.left), Math.round(sourceBounds.top),
+                    Math.round(sourceBounds.right), Math.round(sourceBounds.bottom));
+            canvas.save();
+            canvas.clipRect(bounds);
+            source.draw(canvas);
+            canvas.restore();
+        }
+
+        @Override public void setAlpha(int alpha) {
+            if (source != null) source.setAlpha(alpha);
+        }
+
+        @Override public void setColorFilter(ColorFilter filter) {
+            if (source != null) source.setColorFilter(filter);
+        }
+
+        @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+    }
+
+    /**
+     * Shared fallback surface for legacy package icons. Adaptive icons are
+     * passed through unchanged so Android owns their mask and safe zone. A
+     * legacy drawable receives one neutral dynamic surface and a small inset,
+     * avoiding a second arbitrary icon pack or a nested mask.
+     */
+    private static final class IconTileDrawable extends Drawable {
+        private final Drawable source;
+        private final int backgroundColor;
+        private final float sourceInsetFraction;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final Path clip = new Path();
+
+        IconTileDrawable(Drawable source, int backgroundColor, float sourceInsetFraction) {
+            this.source = source;
+            this.backgroundColor = backgroundColor;
+            this.sourceInsetFraction = sourceInsetFraction;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float width = getBounds().width();
+            float height = getBounds().height();
+            float size = Math.min(width, height);
+            float left = getBounds().left + (width - size) / 2f;
+            float top = getBounds().top + (height - size) / 2f;
+            float radius = size * 0.22f;
+            rect.set(left, top, left + size, top + size);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(backgroundColor);
+            canvas.drawRoundRect(rect, radius, radius, paint);
+            if (source == null) {
+                return;
+            }
+
+            float inset = size * sourceInsetFraction;
+            clip.reset();
+            clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(clip);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && source instanceof AdaptiveIconDrawable) {
+                drawAdaptiveLayers(canvas, (AdaptiveIconDrawable) source, left, top, size);
+            } else {
+                source.setBounds(
+                        Math.round(left + inset), Math.round(top + inset),
+                        Math.round(left + size - inset), Math.round(top + size - inset));
+                source.draw(canvas);
+            }
+            canvas.restore();
+        }
+
+        /**
+         * Kept for callers that need to render adaptive layers into a custom
+         * tile. The normal launcher path returns AdaptiveIconDrawable directly
+         * so the platform remains the owner of the adaptive mask.
+         */
+        private void drawAdaptiveLayers(
+                Canvas canvas, AdaptiveIconDrawable adaptive, float left, float top, float size) {
+            int leftPx = Math.round(left);
+            int topPx = Math.round(top);
+            int rightPx = Math.round(left + size);
+            int bottomPx = Math.round(top + size);
+            Drawable background = adaptive.getBackground();
+            if (background != null) {
+                background.setBounds(leftPx, topPx, rightPx, bottomPx);
+                background.draw(canvas);
+            }
+            Drawable foreground = adaptive.getForeground();
+            if (foreground != null) {
+                foreground.setBounds(leftPx, topPx, rightPx, bottomPx);
+                foreground.draw(canvas);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+            if (source != null) {
+                source.setAlpha(alpha);
+            }
+        }
+
+        @Override public void setColorFilter(ColorFilter filter) {
+            paint.setColorFilter(filter);
+            if (source != null) {
+                source.setColorFilter(filter);
+            }
+        }
+
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 70; }
+        @Override public int getIntrinsicHeight() { return 70; }
+    }
+
+}

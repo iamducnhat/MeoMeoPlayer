@@ -1,0 +1,191 @@
+{
+  "activation": {
+    "default": "enabled when unset/empty or exactly 1",
+    "environment": "MEOMEOPLAYER_ASYNC_CAPTURE",
+    "explicit_disable": "any explicit non-empty value other than 1 disables",
+    "mode_log": "MeoMeoPlayer async native capture: enabled=<0|1> async_readback_supported=<0|1> mode=<persistent-demand-pbo|synchronous-fallback>",
+    "readback_type_policy": "GL_UNSIGNED_BYTE for GLES/ANGLE; GL_UNSIGNED_INT_8_8_8_8_REV only when GL_VERSION proves desktop OpenGL",
+    "rollback": "MEOMEOPLAYER_ASYNC_CAPTURE=0"
+  },
+  "eligibility": {
+    "channels": 4,
+    "color_transform": false,
+    "crop": false,
+    "desired_width_and_height": "zero_or_exact_native_display_dimensions",
+    "display_id": 0,
+    "display_layout": false,
+    "max_bytes": 4294967295,
+    "native_dimensions": true,
+    "rotation": 0,
+    "runtime_path": "ScreenshotUtils/EmulatorService may materialize omitted native size as exact w/h; final output must still equal native w/h",
+    "screen_background": false
+  },
+  "generated_at": "2026-10-19T19:26:29.772887+00:00",
+  "limits": [
+    "No IOSurface or MTLTexture export is added.",
+    "No MMAP ring is added; existing producer/consumer ACK serialization remains.",
+    "No 240 FPS end-to-end display claim is made.",
+    "No software-rendering fallback is introduced.",
+    "No installed engine mutation was performed.",
+    "No async throughput or 240 FPS claim is valid until the native RGBA pixel-correctness gate passes.",
+    "The bool-result and fence-recycling candidate has not yet been compiled or exercised; runtime correctness remains pending the parent-controlled build and pixel gate.",
+    "Default-policy preparation is source/receipt-only; native compile, pixel correctness, throughput, and 240 FPS remain unverified."
+  ],
+  "metadata_revision": {
+    "reason": "record successful git apply dry-run and reconstruction in the active provenance",
+    "revision": "v12",
+    "source_change": "none"
+  },
+  "ownership": {
+    "callback_lifetime": "FrameBufferCallbackLease protects exported read-pixels/timer callbacks and the static screenshot handoff across the complete method; a single finalize owner closes the gate, concurrent callback/locked-callback finalizers return, and concurrent non-callback finalizers wait; the owner waits for both in-flight leases and locked operations before clearing sFrameBuffer and deleting; the lifetime mutex is not held while callback code waits on m_lock/readback worker",
+    "callback_locking": "public getPixels and flushReadPipeline take m_lock; postImpl/flush invoke callbacks under their established m_lock; a same-Impl thread-local locked-callback scope routes synchronous recorder re-entry to getPixelsLocked without recursive locking; external reads use the normal lock path",
+    "cross_context_sync": "ColorBufferGl creates a producer GLsync while its context is current; ReadbackWorkerGl waits before PBO copy, fences the copy, and client-waits before map; missing fences fail async and use synchronous fallback",
+    "deferred_teardown_drain": "reentrant finalize from either an exported lease or the locked doPostCallback TLS claims pointer plus generation under the lifetime gate; lease destruction clears sFrameBuffer when leases end, while the no-lease locked callback path claims it only after both leases and outer locked-operation scopes drain; exact pointer/generation checks prevent ABA deletion and finish deletes before reopening the gate",
+    "fence_recycling": "Normal source-PBO recycling deletes a GLsync only after GL_ALREADY_SIGNALED or GL_CONDITION_SATISFIED; GL_TIMEOUT_EXPIRED and GL_WAIT_FAILED keep the fence attached and skip reuse. Teardown uses a separate bounded delete path.",
+    "finalize_publication": "sInitialized=false and the deferred target/generation are published while the lifetime gate remains closed; operation-scope drain notifies the condition variable; the finalizer clears finalizing and notifies initialize/finalize waiters only after deletion",
+    "pbo_lifetime": "one AddRecordDisplay per sink generation; one DelRecordDisplay on resize, handoff, or teardown; four PBOs retained between requests",
+    "protocol": "unary getScreenshot/MMAP and copy ACK unchanged",
+    "readback_result": "ReadbackWorker::getPixels returns success; the FrameBuffer worker command publishes that result through an atomic completion flag, and getPixelsLocked returns it after the command future. Failed map/unmap or missing display falls back synchronously and re-arms the persistent sink.",
+    "recording_callback": "existing m_onPost owner is preserved; async path falls back; explicit handoff deletes internal tracked display before recorder install",
+    "request_scope": "persistent sink, demand-armed readback; first/idle/no-ready request uses synchronous fallback; each consumed frame arms exactly one bounded future readback, then ready disarms it again",
+    "resize": "generation and display dimensions are checked before every arm; mismatch marks pending and is removed under m_lock",
+    "row_order": "preserve raw ColorBuffer screenshot byte order; no additional async-only vertical flip or scratch row allocation",
+    "source_age": "per-sink post sequence and source sequence are recorded; age is computed at consumption",
+    "teardown": "m_shuttingDown is set and internal sinks are removed before readback worker Exit",
+    "telemetry": "first successful consume emits one INFO proof; every 240 successful consumes emits an aggregate with consumed/fallback counts, allocated sink generations, active generation, source age, and dropped requests; per-frame callback remains DEBUG-only",
+    "timer_flush": "external timer flush is serialized by m_lock; internal async sinks are never made ready by the flush hook before doNextReadback priming"
+  },
+  "patch": {
+    "affected_files": [
+      "hardware/google/gfxstream/host/frame_buffer.cpp",
+      "hardware/google/gfxstream/host/frame_buffer.h",
+      "hardware/google/gfxstream/host/renderer_impl.cpp",
+      "hardware/google/gfxstream/host/gl/readback_worker_gl.cpp",
+      "hardware/google/gfxstream/host/gl/readback_worker_gl.h",
+      "hardware/google/gfxstream/host/gl/color_buffer_gl.cpp",
+      "hardware/google/gfxstream/host/gl/color_buffer_gl.h",
+      "hardware/google/gfxstream/host/common/include/gfxstream/host/readback_worker.h"
+    ],
+    "path": "NativeRuntime/AndroidEngine/patches/new0010-async-native-capture.patch",
+    "sha256": "0bb5d390449744692d313b849607c714d74d6fc4b74a8574a51f88aed6bb35da"
+  },
+  "rejected_predecessor": {
+    "patch": "NativeRuntime/AndroidEngine/patches/new0010-async-native-capture-rejected-one-shot.patch",
+    "reason": "one-shot PBO submit/flush/map did not overlap frames; per-request PBO allocation; inverse lock order; hard-coded zero age",
+    "sha256": "026ac83070223aaa377e355aa22ab0f69430ff6e5ee6d97a969b441135b1d2b8"
+  },
+  "root_cause": {
+    "observed": "Async native RGBA was all zero including alpha while synchronous PNG from the same frame was valid.",
+    "primary": "SELECTED_RENDERER_HOST also covered ANGLE/Metal GLES3, but ColorBufferGl selected GL_UNSIGNED_INT_8_8_8_8_REV; that type is invalid for the GLES RGBA readback path.",
+    "repair": "Readback type remains GL_UNSIGNED_BYTE for GLES/ANGLE; async GL errors and missing producer fences reject the frame; cross-context producer/copy/map fences make PBO visibility explicit; failed map/unmap now propagates to synchronous fallback and normal fence recycling preserves pending sync objects.",
+    "runtime_status": "v4 all pixel checks passed; source identifies legacy recorder fence-selection error; v5 repairs that path and retains no-flip native byte order"
+  },
+  "schema": "meomeoplayer.android-engine.async-native-capture.v3",
+  "source": {
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "candidate": {
+      "host/common/include/gfxstream/host/readback_worker.h": "38be4fa4ff4d1b450032825c7f70852a9ae43695d605d41b5e10e0547cefd67d",
+      "host/frame_buffer.cpp": "e81806451afdf01d9e28bc2cc125a68e990aa4f033f274d00a34eccd0c5bfa98",
+      "host/frame_buffer.h": "3df52c0fcf4234b6378a13fcc8d43e0714203593167189c973e0202e7dd7f3d0",
+      "host/gl/color_buffer_gl.cpp": "b9a70cd1768f970221531ef7edc0e353b5620f39d5c8e30db5102b63cd8208b3",
+      "host/gl/color_buffer_gl.h": "0995d96dd60fe5e0760918c3412006b0cc323d6ec05cec26df367ea4eb43094c",
+      "host/gl/readback_worker_gl.cpp": "b51113b53ad8a8b5abeaf0302e3910fc073d67dc1a85bbaeabbc08e92f2edb07",
+      "host/gl/readback_worker_gl.h": "7c57578c598144714777eae681dc02cde08953fa74de251064414ee76a2c06c1",
+      "host/renderer_impl.cpp": "70a8c59252c5737bb54e456942036c975bbf7936103724de6581205e1b898d5f"
+    },
+    "existing_source_changes_required": [
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0006-colorbuffer-lifetime.patch",
+        "sha256": "b0a799ae187f93666c8e44c6e537f6cb2b76c0034dfcd33abfbfd3d438be785b"
+      },
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0007-colorbuffer-trace-diagnostic.patch",
+        "sha256": "cf7afaddd9571b27d278edc6ce3352691d380c2f55b3c9e4e5f1546b60ab7379"
+      },
+      {
+        "patch": "NativeRuntime/AndroidEngine/patches/new0008-colorbuffer-refcount-order-diagnostic.patch",
+        "sha256": "a15f58e43c82da1219de606bdd6d74b49c8d98e90fd06465d1b77b122d0b0213"
+      }
+    ],
+    "preimage": {
+      "host/common/include/gfxstream/host/readback_worker.h": "bb0394282183bd1a3b1d1e74494076feb5cce9f7ae638e7fc63f485dec87eec6",
+      "host/frame_buffer.cpp": "2b1c7aa92b0bde797061c5c17c7f053ee8ca7b534ff5d8d493481a1c29aeb0d2",
+      "host/frame_buffer.h": "5e3cd18059c6d8e3916bb5140086f84df243b644aed9784219a1c8d61916e980",
+      "host/gl/color_buffer_gl.cpp": "e6c336b51d73945b8f9755c00ad3260f03bc7d5c0b99918a04b3e1e78eb56883",
+      "host/gl/color_buffer_gl.h": "58f10433c165c833113880a2c0361d4e14c6fca2f9679aee933c44fa1498297d",
+      "host/gl/readback_worker_gl.cpp": "8c2fb505d9029762f5d6970133b2a74172990e1166f47925da1638dcbc75aba6",
+      "host/gl/readback_worker_gl.h": "6862aa546b33c6cbc8ef8dcb5cd88ccecc540826cbe102c6a351eaa4b8ac6eba",
+      "host/renderer_impl.cpp": "47d4c6ef47fd677710f9dce8aeaed5acaeb64a3e492b73f695b9cb538df55bad"
+    },
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream"
+  },
+  "status": "candidate-source-persistent-demand-pbo-default-enabled-v12-metadata-corrected",
+  "verification": {
+    "callback_lifetime_static": "pass: exported callbacks and static screenshot handoff hold a lease across the complete method; one finalizer owner closes the gate, waits for both callback leases and locked operations, then clears/deletes; concurrent callback/locked-callback finalizers return and concurrent non-callback finalizers wait",
+    "callback_locking_static": "pass: public getPixels/flushReadPipeline lock m_lock; postImpl/flush call sites mark a same-Impl locked-callback TLS scope, so synchronous recorder read-pixels re-entry uses getPixelsLocked; external calls still lock",
+    "candidate_hash_reproduction": "pass: clean git apply reconstruction reproduced all eight unchanged v11 candidate hashes",
+    "candidate_source_hashes": {
+      "host/common/include/gfxstream/host/readback_worker.h": "38be4fa4ff4d1b450032825c7f70852a9ae43695d605d41b5e10e0547cefd67d",
+      "host/frame_buffer.cpp": "e81806451afdf01d9e28bc2cc125a68e990aa4f033f274d00a34eccd0c5bfa98",
+      "host/frame_buffer.h": "3df52c0fcf4234b6378a13fcc8d43e0714203593167189c973e0202e7dd7f3d0",
+      "host/gl/color_buffer_gl.cpp": "b9a70cd1768f970221531ef7edc0e353b5620f39d5c8e30db5102b63cd8208b3",
+      "host/gl/color_buffer_gl.h": "0995d96dd60fe5e0760918c3412006b0cc323d6ec05cec26df367ea4eb43094c",
+      "host/gl/readback_worker_gl.cpp": "b51113b53ad8a8b5abeaf0302e3910fc073d67dc1a85bbaeabbc08e92f2edb07",
+      "host/gl/readback_worker_gl.h": "7c57578c598144714777eae681dc02cde08953fa74de251064414ee76a2c06c1",
+      "host/renderer_impl.cpp": "70a8c59252c5737bb54e456942036c975bbf7936103724de6581205e1b898d5f"
+    },
+    "candidate_source_sha256": {
+      "host/common/include/gfxstream/host/readback_worker.h": "38be4fa4ff4d1b450032825c7f70852a9ae43695d605d41b5e10e0547cefd67d",
+      "host/frame_buffer.cpp": "e81806451afdf01d9e28bc2cc125a68e990aa4f033f274d00a34eccd0c5bfa98",
+      "host/frame_buffer.h": "3df52c0fcf4234b6378a13fcc8d43e0714203593167189c973e0202e7dd7f3d0",
+      "host/gl/color_buffer_gl.cpp": "b9a70cd1768f970221531ef7edc0e353b5620f39d5c8e30db5102b63cd8208b3",
+      "host/gl/color_buffer_gl.h": "0995d96dd60fe5e0760918c3412006b0cc323d6ec05cec26df367ea4eb43094c",
+      "host/gl/readback_worker_gl.cpp": "b51113b53ad8a8b5abeaf0302e3910fc073d67dc1a85bbaeabbc08e92f2edb07",
+      "host/gl/readback_worker_gl.h": "7c57578c598144714777eae681dc02cde08953fa74de251064414ee76a2c06c1",
+      "host/renderer_impl.cpp": "70a8c59252c5737bb54e456942036c975bbf7936103724de6581205e1b898d5f"
+    },
+    "capability_proof_static": "pass: one INFO on first consume and one INFO per 240 consumes; counters are source-derived",
+    "concurrent_callback_locking_static": "pass: public getPixels/flushReadPipeline lock m_lock; postImpl and flush callback sites mark the same-Impl locked-callback TLS scope, so synchronous recorder read-pixels re-entry uses getPixelsLocked; external calls still lock",
+    "copy_fence_retention_static": "failed copy wait retains fence and mIsCopying until a successful wait or teardown",
+    "cross_context_fence_static": "pass: producer fence is made in ColorBufferGl context; flush waits before copy, copy fence is flushed, getPixels client-waits before map, and missing fence returns async FAIL",
+    "default_enabled_runtime": "pending; no runtime claim is made by this metadata correction",
+    "default_policy_static": "pass: empty/unset and exact 1 enable; explicit 0 and every other non-empty value disable",
+    "deferred_teardown_static": "pass: lease destruction clears sFrameBuffer only after all callback leases leave; no-lease locked-callback teardown claims it after both lifetime counters reach zero; deletion is drained after the outer operation releases m_lock",
+    "engine_link": "pending",
+    "fence_recycle_static": "pass: normal releaseSync preserves the fence for every result except ALREADY_SIGNALED/CONDITION_SATISFIED; teardown is isolated in releaseSyncForTeardown",
+    "finalize_publication_order_static": "pass: sInitialized=false and deferred pointer state are published while the gate remains closed; operation count notifies waiters; finalizing clears only after deletion",
+    "finite_client_wait": "positive 1000000000ns budget, server-wait sentinel unchanged; failure still retains fence and source exclusion",
+    "get_pixels_result_propagation_static": "pass: worker bool is published through Readback.pixelsResult and getPixelsLocked returns it after the completion future; async failure clears ready, re-arms the sink, and returns false for established synchronous fallback",
+    "git_diff_check": "pass: no whitespace errors in the eight preimage-to-candidate diffs",
+    "legacy_mailbox_fence": "getPixels waits private-copy fence if present, otherwise the mapped source-slot producer fence; validates index and fence, never deletes source fence; releases copying exclusion only after successful map/unmap",
+    "native_compile": "pending parent-controlled build gate",
+    "opt_in_runtime_native_rgba": "pending default-enabled runtime pixel-correctness rerun",
+    "patch_dry_run_against_preimage": "pass: git apply --check completed against the v10 preimage and clean reconstruction reproduced all eight v11 candidate files",
+    "patch_sha256": "0bb5d390449744692d313b849607c714d74d6fc4b74a8574a51f88aed6bb35da",
+    "pixel_correctness_gate": "pending: async RGBA must contain the synchronous frame pattern with alpha 255 before throughput is measured",
+    "preimage_sha256": "2b1c7aa92b0bde797061c5c17c7f053ee8ca7b534ff5d8d493481a1c29aeb0d2",
+    "readback_type_policy_static": "pass: desktop REV type is selected only when GL_VERSION does not advertise OpenGL ES; ANGLE/Metal keeps GL_UNSIGNED_BYTE",
+    "rearm_after_consume_static": "pass: consume arms one bounded future readback; ready callback disarms",
+    "recording_callback_fallback": "pending",
+    "reentrant_finalize_static": "pass: callback-depth and locked doPostCallback TLS requests claim pointer plus generation under the lifetime gate; matching lease or outer-operation drain performs teardown only after callback and m_lock scope return; no-lease drain checks the exact current generation",
+    "resize_and_teardown_soak": "pending",
+    "row_order_barcode": "pending",
+    "row_order_runtime": "pending v4 private barcode gate; v3 native raw alpha255/channelsvalid but barcode inverted vertically",
+    "runtime_eligibility_static": "pass: async gate accepts zero or exact native requested dimensions and requires final output == native w/h, rotation 0, no crop/layout/background/color transform",
+    "runtime_gl_error_diagnostics": "pending",
+    "screenshot_handoff_static": "pass: RendererImpl calls FrameBuffer::getScreenshotFromCurrent; the static entry acquires the existing lease before lookup and holds it across member getScreenshot including async unlock/relock; missing current instance zeroes output sizes and returns -1",
+    "source_preimage_sha256": {
+      "host/common/include/gfxstream/host/readback_worker.h": "bb0394282183bd1a3b1d1e74494076feb5cce9f7ae638e7fc63f485dec87eec6",
+      "host/frame_buffer.cpp": "2b1c7aa92b0bde797061c5c17c7f053ee8ca7b534ff5d8d493481a1c29aeb0d2",
+      "host/frame_buffer.h": "5e3cd18059c6d8e3916bb5140086f84df243b644aed9784219a1c8d61916e980",
+      "host/gl/color_buffer_gl.cpp": "e6c336b51d73945b8f9755c00ad3260f03bc7d5c0b99918a04b3e1e78eb56883",
+      "host/gl/color_buffer_gl.h": "58f10433c165c833113880a2c0361d4e14c6fca2f9679aee933c44fa1498297d",
+      "host/gl/readback_worker_gl.cpp": "8c2fb505d9029762f5d6970133b2a74172990e1166f47925da1638dcbc75aba6",
+      "host/gl/readback_worker_gl.h": "6862aa546b33c6cbc8ef8dcb5cd88ccecc540826cbe102c6a351eaa4b8ac6eba",
+      "host/renderer_impl.cpp": "47d4c6ef47fd677710f9dce8aeaed5acaeb64a3e492b73f695b9cb538df55bad"
+    },
+    "source_slot_context": "reuse sync objects in current shared post context; temporary surface bind only if no current EGL context",
+    "timer_flush_priming_gate_static": "pass: locked external flush returns for internal sink; only doNextReadback callback marks ready",
+    "worker_context_binding": "direct persistent bind at init, direct map-context restore; scoped temporary copy context does not leave unmatched nested helper state"
+  }
+}

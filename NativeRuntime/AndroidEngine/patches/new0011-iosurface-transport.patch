@@ -1,0 +1,2171 @@
+--- a/hardware/google/gfxstream/host/CMakeLists.txt
++++ b/hardware/google/gfxstream/host/CMakeLists.txt
+@@ -98,6 +98,12 @@
+     virtio_gpu_ring_blob.cpp
+     virtio_gpu_timelines.cpp
+     vsync_thread.cpp)
++
++if (APPLE)
++    list(APPEND stream-server-core-sources
++        meomeo_iosurface_capture.cpp
++        meomeo_surface_transport.c)
++endif()
+ 
+ 
+ 
+@@ -150,7 +156,8 @@
+         )
+ 
+ if (APPLE)
+-    target_link_libraries(gfxstream_backend_static PUBLIC "-framework AppKit -framework QuartzCore -framework IOSurface")
++    target_link_libraries(gfxstream_backend_static PUBLIC
++        "-framework AppKit -framework QuartzCore -framework IOSurface -framework CoreFoundation")
+ endif()
+ if (WIN32)
+     target_link_libraries(gfxstream_backend_static PRIVATE D3d9.lib)
+--- a/hardware/google/gfxstream/host/frame_buffer.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer.cpp
+@@ -61,6 +61,9 @@
+ #include "gfxstream/synchronization/Lock.h"
+ #include "gfxstream/system/System.h"
+ #include "host/gl/context_helper.h"
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++#include "host/meomeo_iosurface_capture.h"
++#endif
+ #include "render-utils/MediaNative.h"
+ #include "render_thread_info.h"
+ #include "sync_thread.h"
+@@ -1293,6 +1296,10 @@
+ 
+     std::unique_ptr<gl::EmulationGl> m_emulationGl;
+ 
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++    std::unique_ptr<gl::MeoMeoIOSurfaceCapture> m_iosurfaceCapture;
++#endif
++
+     // The host associates color buffers with guest processes for memory
+     // cleanup. Guest processes are identified with a host generated unique ID.
+     // TODO(kaiyili): move all those resources to the ProcessResources struct.
+@@ -1769,6 +1776,18 @@
+     SyncThread::initialize(
+         /* hasGL */ impl->m_emulationGl != nullptr);
+ 
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++    const std::string iosurfaceService =
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_IOSURFACE_SERVICE");
++    if (!iosurfaceService.empty() && impl->m_emulationGl != nullptr) {
++        impl->m_iosurfaceCapture = gl::MeoMeoIOSurfaceCapture::Create(
++            impl->m_emulationGl->getEglDisplay(), impl->m_emulationGl->getGlobalEGLContext(),
++            width, height, iosurfaceService.c_str());
++        GFXSTREAM_INFO("MeoMeoPlayer IOSurface transport: %s",
++                       impl->m_iosurfaceCapture ? "enabled" : "unavailable");
++    }
++#endif
++
+     // Start the vsync thread
+     const uint64_t kOneSecondNs = 1000000000ULL;
+     impl->m_vsyncThread.reset(new VsyncThread((uint64_t)kOneSecondNs / (uint64_t)impl->m_vsyncHz));
+@@ -1868,6 +1887,11 @@
+ 
+     SyncThread::destroy();
+ 
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++    // Stop the worker before EmulationGl destroys the shared EGL display.
++    m_iosurfaceCapture.reset();
++#endif
++
+     sweepColorBuffersLocked();
+ 
+     m_buffers.clear();
+@@ -3285,6 +3309,15 @@
+     m_lastPostedColorBuffer = p_colorbuffer;
+ 
+     colorBuffer->touch();
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++    if (m_iosurfaceCapture) {
++        if (auto* colorBufferGl = colorBuffer->getColorBufferGl()) {
++            // The transport is demand-armed. Keep the existing callback and
++            // readback paths as the fallback when no host request is pending.
++            (void)m_iosurfaceCapture->submit(colorBufferGl);
++        }
++    }
++#endif
+     if (m_subWin) {
+         Post postCmd;
+         postCmd.cmd = PostCmd::Post;
+--- a/hardware/google/gfxstream/host/frame_buffer.h
++++ b/hardware/google/gfxstream/host/frame_buffer.h
+@@ -61,6 +61,12 @@
+ namespace host {
+ 
+ class GlobalState;
++
++#if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
++namespace gl {
++class MeoMeoIOSurfaceCapture;
++}  // namespace gl
++#endif
+ 
+ // The FrameBuffer class holds the global state of the emulation library on
+ // top of the underlying EGL/GLES implementation. It should probably be
+--- a/hardware/google/gfxstream/host/gl/color_buffer_gl.cpp
++++ b/hardware/google/gfxstream/host/gl/color_buffer_gl.cpp
+@@ -1189,6 +1189,146 @@
+     return false;
+ }
+ 
++bool ColorBufferGl::blitToSurface(EGLSurface destination, EGLSyncKHR* completionSync) {
++    if (completionSync) {
++        *completionSync = EGL_NO_SYNC_KHR;
++    }
++
++    if (destination == EGL_NO_SURFACE || !s_gles2.glBlitFramebuffer ||
++        !s_gles2.glCheckFramebufferStatus || !s_gles2.glReadBuffer ||
++        !s_gles2.glDrawBuffers || !s_egl.eglCreateSyncKHR ||
++        !s_egl.eglDestroySyncKHR || !s_egl.eglClientWaitSyncKHR ||
++        !s_egl.eglMakeCurrent || !s_egl.eglGetCurrentContext ||
++        !s_egl.eglGetCurrentDisplay || !s_egl.eglGetCurrentSurface || !s_gles2.glFlush) {
++        return false;
++    }
++
++    RecursiveScopedContextBind context(m_helper);
++    if (!context.isOk()) {
++        return false;
++    }
++
++    waitSync();
++
++    const EGLDisplay previousDisplay = s_egl.eglGetCurrentDisplay();
++    const EGLSurface previousDraw = s_egl.eglGetCurrentSurface(EGL_DRAW);
++    const EGLSurface previousRead = s_egl.eglGetCurrentSurface(EGL_READ);
++    const EGLContext previousContext = s_egl.eglGetCurrentContext();
++    if (previousDisplay != m_display || previousContext == EGL_NO_CONTEXT) {
++        return false;
++    }
++
++    GLint previousReadFbo = 0;
++    GLint previousDrawFbo = 0;
++    GLint previousReadBuffer = GL_COLOR_ATTACHMENT0;
++    GLint previousDrawBuffer = GL_BACK;
++    GLint previousScissor[4] = {0, 0, 0, 0};
++    const GLboolean previousScissorEnabled = s_gles2.glIsEnabled(GL_SCISSOR_TEST);
++    s_gles2.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFbo);
++    s_gles2.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFbo);
++    s_gles2.glGetIntegerv(GL_READ_BUFFER, &previousReadBuffer);
++    s_gles2.glGetIntegerv(GL_DRAW_BUFFER0, &previousDrawBuffer);
++    s_gles2.glGetIntegerv(GL_SCISSOR_BOX, previousScissor);
++
++    auto restoreGlState = [&]() {
++        s_gles2.glBindFramebuffer(GL_READ_FRAMEBUFFER,
++                                  static_cast<GLuint>(previousReadFbo));
++        s_gles2.glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
++                                  static_cast<GLuint>(previousDrawFbo));
++        s_gles2.glReadBuffer(static_cast<GLenum>(previousReadBuffer));
++        const GLenum previousDrawBufferEnum = static_cast<GLenum>(previousDrawBuffer);
++        s_gles2.glDrawBuffers(1, &previousDrawBufferEnum);
++        if (previousScissorEnabled) {
++            s_gles2.glEnable(GL_SCISSOR_TEST);
++        } else {
++            s_gles2.glDisable(GL_SCISSOR_TEST);
++        }
++        s_gles2.glScissor(previousScissor[0], previousScissor[1], previousScissor[2],
++                          previousScissor[3]);
++    };
++
++    auto restoreState = [&]() {
++        // This is called while the destination surface is current.  Restore
++        // the caller's framebuffer and raster state before restoring its EGL
++        // draw/read surfaces, so a failed path cannot leak state to guest GL.
++        restoreGlState();
++        if (!s_egl.eglMakeCurrent(previousDisplay, previousDraw, previousRead, previousContext)) {
++            GFXSTREAM_ERROR("Failed to restore EGL current surface after IOSurface blit");
++        }
++    };
++
++    if (!bindFbo(&m_fbo, m_tex, m_needFboReattach)) {
++        return false;
++    }
++    m_needFboReattach = false;
++    const GLenum sourceStatus = s_gles2.glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    if (sourceStatus != GL_FRAMEBUFFER_COMPLETE) {
++        restoreState();
++        GFXSTREAM_ERROR("ColorBuffer source FBO is incomplete: 0x%x", sourceStatus);
++        return false;
++    }
++
++    if (!s_egl.eglMakeCurrent(m_display, destination, destination, previousContext)) {
++        // The failed MakeCurrent leaves the old context current, so restoring
++        // the saved FBO values directly is safe here.
++        s_gles2.glBindFramebuffer(GL_READ_FRAMEBUFFER,
++                                  static_cast<GLuint>(previousReadFbo));
++        s_gles2.glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
++                                  static_cast<GLuint>(previousDrawFbo));
++        s_gles2.glReadBuffer(static_cast<GLenum>(previousReadBuffer));
++        const GLenum previousDrawBufferEnum = static_cast<GLenum>(previousDrawBuffer);
++        s_gles2.glDrawBuffers(1, &previousDrawBufferEnum);
++        return false;
++    }
++
++    while (s_gles2.glGetError() != GL_NO_ERROR) {
++        // Do not let a stale guest error turn this transport operation into a
++        // false negative.  The operation checks the error it generates below.
++    }
++
++    s_gles2.glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
++    s_gles2.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++    s_gles2.glReadBuffer(GL_COLOR_ATTACHMENT0);
++    const GLenum destinationDrawBuffer = GL_BACK;
++    s_gles2.glDrawBuffers(1, &destinationDrawBuffer);
++    s_gles2.glDisable(GL_SCISSOR_TEST);
++    s_gles2.glBlitFramebuffer(0, 0, static_cast<GLint>(m_width), static_cast<GLint>(m_height),
++                              0, 0, static_cast<GLint>(m_width), static_cast<GLint>(m_height),
++                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    const GLenum blitError = s_gles2.glGetError();
++    if (blitError != GL_NO_ERROR) {
++        restoreState();
++        GFXSTREAM_ERROR("IOSurface GPU blit failed: 0x%x", blitError);
++        return false;
++    }
++
++    EGLSyncKHR fence = s_egl.eglCreateSyncKHR(m_display, EGL_SYNC_FENCE_KHR, nullptr);
++    if (fence == EGL_NO_SYNC_KHR) {
++        // A fence is required before the slot can be leased to another
++        // process.  Finish only this exceptional unsupported path; normal
++        // operation remains asynchronous and never reads pixels on the CPU.
++        s_gles2.glFinish();
++        restoreState();
++        GFXSTREAM_ERROR("Could not create EGL fence for IOSurface blit");
++        return false;
++    }
++    s_gles2.glFlush();
++
++    // restoreState expects the destination surface to be current.  It also
++    // performs the final switch back to the guest's saved surfaces.
++    restoreState();
++
++    if (completionSync) {
++        *completionSync = fence;
++    } else {
++        // No caller can own the fence in this form; wait synchronously and
++        // release it so the API remains leak-free.
++        s_egl.eglClientWaitSyncKHR(m_display, fence, 0, EGL_FOREVER_KHR);
++        s_egl.eglDestroySyncKHR(m_display, fence);
++    }
++    return true;
++}
++
+ HandleType ColorBufferGl::getHndl() const { return mHndl; }
+ 
+ bool ColorBufferGl::onSave(gfxstream::Stream* stream) {
+--- a/hardware/google/gfxstream/host/gl/color_buffer_gl.h
++++ b/hardware/google/gfxstream/host/gl/color_buffer_gl.h
+@@ -192,6 +192,13 @@
+     bool readbackAsync(GLuint buffer, bool readbackBgra = false,
+                        GLsync* completionSync = nullptr);
+ 
++    // Copy the logical color-buffer contents into an EGL surface backed by a
++    // native client buffer (currently an ANGLE IOSurface pbuffer).  This is a
++    // GPU-to-GPU copy: it deliberately does not call glReadPixels or map a
++    // staging buffer.  The returned EGLSyncKHR is owned by the caller and
++    // must be waited on and destroyed before the destination is published.
++    bool blitToSurface(EGLSurface destination, EGLSyncKHR* completionSync = nullptr);
++
+     bool onSave(gfxstream::Stream* stream);
+     static std::unique_ptr<ColorBufferGl> onLoad(gfxstream::Stream* stream, EGLDisplay p_display,
+                                                  ContextHelper* helper, TextureDraw* textureDraw,
+--- /dev/null
++++ b/hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp
+@@ -0,0 +1,819 @@
++// Copyright 2026 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++
++#include "meomeo_iosurface_capture.h"
++
++#include <EGL/eglext.h>
++#include <EGL/eglext_angle.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++#include <IOSurface/IOSurface.h>
++
++#include <CoreFoundation/CoreFoundation.h>
++
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <deque>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "OpenGLESDispatch/EGLDispatch.h"
++#include "color_buffer_gl.h"
++#include "gfxstream/common/logging.h"
++#include "meomeo_surface_transport.h"
++
++#ifndef EGL_IOSURFACE_USAGE_HINT_ANGLE
++#define EGL_IOSURFACE_USAGE_HINT_ANGLE 0x348A
++#endif
++#ifndef EGL_IOSURFACE_READ_HINT_ANGLE
++#define EGL_IOSURFACE_READ_HINT_ANGLE 0x0001
++#endif
++#ifndef EGL_IOSURFACE_WRITE_HINT_ANGLE
++#define EGL_IOSURFACE_WRITE_HINT_ANGLE 0x0002
++#endif
++#ifndef EGL_BIND_TO_TEXTURE_TARGET_ANGLE
++#define EGL_BIND_TO_TEXTURE_TARGET_ANGLE 0x348D
++#endif
++
++namespace gfxstream {
++namespace host {
++namespace gl {
++namespace {
++
++using gfxstream::host::gl::s_egl;
++
++constexpr size_t kSlotCount = 3;
++constexpr uint64_t kMaxResidentBytes = 128ull * 1024ull * 1024ull;
++constexpr uint32_t kMaxDimension = 8192;
++constexpr uint32_t kRequestTimeoutMs = 100;
++constexpr uint32_t kReceivePollMs = 2;
++constexpr auto kFenceDeadline = std::chrono::milliseconds(100);
++
++constexpr uint32_t kPixelFormatBGRA =
++    (static_cast<uint32_t>('B') << 24) | (static_cast<uint32_t>('G') << 16) |
++    (static_cast<uint32_t>('R') << 8) | static_cast<uint32_t>('A');
++
++std::atomic_uint_fast64_t sNextPoolGeneration{1};
++std::atomic_uint_fast64_t sNextSequence{1};
++
++enum class SlotState : uint8_t {
++    Free,
++    Producing,
++    Leased,
++    // A fence that did not signal within the bounded producer window is
++    // retained in this state.  It is never recycled while GPU completion is
++    // unknown; this deliberately sacrifices a slot rather than overwrite a
++    // surface that may still be in use by ANGLE.
++    Quarantined,
++};
++
++struct Slot {
++    IOSurfaceRef surface = nullptr;
++    EGLSurface pbuffer = EGL_NO_SURFACE;
++    SlotState state = SlotState::Free;
++    uint32_t width = 0;
++    uint32_t height = 0;
++    uint64_t allocatedBytes = 0;
++    uint64_t generation = 0;
++    uint64_t sequence = 0;
++    pid_t peerPid = 0;
++};
++
++struct PendingRequest {
++    mm_surface_server_event_t event{};
++    size_t slot = 0;
++    std::chrono::steady_clock::time_point deadline{};
++    bool valid = false;
++};
++
++struct PendingFence {
++    mm_surface_server_event_t event{};
++    mm_surface_metadata_t metadata{};
++    size_t slot = 0;
++    EGLSyncKHR fence = EGL_NO_SYNC_KHR;
++    std::chrono::steady_clock::time_point deadline{};
++    bool noFrameReplied = false;
++};
++
++void SetInteger(CFMutableDictionaryRef dictionary, CFStringRef key, int32_t value) {
++    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &value);
++    if (number != nullptr) {
++        CFDictionarySetValue(dictionary, key, number);
++        CFRelease(number);
++    }
++}
++
++IOSurfaceRef CreateSurface(uint32_t width, uint32_t height, uint32_t bytesPerRow) {
++    CFMutableDictionaryRef dictionary = CFDictionaryCreateMutable(
++        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    if (dictionary == nullptr) {
++        return nullptr;
++    }
++
++    SetInteger(dictionary, kIOSurfaceWidth, static_cast<int32_t>(width));
++    SetInteger(dictionary, kIOSurfaceHeight, static_cast<int32_t>(height));
++    SetInteger(dictionary, kIOSurfaceBytesPerRow, static_cast<int32_t>(bytesPerRow));
++    SetInteger(dictionary, kIOSurfaceBytesPerElement, 4);
++    SetInteger(dictionary, kIOSurfaceAllocSize,
++               static_cast<int32_t>(static_cast<uint64_t>(bytesPerRow) * height));
++    SetInteger(dictionary, kIOSurfacePixelFormat, static_cast<int32_t>(kPixelFormatBGRA));
++
++    IOSurfaceRef surface = IOSurfaceCreate(dictionary);
++    CFRelease(dictionary);
++    if (surface == nullptr || IOSurfaceGetBytesPerRow(surface) < bytesPerRow) {
++        if (surface != nullptr) {
++            CFRelease(surface);
++        }
++        return nullptr;
++    }
++    return surface;
++}
++
++struct IOSurfaceConfig {
++    EGLConfig config = EGL_NO_CONFIG_KHR;
++    EGLint textureTarget = 0;
++};
++
++IOSurfaceConfig FindIOSurfaceConfig(EGLDisplay display, EGLint preferredConfigId) {
++    if (!s_egl.eglGetConfigs || !s_egl.eglGetConfigAttrib) {
++        return {};
++    }
++
++    EGLint configCount = 0;
++    if (!s_egl.eglGetConfigs(display, nullptr, 0, &configCount) || configCount <= 0) {
++        return {};
++    }
++
++    std::vector<EGLConfig> configs(static_cast<size_t>(configCount));
++    if (!s_egl.eglGetConfigs(display, configs.data(), configCount, &configCount)) {
++        return {};
++    }
++
++    auto matches = [&](EGLConfig config, bool requirePreferredId) -> IOSurfaceConfig {
++        EGLint configId = 0;
++        EGLint surfaceType = 0;
++        EGLint renderableType = 0;
++        EGLint red = 0;
++        EGLint green = 0;
++        EGLint blue = 0;
++        EGLint alpha = 0;
++        EGLint bindTarget = 0;
++        s_egl.eglGetConfigAttrib(display, config, EGL_CONFIG_ID, &configId);
++        s_egl.eglGetConfigAttrib(display, config, EGL_SURFACE_TYPE, &surfaceType);
++        s_egl.eglGetConfigAttrib(display, config, EGL_RENDERABLE_TYPE, &renderableType);
++        s_egl.eglGetConfigAttrib(display, config, EGL_RED_SIZE, &red);
++        s_egl.eglGetConfigAttrib(display, config, EGL_GREEN_SIZE, &green);
++        s_egl.eglGetConfigAttrib(display, config, EGL_BLUE_SIZE, &blue);
++        s_egl.eglGetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha);
++        s_egl.eglGetConfigAttrib(display, config, EGL_BIND_TO_TEXTURE_TARGET_ANGLE, &bindTarget);
++        if ((surfaceType & EGL_PBUFFER_BIT) == 0 ||
++            (renderableType & EGL_OPENGL_ES2_BIT) == 0 || red < 8 || green < 8 || blue < 8 ||
++            alpha < 8 || (bindTarget != EGL_TEXTURE_RECTANGLE_ANGLE && bindTarget != EGL_TEXTURE_2D) ||
++            (requirePreferredId && configId != preferredConfigId)) {
++            return {};
++        }
++        return {config, bindTarget};
++    };
++
++    // A context can only be made current with a surface from its EGLConfig.
++    // Prefer the exact config used by the global context when that identity is
++    // available; do not silently choose a visually similar but incompatible
++    // config.
++    if (preferredConfigId > 0) {
++        for (EGLConfig config : configs) {
++            IOSurfaceConfig match = matches(config, true);
++            if (match.config != EGL_NO_CONFIG_KHR) {
++                return match;
++            }
++        }
++        return {};
++    }
++
++    for (EGLConfig config : configs) {
++        IOSurfaceConfig match = matches(config, false);
++        if (match.config != EGL_NO_CONFIG_KHR) {
++            return match;
++        }
++    }
++    return {};
++}
++
++}  // namespace
++
++class MeoMeoIOSurfaceCapture::Impl {
++   public:
++    Impl(EGLDisplay display, EGLContext context, uint32_t width, uint32_t height,
++         std::string serviceName)
++        : m_display(display),
++          m_context(context),
++          m_width(width),
++          m_height(height),
++          m_serviceName(std::move(serviceName)),
++          m_poolGeneration(sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed)),
++          m_nextSequence(sNextSequence.fetch_add(1, std::memory_order_relaxed)) {}
++
++    ~Impl() {
++        stopWorker();
++        for (Slot& slot : m_slots) {
++            destroySlotStorage(slot);
++        }
++        if (m_server != nullptr) {
++            mm_surface_server_destroy(m_server);
++            m_server = nullptr;
++        }
++    }
++
++    bool initialize() {
++        if (m_display == EGL_NO_DISPLAY || m_context == EGL_NO_CONTEXT || m_width == 0 ||
++            m_height == 0 || m_width > kMaxDimension || m_height > kMaxDimension ||
++            m_serviceName.empty()) {
++            return false;
++        }
++
++        const uint64_t bytes = static_cast<uint64_t>(m_width) * m_height * 4u;
++        if (bytes > UINT32_MAX || bytes * kSlotCount > kMaxResidentBytes) {
++            GFXSTREAM_WARNING("IOSurface transport dimensions exceed bounded memory budget");
++            return false;
++        }
++
++        const char* extensions = s_egl.eglQueryString
++                                     ? s_egl.eglQueryString(m_display, EGL_EXTENSIONS)
++                                     : nullptr;
++        if (extensions == nullptr ||
++            std::strstr(extensions, "EGL_ANGLE_iosurface_client_buffer") == nullptr) {
++            GFXSTREAM_WARNING("ANGLE IOSurface client-buffer extension is unavailable");
++            return false;
++        }
++
++        m_createPbuffer = reinterpret_cast<PFNEGLCREATEPBUFFERFROMCLIENTBUFFERPROC>(
++            s_egl.eglGetProcAddress ? s_egl.eglGetProcAddress("eglCreatePbufferFromClientBuffer")
++                                    : nullptr);
++        if (m_createPbuffer == nullptr || !s_egl.eglClientWaitSyncKHR ||
++            !s_egl.eglDestroySyncKHR || !s_egl.eglGetConfigs || !s_egl.eglGetConfigAttrib) {
++            GFXSTREAM_WARNING("EGL IOSurface transport entry points are unavailable");
++            return false;
++        }
++
++        EGLint preferredConfigId = 0;
++        auto queryContext = reinterpret_cast<PFNEGLQUERYCONTEXTPROC>(
++            s_egl.eglGetProcAddress ? s_egl.eglGetProcAddress("eglQueryContext") : nullptr);
++        if (queryContext != nullptr) {
++            (void)queryContext(m_display, m_context, EGL_CONFIG_ID, &preferredConfigId);
++        }
++        const IOSurfaceConfig config = FindIOSurfaceConfig(m_display, preferredConfigId);
++        m_config = config.config;
++        m_textureTarget = config.textureTarget;
++        if (m_config == EGL_NO_CONFIG_KHR || m_textureTarget == 0) {
++            GFXSTREAM_WARNING("No EGL IOSurface-compatible pbuffer config is available");
++            return false;
++        }
++
++        mm_surface_server_config_t serverConfig{};
++        serverConfig.service_name = m_serviceName.c_str();
++        serverConfig.bootstrap_port = MACH_PORT_NULL;
++        serverConfig.expected_client_euid = MM_SURFACE_EUID_CURRENT;
++        serverConfig.expected_client_pid = 0;
++        if (mm_surface_server_create(&serverConfig, &m_server) != MM_SURFACE_RESULT_OK) {
++            GFXSTREAM_WARNING("Could not register IOSurface transport service");
++            m_server = nullptr;
++            return false;
++        }
++
++        for (Slot& slot : m_slots) {
++            slot.generation = m_poolGeneration;
++            if (!replaceSlotStorage(slot, m_width, m_height, /*bumpGeneration=*/false)) {
++                return false;
++            }
++        }
++
++        m_worker = std::thread([this] { workerLoop(); });
++        return true;
++    }
++
++    bool submit(ColorBufferGl* colorBuffer) {
++        if (colorBuffer == nullptr) {
++            return false;
++        }
++
++        PendingFence work;
++        std::optional<mm_surface_server_event_t> rejectedRequest;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (m_stopping.load(std::memory_order_acquire) || !m_pendingRequest.valid) {
++                return false;
++            }
++
++            const size_t slotIndex = m_pendingRequest.slot;
++            Slot& slot = m_slots[slotIndex];
++            if (slot.state != SlotState::Producing) {
++                return false;
++            }
++
++            const uint32_t actualWidth = colorBuffer->getWidth();
++            const uint32_t actualHeight = colorBuffer->getHeight();
++            if (actualWidth == 0 || actualHeight == 0 || actualWidth > kMaxDimension ||
++                actualHeight > kMaxDimension) {
++                rejectedRequest = m_pendingRequest.event;
++                m_pendingRequest.valid = false;
++                slot.state = SlotState::Free;
++            }
++            if (!rejectedRequest.has_value()) {
++                // Only the reserved, unleased slot may be replaced.  This
++                // permits a display rotation to migrate the ring one slot at
++                // a time while every surface currently leased to Metal stays
++                // alive at its original dimensions.
++                if (slot.width != actualWidth || slot.height != actualHeight) {
++                    if (!replaceSlotStorage(slot, actualWidth, actualHeight,
++                                             /*bumpGeneration=*/true)) {
++                        rejectedRequest = m_pendingRequest.event;
++                        m_pendingRequest.valid = false;
++                        slot.state = SlotState::Free;
++                    }
++                }
++            }
++            if (!rejectedRequest.has_value()) {
++                work.event = m_pendingRequest.event;
++                work.slot = slotIndex;
++                work.deadline = std::chrono::steady_clock::now() + kFenceDeadline;
++                work.metadata.width = slot.width;
++                work.metadata.height = slot.height;
++                work.metadata.bytes_per_row = IOSurfaceGetBytesPerRow(slot.surface);
++                work.metadata.pixel_format = kPixelFormatBGRA;
++                work.metadata.slot = static_cast<uint32_t>(slotIndex);
++                work.metadata.generation = slot.generation;
++                work.metadata.sequence = m_nextSequence.fetch_add(1, std::memory_order_relaxed);
++                m_pendingRequest.valid = false;
++            }
++        }
++        if (rejectedRequest.has_value()) {
++            replyNoFrame(*rejectedRequest);
++            return false;
++        }
++
++        EGLSyncKHR fence = EGL_NO_SYNC_KHR;
++        if (!colorBuffer->blitToSurface(m_slots[work.slot].pbuffer, &fence) ||
++            fence == EGL_NO_SYNC_KHR) {
++            replyNoFrame(work.event);
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_slots[work.slot].state = SlotState::Free;
++            return false;
++        }
++        work.fence = fence;
++
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (m_stopping.load(std::memory_order_acquire)) {
++                s_egl.eglDestroySyncKHR(m_display, work.fence);
++                m_slots[work.slot].state = SlotState::Free;
++                rejectedRequest = work.event;
++            } else {
++                ++m_gpuCopies;
++                m_gpuCopyBytes += static_cast<uint64_t>(work.metadata.width) *
++                                  work.metadata.height * 4u;
++                m_fences.push_back(work);
++            }
++        }
++        if (rejectedRequest.has_value()) {
++            replyNoFrame(*rejectedRequest);
++            return false;
++        }
++        m_wakeup.notify_one();
++        return true;
++    }
++
++   private:
++    void stopWorker() {
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_stopping.store(true, std::memory_order_release);
++        }
++        m_wakeup.notify_all();
++        if (m_worker.joinable()) {
++            m_worker.join();
++        }
++
++        std::deque<PendingFence> fences;
++        std::vector<mm_surface_server_event_t> quarantinedReplies;
++        std::optional<mm_surface_server_event_t> pendingRequest;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            fences.swap(m_fences);
++            quarantinedReplies.swap(m_quarantinedReplies);
++            if (m_pendingRequest.valid) {
++                pendingRequest = m_pendingRequest.event;
++                m_pendingRequest.valid = false;
++            }
++        }
++        if (pendingRequest.has_value()) {
++            replyNoFrame(*pendingRequest);
++        }
++        for (mm_surface_server_event_t& event : quarantinedReplies) {
++            replyNoFrame(event);
++        }
++        for (PendingFence& fence : fences) {
++            if (fence.fence != EGL_NO_SYNC_KHR && s_egl.eglDestroySyncKHR) {
++                // The worker has stopped polling, so drain the producer GPU
++                // fence before releasing the pbuffer/IOSurface below.  A
++                // bounded timeout would leave the GPU's write lifetime
++                // unknown and make destruction an unsafe implicit recycle.
++                // This path runs only during teardown, after the normal
++                // publish path has already stopped accepting requests.
++                if (s_egl.eglClientWaitSyncKHR) {
++                    const EGLint waitResult = s_egl.eglClientWaitSyncKHR(
++                        m_display, fence.fence, 0, EGL_FOREVER_KHR);
++                    if (waitResult != EGL_CONDITION_SATISFIED_KHR) {
++                        GFXSTREAM_WARNING(
++                            "EGL fence did not signal while tearing down IOSurface transport: "
++                            "0x%x",
++                            waitResult);
++                    }
++                }
++                s_egl.eglDestroySyncKHR(m_display, fence.fence);
++            }
++            replyNoFrame(fence.event);
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_slots[fence.slot].state = SlotState::Free;
++        }
++    }
++
++    void destroySlotStorage(Slot& slot) {
++        if (slot.pbuffer != EGL_NO_SURFACE && s_egl.eglDestroySurface) {
++            s_egl.eglDestroySurface(m_display, slot.pbuffer);
++        }
++        slot.pbuffer = EGL_NO_SURFACE;
++        if (slot.surface != nullptr) {
++            CFRelease(slot.surface);
++            slot.surface = nullptr;
++        }
++        if (slot.allocatedBytes <= m_residentBytes) {
++            m_residentBytes -= slot.allocatedBytes;
++        } else {
++            m_residentBytes = 0;
++        }
++        slot.width = 0;
++        slot.height = 0;
++        slot.allocatedBytes = 0;
++    }
++
++    bool replaceSlotStorage(Slot& slot, uint32_t width, uint32_t height,
++                            bool bumpGeneration) {
++        if (width == 0 || height == 0 || width > kMaxDimension || height > kMaxDimension) {
++            return false;
++        }
++
++        const uint64_t bytesPerRow64 = static_cast<uint64_t>(width) * 4u;
++        const uint64_t bytes64 = bytesPerRow64 * height;
++        if (bytesPerRow64 > UINT32_MAX || bytes64 > UINT32_MAX) {
++            return false;
++        }
++
++        // The slot is either being initialized or is Producing and therefore
++        // cannot be leased.  Drop its old storage first so the bounded ring
++        // never retains two live allocations for one slot during a resize.
++        destroySlotStorage(slot);
++
++        IOSurfaceRef surface =
++            CreateSurface(width, height, static_cast<uint32_t>(bytesPerRow64));
++        if (surface == nullptr) {
++            return false;
++        }
++        const uint64_t allocatedBytes = IOSurfaceGetAllocSize(surface);
++        if (allocatedBytes == 0 || allocatedBytes > kMaxResidentBytes ||
++            m_residentBytes > kMaxResidentBytes - allocatedBytes) {
++            CFRelease(surface);
++            return false;
++        }
++
++        const EGLint pbufferAttributes[] = {
++            EGL_WIDTH,
++            static_cast<EGLint>(width),
++            EGL_HEIGHT,
++            static_cast<EGLint>(height),
++            EGL_TEXTURE_FORMAT,
++            EGL_TEXTURE_RGBA,
++            EGL_TEXTURE_TARGET,
++            m_textureTarget,
++            EGL_TEXTURE_TYPE_ANGLE,
++            GL_UNSIGNED_BYTE,
++            EGL_TEXTURE_INTERNAL_FORMAT_ANGLE,
++            GL_BGRA_EXT,
++            EGL_IOSURFACE_PLANE_ANGLE,
++            0,
++            EGL_IOSURFACE_USAGE_HINT_ANGLE,
++            EGL_IOSURFACE_READ_HINT_ANGLE | EGL_IOSURFACE_WRITE_HINT_ANGLE,
++            EGL_NONE,
++        };
++        EGLSurface pbuffer = m_createPbuffer(
++            m_display, EGL_IOSURFACE_ANGLE, reinterpret_cast<EGLClientBuffer>(surface), m_config,
++            pbufferAttributes);
++        if (pbuffer == EGL_NO_SURFACE) {
++            GFXSTREAM_WARNING("Could not create EGL IOSurface pbuffer (error 0x%x)",
++                              s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
++            CFRelease(surface);
++            return false;
++        }
++
++        slot.surface = surface;
++        slot.pbuffer = pbuffer;
++        slot.width = width;
++        slot.height = height;
++        slot.allocatedBytes = allocatedBytes;
++        m_residentBytes += allocatedBytes;
++        if (bumpGeneration) {
++            slot.generation = sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed);
++        }
++        return true;
++    }
++
++    void replyNoFrame(mm_surface_server_event_t event) {
++        if (m_server == nullptr || event.reply_port == MACH_PORT_NULL) {
++            return;
++        }
++        (void)mm_surface_server_reply(m_server, &event, MM_SURFACE_RESULT_NO_FRAME,
++                                       MACH_PORT_NULL, nullptr);
++    }
++
++    void processEvent(const mm_surface_server_event_t& event) {
++        if (event.kind == MM_SURFACE_SERVER_EVENT_ACK) {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (event.slot >= m_slots.size()) {
++                return;
++            }
++            Slot& slot = m_slots[event.slot];
++            if (slot.state == SlotState::Leased && slot.peerPid == event.peer.pid &&
++                slot.generation == event.generation && slot.sequence == event.sequence) {
++                slot.state = SlotState::Free;
++                slot.peerPid = 0;
++                m_wakeup.notify_one();
++            }
++            return;
++        }
++
++        if (event.kind != MM_SURFACE_SERVER_EVENT_REQUEST) {
++            return;
++        }
++
++        std::optional<mm_surface_server_event_t> reject;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (m_pendingRequest.valid) {
++                reject = event;
++            } else {
++                size_t freeSlot = m_slots.size();
++                for (size_t index = 0; index < m_slots.size(); ++index) {
++                    if (m_slots[index].state == SlotState::Free) {
++                        freeSlot = index;
++                        break;
++                    }
++                }
++                if (freeSlot == m_slots.size()) {
++                    ++m_allSlotsLeasedSkips;
++                    reject = event;
++                } else {
++                    m_slots[freeSlot].state = SlotState::Producing;
++                    m_pendingRequest.event = event;
++                    m_pendingRequest.slot = freeSlot;
++                    m_pendingRequest.deadline =
++                        std::chrono::steady_clock::now() + std::chrono::milliseconds(kRequestTimeoutMs);
++                    m_pendingRequest.valid = true;
++                    m_wakeup.notify_one();
++                }
++            }
++        }
++        if (reject.has_value()) {
++            replyNoFrame(*reject);
++        }
++    }
++
++    void pollFences() {
++        std::vector<PendingFence> ready;
++        const auto now = std::chrono::steady_clock::now();
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            for (auto it = m_fences.begin(); it != m_fences.end();) {
++                const EGLint result = s_egl.eglClientWaitSyncKHR(
++                    m_display, it->fence, 0, static_cast<EGLTimeKHR>(0));
++                if (result == EGL_CONDITION_SATISFIED_KHR) {
++                    ready.push_back(*it);
++                    it = m_fences.erase(it);
++                    continue;
++                }
++                if (result == EGL_FALSE || now >= it->deadline) {
++                    // Reply once so the host request cannot remain blocked,
++                    // but retain the fence and its slot.  Until EGL confirms
++                    // completion, recycling the IOSurface could race ANGLE's
++                    // GPU write.  The slot is therefore quarantined and will
++                    // only return to Free after a later signalled poll.
++                    if (!it->noFrameReplied) {
++                        PendingFence& fence = *it;
++                        fence.noFrameReplied = true;
++                        if (result == EGL_FALSE) {
++                            ++m_fenceFailures;
++                        }
++                        if (now >= it->deadline) {
++                            ++m_fenceTimeouts;
++                        }
++                        m_slots[fence.slot].state = SlotState::Quarantined;
++                        const mm_surface_server_event_t event = fence.event;
++                        // The transport call is made below, outside the lock.
++                        // A copy is kept in the local list only for this reply.
++                        fence.event.reply_port = MACH_PORT_NULL;
++                        m_quarantinedReplies.push_back(event);
++                    }
++                    ++it;
++                    continue;
++                }
++                ++it;
++            }
++        }
++
++        for (PendingFence& fence : ready) {
++            publish(fence);
++        }
++        std::vector<mm_surface_server_event_t> replies;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            replies.swap(m_quarantinedReplies);
++        }
++        for (mm_surface_server_event_t& event : replies) {
++            replyNoFrame(event);
++        }
++    }
++
++    void expirePendingRequest() {
++        std::optional<mm_surface_server_event_t> expired;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (m_pendingRequest.valid &&
++                std::chrono::steady_clock::now() >= m_pendingRequest.deadline) {
++                expired = m_pendingRequest.event;
++                m_slots[m_pendingRequest.slot].state = SlotState::Free;
++                m_pendingRequest.valid = false;
++            }
++        }
++        if (expired.has_value()) {
++            replyNoFrame(*expired);
++        }
++    }
++
++    void publish(PendingFence& fence) {
++        if (fence.fence != EGL_NO_SYNC_KHR) {
++            s_egl.eglDestroySyncKHR(m_display, fence.fence);
++            fence.fence = EGL_NO_SYNC_KHR;
++        }
++
++        if (fence.noFrameReplied) {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_slots[fence.slot].state = SlotState::Free;
++            m_slots[fence.slot].peerPid = 0;
++            return;
++        }
++
++        mach_port_t surfacePort = IOSurfaceCreateMachPort(m_slots[fence.slot].surface);
++        if (surfacePort == MACH_PORT_NULL) {
++            replyNoFrame(fence.event);
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_slots[fence.slot].state = SlotState::Free;
++            return;
++        }
++
++        const pid_t peerPid = fence.event.peer.pid;
++        const mm_surface_result_t result = mm_surface_server_reply(
++            m_server, &fence.event, MM_SURFACE_RESULT_OK, surfacePort, &fence.metadata);
++        (void)mach_port_deallocate(mach_task_self(), surfacePort);
++
++        bool shouldLogStats = false;
++        uint64_t publishedFrames = 0;
++        uint64_t gpuCopies = 0;
++        uint64_t gpuCopyBytes = 0;
++        uint64_t fenceTimeouts = 0;
++        uint64_t fenceFailures = 0;
++        uint64_t allSlotsLeasedSkips = 0;
++        uint64_t residentBytes = 0;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            Slot& slot = m_slots[fence.slot];
++            if (result == MM_SURFACE_RESULT_OK) {
++                slot.state = SlotState::Leased;
++                slot.peerPid = peerPid;
++                slot.sequence = fence.metadata.sequence;
++                ++m_publishedFrames;
++                if (m_publishedFrames == 1 || m_publishedFrames % 240 == 0) {
++                    shouldLogStats = true;
++                    publishedFrames = m_publishedFrames;
++                    gpuCopies = m_gpuCopies;
++                    gpuCopyBytes = m_gpuCopyBytes;
++                    fenceTimeouts = m_fenceTimeouts;
++                    fenceFailures = m_fenceFailures;
++                    allSlotsLeasedSkips = m_allSlotsLeasedSkips;
++                    residentBytes = m_residentBytes;
++                }
++            } else {
++                slot.state = SlotState::Free;
++                slot.peerPid = 0;
++            }
++        }
++        if (shouldLogStats) {
++            GFXSTREAM_INFO(
++                "MeoMeoPlayer IOSurface transport: published=%llu gpu_copies=%llu "
++                "gpu_copy_bytes=%llu fence_timeouts=%llu fence_failures=%llu "
++                "all_slots_leased=%llu resident_iosurface_bytes=%llu "
++                "cpu_readback_bytes=0",
++                static_cast<unsigned long long>(publishedFrames),
++                static_cast<unsigned long long>(gpuCopies),
++                static_cast<unsigned long long>(gpuCopyBytes),
++                static_cast<unsigned long long>(fenceTimeouts),
++                static_cast<unsigned long long>(fenceFailures),
++                static_cast<unsigned long long>(allSlotsLeasedSkips),
++                static_cast<unsigned long long>(residentBytes));
++        }
++    }
++
++    void workerLoop() {
++        while (true) {
++            mm_surface_server_event_t event{};
++            if (!m_stopping.load(std::memory_order_acquire)) {
++                const mm_surface_result_t result =
++                    mm_surface_server_receive(m_server, kReceivePollMs, &event);
++                if (result == MM_SURFACE_RESULT_OK) {
++                    processEvent(event);
++                }
++            }
++
++            pollFences();
++            expirePendingRequest();
++
++            std::unique_lock<std::mutex> lock(m_mutex);
++            if (m_stopping.load(std::memory_order_acquire)) {
++                break;
++            }
++            m_wakeup.wait_for(lock, std::chrono::milliseconds(kReceivePollMs));
++        }
++    }
++
++    EGLDisplay m_display = EGL_NO_DISPLAY;
++    EGLContext m_context = EGL_NO_CONTEXT;
++    uint32_t m_width = 0;
++    uint32_t m_height = 0;
++    std::string m_serviceName;
++    EGLConfig m_config = EGL_NO_CONFIG_KHR;
++    EGLint m_textureTarget = EGL_TEXTURE_RECTANGLE_ANGLE;
++    PFNEGLCREATEPBUFFERFROMCLIENTBUFFERPROC m_createPbuffer = nullptr;
++    mm_surface_server_t* m_server = nullptr;
++    std::array<Slot, kSlotCount> m_slots{};
++    std::deque<PendingFence> m_fences;
++    PendingRequest m_pendingRequest;
++    uint64_t m_poolGeneration = 0;
++    std::atomic_uint_fast64_t m_nextSequence{0};
++    uint64_t m_residentBytes = 0;
++    uint64_t m_gpuCopies = 0;
++    uint64_t m_gpuCopyBytes = 0;
++    uint64_t m_fenceTimeouts = 0;
++    uint64_t m_fenceFailures = 0;
++    uint64_t m_allSlotsLeasedSkips = 0;
++    uint64_t m_publishedFrames = 0;
++    std::mutex m_mutex;
++    std::condition_variable m_wakeup;
++    std::thread m_worker;
++    std::atomic_bool m_stopping = false;
++    std::vector<mm_surface_server_event_t> m_quarantinedReplies;
++};
++
++std::unique_ptr<MeoMeoIOSurfaceCapture> MeoMeoIOSurfaceCapture::Create(
++    EGLDisplay display, EGLContext context, uint32_t width, uint32_t height,
++    const char* serviceName) {
++    if (serviceName == nullptr || serviceName[0] == '\0') {
++        return nullptr;
++    }
++    auto impl = std::make_unique<Impl>(display, context, width, height, serviceName);
++    if (!impl->initialize()) {
++        return nullptr;
++    }
++    return std::unique_ptr<MeoMeoIOSurfaceCapture>(
++        new MeoMeoIOSurfaceCapture(std::move(impl)));
++}
++
++MeoMeoIOSurfaceCapture::MeoMeoIOSurfaceCapture(std::unique_ptr<Impl> impl)
++    : m_impl(std::move(impl)) {}
++
++MeoMeoIOSurfaceCapture::~MeoMeoIOSurfaceCapture() = default;
++
++bool MeoMeoIOSurfaceCapture::submit(ColorBufferGl* colorBuffer) {
++    return m_impl != nullptr && m_impl->submit(colorBuffer);
++}
++
++}  // namespace gl
++}  // namespace host
++}  // namespace gfxstream
+--- /dev/null
++++ b/hardware/google/gfxstream/host/meomeo_iosurface_capture.h
+@@ -0,0 +1,55 @@
++// Copyright 2026 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++
++#pragma once
++
++#include <EGL/egl.h>
++
++#include <cstdint>
++#include <memory>
++
++namespace gfxstream {
++namespace host {
++namespace gl {
++
++class ColorBufferGl;
++
++// Opt-in native display producer for macOS.  A producer request reserves one
++// slot, ColorBufferGl performs one GPU blit into its IOSurface-backed pbuffer,
++// and a worker publishes the Mach send right only after an EGL fence signals.
++// The class is deliberately independent of the normal screenshot/readback
++// callbacks so the legacy path remains available as a fallback.
++class MeoMeoIOSurfaceCapture {
++   public:
++    static std::unique_ptr<MeoMeoIOSurfaceCapture> Create(EGLDisplay display,
++                                                         EGLContext context,
++                                                         uint32_t width,
++                                                         uint32_t height,
++                                                         const char* serviceName);
++
++    ~MeoMeoIOSurfaceCapture();
++
++    MeoMeoIOSurfaceCapture(const MeoMeoIOSurfaceCapture&) = delete;
++    MeoMeoIOSurfaceCapture& operator=(const MeoMeoIOSurfaceCapture&) = delete;
++
++    // Schedules a demanded frame.  This function never reads pixels on the
++    // CPU and returns false when the host has not requested a frame or when
++    // all three bounded slots are leased/in flight.
++    bool submit(ColorBufferGl* colorBuffer);
++
++   private:
++    class Impl;
++
++    explicit MeoMeoIOSurfaceCapture(std::unique_ptr<Impl> impl);
++
++    std::unique_ptr<Impl> m_impl;
++};
++
++}  // namespace gl
++}  // namespace host
++}  // namespace gfxstream
+--- /dev/null
++++ b/hardware/google/gfxstream/host/meomeo_surface_transport.c
+@@ -0,0 +1,794 @@
++#include "MeoMeoSurfaceTransport.h"
++
++#include <bsm/libbsm.h>
++#include <servers/bootstrap.h>
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <mach/mach_error.h>
++#include <mach/message.h>
++#include <mach/mach_time.h>
++
++#include <errno.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdatomic.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#define MM_SURFACE_MSG_REQUEST ((mach_msg_id_t)0x4d4d5351) /* MMSQ */
++#define MM_SURFACE_MSG_REPLY ((mach_msg_id_t)0x4d4d5352)   /* MMSR */
++#define MM_SURFACE_MSG_ACK ((mach_msg_id_t)0x4d4d5341)     /* M M S A */
++
++#define MM_SURFACE_DEFAULT_SEND_TIMEOUT_MS 100u
++
++typedef struct mm_surface_request_message {
++    mach_msg_header_t header;
++    uint32_t protocol_version;
++    uint32_t message_type;
++    uint64_t request_id;
++} mm_surface_request_message_t;
++
++typedef struct mm_surface_ack_message {
++    mach_msg_header_t header;
++    uint32_t protocol_version;
++    uint32_t message_type;
++    uint32_t slot;
++    uint32_t reserved;
++    uint64_t generation;
++    uint64_t sequence;
++} mm_surface_ack_message_t;
++
++typedef struct mm_surface_reply_message {
++    mach_msg_header_t header;
++    mach_msg_body_t body;
++    mach_msg_port_descriptor_t surface;
++    uint32_t protocol_version;
++    uint32_t message_type;
++    int32_t status;
++    uint32_t reserved;
++    uint64_t request_id;
++    mm_surface_metadata_t metadata;
++} mm_surface_reply_message_t;
++
++typedef union mm_surface_receive_storage {
++    uint8_t bytes[MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE + sizeof(mach_msg_max_trailer_t) + 16u];
++    max_align_t alignment;
++} mm_surface_receive_storage_t;
++
++struct mm_surface_server {
++    mach_port_t receive_port;
++    mach_port_t bootstrap_port;
++    uid_t expected_client_euid;
++    pid_t expected_client_pid;
++    bool registered;
++    bool has_send_right;
++    char service_name[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME];
++};
++
++struct mm_surface_client {
++    mach_port_t server_port;
++    mach_port_t bootstrap_port;
++    uid_t expected_server_euid;
++    pid_t expected_server_pid;
++    uint64_t request_nonce;
++    atomic_uint_fast64_t request_counter;
++};
++
++static bool mm_service_name_copy(
++    const char *source,
++    char destination[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME]) {
++    if (source == NULL || destination == NULL || source[0] == '\0') {
++        return false;
++    }
++
++    size_t length = strnlen(source, MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME);
++    if (length == 0 || length >= MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME) {
++        return false;
++    }
++
++    memcpy(destination, source, length);
++    destination[length] = '\0';
++    return true;
++}
++
++static mach_port_t mm_effective_bootstrap_port(mach_port_t configured) {
++    return configured == MACH_PORT_NULL ? bootstrap_port : configured;
++}
++
++static uid_t mm_effective_euid(uid_t configured) {
++    return configured == MM_SURFACE_EUID_CURRENT ? geteuid() : configured;
++}
++
++static uint64_t mm_next_request_id(mm_surface_client_t *client) {
++    uint64_t counter = atomic_fetch_add_explicit(
++        &client->request_counter, 1u, memory_order_relaxed) + 1u;
++    uint64_t value = client->request_nonce ^ counter;
++    if (value == 0) {
++        value = counter == 0 ? 1 : counter;
++    }
++    return value;
++}
++
++static size_t mm_message_aligned_size(mach_msg_size_t size) {
++    return ((size_t)size + 3u) & ~((size_t)3u);
++}
++
++static bool mm_receive_audit(
++    const mm_surface_receive_storage_t *storage,
++    mach_msg_size_t message_size,
++    uid_t *out_euid,
++    pid_t *out_pid) {
++    if (storage == NULL || out_euid == NULL || out_pid == NULL) {
++        return false;
++    }
++
++    size_t offset = mm_message_aligned_size(message_size);
++    if (offset + sizeof(mach_msg_audit_trailer_t) > sizeof(*storage)) {
++        return false;
++    }
++
++    const mach_msg_audit_trailer_t *trailer =
++        (const mach_msg_audit_trailer_t *)(storage->bytes + offset);
++    if (trailer->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
++        trailer->msgh_trailer_size < sizeof(mach_msg_audit_trailer_t)) {
++        return false;
++    }
++
++    *out_euid = audit_token_to_euid(trailer->msgh_audit);
++    *out_pid = audit_token_to_pid(trailer->msgh_audit);
++    return true;
++}
++
++static bool mm_message_body_is_bounded(const mach_msg_header_t *header) {
++    if (header == NULL) {
++        return false;
++    }
++    if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
++        return true;
++    }
++    if (header->msgh_size < sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t)) {
++        return false;
++    }
++
++    const mach_msg_body_t *body =
++        (const mach_msg_body_t *)((const uint8_t *)header + sizeof(mach_msg_header_t));
++    size_t body_bytes = header->msgh_size - sizeof(mach_msg_header_t) - sizeof(mach_msg_body_t);
++    if (body->msgh_descriptor_count > MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE /
++            sizeof(mach_msg_type_descriptor_t)) {
++        return false;
++    }
++
++    /*
++     * mach_msg_descriptor_t is a 16-byte union in the arm64 user ABI, while
++     * a port descriptor is only 12 bytes.  Counting every descriptor as the
++     * union size rejects valid messages containing a compact port descriptor.
++     * Walk the actual descriptor type and use its ABI size instead.  The
++     * payload following the descriptor list is intentionally permitted: the
++     * surface reply places its fixed metadata after the port descriptor.
++     */
++    const uint8_t *descriptor_bytes =
++        (const uint8_t *)body + sizeof(mach_msg_body_t);
++    size_t offset = 0;
++    for (mach_msg_size_t index = 0; index < body->msgh_descriptor_count; index++) {
++        if (offset + sizeof(mach_msg_type_descriptor_t) > body_bytes) {
++            return false;
++        }
++
++        const mach_msg_type_descriptor_t *descriptor =
++            (const mach_msg_type_descriptor_t *)(descriptor_bytes + offset);
++        size_t descriptor_size = 0;
++        switch (descriptor->type) {
++            case MACH_MSG_PORT_DESCRIPTOR:
++                descriptor_size = sizeof(mach_msg_port_descriptor_t);
++                break;
++            case MACH_MSG_OOL_DESCRIPTOR:
++                descriptor_size = sizeof(mach_msg_ool_descriptor_t);
++                break;
++            case MACH_MSG_OOL_PORTS_DESCRIPTOR:
++                descriptor_size = sizeof(mach_msg_ool_ports_descriptor_t);
++                break;
++            case MACH_MSG_GUARDED_PORT_DESCRIPTOR:
++                descriptor_size = sizeof(mach_msg_guarded_port_descriptor_t);
++                break;
++            default:
++                return false;
++        }
++        if (offset + descriptor_size > body_bytes) {
++            return false;
++        }
++        offset += descriptor_size;
++    }
++    return true;
++}
++
++static void mm_destroy_received_message(
++    mm_surface_receive_storage_t *storage,
++    bool message_size_is_bounded) {
++    if (storage == NULL) {
++        return;
++    }
++
++    mach_msg_header_t *header = (mach_msg_header_t *)storage->bytes;
++    if (message_size_is_bounded &&
++        header->msgh_size >= sizeof(mach_msg_header_t) &&
++        header->msgh_size <= MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE &&
++        mm_message_body_is_bounded(header)) {
++        mach_msg_destroy(header);
++        return;
++    }
++
++    /*
++     * An oversized or structurally unbounded message is never handed to
++     * mach_msg_destroy(), because it could make that routine walk beyond our
++     * fixed receive buffer.  The local header port is the destination receive
++     * port and must never be released here.  Only the received remote right
++     * (normally a send-once reply right) belongs to this message.
++     */
++    if (header->msgh_remote_port != MACH_PORT_NULL &&
++        MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_NONE) {
++        (void)mach_port_deallocate(mach_task_self(), header->msgh_remote_port);
++    }
++}
++
++static mm_surface_result_t mm_send_result(kern_return_t result) {
++    switch (result) {
++        case KERN_SUCCESS:
++            return MM_SURFACE_RESULT_OK;
++        case MACH_SEND_TIMED_OUT:
++            return MM_SURFACE_RESULT_TIMEOUT;
++        case MACH_SEND_INTERRUPTED:
++            return MM_SURFACE_RESULT_INTERRUPTED;
++        case MACH_SEND_INVALID_DEST:
++        case MACH_SEND_INVALID_REPLY:
++        case MACH_SEND_INVALID_RIGHT:
++            return MM_SURFACE_RESULT_DISCONNECTED;
++        default:
++            return MM_SURFACE_RESULT_SEND_ERROR;
++    }
++}
++
++static mm_surface_result_t mm_receive_result(kern_return_t result) {
++    switch (result) {
++        case KERN_SUCCESS:
++            return MM_SURFACE_RESULT_OK;
++        case MACH_RCV_TIMED_OUT:
++            return MM_SURFACE_RESULT_TIMEOUT;
++        case MACH_RCV_INTERRUPTED:
++            return MM_SURFACE_RESULT_INTERRUPTED;
++        case MACH_RCV_INVALID_NAME:
++        case MACH_RCV_PORT_DIED:
++        case MACH_RCV_INVALID_NOTIFY:
++            return MM_SURFACE_RESULT_DISCONNECTED;
++        default:
++            return MM_SURFACE_RESULT_RECEIVE_ERROR;
++    }
++}
++
++static void mm_clear_event(mm_surface_server_event_t *event) {
++    if (event != NULL) {
++        memset(event, 0, sizeof(*event));
++    }
++}
++
++static void mm_destroy_send_once_right(mach_port_t port) {
++    if (port != MACH_PORT_NULL) {
++        (void)mach_port_deallocate(mach_task_self(), port);
++    }
++}
++
++static void mm_destroy_receive_port(mach_port_t port, mach_port_delta_t send_refs) {
++    if (port != MACH_PORT_NULL) {
++        /* mach_port_destruct takes a signed delta; a positive count here is
++           the number of send-right urefs we created and must release. */
++        (void)mach_port_destruct(mach_task_self(), port, -send_refs, 0);
++    }
++}
++
++static kern_return_t mm_bootstrap_register(
++    mach_port_t bootstrap,
++    name_t service_name,
++    mach_port_t service_port) {
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++    kern_return_t result = bootstrap_register(bootstrap, service_name, service_port);
++#pragma clang diagnostic pop
++    return result;
++}
++
++mm_surface_result_t mm_surface_server_create(
++    const mm_surface_server_config_t *config,
++    mm_surface_server_t **out_server) {
++    if (config == NULL || out_server == NULL ||
++        !mm_service_name_copy(config->service_name, (char[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME]){0})) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++
++    mm_surface_server_t *server = calloc(1, sizeof(*server));
++    if (server == NULL) {
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    if (!mm_service_name_copy(config->service_name, server->service_name)) {
++        free(server);
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++
++    server->bootstrap_port = mm_effective_bootstrap_port(config->bootstrap_port);
++    server->expected_client_euid = mm_effective_euid(config->expected_client_euid);
++    server->expected_client_pid = config->expected_client_pid;
++    server->receive_port = MACH_PORT_NULL;
++
++    kern_return_t result = mach_port_allocate(
++        mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &server->receive_port);
++    if (result != KERN_SUCCESS) {
++        free(server);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++
++    result = mach_port_insert_right(
++        mach_task_self(),
++        server->receive_port,
++        server->receive_port,
++        MACH_MSG_TYPE_MAKE_SEND);
++    if (result != KERN_SUCCESS) {
++        mm_destroy_receive_port(server->receive_port, 1);
++        free(server);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    server->has_send_right = true;
++
++    name_t bootstrap_name = {0};
++    memcpy(bootstrap_name, server->service_name, strlen(server->service_name) + 1u);
++    result = mm_bootstrap_register(server->bootstrap_port, bootstrap_name, server->receive_port);
++    if (result != BOOTSTRAP_SUCCESS) {
++        mm_destroy_receive_port(server->receive_port, server->has_send_right ? 1 : 0);
++        free(server);
++        return result == BOOTSTRAP_NAME_IN_USE
++                   ? MM_SURFACE_RESULT_SERVICE_UNAVAILABLE
++                   : MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++
++    server->registered = true;
++    *out_server = server;
++    return MM_SURFACE_RESULT_OK;
++}
++
++void mm_surface_server_destroy(mm_surface_server_t *server) {
++    if (server == NULL) {
++        return;
++    }
++
++    if (server->registered) {
++        name_t bootstrap_name = {0};
++        memcpy(bootstrap_name, server->service_name, strlen(server->service_name) + 1u);
++        (void)mm_bootstrap_register(server->bootstrap_port, bootstrap_name, MACH_PORT_NULL);
++    }
++
++    if (server->receive_port != MACH_PORT_NULL) {
++        mm_destroy_receive_port(server->receive_port, server->has_send_right ? 1 : 0);
++    }
++    free(server);
++}
++
++mach_port_t mm_surface_server_receive_port(const mm_surface_server_t *server) {
++    return server == NULL ? MACH_PORT_NULL : server->receive_port;
++}
++
++mm_surface_result_t mm_surface_server_receive(
++    mm_surface_server_t *server,
++    uint32_t timeout_ms,
++    mm_surface_server_event_t *out_event) {
++    if (server == NULL || out_event == NULL || server->receive_port == MACH_PORT_NULL) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    mm_clear_event(out_event);
++
++    mm_surface_receive_storage_t storage = {0};
++    kern_return_t result = mach_msg(
++        (mach_msg_header_t *)storage.bytes,
++        MACH_RCV_MSG |
++            MACH_RCV_TIMEOUT |
++            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
++            MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
++        0,
++        sizeof(storage),
++        server->receive_port,
++        timeout_ms,
++        MACH_PORT_NULL);
++    if (result != KERN_SUCCESS) {
++        return mm_receive_result(result);
++    }
++
++    mach_msg_header_t *header = (mach_msg_header_t *)storage.bytes;
++    bool bounded = header->msgh_size <= MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE;
++    if (!bounded || header->msgh_size < sizeof(mach_msg_header_t) ||
++        !mm_message_body_is_bounded(header)) {
++        mm_destroy_received_message(&storage, false);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++
++    uid_t peer_euid = (uid_t)-1;
++    pid_t peer_pid = -1;
++    if (!mm_receive_audit(&storage, header->msgh_size, &peer_euid, &peer_pid)) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++    if (peer_euid != server->expected_client_euid ||
++        (server->expected_client_pid != 0 && peer_pid != server->expected_client_pid)) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_NOT_AUTHORIZED;
++    }
++
++    if (header->msgh_id == MM_SURFACE_MSG_REQUEST) {
++        if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
++            header->msgh_size != sizeof(mm_surface_request_message_t) ||
++            MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND_ONCE ||
++            header->msgh_remote_port == MACH_PORT_NULL) {
++            mm_destroy_received_message(&storage, true);
++            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++        }
++
++        const mm_surface_request_message_t *message =
++            (const mm_surface_request_message_t *)storage.bytes;
++        if (message->protocol_version != MM_SURFACE_TRANSPORT_PROTOCOL_VERSION ||
++            message->message_type != MM_SURFACE_MSG_REQUEST || message->request_id == 0) {
++            mm_destroy_received_message(&storage, true);
++            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++        }
++
++        out_event->kind = MM_SURFACE_SERVER_EVENT_REQUEST;
++        out_event->peer.euid = peer_euid;
++        out_event->peer.pid = peer_pid;
++        out_event->request_id = message->request_id;
++        out_event->reply_port = header->msgh_remote_port;
++        return MM_SURFACE_RESULT_OK;
++    }
++
++    if (header->msgh_id == MM_SURFACE_MSG_ACK) {
++        if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
++            header->msgh_size != sizeof(mm_surface_ack_message_t) ||
++            header->msgh_remote_port != MACH_PORT_NULL ||
++            MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_NONE) {
++            mm_destroy_received_message(&storage, true);
++            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++        }
++
++        const mm_surface_ack_message_t *message =
++            (const mm_surface_ack_message_t *)storage.bytes;
++        if (message->protocol_version != MM_SURFACE_TRANSPORT_PROTOCOL_VERSION ||
++            message->message_type != MM_SURFACE_MSG_ACK || message->generation == 0 ||
++            message->sequence == 0) {
++            mm_destroy_received_message(&storage, true);
++            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++        }
++
++        out_event->kind = MM_SURFACE_SERVER_EVENT_ACK;
++        out_event->peer.euid = peer_euid;
++        out_event->peer.pid = peer_pid;
++        out_event->slot = message->slot;
++        out_event->generation = message->generation;
++        out_event->sequence = message->sequence;
++        return MM_SURFACE_RESULT_OK;
++    }
++
++    mm_destroy_received_message(&storage, true);
++    return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++}
++
++mm_surface_result_t mm_surface_server_reply(
++    mm_surface_server_t *server,
++    mm_surface_server_event_t *event,
++    mm_surface_result_t status,
++    mach_port_t surface_send_right,
++    const mm_surface_metadata_t *metadata) {
++    if (server == NULL || event == NULL || event->kind != MM_SURFACE_SERVER_EVENT_REQUEST ||
++        event->reply_port == MACH_PORT_NULL) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    if (status == MM_SURFACE_RESULT_OK &&
++        (surface_send_right == MACH_PORT_NULL || metadata == NULL)) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    if (status != MM_SURFACE_RESULT_OK && surface_send_right != MACH_PORT_NULL) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++
++    mm_surface_reply_message_t message = {0};
++    message.header.msgh_bits =
++        MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
++    message.header.msgh_size = sizeof(message);
++    message.header.msgh_remote_port = event->reply_port;
++    message.header.msgh_local_port = MACH_PORT_NULL;
++    message.header.msgh_id = MM_SURFACE_MSG_REPLY;
++    message.body.msgh_descriptor_count = surface_send_right == MACH_PORT_NULL ? 0u : 1u;
++    if (surface_send_right != MACH_PORT_NULL) {
++        message.surface.name = surface_send_right;
++        message.surface.disposition = MACH_MSG_TYPE_COPY_SEND;
++        message.surface.type = MACH_MSG_PORT_DESCRIPTOR;
++        message.metadata = *metadata;
++    }
++    message.protocol_version = MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
++    message.message_type = MM_SURFACE_MSG_REPLY;
++    message.status = (int32_t)status;
++    message.request_id = event->request_id;
++
++    kern_return_t result = mach_msg(
++        &message.header,
++        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
++        message.header.msgh_size,
++        0,
++        MACH_PORT_NULL,
++        MM_SURFACE_DEFAULT_SEND_TIMEOUT_MS,
++        MACH_PORT_NULL);
++
++    /* MOVE_SEND_ONCE is consumed by a successful send.  On failure dispose of
++       the still-local right; deallocation is harmless if the kernel already
++       destroyed it while reporting an invalid destination. */
++    if (result != KERN_SUCCESS) {
++        mm_destroy_send_once_right(event->reply_port);
++    }
++    event->reply_port = MACH_PORT_NULL;
++
++    if (result != KERN_SUCCESS) {
++        return mm_send_result(result);
++    }
++    return MM_SURFACE_RESULT_OK;
++}
++
++mm_surface_result_t mm_surface_client_create(
++    const mm_surface_client_config_t *config,
++    mm_surface_client_t **out_client) {
++    if (config == NULL || out_client == NULL || config->expected_server_pid <= 0) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++
++    mm_surface_client_t *client = calloc(1, sizeof(*client));
++    if (client == NULL) {
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    client->bootstrap_port = mm_effective_bootstrap_port(config->bootstrap_port);
++    client->expected_server_pid = config->expected_server_pid;
++    client->expected_server_euid = mm_effective_euid(config->expected_server_euid);
++    client->server_port = MACH_PORT_NULL;
++
++    if (!mm_service_name_copy(config->service_name,
++                              (char[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME]){0})) {
++        free(client);
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    name_t bootstrap_name = {0};
++    size_t name_length = strnlen(config->service_name, sizeof(bootstrap_name) - 1u);
++    memcpy(bootstrap_name, config->service_name, name_length);
++    bootstrap_name[name_length] = '\0';
++
++    kern_return_t result = bootstrap_look_up(
++        client->bootstrap_port, bootstrap_name, &client->server_port);
++    if (result != BOOTSTRAP_SUCCESS) {
++        free(client);
++        return MM_SURFACE_RESULT_SERVICE_UNAVAILABLE;
++    }
++
++    arc4random_buf(&client->request_nonce, sizeof(client->request_nonce));
++    if (client->request_nonce == 0) {
++        client->request_nonce = ((uint64_t)mach_absolute_time() << 1u) ^ (uint64_t)getpid();
++    }
++    atomic_init(&client->request_counter, 0u);
++    *out_client = client;
++    return MM_SURFACE_RESULT_OK;
++}
++
++void mm_surface_client_destroy(mm_surface_client_t *client) {
++    if (client == NULL) {
++        return;
++    }
++    if (client->server_port != MACH_PORT_NULL) {
++        (void)mach_port_deallocate(mach_task_self(), client->server_port);
++    }
++    free(client);
++}
++
++static mm_surface_result_t mm_client_receive_reply(
++    mm_surface_client_t *client,
++    mach_port_t reply_port,
++    uint64_t expected_request_id,
++    uint32_t timeout_ms,
++    mm_surface_frame_t *out_frame) {
++    mm_surface_receive_storage_t storage = {0};
++    kern_return_t result = mach_msg(
++        (mach_msg_header_t *)storage.bytes,
++        MACH_RCV_MSG |
++            MACH_RCV_TIMEOUT |
++            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
++            MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
++        0,
++        sizeof(storage),
++        reply_port,
++        timeout_ms,
++        MACH_PORT_NULL);
++    if (result != KERN_SUCCESS) {
++        return mm_receive_result(result);
++    }
++
++    mach_msg_header_t *header = (mach_msg_header_t *)storage.bytes;
++    bool bounded = header->msgh_size <= MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE;
++    if (!bounded || header->msgh_size != sizeof(mm_surface_reply_message_t) ||
++        !mm_message_body_is_bounded(header)) {
++        mm_destroy_received_message(&storage, false);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++
++    uid_t peer_euid = (uid_t)-1;
++    pid_t peer_pid = -1;
++    if (!mm_receive_audit(&storage, header->msgh_size, &peer_euid, &peer_pid)) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++    if (peer_euid != client->expected_server_euid || peer_pid != client->expected_server_pid) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_NOT_AUTHORIZED;
++    }
++
++    const mm_surface_reply_message_t *message =
++        (const mm_surface_reply_message_t *)storage.bytes;
++    if (header->msgh_id != MM_SURFACE_MSG_REPLY ||
++        message->protocol_version != MM_SURFACE_TRANSPORT_PROTOCOL_VERSION ||
++        message->message_type != MM_SURFACE_MSG_REPLY ||
++        message->request_id != expected_request_id ||
++        message->status < MM_SURFACE_RESULT_OK ||
++        message->status > MM_SURFACE_RESULT_INTERNAL_ERROR ||
++        message->body.msgh_descriptor_count > 1u) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++
++    mm_surface_result_t status = (mm_surface_result_t)message->status;
++    if (status != MM_SURFACE_RESULT_OK) {
++        if (message->body.msgh_descriptor_count != 0u) {
++            mm_destroy_received_message(&storage, true);
++            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++        }
++        return status;
++    }
++    if (message->body.msgh_descriptor_count != 1u ||
++        message->surface.type != MACH_MSG_PORT_DESCRIPTOR ||
++        !MACH_MSG_TYPE_PORT_ANY_SEND(message->surface.disposition) ||
++        message->surface.name == MACH_PORT_NULL || message->metadata.width == 0 ||
++        message->metadata.height == 0 ||
++        (uint64_t)message->metadata.bytes_per_row <
++            (uint64_t)message->metadata.width * 4u) {
++        mm_destroy_received_message(&storage, true);
++        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
++    }
++
++    IOSurfaceRef surface = IOSurfaceLookupFromMachPort(message->surface.name);
++    (void)mach_port_deallocate(mach_task_self(), message->surface.name);
++    if (surface == NULL) {
++        return MM_SURFACE_RESULT_SURFACE_ERROR;
++    }
++
++    out_frame->surface = surface;
++    out_frame->metadata = message->metadata;
++    out_frame->request_id = message->request_id;
++    return MM_SURFACE_RESULT_OK;
++}
++
++mm_surface_result_t mm_surface_client_request(
++    mm_surface_client_t *client,
++    uint32_t timeout_ms,
++    mm_surface_frame_t *out_frame) {
++    if (client == NULL || out_frame == NULL || client->server_port == MACH_PORT_NULL) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    memset(out_frame, 0, sizeof(*out_frame));
++
++    mach_port_t reply_port = MACH_PORT_NULL;
++    kern_return_t result = mach_port_allocate(
++        mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port);
++    if (result != KERN_SUCCESS) {
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++
++    uint64_t request_id = mm_next_request_id(client);
++    mm_surface_request_message_t message = {0};
++    message.header.msgh_bits =
++        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
++    message.header.msgh_size = sizeof(message);
++    message.header.msgh_remote_port = client->server_port;
++    message.header.msgh_local_port = reply_port;
++    message.header.msgh_id = MM_SURFACE_MSG_REQUEST;
++    message.protocol_version = MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
++    message.message_type = MM_SURFACE_MSG_REQUEST;
++    message.request_id = request_id;
++
++    result = mach_msg(
++        &message.header,
++        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
++        message.header.msgh_size,
++        0,
++        MACH_PORT_NULL,
++        timeout_ms,
++        MACH_PORT_NULL);
++    if (result != KERN_SUCCESS) {
++        mm_destroy_receive_port(reply_port, 0);
++        return mm_send_result(result);
++    }
++
++    mm_surface_result_t receive_result = mm_client_receive_reply(
++        client, reply_port, request_id, timeout_ms, out_frame);
++    mm_destroy_receive_port(reply_port, 0);
++    return receive_result;
++}
++
++mm_surface_result_t mm_surface_client_ack(
++    mm_surface_client_t *client,
++    const mm_surface_metadata_t *metadata,
++    uint32_t timeout_ms) {
++    if (client == NULL || metadata == NULL || client->server_port == MACH_PORT_NULL ||
++        metadata->generation == 0 || metadata->sequence == 0) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++
++    mm_surface_ack_message_t message = {0};
++    message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_PORT_NONE);
++    message.header.msgh_size = sizeof(message);
++    message.header.msgh_remote_port = client->server_port;
++    message.header.msgh_local_port = MACH_PORT_NULL;
++    message.header.msgh_id = MM_SURFACE_MSG_ACK;
++    message.protocol_version = MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
++    message.message_type = MM_SURFACE_MSG_ACK;
++    message.slot = metadata->slot;
++    message.generation = metadata->generation;
++    message.sequence = metadata->sequence;
++
++    kern_return_t result = mach_msg(
++        &message.header,
++        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
++        message.header.msgh_size,
++        0,
++        MACH_PORT_NULL,
++        timeout_ms,
++        MACH_PORT_NULL);
++    return mm_send_result(result);
++}
++
++void mm_surface_frame_release(mm_surface_frame_t *frame) {
++    if (frame == NULL) {
++        return;
++    }
++    if (frame->surface != NULL) {
++        CFRelease(frame->surface);
++    }
++    memset(frame, 0, sizeof(*frame));
++}
++
++const char *mm_surface_result_string(mm_surface_result_t result) {
++    switch (result) {
++        case MM_SURFACE_RESULT_OK:
++            return "ok";
++        case MM_SURFACE_RESULT_NO_FRAME:
++            return "no-frame";
++        case MM_SURFACE_RESULT_TIMEOUT:
++            return "timeout";
++        case MM_SURFACE_RESULT_INTERRUPTED:
++            return "interrupted";
++        case MM_SURFACE_RESULT_DISCONNECTED:
++            return "disconnected";
++        case MM_SURFACE_RESULT_INVALID_ARGUMENT:
++            return "invalid-argument";
++        case MM_SURFACE_RESULT_NOT_AUTHORIZED:
++            return "not-authorized";
++        case MM_SURFACE_RESULT_PROTOCOL_ERROR:
++            return "protocol-error";
++        case MM_SURFACE_RESULT_SERVICE_UNAVAILABLE:
++            return "service-unavailable";
++        case MM_SURFACE_RESULT_SEND_ERROR:
++            return "send-error";
++        case MM_SURFACE_RESULT_RECEIVE_ERROR:
++            return "receive-error";
++        case MM_SURFACE_RESULT_SURFACE_ERROR:
++            return "surface-error";
++        case MM_SURFACE_RESULT_INTERNAL_ERROR:
++            return "internal-error";
++    }
++    return "unknown";
++}
+--- /dev/null
++++ b/hardware/google/gfxstream/host/meomeo_surface_transport.h
+@@ -0,0 +1,205 @@
++#ifndef MEO_MEO_SURFACE_TRANSPORT_H
++#define MEO_MEO_SURFACE_TRANSPORT_H
++
++/*
++ * Cross-process IOSurface transport for the native display path.
++ *
++ * The transport deliberately moves an IOSurface Mach send right rather than
++ * an IOSurfaceID.  The engine owns EGL/GPU synchronization and decides when a
++ * surface is ready.  This API only carries the already-ready surface and
++ * bounded lease messages between the engine process and the macOS host.
++ *
++ * The API is C-compatible so it can be used by gfxstream's C++ worker and by
++ * Swift through the CMeoMeoSurfaceTransport module.  It is macOS-only and is
++ * built against the repository's macOS 27 deployment target.
++ */
++
++#include <IOSurface/IOSurfaceRef.h>
++#include <mach/mach.h>
++#include <sys/types.h>
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define MM_SURFACE_TRANSPORT_PROTOCOL_VERSION 1u
++#define MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME 128u
++#define MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE 512u
++
++/* A caller may use this value to request the current process euid. */
++#define MM_SURFACE_EUID_CURRENT ((uid_t)-1)
++
++typedef enum mm_surface_result {
++    MM_SURFACE_RESULT_OK = 0,
++    MM_SURFACE_RESULT_NO_FRAME = 1,
++    MM_SURFACE_RESULT_TIMEOUT = 2,
++    MM_SURFACE_RESULT_INTERRUPTED = 3,
++    MM_SURFACE_RESULT_DISCONNECTED = 4,
++    MM_SURFACE_RESULT_INVALID_ARGUMENT = 5,
++    MM_SURFACE_RESULT_NOT_AUTHORIZED = 6,
++    MM_SURFACE_RESULT_PROTOCOL_ERROR = 7,
++    MM_SURFACE_RESULT_SERVICE_UNAVAILABLE = 8,
++    MM_SURFACE_RESULT_SEND_ERROR = 9,
++    MM_SURFACE_RESULT_RECEIVE_ERROR = 10,
++    MM_SURFACE_RESULT_SURFACE_ERROR = 11,
++    MM_SURFACE_RESULT_INTERNAL_ERROR = 12,
++} mm_surface_result_t;
++
++typedef enum mm_surface_server_event_kind {
++    MM_SURFACE_SERVER_EVENT_NONE = 0,
++    MM_SURFACE_SERVER_EVENT_REQUEST = 1,
++    MM_SURFACE_SERVER_EVENT_ACK = 2,
++} mm_surface_server_event_kind_t;
++
++/*
++ * Metadata is intentionally value-only.  No IOSurfaceID crosses the process
++ * boundary; the surface itself is carried by a Mach port descriptor.
++ */
++typedef struct mm_surface_metadata {
++    uint32_t width;
++    uint32_t height;
++    uint32_t bytes_per_row;
++    uint32_t pixel_format;
++    uint32_t slot;
++    uint32_t reserved;
++    uint64_t generation;
++    uint64_t sequence;
++} mm_surface_metadata_t;
++
++typedef struct mm_surface_server_config {
++    /* Runtime-generated, unpredictable bootstrap service token/UUID. */
++    const char *service_name;
++    /* MACH_PORT_NULL means the process bootstrap port. */
++    mach_port_t bootstrap_port;
++    /* MM_SURFACE_EUID_CURRENT means geteuid(). */
++    uid_t expected_client_euid;
++    /*
++     * 0 accepts any PID with the expected euid.  When set, this PID is
++     * authenticated on both frame requests and ACK events; the server must
++     * use mm_surface_server_event_t.peer before releasing a matching lease.
++     */
++    pid_t expected_client_pid;
++} mm_surface_server_config_t;
++
++typedef struct mm_surface_client_config {
++    /* The exact runtime-generated service token used by the server. */
++    const char *service_name;
++    /* MACH_PORT_NULL means the process bootstrap port. */
++    mach_port_t bootstrap_port;
++    /* Replies must be sent by this engine PID.  Zero is rejected. */
++    pid_t expected_server_pid;
++    /* MM_SURFACE_EUID_CURRENT means geteuid(). */
++    uid_t expected_server_euid;
++} mm_surface_client_config_t;
++
++typedef struct mm_surface_peer {
++    uid_t euid;
++    pid_t pid;
++} mm_surface_peer_t;
++
++/*
++ * A server request is owned by the caller after mm_surface_server_receive()
++ * returns.  A REQUEST contains one send-once reply right.  Passing the event
++ * to mm_surface_server_reply() consumes that right and clears reply_port;
++ * each event can be replied to at most once.
++ */
++typedef struct mm_surface_server_event {
++    mm_surface_server_event_kind_t kind;
++    mm_surface_peer_t peer;
++    uint64_t request_id;
++    uint32_t slot;
++    uint32_t reserved;
++    uint64_t generation;
++    uint64_t sequence;
++    mach_port_t reply_port;
++} mm_surface_server_event_t;
++
++/*
++ * Returned frame owns both an IOSurface retain and the lease metadata.  The
++ * host must call mm_surface_client_ack() only after its Metal command buffer
++ * has finished using the surface, then call mm_surface_frame_release().
++ */
++typedef struct mm_surface_frame {
++    IOSurfaceRef surface;
++    mm_surface_metadata_t metadata;
++    uint64_t request_id;
++} mm_surface_frame_t;
++
++typedef struct mm_surface_server mm_surface_server_t;
++typedef struct mm_surface_client mm_surface_client_t;
++
++/* Server lifecycle and worker-side message operations. */
++mm_surface_result_t mm_surface_server_create(
++    const mm_surface_server_config_t *config,
++    mm_surface_server_t **out_server);
++
++void mm_surface_server_destroy(mm_surface_server_t *server);
++
++mach_port_t mm_surface_server_receive_port(const mm_surface_server_t *server);
++
++/*
++ * timeout_ms is bounded by the caller.  A timeout returns
++ * MM_SURFACE_RESULT_TIMEOUT.  Malformed or unauthorized messages are
++ * destroyed (including any received rights) and return a protocol/auth error.
++ */
++mm_surface_result_t mm_surface_server_receive(
++    mm_surface_server_t *server,
++    uint32_t timeout_ms,
++    mm_surface_server_event_t *out_event);
++
++/*
++ * surface_send_right is borrowed.  The message uses COPY_SEND, so the caller
++ * retains its right and may deallocate it after this function returns.  The
++ * event's send-once reply right is consumed regardless of send success and
++ * the event is cleared to prevent stale or duplicate replies.
++ *
++ * Pass MACH_PORT_NULL with MM_SURFACE_RESULT_NO_FRAME to reply without a
++ * surface when the producer has no ready slot before the request deadline.
++ */
++mm_surface_result_t mm_surface_server_reply(
++    mm_surface_server_t *server,
++    mm_surface_server_event_t *event,
++    mm_surface_result_t status,
++    mach_port_t surface_send_right,
++    const mm_surface_metadata_t *metadata);
++
++/* Client lifecycle and bounded request/lease operations. */
++mm_surface_result_t mm_surface_client_create(
++    const mm_surface_client_config_t *config,
++    mm_surface_client_t **out_client);
++
++void mm_surface_client_destroy(mm_surface_client_t *client);
++
++/*
++ * Requests use a fresh receive right and one send-once reply right every time;
++ * a timed-out request never reuses a reply port, so a late reply cannot be
++ * mistaken for a later frame.
++ */
++mm_surface_result_t mm_surface_client_request(
++    mm_surface_client_t *client,
++    uint32_t timeout_ms,
++    mm_surface_frame_t *out_frame);
++
++/*
++ * ACK is one-way and bounded.  The server authenticates the ACK's audit
++ * euid/PID against mm_surface_server_config_t and exposes that authenticated
++ * peer in the resulting ACK event.  It releases the producer's slot lease
++ * only after the caller has finished all GPU use of frame->surface.
++ */
++mm_surface_result_t mm_surface_client_ack(
++    mm_surface_client_t *client,
++    const mm_surface_metadata_t *metadata,
++    uint32_t timeout_ms);
++
++void mm_surface_frame_release(mm_surface_frame_t *frame);
++
++/* Test/diagnostic helpers; no IOSurface IDs are exposed. */
++const char *mm_surface_result_string(mm_surface_result_t result);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* MEO_MEO_SURFACE_TRANSPORT_H */
+--- /dev/null
++++ b/hardware/google/gfxstream/host/MeoMeoSurfaceTransport.h
+@@ -0,0 +1,8 @@
++#ifndef MEO_MEO_SURFACE_TRANSPORT_COMPAT_H
++#define MEO_MEO_SURFACE_TRANSPORT_COMPAT_H
++
++/* Keep the upstream transport source unchanged while giving its historical
++ * mixed-case include a deterministic header on case-sensitive filesystems. */
++#include "meomeo_surface_transport.h"
++
++#endif

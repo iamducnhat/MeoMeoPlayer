@@ -1,0 +1,804 @@
+{
+  "schema": "android-emulator-architecture-parts-peripherals-v1",
+  "status": "design_only",
+  "target": {
+    "host": "Apple Silicon Mac, M3 Pro, 18 GB unified memory",
+    "primary_game_use_case": "Liên Quân Mobile (Vietnam), with MOBA touch aiming, skill casting, gamepad, gyro, audio and camera compatibility as optional capabilities",
+    "guest_reference": "Android 12 / API 32 ARM64, matching the inspected MuMu runtime observation",
+    "implementation_boundary_vi": "Đây là kiến trúc đề xuất cho một emulator mới. Các đường dẫn proposed_path, API và persistence contract không phải source path hiện có của MuMu. Các capability của MuMu chỉ được dùng để chứng minh rằng các lớp tương ứng tồn tại hoặc có khả năng tồn tại; backend đang active phải được probe trong runtime."
+  },
+  "evidence_boundary": {
+    "observed_in_installed_mumu": [
+      "MuMuPlayer Pro 1.9.2 build 1009002000 has a nested MuMu Android Device app.",
+      "The host app is arm64 and has the com.apple.security.hypervisor entitlement.",
+      "The bundled QEMU AArch64 dylib links Hypervisor.framework and contains HVF strings.",
+      "The launcher contains static templates for kernel/initrd, qcow2 disks, virtio networking, virtfs shared folders and QMP control.",
+      "libRenderer.dylib links Metal and IOSurface and contains goldfish-style Vulkan decoder, ANGLE, MoltenVK, ASTC and SwiftShader strings.",
+      "The nested app contains renderer, FPS, resolution, GPU, keymap, touch, joystick, ADB-root and memory-introspection settings strings.",
+      "Packaged presets include phone model identity, CPU/memory, phone/tablet resolution/DPI and location entries.",
+      "The nested app plist advertises ExtendedGamepad, MicroGamepad and DirectionalGamepad controller profiles."
+    ],
+    "not_observed_or_not_resolved": [
+      "The complete live QEMU argv and selected -device GPU transport.",
+      "Whether the active game path uses ANGLE Vulkan, ANGLE Metal, MoltenVK, goldfish decoding, virtio-gpu or a vendor path.",
+      "The exact MuMu guest HAL implementation and its active feature set.",
+      "Any Play Integrity, certification, attestation or post-login verdict.",
+      "Measured FPS, frame pacing, input latency, audio latency or camera latency."
+    ],
+    "design_rule_vi": "Không chuyển một chuỗi tĩnh hoặc một preset thành capability đã được xác thực. Mọi feature phải có CapabilityReport từ guest/host ở runtime; khi không có thì báo unknown/unsupported, không giả mạo."
+  },
+  "sources": [
+    {
+      "id": "local-runtime-static",
+      "title": "MuMu installed-bundle static runtime inspection",
+      "url": null,
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/mumu-inspection/runtime-static.json",
+      "kind": "local_evidence",
+      "used_for_vi": "QEMU/HVF, renderer, Metal/IOSurface, input, presets, settings và các giới hạn quan sát."
+    },
+    {
+      "id": "android-graphics-architecture",
+      "title": "Graphics architecture - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/graphics/architecture",
+      "kind": "primary_android",
+      "used_for_vi": "BufferQueue, gralloc, SurfaceFlinger, HWC, Surface/EGL/Vulkan và buffer ownership."
+    },
+    {
+      "id": "android-graphics-components",
+      "title": "Android graphics components - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/graphics",
+      "kind": "primary_android",
+      "used_for_vi": "Producer/consumer, SurfaceFlinger, HWC, BufferQueue và virtual display."
+    },
+    {
+      "id": "android-frame-pacing",
+      "title": "Frame pacing - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/graphics/frame-pacing",
+      "kind": "primary_android",
+      "used_for_vi": "VSync, divisor của display refresh rate, GameManager/SurfaceFlinger FPS intervention và latching."
+    },
+    {
+      "id": "android-input",
+      "title": "Input - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/interaction/input",
+      "kind": "primary_android",
+      "used_for_vi": "EventHub, InputReader, InputDispatcher, Linux input protocol và device configuration."
+    },
+    {
+      "id": "android-touch-devices",
+      "title": "Touch devices - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/interaction/input/touch-devices",
+      "kind": "primary_android",
+      "used_for_vi": "Touch slots, raw/output axes, orientation-aware mapping, calibration và dispatch."
+    },
+    {
+      "id": "android-camera-hal3",
+      "title": "Camera HAL - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/camera/camera3",
+      "kind": "primary_android",
+      "used_for_vi": "Camera3 request/result pipeline, ordered in-flight requests, output buffers và AIDL/HIDL version boundary."
+    },
+    {
+      "id": "android-audio-hal",
+      "title": "Audio HAL - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/audio/implement",
+      "kind": "primary_android",
+      "used_for_vi": "Audio Core/Effects HAL, AudioFlinger routing và Android 14 AIDL versus older HIDL."
+    },
+    {
+      "id": "android-sensors",
+      "title": "Sensors overview - Android Developers",
+      "url": "https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview",
+      "kind": "primary_android",
+      "used_for_vi": "Sensor enumeration, capability fields, streaming data and runtime discovery."
+    },
+    {
+      "id": "android-surfaceflinger-props",
+      "title": "System properties in SurfaceFlinger - Android Open Source Project",
+      "url": "https://source.android.com/docs/core/graphics/surfaceflinger-props",
+      "kind": "primary_android",
+      "used_for_vi": "libSurfaceFlingerProp.so interpretation as standard Android graphics system-property support, not a MuMu identity hook."
+    },
+    {
+      "id": "android-accessibility-node",
+      "title": "AccessibilityNodeInfo - Android Developers",
+      "url": "https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo",
+      "kind": "primary_android",
+      "used_for_vi": "Accessibility semantics, focus, sensitivity and node capability boundaries."
+    },
+    {
+      "id": "apple-hypervisor",
+      "title": "Hypervisor - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/hypervisor",
+      "kind": "primary_apple",
+      "used_for_vi": "User-space hardware-assisted VMs/vCPUs, Apple Silicon virtualization extensions and entitlement boundary."
+    },
+    {
+      "id": "apple-iosurface",
+      "title": "IOSurface - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/iosurface",
+      "kind": "primary_apple",
+      "used_for_vi": "Cross-process sharing of hardware-accelerated framebuffer/texture data and zero-copy capability design."
+    },
+    {
+      "id": "apple-metal-capabilities",
+      "title": "Metal Feature Set Tables - Apple Developer",
+      "url": "https://developer.apple.com/metal/capabilities/",
+      "kind": "primary_apple",
+      "used_for_vi": "Runtime capability query requirement for Apple GPU family features, including texture and shader features."
+    },
+    {
+      "id": "apple-gamecontroller",
+      "title": "GCController - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/gamecontroller/gccontroller",
+      "kind": "primary_apple",
+      "used_for_vi": "Controller discovery, profiles, callbacks/polling, motion, battery and haptics."
+    },
+    {
+      "id": "apple-avcapture",
+      "title": "Setting up a capture session - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/avfoundation/setting-up-a-capture-session",
+      "kind": "primary_apple",
+      "used_for_vi": "AVCaptureSession input/output graph, camera/microphone capture and orientation."
+    },
+    {
+      "id": "apple-coremotion",
+      "title": "CMMotionManager - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/coremotion/cmmotionmanager",
+      "kind": "primary_apple",
+      "used_for_vi": "Accelerometer, gyroscope, magnetometer and fused device-motion capability query."
+    },
+    {
+      "id": "apple-corelocation",
+      "title": "Core Location - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/corelocation",
+      "kind": "primary_apple",
+      "used_for_vi": "Location manager, authorization, heading and location update source."
+    },
+    {
+      "id": "apple-corehaptics",
+      "title": "Core Haptics - Apple Developer Documentation",
+      "url": "https://developer.apple.com/documentation/corehaptics",
+      "kind": "primary_apple",
+      "used_for_vi": "Haptic capability checks, engine lifecycle and fallback when hardware is unavailable."
+    }
+  ],
+  "shared_records": {
+    "InstanceSpec": {
+      "purpose_vi": "Nguồn cấu hình duy nhất cho một guest instance; root, game và mọi peripheral cùng dùng một instance/session, không tạo profile tin cậy riêng cho game.",
+      "fields": [
+        {"name": "instance_id", "type": "uuid", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "UUID v4; không đổi sau khi tạo; là khóa persistence và mọi request."},
+        {"name": "device_profile_id", "type": "string", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Tham chiếu DeviceProfile; đổi profile phải re-resolve identity, graphics, sensors và có thể reboot guest."},
+        {"name": "guest_release", "type": "string", "origin": "image_manifest", "mutability": "immutable", "constraints_vi": "Ví dụ Android 12/API 32; phải khớp kernel/system image và HAL ABI."},
+        {"name": "vcpu_count", "type": "uint32", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Nằm trong host budget; không tự tăng vượt budget 18 GB unified memory."},
+        {"name": "memory_mb", "type": "uint32", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Có min/max từ capability/resource budget; phải tính cả QEMU, renderer, host UI và file cache."},
+        {"name": "storage_layout", "type": "StorageLayout", "origin": "host_generated", "mutability": "stopped_only", "constraints_vi": "system/data/swap/overlay; image path không được nhận tùy ý từ game process."},
+        {"name": "display_specs", "type": "array<DisplaySpec>", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Mọi mode phải nằm trong capability report hoặc được đánh dấu unknown trước khi boot."},
+        {"name": "peripheral_policy", "type": "PeripheralPolicy", "origin": "user_input", "mutability": "live", "constraints_vi": "Audio/camera/sensor/location/haptic chỉ expose sau permission và capability check."},
+        {"name": "root_policy", "type": "RootPolicy", "origin": "user_input", "mutability": "reboot_required", "constraints_vi": "Chỉ mô tả guest debug/root contract; không cam kết Play Integrity hoặc server acceptance."},
+        {"name": "locale_accessibility", "type": "LocaleAccessibilityConfig", "origin": "user_input", "mutability": "live", "constraints_vi": "Một số trường có apply live, số khác yêu cầu process/guest restart; response phải nói rõ."}
+      ]
+    },
+    "ResolvedConfig": {
+      "purpose_vi": "Bản cấu hình đã resolve sau capability probe, không phải bản user yêu cầu chưa kiểm chứng.",
+      "fields": [
+        {"name": "instance_id", "type": "uuid", "origin": "InstanceSpec", "mutability": "derived", "constraints_vi": "Phải khớp request."},
+        {"name": "config_revision", "type": "uint64", "origin": "host_counter", "mutability": "derived", "constraints_vi": "Tăng đơn điệu khi cấu hình được commit; frame/input cũ phải mang revision hoặc epoch tương ứng."},
+        {"name": "effective_identity_bundle", "type": "IdentityBundle", "origin": "DeviceProfile+guest_probe", "mutability": "read_only", "constraints_vi": "Chỉ ghi property/feature đã apply hoặc unknown; không dùng preset name để suy ra certification."},
+        {"name": "effective_graphics", "type": "GraphicsCapabilities", "origin": "host_probe+guest_probe", "mutability": "read_only", "constraints_vi": "ASTC, Vulkan, GLES, refresh và zero-copy phải có trạng thái supported/unsupported/unknown."},
+        {"name": "effective_peripherals", "type": "PeripheralCapabilities", "origin": "host_probe+guest_probe", "mutability": "read_only", "constraints_vi": "Không expose sensor/camera/mic nếu nguồn thật không tồn tại hoặc permission bị từ chối."},
+        {"name": "warnings", "type": "array<ConfigWarning>", "origin": "validator", "mutability": "derived", "constraints_vi": "Phải liệt kê fallback copy, missing haptics, unsupported 120 Hz, reboot requirement và resource pressure."}
+      ]
+    },
+    "BootPlan": {
+      "purpose_vi": "Kế hoạch khởi động bất biến cho một config revision; host dùng plan này để dựng QEMU/HVF và guest device graph.",
+      "fields": [
+        {"name": "instance_id", "type": "uuid", "origin": "InstanceSpec", "mutability": "derived", "constraints_vi": "Không được thay trong plan."},
+        {"name": "config_revision", "type": "uint64", "origin": "ResolvedConfig", "mutability": "immutable", "constraints_vi": "Plan cũ không được dùng sau khi revision đổi."},
+        {"name": "session_epoch", "type": "uint64", "origin": "host_generation", "mutability": "derived", "constraints_vi": "Epoch dự kiến; epoch thực tế được commit khi start/restore/reattach."},
+        {"name": "kernel_initrd", "type": "KernelInitrdRef", "origin": "image_manifest", "mutability": "immutable", "constraints_vi": "Hash và ABI phải được kiểm tra trước boot."},
+        {"name": "disk_devices", "type": "array<VirtualDiskSpec>", "origin": "StorageLayout", "mutability": "stopped_only", "constraints_vi": "Không tự attach host path ngoài allowlist; overlay phải tách lifecycle khỏi system image."},
+        {"name": "virtual_devices", "type": "array<VirtualDeviceSpec>", "origin": "capability_resolver", "mutability": "reboot_required", "constraints_vi": "Chỉ tạo device mà guest HAL và host backend cùng support; không báo feature giả."},
+        {"name": "qemu_backend", "type": "enum(hvf,tcg,unsupported)", "origin": "host_probe", "mutability": "immutable", "constraints_vi": "HVF yêu cầu entitlement/hardware; TCG chỉ là explicit fallback và phải hiển thị giới hạn."},
+        {"name": "shared_folders", "type": "array<SharedFolderSpec>", "origin": "InstanceSpec", "mutability": "stopped_only", "constraints_vi": "Mapped tags và access mode allowlist; không mount private account data mặc định."},
+        {"name": "network_plan", "type": "NetworkPlan", "origin": "InstanceSpec", "mutability": "stopped_only", "constraints_vi": "MAC/IP identity phải ổn định trong session nhưng đổi được khi recreate; không giả định server trust."}
+      ]
+    },
+    "SessionIdentity": {
+      "purpose_vi": "Định danh chung cho QEMU, guest root, game process, renderer, input và peripheral queues.",
+      "fields": [
+        {"name": "instance_id", "type": "uuid", "origin": "InstanceSpec", "mutability": "immutable", "constraints_vi": "Root và game trong cùng guest phải thấy cùng instance_id trong host audit."},
+        {"name": "boot_id", "type": "uuid_or_guest_boot_id", "origin": "guest_probe", "mutability": "read_only", "constraints_vi": "Guest kernel boot_id có thể giữ nguyên qua snapshot restore; không dùng riêng boot_id để chặn stale host work."},
+        {"name": "session_epoch", "type": "uint64", "origin": "host_generation", "mutability": "derived", "constraints_vi": "Tăng bắt buộc khi start, restore hoặc reattach; mọi queue/frame/input có epoch và reject mismatch."},
+        {"name": "config_revision", "type": "uint64", "origin": "ResolvedConfig", "mutability": "read_only", "constraints_vi": "Chỉ session của revision đang chạy mới được nhận request."},
+        {"name": "transform_epoch", "type": "uint64", "origin": "display_input_controller", "mutability": "derived", "constraints_vi": "Tăng khi resize, rotation, cutout/inset, display profile hoặc coordinate mapping đổi; touch contacts cũ phải cancel."},
+        {"name": "host_started_monotonic_ns", "type": "uint64", "origin": "host_clock", "mutability": "read_only", "constraints_vi": "Dùng ghép timestamp; không lộ wall-clock nhạy cảm vào guest."},
+        {"name": "state", "type": "enum(planned,starting,running,paused,restoring,reattaching,stopped,failed)", "origin": "session_manager", "mutability": "derived", "constraints_vi": "Transitions phải serialize; stopped/failed không nhận input/frame/audio writes."}
+      ]
+    },
+    "DeviceProfile": {
+      "purpose_vi": "Mô tả thiết bị guest có thể chọn; identity, graphics, display và peripherals cùng một profile.",
+      "fields": [
+        {"name": "profile_id", "type": "string", "origin": "host_catalog", "mutability": "create_only", "constraints_vi": "Khóa catalog; không dùng tên model làm proof of OEM."},
+        {"name": "manufacturer_brand_model", "type": "ManufacturerBrandModel", "origin": "user_input+catalog", "mutability": "stopped_only", "constraints_vi": "Áp dụng đồng bộ qua Build, system properties, feature flags và display; phần không apply phải unknown."},
+        {"name": "identity_surfaces", "type": "array<IdentitySurface>", "origin": "guest_probe", "mutability": "read_only", "constraints_vi": "Liệt kê build props, Settings, telephony, feature flags, GPU strings và attestation availability separately."},
+        {"name": "display_profile", "type": "DisplaySpec", "origin": "profile_catalog", "mutability": "stopped_only", "constraints_vi": "Resolution/DPI không tự imply refresh, GPU feature hoặc Play Integrity."},
+        {"name": "graphics_profile", "type": "GraphicsRequest", "origin": "profile_catalog", "mutability": "stopped_only", "constraints_vi": "Backend auto cho capability resolver; không hardcode Apple GPU feature."},
+        {"name": "peripheral_profile", "type": "PeripheralRequest", "origin": "profile_catalog", "mutability": "live", "constraints_vi": "Only advertise source-backed cameras, sensors, audio routes and haptics."},
+        {"name": "integrity_state", "type": "enum(unverified,provider_reported,unsupported)", "origin": "attestation_probe", "mutability": "read_only", "constraints_vi": "Không tự tạo verdict hoặc token; provider response và game acceptance là external."}
+      ]
+    },
+    "IdentityBundle": {
+      "purpose_vi": "Các bề mặt identity được apply và trạng thái nguồn; tách khỏi DeviceProfile name.",
+      "fields": [
+        {"name": "build_properties", "type": "map<string,string>", "origin": "guest_probe", "mutability": "reboot_required", "constraints_vi": "Mỗi key có source và applied flag; không ghi đè immutable boot properties khi chưa hỗ trợ."},
+        {"name": "system_features", "type": "array<string>", "origin": "guest_probe", "mutability": "reboot_required", "constraints_vi": "Chỉ report feature thật sự có implementation/HAL."},
+        {"name": "telephony_identity", "type": "optional<TelephonyIdentity>", "origin": "explicit_policy", "mutability": "reboot_required", "constraints_vi": "Mặc định unavailable; không tự bịa IMEI/phone number."},
+        {"name": "gpu_identity", "type": "GpuIdentity", "origin": "guest_probe", "mutability": "reboot_required", "constraints_vi": "GPU model string không bảo đảm renderer feature hay attestation."},
+        {"name": "attestation", "type": "AttestationAvailability", "origin": "provider_probe", "mutability": "read_only", "constraints_vi": "Chỉ pass-through/unknown; không mô phỏng key, certificate chain hoặc Play Integrity verdict."},
+        {"name": "applied_profile_revision", "type": "uint64", "origin": "config_revision", "mutability": "read_only", "constraints_vi": "Dùng audit để biết identity đang chạy thuộc config nào."}
+      ]
+    }
+  },
+  "structures": [
+    {
+      "id": "S08",
+      "key": "graphics_display",
+      "name_vi": "Đồ họa, hiển thị và nhịp khung hình",
+      "purpose_vi": "Đưa buffer Android từ Surface/SurfaceFlinger/HWC tới renderer Metal/IOSurface trên Mac, giữ đúng kích thước, màu, rotation, vsync và ownership; cho phép ANGLE/MoltenVK/virtio-gpu chỉ khi capability report xác nhận.",
+      "status": "design_only",
+      "observed_muMu_evidence_vi": "runtime-static ghi libRenderer.dylib liên kết Metal/IOSurface, có goldfish-style Vulkan decoder, ANGLE Vulkan, MoltenVK, ASTC và SwiftShader; QEMU có virtio-gpu/virgl/blob/dmabuf strings nhưng active device chưa biết.",
+      "modules": [
+        {"name": "GuestSurfaceFlinger", "side": "guest", "proposed_path": "guest/frameworks/native/services/surfaceflinger", "responsibility_vi": "Nhận BufferQueue từ app, compose layer, quản lý display mode/vsync và bàn giao buffer cho HWC/virtual display theo Android contract."},
+        {"name": "GuestGrallocHwcAdapter", "side": "guest", "proposed_path": "guest/vendor/lib64/hw/gralloc.* + guest/vendor/lib64/hw/hwcomposer.*", "responsibility_vi": "Cấp buffer handle/fence và HWC composition; chọn AIDL/HIDL adapter theo guest release, không expose format chưa allocator support."},
+        {"name": "GuestEglVulkanStack", "side": "guest", "proposed_path": "guest/vendor/lib64/egl + guest/vendor/lib64/hw/vulkan.*", "responsibility_vi": "Cung cấp GLES/EGL/Vulkan API cho game; capability query format, ASTC, sync và protected-content trước khi advertise."},
+        {"name": "GraphicsTransport", "side": "host_guest", "proposed_path": "host/guest-transport/GraphicsTransport", "responsibility_vi": "Truyền command, buffer metadata, fences và release signal qua transport được resolve; backend có thể là goldfish decoder, virtio-gpu blob/dmabuf hoặc copy path."},
+        {"name": "QemuVirtioGpuBackend", "side": "host", "proposed_path": "host/vm/qemu/VirtualGpuDevice", "responsibility_vi": "Dựng virtual GPU khi QEMU/guest/renderer cùng support; map resource IDs, blob, scanout và fences; không coi static QEMU strings là active device."},
+        {"name": "HostRendererResolver", "side": "host", "proposed_path": "host/renderer/RendererResolver", "responsibility_vi": "Probe Metal/Apple GPU family, ANGLE Vulkan/Metal, MoltenVK, software fallback và ASTC; chọn backend chỉ từ intersection capability."},
+        {"name": "MetalRenderer", "side": "host", "proposed_path": "host/renderer/metal/MetalRenderer", "responsibility_vi": "Encode/submit Metal command buffers, shader/texture conversion và synchronisation; dùng feature queries thay cho model-name assumptions."},
+        {"name": "IOSurfaceFrameBridge", "side": "host", "proposed_path": "host/display/IOSurfaceFrameBridge", "responsibility_vi": "Import/export shared frame surfaces giữa renderer và UI process khi supported; fallback sang bounded copy khi IOSurface/fence/format không tương thích."},
+        {"name": "DisplayCompositor", "side": "host", "proposed_path": "host/ui/EmulatorDisplayView", "responsibility_vi": "Hiển thị content rect, letterbox/cutout, cursor overlay, rotation và refresh negotiation; làm nguồn coordinate transform cho input."},
+        {"name": "FramePacer", "side": "host_guest", "proposed_path": "host/display/FramePacer", "responsibility_vi": "Ghép guest vsync, host display link và game-exposed FPS; ưu tiên nhịp là divisor của refresh thực tế, không claim 60/120 khi chưa được expose."},
+        {"name": "GraphicsCapabilityProbe", "side": "host_guest", "proposed_path": "host/capabilities/GraphicsProbe + guest/probe/graphics", "responsibility_vi": "Trả GraphicsCapabilities có nguồn host/guest/runtime; đánh dấu unknown khi path chưa được trace."},
+        {"name": "UnifiedMemoryBudget", "side": "host", "proposed_path": "host/resources/UnifiedMemoryBudget", "responsibility_vi": "Tính ngân sách 18 GB unified memory cho guest RAM, QEMU, renderer textures, frame queues, shader cache và host UI; áp backpressure trước memory pressure."}
+      ],
+      "records": [
+        {"name": "DisplaySpec", "fields": [
+          {"name": "display_id", "type": "string", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Ổn định trong instance; không dùng window title làm ID."},
+          {"name": "logical_width_px", "type": "uint32", "origin": "user_input_or_profile", "mutability": "stopped_only", "constraints_vi": "Guest logical width; phải >0 và trong limits."},
+          {"name": "logical_height_px", "type": "uint32", "origin": "user_input_or_profile", "mutability": "stopped_only", "constraints_vi": "Guest logical height; phải >0 và trong limits."},
+          {"name": "density_dpi", "type": "uint32", "origin": "user_input_or_profile", "mutability": "reboot_required", "constraints_vi": "Chỉ ảnh hưởng density/UI; không thay thế coordinate transform pixel."},
+          {"name": "native_orientation", "type": "enum(portrait,landscape)", "origin": "profile_catalog", "mutability": "immutable", "constraints_vi": "Rotation matrix phải lấy theo guest natural orientation."},
+          {"name": "rotation", "type": "enum(0,90,180,270)", "origin": "user_input_or_guest", "mutability": "live", "constraints_vi": "Commit làm tăng transform_epoch và cancel touch slots đang active."},
+          {"name": "content_rect_points", "type": "RectF", "origin": "host_window", "mutability": "live", "constraints_vi": "macOS point coordinates trong emulator view; không bao gồm window chrome."},
+          {"name": "backing_scale", "type": "float", "origin": "mac_display_query", "mutability": "live", "constraints_vi": "Retina scale; phải query mỗi resize/display move."},
+          {"name": "insets_cutout", "type": "InsetsCutout", "origin": "profile_or_guest_query", "mutability": "live", "constraints_vi": "Status/navigation/cutout inset phải được áp một lần, tránh double inset."},
+          {"name": "physical_refresh_hz", "type": "float", "origin": "host_display_query", "mutability": "read_only", "constraints_vi": "Giá trị thực tế; không suy từ desired_fps."},
+          {"name": "requested_refresh_hz", "type": "float_or_null", "origin": "user_input", "mutability": "live", "constraints_vi": "Chỉ là request; effective value do capability resolver trả."},
+          {"name": "color_space", "type": "enum(srgb,display_p3,hdr10,unknown)", "origin": "host_guest_probe", "mutability": "reboot_required", "constraints_vi": "Không advertise HDR nếu guest buffer format và host compositor cùng không support."},
+          {"name": "frame_limit", "type": "uint32_or_auto", "origin": "user_input", "mutability": "live", "constraints_vi": "Effective FPS phải thuộc intersection guest/game/host và có measurement."},
+          {"name": "background_policy", "type": "enum(keep_rate,reduce_rate,pause)", "origin": "user_input", "mutability": "live", "constraints_vi": "MuMu static strings suggest background FPS reduction; this design makes it explicit and observable."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "derived", "constraints_vi": "Frame/input handles mang epoch; old handles drop safely."}
+        ]},
+        {"name": "GraphicsCapabilities", "fields": [
+          {"name": "gles_api", "type": "string_or_unknown", "origin": "guest_probe", "mutability": "read_only", "constraints_vi": "Phải lấy từ active guest renderer, không từ static license."},
+          {"name": "vulkan_api", "type": "string_or_unknown", "origin": "guest_probe", "mutability": "read_only", "constraints_vi": "Version và extensions phải query từ VkPhysicalDevice."},
+          {"name": "astc_ldr", "type": "enum(supported,unsupported,unknown)", "origin": "guest_host_capability_query", "mutability": "read_only", "constraints_vi": "M3/Apple9 và backend active phải query; nếu unsupported chỉ dùng verified transcode fallback."},
+          {"name": "astc_hdr", "type": "enum(supported,unsupported,unknown)", "origin": "guest_host_capability_query", "mutability": "read_only", "constraints_vi": "Không suy ra từ ASTC LDR."},
+          {"name": "renderer_backend", "type": "enum(angle_vulkan,angle_metal,moltenvk,goldfish,virtio_gpu,swiftshader,software,unknown)", "origin": "runtime_probe", "mutability": "read_only", "constraints_vi": "Chỉ một active path được đánh dấu active; compiled strings chỉ là available."},
+          {"name": "zero_copy", "type": "enum(supported,unsupported,unknown)", "origin": "host_guest_negotiation", "mutability": "read_only", "constraints_vi": "Requires IOSurface/DMABUF/fence/format compatibility; otherwise copy path."},
+          {"name": "max_frames_in_flight", "type": "uint32", "origin": "renderer_probe", "mutability": "read_only", "constraints_vi": "Bounded by memory budget; queue full policy must be explicit."},
+          {"name": "supported_refresh_rates", "type": "array<float>", "origin": "host_guest_game_probe", "mutability": "read_only", "constraints_vi": "60/120 chỉ xuất hiện nếu host display, guest mode và game expose cùng support."},
+          {"name": "status", "type": "enum(verified,partial,unknown)", "origin": "capability_resolver", "mutability": "derived", "constraints_vi": "Unknown không được downgrade thành supported."}
+        ]},
+        {"name": "RendererConfig", "fields": [
+          {"name": "backend_request", "type": "enum(auto,angle_vulkan,angle_metal,moltenvk,swiftshader,software)", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Nếu explicit backend không supported thì fail validation hoặc show fallback, không silently fake."},
+          {"name": "vulkan_enabled", "type": "bool", "origin": "user_input", "mutability": "reboot_required", "constraints_vi": "Matches observed MuMu setting surface; effective state is capability-dependent."},
+          {"name": "gpu_fast_math", "type": "bool", "origin": "user_input", "mutability": "live", "constraints_vi": "Only enable after shader correctness smoke test; report visual risk and reset path."},
+          {"name": "gpu_quality_level", "type": "enum(low,medium,high,custom)", "origin": "user_input", "mutability": "live", "constraints_vi": "Maps to verified guest renderer settings; no promise of game FPS."},
+          {"name": "astc_mode", "type": "enum(native,verified_transcode,auto,disabled)", "origin": "user_input", "mutability": "reboot_required", "constraints_vi": "Native only after feature query; transcode needs bounded CPU/GPU memory budget."},
+          {"name": "shader_cache", "type": "enum(enabled,disabled,clear_on_change)", "origin": "user_input", "mutability": "live", "constraints_vi": "Cache key includes renderer/device/profile and config revision."},
+          {"name": "present_mode", "type": "enum(vsync,mailbox,immediate,auto)", "origin": "user_input", "mutability": "live", "constraints_vi": "Host/guest API may not implement all modes; effective mode must be returned."}
+        ]},
+        {"name": "FrameHandle", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Mismatch => reject/drop."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Mismatch after resize/rotation => reject/drop; never present with old geometry."},
+          {"name": "frame_id", "type": "uint64", "origin": "guest_or_transport", "mutability": "create_only", "constraints_vi": "Monotonic per session."},
+          {"name": "buffer_id", "type": "opaque_uint64", "origin": "guest_transport", "mutability": "read_only", "constraints_vi": "Không expose raw host pointer; lifetime held until release fence."},
+          {"name": "surface_handle", "type": "optional<IOSurfaceRef_or_dmabuf_handle>", "origin": "host_guest_negotiation", "mutability": "read_only", "constraints_vi": "Chỉ có khi zero-copy capability verified; otherwise null + copy buffer."},
+          {"name": "width_height_stride_format", "type": "FrameLayout", "origin": "guest_buffer_metadata", "mutability": "read_only", "constraints_vi": "Validate bounds, plane layout, color format and rotation before import."},
+          {"name": "acquire_release_fences", "type": "FencePair", "origin": "guest_transport", "mutability": "read_only", "constraints_vi": "Release exactly once; timeout triggers reset/drop policy."},
+          {"name": "guest_present_timestamp_ns", "type": "uint64", "origin": "guest_clock", "mutability": "read_only", "constraints_vi": "Convert with clock mapping; preserve raw timestamp for diagnostics."}
+        ]},
+        {"name": "FramePacingSample", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "read_only", "constraints_vi": "Samples across epochs không gộp vào một run."},
+          {"name": "frame_id", "type": "uint64", "origin": "FrameHandle", "mutability": "read_only", "constraints_vi": "Joins guest/host timestamps."},
+          {"name": "guest_submit_ns", "type": "uint64", "origin": "guest_clock", "mutability": "read_only", "constraints_vi": "Clock mapping phải được versioned."},
+          {"name": "host_present_ns", "type": "uint64", "origin": "host_display_link", "mutability": "read_only", "constraints_vi": "Không dùng wall-clock để kết luận frame interval."},
+          {"name": "dropped_reason", "type": "enum(null,backpressure,stale_epoch,renderer_reset,unsupported_format)", "origin": "frame_pacer", "mutability": "derived", "constraints_vi": "Mọi drop phải có reason."}
+        ]}
+      ],
+      "interfaces": [
+        {"name": "probe_graphics_capabilities", "direction": "host_control_plane -> host_guest_probe", "request": "{instance_id, session_epoch, config_revision}", "response": "GraphicsCapabilities + warnings", "errors": ["guest_unavailable", "renderer_context_unavailable", "probe_timeout", "inconsistent_capability"], "side_effects_vi": "Read-only probe; không đổi guest state."},
+        {"name": "resolve_renderer", "direction": "host_control_plane -> HostRendererResolver", "request": "{instance_id, RendererConfig, GraphicsCapabilities}", "response": "{effective_backend, fallback_reason, capability_revision}", "errors": ["requested_backend_unsupported", "metal_feature_missing", "shader_compile_failed"], "side_effects_vi": "Có thể recreate renderer; tăng transform_epoch nếu output geometry thay đổi."},
+        {"name": "submit_guest_buffer", "direction": "guest_transport -> IOSurfaceFrameBridge", "request": "FrameHandle + acquire fence", "response": "{accepted, release_fence, drop_reason}", "errors": ["stale_session_epoch", "stale_transform_epoch", "invalid_layout", "queue_full", "import_failed"], "side_effects_vi": "Giữ buffer tới release; coalesce/drop frame cũ theo policy."},
+        {"name": "present_frame", "direction": "IOSurfaceFrameBridge -> DisplayCompositor", "request": "FrameHandle + content_rect + present_mode", "response": "{host_present_ns, frame_id}", "errors": ["display_detached", "renderer_reset", "unsupported_color_space", "stale_frame"], "side_effects_vi": "Không present frame cũ sau rotation/resize; có thể copy fallback."},
+        {"name": "set_display_config", "direction": "host_ui -> session_manager", "request": "{instance_id, DisplaySpec delta, expected_config_revision}", "response": "ResolvedConfig + new transform_epoch + apply_state", "errors": ["revision_conflict", "mode_unsupported", "running_requires_reboot", "resource_budget_exceeded"], "side_effects_vi": "Pause/drain frames, cancel input, reconfigure guest/renderer, then resume or fail closed."},
+        {"name": "set_frame_pacing", "direction": "host_ui -> FramePacer", "request": "{requested_fps, policy, session_epoch}", "response": "{effective_fps, source, verified, warnings}", "errors": ["game_mode_not_exposed", "refresh_not_supported", "stale_session_epoch"], "side_effects_vi": "May update SurfaceFlinger/game mode request and host display-link pacing; does not modify game binary."},
+        {"name": "query_unified_memory_budget", "direction": "all modules -> UnifiedMemoryBudget", "request": "{instance_id, projected_allocations}", "response": "{budget, reservations, pressure_state, allowed_queue_depth}", "errors": ["budget_unknown", "overcommit", "host_memory_pressure"], "side_effects_vi": "Read-only except reservations; may trigger cache eviction/backpressure."}
+      ],
+      "flows": [
+        {"name_vi": "Boot graphics path", "steps": ["Validate InstanceSpec and image manifest.", "Create BootPlan with QEMU/HVF and only capability-backed virtual devices.", "Boot guest and wait for SurfaceFlinger/HWC/renderer readiness.", "Probe guest GLES/Vulkan/ASTC and host Metal/IOSurface capabilities.", "Resolve backend and commit ResolvedConfig before accepting game frames.", "Create SessionIdentity with new session_epoch and transform_epoch=1."]},
+        {"name_vi": "Resize, rotation hoặc đổi display profile", "steps": ["Host UI requests expected config_revision.", "Mark input/frame submission draining and reject new work with old transform_epoch.", "Cancel all active touch slots through S09.", "Increment transform_epoch; if guest display mode requires reboot, return reboot_required.", "Reconfigure SurfaceFlinger/HWC/renderer and rebuild coordinate transform.", "Resume only after first frame has new epoch and layout validation passes."]},
+        {"name_vi": "Frame pacing", "steps": ["Read host physical refresh and guest supported modes.", "Read game-exposed mode if available; absence is unknown, not 60/120 support.", "Choose an intersection and divisor-compatible target.", "Apply guest pacing request and host display-link pacing.", "Record FramePacingSample; show effective value and drops."]},
+        {"name_vi": "Zero-copy aspiration with safe fallback", "steps": ["Negotiate IOSurface/DMABUF/fence/format support.", "Use shared surface only if all handles and synchronization validate.", "If any capability is unknown or import fails, allocate bounded copy buffer.", "Mark fallback in ResolvedConfig and telemetry; never advertise zero-copy as guaranteed."]},
+        {"name_vi": "Renderer reset", "steps": ["Stop accepting new frames, release or cancel outstanding fences.", "Increment session_epoch for reattach/reset and transform_epoch for geometry rebuild.", "Recreate renderer and re-query capabilities.", "Drop stale frame/input/audio references and resume only with new SessionIdentity."]}
+      ],
+      "persistence": [
+        {"path_template": "instances/{instance_id}/config.json", "contents_vi": "InstanceSpec và last committed config_revision; không lưu raw handles hoặc account tokens.", "lifecycle_vi": "Tạo khi instance create; atomic replace; giữ qua stop."},
+        {"path_template": "instances/{instance_id}/resolved/{config_revision}.json", "contents_vi": "ResolvedConfig, capability source, warnings và fallback decisions.", "lifecycle_vi": "Tạo sau probe; immutable; xóa theo retention policy."},
+        {"path_template": "instances/{instance_id}/display/{display_id}.json", "contents_vi": "Resolution, DPI, rotation, cutout, requested pacing và color policy.", "lifecycle_vi": "Có thể edit stopped/live tùy field; tăng transform_epoch khi apply."},
+        {"path_template": "instances/{instance_id}/renderer-cache/{capability_key}/", "contents_vi": "Shader/pipeline cache keyed by device/backend/format/config; không chứa user data.", "lifecycle_vi": "Invalidate khi backend/profile/driver key đổi hoặc lỗi shader."},
+        {"path_template": "instances/{instance_id}/telemetry/frame-pacing.ndjson", "contents_vi": "Opt-in frame IDs, timestamps, drop reasons và epoch; không lưu frame pixels mặc định.", "lifecycle_vi": "Append-only bounded retention; tắt mặc định nếu user không bật diagnostics."}
+      ],
+      "depends_on": ["S09", "S17", "S19"],
+      "failure_modes_vi": [
+        "Thiếu Hypervisor entitlement hoặc hardware virtualization: không boot HVF; báo unsupported thay vì tự giả lập capability.",
+        "Guest/host không thống nhất Vulkan/GLES/ASTC: hạ capability hoặc dùng transcode đã verify; texture không hỗ trợ phải fail rõ ràng.",
+        "IOSurface/DMABUF import hoặc fence lỗi: chuyển copy fallback có giới hạn queue; không dùng raw pointer.",
+        "BufferQueue đầy: coalesce/drop frame cũ theo policy, nhưng không release sai ownership.",
+        "Frame cũ sau resize/restore/profile change: reject bởi session_epoch hoặc transform_epoch.",
+        "Host unified memory pressure trên Mac 18 GB: giảm cache/queue theo budget, pause optional capture, và báo không đủ tài nguyên; không overcommit mù.",
+        "Physical refresh không có mode 120 Hz hoặc game không expose: trả unsupported/unknown, không khóa UI ở 120 giả.",
+        "Renderer context mất: reset session, tăng epoch, re-probe trước khi resume."
+      ],
+      "acceptance_vi": [
+        "Corner test qua mọi rotation, Retina scale, letterbox, inset và cutout không lệch quá một pixel guest sau rounding policy.",
+        "Mỗi presented frame có epoch hợp lệ, release fence đúng một lần, không present frame sau transform change.",
+        "Capability report phân biệt compiled/available/active và không claim ASTC/120 Hz/zero-copy khi chưa query.",
+        "Frame pacing report tách requested/effective/measured và ghi drop reason; không dùng benchmark chưa chạy.",
+        "Stress với memory budget 18 GB không làm host swap hoặc guest crash trong giới hạn test đã định; kết quả phải ghi measured."
+      ],
+      "unknowns_vi": [
+        "MuMu active path giữa goldfish decoder, virtio-gpu blob/dmabuf, ANGLE Vulkan/Metal và MoltenVK.",
+        "Android guest HWC/gralloc ABI và fence implementation cụ thể của bản target.",
+        "M3 Pro driver feature query thực tế cho ASTC HDR, protected content, external memory và 120 Hz display.",
+        "Game có tự giới hạn FPS theo model/GPU string hay không; chỉ runtime game probe mới xác nhận."
+      ],
+      "source_ids": ["local-runtime-static", "android-graphics-architecture", "android-graphics-components", "android-frame-pacing", "apple-hypervisor", "apple-iosurface", "apple-metal-capabilities"]
+    },
+    {
+      "id": "S09",
+      "key": "input_mapping",
+      "name_vi": "Nhập liệu, touch slots và mapping MOBA",
+      "purpose_vi": "Biến mouse/trackpad/keyboard/gamepad/gyro thành Android touch/key/relative pointer đúng tọa độ và thứ tự, đặc biệt cho joystick, aim, skill hold/cast/cancel của Liên Quân.",
+      "status": "design_only",
+      "observed_muMu_evidence_vi": "MuMu static có NemuKeymap, NemuInputController, NemuAndroidTouchpointBoundary, joystick/mouse/rotation input, virtio-mouse/virtio-tablet QEMU và controller profiles.",
+      "modules": [
+        {"name": "MacInputCapture", "side": "host", "proposed_path": "host/input/macos/MacInputCapture", "responsibility_vi": "Nhận NSEvent/keyboard/mouse/trackpad và GameController callbacks/polling; chỉ capture khi emulator view có focus."},
+        {"name": "InputFocusGate", "side": "host", "proposed_path": "host/input/InputFocusGate", "responsibility_vi": "Quản lý focus, cursor lock, foreground/background và synthesize cancel/release khi focus mất."},
+        {"name": "CoordinateTransform", "side": "host", "proposed_path": "host/input/CoordinateTransform", "responsibility_vi": "Đổi macOS points -> Retina backing pixels -> content rect -> guest logical pixels -> rotation-aware Android coordinates."},
+        {"name": "TouchSlotAllocator", "side": "host", "proposed_path": "host/input/TouchSlotAllocator", "responsibility_vi": "Giữ tracking_id/slot cho down/move/up/cancel; không reuse slot trước terminal event."},
+        {"name": "EventSequencer", "side": "host", "proposed_path": "host/input/EventSequencer", "responsibility_vi": "Gắn session_epoch, transform_epoch, sequence và monotonic timestamp; coalesce move nhưng giữ transition."},
+        {"name": "KeymapResolver", "side": "host", "proposed_path": "host/input/KeymapResolver", "responsibility_vi": "Map physical key/button tới Android keycode hoặc named MOBA action; kiểm tra conflict và release symmetry."},
+        {"name": "MobaMappingEngine", "side": "host", "proposed_path": "host/input/profiles/MobaMappingEngine", "responsibility_vi": "Map joystick, attack, skill button, aim vector, cancel zone, quick cast/hold cast theo tọa độ profile; không đọc hay sửa game memory."},
+        {"name": "GameControllerBridge", "side": "host", "proposed_path": "host/input/GameControllerBridge", "responsibility_vi": "Đọc GCController profiles, axis/button/motion/haptics và đưa vào mapping state."},
+        {"name": "GuestInputTransport", "side": "host_guest", "proposed_path": "host/guest-transport/InputTransport", "responsibility_vi": "Gửi Linux input/virtio tablet/mouse hoặc verified Android injection path; duy trì ordering và release."},
+        {"name": "AndroidInputReaderDispatcher", "side": "guest", "proposed_path": "guest/frameworks/native/services/inputflinger", "responsibility_vi": "Nhận EventHub, calibration, orientation-aware touch rồi dispatch theo Android window focus."},
+        {"name": "HapticOutputBridge", "side": "host", "proposed_path": "host/haptics/HapticOutputBridge", "responsibility_vi": "Nhận feedback đã được guest/game request và chuyển tới controller/Core Haptics nếu capability có; không giả haptic."}
+      ],
+      "records": [
+        {"name": "InputDeviceSpec", "fields": [
+          {"name": "device_id", "type": "string", "origin": "host_or_guest_enumeration", "mutability": "read_only", "constraints_vi": "Ổn định trong session; không dùng display name làm identity."},
+          {"name": "device_type", "type": "enum(touchscreen,touchpad,mouse,keyboard,gamepad,gyro)", "origin": "capability_probe", "mutability": "read_only", "constraints_vi": "Phải khớp Android InputDevice/source semantics."},
+          {"name": "axis_capabilities", "type": "array<AxisSpec>", "origin": "device_query", "mutability": "read_only", "constraints_vi": "Range/resolution/source phải được khai báo trước mapping."},
+          {"name": "pointer_mode", "type": "enum(absolute,relative,none)", "origin": "user_input+device_probe", "mutability": "live", "constraints_vi": "Relative mouse không tự biến thành touch absolute nếu chưa có anchor policy."},
+          {"name": "sample_rate_hz", "type": "float_or_unknown", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Unknown phải hiển thị; không hứa input sample rate."},
+          {"name": "tool_types", "type": "array(enum(finger,mouse,stylus,unknown))", "origin": "mapping_policy", "mutability": "live", "constraints_vi": "Android app nhận đúng tool type theo path đã chọn."}
+        ]},
+        {"name": "InputMappingProfile", "fields": [
+          {"name": "mapping_id", "type": "uuid", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Một mapping cho một InstanceSpec; không tách root/game trust profile."},
+          {"name": "target_package", "type": "string_or_global", "origin": "user_input", "mutability": "stopped_only", "constraints_vi": "Package-specific actions chỉ là presentation mapping; không thay đổi identity/attestation."},
+          {"name": "bindings", "type": "array<Binding>", "origin": "user_input", "mutability": "live", "constraints_vi": "Không trùng action/slot; mọi binding phải có release/cancel behavior."},
+          {"name": "deadzone_sensitivity", "type": "DeadzoneSensitivity", "origin": "user_input", "mutability": "live", "constraints_vi": "Giới hạn [0,1], áp riêng axis; ghi version vào transform config."},
+          {"name": "touch_sampling_policy", "type": "enum(host_rate,guest_vsync,hybrid)", "origin": "user_input", "mutability": "live", "constraints_vi": "Coalesce move nhưng không bỏ down/up/cancel."},
+          {"name": "relative_pointer_policy", "type": "RelativePointerPolicy", "origin": "user_input", "mutability": "live", "constraints_vi": "Cursor lock/focus loss phải release; không gửi delta khi stale epoch."},
+          {"name": "moba_cast_policy", "type": "MobaCastPolicy", "origin": "user_input", "mutability": "live", "constraints_vi": "Hold/cast/cancel timing explicit; không can thiệp memory/game logic."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "derived", "constraints_vi": "Mapping snapshots carry epoch and are invalidated on display change."}
+        ]},
+        {"name": "CoordinateTransform", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Mismatch reject."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "derived", "constraints_vi": "Tăng sau resize/rotation/inset/profile change."},
+          {"name": "window_to_backing_scale", "type": "float2", "origin": "mac_display_query", "mutability": "live", "constraints_vi": "Points to pixels; query per window/display because Retina scale can differ."},
+          {"name": "content_rect_backing_px", "type": "RectF", "origin": "DisplayCompositor", "mutability": "live", "constraints_vi": "Input outside content rect follows explicit ignore/clamp policy."},
+          {"name": "guest_logical_size", "type": "Size2D", "origin": "DisplaySpec", "mutability": "live", "constraints_vi": "Matches guest SurfaceFlinger logical display, not just host view size."},
+          {"name": "rotation_matrix", "type": "Matrix3x3", "origin": "rotation+native_orientation", "mutability": "live", "constraints_vi": "Use continuous [0,W)x[0,H) coordinates; test four corners; no DPI multiplication."},
+          {"name": "inset_policy", "type": "enum(content_only,full_display,custom)", "origin": "user_input+profile", "mutability": "live", "constraints_vi": "Apply insets exactly once and include in transform_epoch."}
+        ]},
+        {"name": "TouchContact", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Old contacts are canceled/rejected after session transition."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "CoordinateTransform", "mutability": "immutable", "constraints_vi": "Old coordinates never injected after transform change."},
+          {"name": "slot", "type": "uint8", "origin": "TouchSlotAllocator", "mutability": "create_only", "constraints_vi": "Bounded max slots; slot remains until up/cancel."},
+          {"name": "tracking_id", "type": "int32", "origin": "TouchSlotAllocator", "mutability": "create_only", "constraints_vi": "Unique among active contacts; no reuse before terminal event."},
+          {"name": "phase", "type": "enum(down,move,up,cancel)", "origin": "host_event", "mutability": "read_only", "constraints_vi": "Down/up/cancel transitions cannot be coalesced away; move may coalesce."},
+          {"name": "x_y_guest_px", "type": "float2", "origin": "CoordinateTransform", "mutability": "read_only", "constraints_vi": "Guest logical pixel coordinates; clamp/ignore explicitly."},
+          {"name": "pressure_size_tool", "type": "TouchContactAttributes", "origin": "host_or_default_policy", "mutability": "read_only", "constraints_vi": "Default values must be reported as synthetic/default, not real sensor measurements."},
+          {"name": "timestamp_ns", "type": "uint64", "origin": "host_monotonic_clock", "mutability": "read_only", "constraints_vi": "Monotonic within stream; record conversion to guest clock."},
+          {"name": "sequence", "type": "uint64", "origin": "EventSequencer", "mutability": "create_only", "constraints_vi": "Strictly increasing per session."}
+        ]},
+        {"name": "MobaActionState", "fields": [
+          {"name": "action_id", "type": "enum(move_joystick,attack,skill_1,skill_2,skill_3,ultimate,recall,cancel)", "origin": "mapping_profile", "mutability": "read_only", "constraints_vi": "Action set configurable; names are mapping semantics, not game API hooks."},
+          {"name": "source_binding", "type": "BindingId", "origin": "mapping_profile", "mutability": "read_only", "constraints_vi": "One source may not own conflicting active slots."},
+          {"name": "phase", "type": "enum(idle,pressed,aiming,committed,canceled,released)", "origin": "event_state_machine", "mutability": "derived", "constraints_vi": "Committed only on release/explicit quick cast; cancel always emits terminal touch cancel/up per chosen Android path."},
+          {"name": "anchor_point", "type": "float2_or_null", "origin": "touch_down", "mutability": "read_only", "constraints_vi": "Anchor uses guest pixels and transform_epoch."},
+          {"name": "aim_vector", "type": "float2_or_null", "origin": "touch_move", "mutability": "derived", "constraints_vi": "Normalize only after deadzone; preserve magnitude if profile requests."},
+          {"name": "cast_deadline_ns", "type": "uint64_or_null", "origin": "mapping_profile", "mutability": "derived", "constraints_vi": "Deadline is local input policy; no claim about game internal cast timing."}
+        ]},
+        {"name": "GamepadState", "fields": [
+          {"name": "controller_id", "type": "string", "origin": "GCController", "mutability": "read_only", "constraints_vi": "Handle disconnect/reconnect; don't persist transient HID identity as trust."},
+          {"name": "axes", "type": "map<string,float>", "origin": "game_controller_api", "mutability": "read_only", "constraints_vi": "Clamp [-1,1], deadzone and response curve explicit."},
+          {"name": "buttons", "type": "map<string,enum(up,down)", "origin": "game_controller_api", "mutability": "read_only", "constraints_vi": "Disconnect synthesizes up for all held buttons."},
+          {"name": "motion", "type": "optional<MotionSample>", "origin": "game_controller_api", "mutability": "read_only", "constraints_vi": "Only if profile exposes motion."},
+          {"name": "timestamp_ns", "type": "uint64", "origin": "host_monotonic_clock", "mutability": "read_only", "constraints_vi": "Join with touch/frame telemetry by monotonic domain."}
+        ]}
+      ],
+      "interfaces": [
+        {"name": "capture_host_input", "direction": "macOS input -> InputFocusGate", "request": "NSEvent/GCController event + host timestamp", "response": "NormalizedInputEvent or ignored", "errors": ["focus_lost", "permission_denied", "device_disconnected"], "side_effects_vi": "May synthesize cancel/release when focus changes; never inject background input silently."},
+        {"name": "set_coordinate_transform", "direction": "DisplayCompositor -> CoordinateTransform", "request": "{DisplaySpec, content_rect, backing_scale, rotation, expected_transform_epoch}", "response": "new CoordinateTransform + transform_epoch", "errors": ["stale_revision", "invalid_rect", "unsupported_rotation"], "side_effects_vi": "Invalidates mapping snapshots and cancels active touches."},
+        {"name": "inject_touch_batch", "direction": "EventSequencer -> GuestInputTransport", "request": "array<TouchContact> + SessionIdentity", "response": "{accepted_sequence, rejected_count, reason}", "errors": ["stale_session_epoch", "stale_transform_epoch", "slot_conflict", "guest_input_unavailable", "queue_full"], "side_effects_vi": "Preserves transitions; may coalesce move; on timeout emits cancel to avoid stuck touch."},
+        {"name": "inject_key_or_pointer", "direction": "KeymapResolver -> GuestInputTransport", "request": "KeyEvent or PointerDelta + SessionIdentity", "response": "{accepted, sequence}", "errors": ["focus_lost", "stale_epoch", "unsupported_source", "queue_full"], "side_effects_vi": "Key/button release is synthesized during focus loss or disconnect."},
+        {"name": "bind_moba_action", "direction": "host_ui -> MobaMappingEngine", "request": "Binding + target package + expected_mapping_revision", "response": "validated mapping profile", "errors": ["conflict", "outside_display", "invalid_skill_policy", "revision_conflict"], "side_effects_vi": "Updates mapping revision; does not alter guest identity or game memory."},
+        {"name": "send_haptic_feedback", "direction": "guest_or_gamepad -> HapticOutputBridge", "request": "HapticRequest + SessionIdentity", "response": "{played, backend, fallback}", "errors": ["unsupported", "permission_denied", "engine_stopped", "stale_epoch"], "side_effects_vi": "May play controller/Core Haptics output; fallback is explicit visual/audio only."},
+        {"name": "query_input_capabilities", "direction": "host_ui -> input_controller", "request": "{instance_id, session_epoch}", "response": "InputDeviceSpec[] + transform + mapping limits", "errors": ["session_unavailable", "device_query_failed"], "side_effects_vi": "Read-only."}
+      ],
+      "flows": [
+        {"name_vi": "Mouse/trackpad absolute touch", "steps": ["Require emulator view focus.", "Convert macOS points to backing pixels using current Retina scale.", "Subtract content rect and apply letterbox/inset policy.", "Apply rotation matrix to guest logical pixels; DPI is not used as a pixel multiplier.", "Allocate slot/tracking_id and emit down, coalesced move, terminal up/cancel.", "Reject if session_epoch or transform_epoch changed before injection."]},
+        {"name_vi": "Relative pointer", "steps": ["Capture cursor only while focused and profile enables relative mode.", "Accumulate deltas in content/backing pixel space with sensitivity/deadzone.", "Anchor/clip according to policy; do not reinterpret delta as absolute touch.", "On focus loss, unlock cursor and synthesize button/key releases and touch cancel."]},
+        {"name_vi": "MOBA joystick + aim/cast/cancel", "steps": ["Reserve one slot for movement joystick and independent slots for attack/skill actions.", "Skill down creates anchor at button point and enters aiming for hold-cast skills.", "Move updates aim_vector after deadzone; preserve tracking_id and transform_epoch.", "Release commits cast; cancel zone, escape binding, focus loss or epoch change emits cancel and returns idle.", "Quick-cast profile emits down/release within configured local policy; it cannot assert game server cast success."]},
+        {"name_vi": "Resize/rotation while touches are held", "steps": ["Stop new touch submissions.", "Emit cancel for every active slot under old transform_epoch.", "Increment transform_epoch and rebuild transform.", "Require new down before any move/up under new geometry."]},
+        {"name_vi": "Gamepad disconnect", "steps": ["Receive disconnect notification.", "Synthesize button-up and zero-axis state.", "End haptic requests tied to controller.", "Keep session running if alternate input source exists; report unavailable otherwise."]}
+      ],
+      "persistence": [
+        {"path_template": "instances/{instance_id}/input/mappings/{mapping_id}.json", "contents_vi": "Binding, deadzone, sensitivity, MOBA action policy, relative pointer and transform-independent anchors expressed as normalized/content coordinates.", "lifecycle_vi": "User-created; validated on load against current DisplaySpec; invalid bindings disabled with warning."},
+        {"path_template": "instances/{instance_id}/input/device-policy.json", "contents_vi": "Pointer mode, cursor lock, touch sampling, gamepad/haptic policy; no raw event log by default.", "lifecycle_vi": "Edit live where safe; revision increments; stale sessions reject old policy."},
+        {"path_template": "instances/{instance_id}/input/diagnostics.ndjson", "contents_vi": "Opt-in event counts, epochs, queue latency and reject reasons; no key content or account text by default.", "lifecycle_vi": "Bounded retention and explicit clear."}
+      ],
+      "depends_on": ["S08", "S18", "S19"],
+      "failure_modes_vi": [
+        "Sai Retina scale/content rect/rotation: reject transform until corner tests pass; never silently clamp unknown geometry.",
+        "Stale session_epoch hoặc transform_epoch: drop event, cancel active slots, and report stale_generation.",
+        "Guest input queue full: coalesce move only; preserve down/up/cancel; timeout creates cancel to prevent stuck skill/joystick.",
+        "Focus loss: release keyboard/gamepad buttons, cancel touch and unlock relative pointer.",
+        "Slot conflict or missing terminal event: reset TouchSlotAllocator after explicit cancel, never reuse silently.",
+        "Unsupported multi-touch count: show max verified slots; reject extra contacts instead of merging them.",
+        "Gamepad disconnect or axis noise: zero/release state and report controller unavailable.",
+        "No accessibility/input permission where required: keep normal input path separate and show permission failure; do not bypass OS permission."
+      ],
+      "acceptance_vi": [
+        "Four-corner and center coordinate tests pass at every configured resolution, DPI, Retina scale, rotation, letterbox and cutout.",
+        "Android event trace contains correct down/move/up/cancel ordering, distinct tracking IDs and no stale epoch events.",
+        "Liên Quân mapping test can hold joystick while aiming/casting a skill with separate slots; cancel paths never leave a stuck touch.",
+        "Relative pointer has deterministic sensitivity and no delta after focus loss; absolute touch remains accurate.",
+        "Keyboard/gamepad mappings have symmetric press/release and disconnected devices cannot leave an action held."
+      ],
+      "unknowns_vi": [
+        "MuMu active input transport and exact device node/virtio event format.",
+        "Game-specific touch sampling, gesture thresholds and whether pointer source is accepted identically to touchscreen source.",
+        "Actual MacBook input sample rates and end-to-end latency; must measure per device and host load.",
+        "Whether gyro/haptic devices are physically present on a given Mac/controller."
+      ],
+      "source_ids": ["local-runtime-static", "android-input", "android-touch-devices", "apple-gamecontroller"]
+    },
+    {
+      "id": "S17",
+      "key": "audio_camera",
+      "name_vi": "Âm thanh và camera",
+      "purpose_vi": "Expose host microphone/speaker/camera cho guest Android qua các HAL contract có version, đồng bộ timestamp và permission rõ ràng; hỗ trợ voice chat, camera login hoặc app capture mà không giả capability.",
+      "status": "design_only",
+      "observed_muMu_evidence_vi": "MuMu app có camera/audio-input entitlements và liên kết AVFoundation/CoreAudio; đây chỉ là host surface evidence, chưa chứng minh active guest route.",
+      "modules": [
+        {"name": "HostAudioDeviceEnumerator", "side": "host", "proposed_path": "host/media/audio/HostAudioDeviceEnumerator", "responsibility_vi": "Enumerate CoreAudio input/output devices, sample rates, channels, exclusive/shared mode và permission state."},
+        {"name": "AudioClockResampler", "side": "host", "proposed_path": "host/media/audio/AudioClockResampler", "responsibility_vi": "Map host/guest monotonic clocks, resample drift, handle underrun/overrun và bounded ring buffers."},
+        {"name": "GuestAudioHalAdapter", "side": "guest", "proposed_path": "guest/vendor/audio/AudioHalAdapter", "responsibility_vi": "Implement guest Audio HAL version phù hợp (Android 12 HIDL path; AIDL path cho release mới) và route qua AudioFlinger/AudioPolicy."},
+        {"name": "AudioRouteMixer", "side": "host_guest", "proposed_path": "host/media/audio/AudioRouteMixer", "responsibility_vi": "Map guest streams to host output/input, volume/mute, microphone loopback policy và stream lifecycle."},
+        {"name": "HostCameraCapture", "side": "host", "proposed_path": "host/media/camera/HostCameraCapture", "responsibility_vi": "Dùng AVCaptureSession/AVCaptureDevice để enumerate camera, configure format, deliver frames/timestamps và stop safely."},
+        {"name": "GuestCameraHalAdapter", "side": "guest", "proposed_path": "guest/vendor/camera/CameraHalAdapter", "responsibility_vi": "Expose Camera2/Camera HAL3 request/result semantics; AIDL cho guest Android 13+, HIDL compatibility cho Android 12/API32 nếu cần."},
+        {"name": "CameraFrameBridge", "side": "host_guest", "proposed_path": "host/media/camera/CameraFrameBridge", "responsibility_vi": "Share IOSurface/texture when format/fence allows; otherwise copy to bounded YUV/RGBA buffer."},
+        {"name": "MediaPermissionGate", "side": "host", "proposed_path": "host/media/MediaPermissionGate", "responsibility_vi": "Reflect macOS privacy permission and guest permission; denied means device absent/blocked, never silent capture."},
+        {"name": "AvSyncClock", "side": "host_guest", "proposed_path": "host/media/AvSyncClock", "responsibility_vi": "Attach capture/playback timestamps to SessionIdentity and align audio/video streams without wall-clock assumptions."}
+      ],
+      "records": [
+        {"name": "AudioDeviceSpec", "fields": [
+          {"name": "device_id", "type": "string", "origin": "CoreAudio_enumeration", "mutability": "read_only", "constraints_vi": "May change on device reconnect; not a trust identity."},
+          {"name": "direction", "type": "enum(input,output,duplex)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Must match actual channel availability."},
+          {"name": "sample_rates", "type": "array<uint32>", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Only advertise rates returned by device."},
+          {"name": "channels", "type": "uint32", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Negotiated stream may use fewer channels; downmix explicit."},
+          {"name": "format", "type": "enum(float32_int16_unknown)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Guest HAL conversion must be loss-aware."},
+          {"name": "permission", "type": "enum(granted,denied,restricted,unknown)", "origin": "macos_privacy_query", "mutability": "read_only", "constraints_vi": "Denied route cannot be opened."},
+          {"name": "clock_id", "type": "string", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Used by resampler and AV sync."}
+        ]},
+        {"name": "AudioStreamHandle", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Old stream writes rejected after restart/reattach."},
+          {"name": "stream_id", "type": "uuid", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Unique per direction/route."},
+          {"name": "direction", "type": "enum(input,output)", "origin": "AudioRouteConfig", "mutability": "read_only", "constraints_vi": "Cannot change direction in-place."},
+          {"name": "sample_rate_channels_format", "type": "AudioFormat", "origin": "negotiation", "mutability": "read_only", "constraints_vi": "Matches both HAL and host route; reconfigure creates new stream."},
+          {"name": "buffer_frames", "type": "uint32", "origin": "resource_policy", "mutability": "live", "constraints_vi": "Bounded by latency and 18 GB memory budget."},
+          {"name": "state", "type": "enum(open,running,draining,stopped,error)", "origin": "audio_manager", "mutability": "derived", "constraints_vi": "Underrun/route loss transitions to error or re-open."}
+        ]},
+        {"name": "CameraDeviceSpec", "fields": [
+          {"name": "camera_id", "type": "string", "origin": "AVCaptureDevice_enumeration", "mutability": "read_only", "constraints_vi": "Stable only within host availability; no fake front/back if absent."},
+          {"name": "facing", "type": "enum(front,back,external,unknown)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Report unknown where host does not expose facing."},
+          {"name": "supported_formats", "type": "array<CameraFormat>", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Resolution/fps/pixel format list must be actual device formats."},
+          {"name": "controls", "type": "CameraControlCapabilities", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Focus/exposure/zoom/flash only if supported; no fake manual controls."},
+          {"name": "permission", "type": "enum(granted,denied,restricted,unknown)", "origin": "macos_privacy_query", "mutability": "read_only", "constraints_vi": "Denied camera is not exposed to guest."}
+        ]},
+        {"name": "CameraStreamConfig", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Frames from old session discarded."},
+          {"name": "camera_id", "type": "string", "origin": "CameraDeviceSpec", "mutability": "stopped_only", "constraints_vi": "Switch camera via reconfigure; pending requests complete/cancel explicitly."},
+          {"name": "width_height_fps_format", "type": "CameraFormat", "origin": "user_input+capability_negotiation", "mutability": "stopped_only", "constraints_vi": "Must be one of supported formats or fail."},
+          {"name": "orientation_mirror", "type": "CameraTransform", "origin": "guest_display+policy", "mutability": "live", "constraints_vi": "Apply once; include rotation/inset policy in frame metadata."},
+          {"name": "timestamp_domain", "type": "enum(host_monotonic,guest_monotonic,converted)", "origin": "AvSyncClock", "mutability": "read_only", "constraints_vi": "Every result declares domain and conversion revision."}
+        ]},
+        {"name": "CameraFrameHandle", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Reject stale frame."},
+          {"name": "request_id", "type": "uint64", "origin": "guest_camera_request", "mutability": "create_only", "constraints_vi": "Results preserve request ordering per Camera HAL contract."},
+          {"name": "frame_id", "type": "uint64", "origin": "camera_bridge", "mutability": "create_only", "constraints_vi": "Monotonic within stream."},
+          {"name": "buffer_handle", "type": "optional<IOSurfaceRef_or_copy_buffer>", "origin": "frame_bridge", "mutability": "read_only", "constraints_vi": "Zero-copy only after verified IOSurface format/fence support."},
+          {"name": "pixel_format_layout", "type": "ImageLayout", "origin": "capture_output", "mutability": "read_only", "constraints_vi": "YUV planes/stride/chroma order validated before guest delivery."},
+          {"name": "capture_timestamp_ns", "type": "uint64", "origin": "host_capture_clock", "mutability": "read_only", "constraints_vi": "Same capture request output timestamps consistent."},
+          {"name": "result_metadata", "type": "CameraResultMetadata", "origin": "capture_and_policy", "mutability": "read_only", "constraints_vi": "No fake sensor/3A values; unavailable fields omitted or unknown."}
+        ]}
+      ],
+      "interfaces": [
+        {"name": "enumerate_audio_devices", "direction": "host_media -> AudioRouteMixer", "request": "{permission_context}", "response": "AudioDeviceSpec[]", "errors": ["permission_query_failed", "host_audio_unavailable"], "side_effects_vi": "Read-only enumeration."},
+        {"name": "open_audio_stream", "direction": "GuestAudioHalAdapter -> AudioRouteMixer", "request": "AudioStreamRequest + SessionIdentity", "response": "AudioStreamHandle + negotiated format", "errors": ["format_unsupported", "permission_denied", "route_busy", "stale_session_epoch"], "side_effects_vi": "Opens host route and reserves bounded ring buffer."},
+        {"name": "audio_buffer_submit", "direction": "GuestAudioHalAdapter <-> AudioClockResampler", "request": "AudioStreamHandle + PCM frames + timestamp", "response": "{accepted_frames, resample_ratio, underrun_overrun_state}", "errors": ["stale_stream", "buffer_full", "clock_discontinuity"], "side_effects_vi": "May drop/conceal bounded frames; never write after stream stopped."},
+        {"name": "enumerate_cameras", "direction": "HostCameraCapture -> GuestCameraHalAdapter", "request": "{permission_context}", "response": "CameraDeviceSpec[]", "errors": ["permission_denied", "host_camera_unavailable"], "side_effects_vi": "Read-only; no camera opens until explicit configure."},
+        {"name": "configure_camera_stream", "direction": "GuestCameraHalAdapter -> HostCameraCapture", "request": "CameraStreamConfig + expected_session_epoch", "response": "{accepted_format, stream_id, zero_copy_state}", "errors": ["format_unsupported", "permission_denied", "camera_busy", "stale_session_epoch"], "side_effects_vi": "May stop/reconfigure AVCaptureSession; pending requests receive error/cancel."},
+        {"name": "submit_camera_request", "direction": "GuestCameraHalAdapter -> HostCameraCapture", "request": "CameraRequest", "response": "CameraFrameHandle + result metadata", "errors": ["not_configured", "capture_failed", "stale_request", "buffer_exhausted"], "side_effects_vi": "Maintains ordered request/result queue and releases frame buffers."},
+        {"name": "set_media_permission", "direction": "host_ui -> MediaPermissionGate", "request": "{audio,camera,instance_id}", "response": "PermissionState", "errors": ["os_denied", "user_action_required"], "side_effects_vi": "May open system privacy settings; never bypasses permission."}
+      ],
+      "flows": [
+        {"name_vi": "Audio output/input startup", "steps": ["Query host devices and macOS permission.", "Guest Audio HAL requests route with sample rate/channel constraints.", "Negotiate actual format and allocate bounded ring buffer.", "Start AudioFlinger route and host stream with shared clock mapping.", "Report active stream and measured underrun/overrun state."]},
+        {"name_vi": "Audio drift and interruption", "steps": ["Compare host and guest timestamps.", "Adjust resampler within bounded ratio; never alter pitch unexpectedly without policy.", "On route interruption, drain/stop stream and report error.", "Reopen only after permission/route returns; increment session_epoch if guest audio service restarted."]},
+        {"name_vi": "Camera3 request/result", "steps": ["Enumerate actual host formats and permissions.", "Guest configures stream; adapter selects exact supported format.", "Queue requests FIFO and return one result per request with matching timestamps.", "Deliver IOSurface only if negotiated; otherwise copy YUV/RGBA buffer.", "On camera disconnect, complete pending requests with error and expose unavailable state."]},
+        {"name_vi": "Camera rotation/resume", "steps": ["Pause capture and mark stream draining.", "Apply new guest display orientation/mirror metadata.", "Reconfigure host session if format/orientation requires it.", "Resume with new stream generation; old frames rejected by epoch/request generation."]}
+      ],
+      "persistence": [
+        {"path_template": "instances/{instance_id}/media/audio-route.json", "contents_vi": "Preferred host route ID, volume/mute, sample-rate policy, input/output enable; no raw PCM.", "lifecycle_vi": "Preferences survive stop; route ID revalidated on next boot."},
+        {"path_template": "instances/{instance_id}/media/camera-policy.json", "contents_vi": "Preferred camera facing, requested format, mirror/orientation and zero-copy preference.", "lifecycle_vi": "Persist policy only; permission remains OS-managed; unsupported fields become warnings."},
+        {"path_template": "instances/{instance_id}/media/diagnostics.ndjson", "contents_vi": "Opt-in timestamps, format negotiation, drop/underrun reasons; no media payload.", "lifecycle_vi": "Bounded retention and clearable."}
+      ],
+      "depends_on": ["S08", "S09", "S18", "S19"],
+      "failure_modes_vi": [
+        "macOS microphone/camera permission denied: guest sees unavailable/denied device; no bypass or placeholder claiming real capability.",
+        "Host format unsupported by guest HAL: negotiate a verified format or fail stream; không tự đổi pixel/audio semantics.",
+        "Audio underrun/overrun: count and conceal/drop under policy, mark stream degraded, then re-open if safe.",
+        "Camera busy/disconnected: complete pending requests with errors, release buffers and expose state change.",
+        "Stale stream/frame after restore: reject by session_epoch and close old handles.",
+        "Zero-copy not supported: bounded copy path with explicit memory reservation; if budget unavailable, fail capture rather than overcommit.",
+        "Guest Android 12 uses HIDL-era HAL while later guest uses AIDL: adapter selects version by guest release and reports unsupported feature additions."
+      ],
+      "acceptance_vi": [
+        "Guest audio app enumerates only host-backed routes, correct channel/rate metadata and stable start/stop behavior.",
+        "Audio timestamps remain monotonic and drift/underrun counters are observable; no unmeasured latency claim.",
+        "Camera2 app receives ordered request/results with valid dimensions, planes, timestamps and orientation.",
+        "Permission denial, route loss, resume and rotation are deterministic and do not leave stale capture handles.",
+        "No raw microphone/camera data is persisted by default."
+      ],
+      "unknowns_vi": [
+        "MuMu active audio backend, sample format, route latency and guest Audio HAL version.",
+        "MuMu active camera implementation and whether camera frames use IOSurface or copy.",
+        "Host Mac camera/microphone inventory and privacy state on the target machine.",
+        "Game-specific voice-chat and camera acceptance behavior."
+      ],
+      "source_ids": ["local-runtime-static", "android-camera-hal3", "android-audio-hal", "apple-avcapture", "apple-iosurface"]
+    },
+    {
+      "id": "S18",
+      "key": "sensors_location",
+      "name_vi": "Cảm biến, vị trí và haptic feedback",
+      "purpose_vi": "Expose only source-backed accelerometer/gyro/magnetometer/device motion/location/haptic capabilities, preserve axes/timestamps/orientation, and make fixed location/haptic fallbacks explicit.",
+      "status": "design_only",
+      "observed_muMu_evidence_vi": "MuMu strings include rotation input, location presets and CoreHaptics/CoreLocation links; packaged VN location is a preset, not proof of current location. QEMU/host capability does not prove a MacBook has physical gyro or haptic hardware.",
+      "modules": [
+        {"name": "HostMotionProvider", "side": "host", "proposed_path": "host/peripherals/motion/CoreMotionProvider", "responsibility_vi": "Query CMMotionManager capabilities and stream accelerometer/gyro/magnetometer/device-motion only when source exists."},
+        {"name": "GuestSensorHalAdapter", "side": "guest", "proposed_path": "guest/vendor/sensors/SensorHalAdapter", "responsibility_vi": "Register Android sensor list and deliver samples with type, range, resolution, min delay, accuracy and timestamps."},
+        {"name": "SensorFusionClock", "side": "host_guest", "proposed_path": "host/peripherals/motion/SensorFusionClock", "responsibility_vi": "Convert axes to guest natural orientation, map timestamps and handle discontinuity/late samples."},
+        {"name": "LocationProvider", "side": "host", "proposed_path": "host/peripherals/location/LocationProvider", "responsibility_vi": "Use Core Location, explicit fixed route or disabled state; record source and authorization."},
+        {"name": "GuestLocationAdapter", "side": "guest", "proposed_path": "guest/system/location/LocationAdapter", "responsibility_vi": "Expose Android location provider with permission/source metadata and no fabricated accuracy."},
+        {"name": "HapticCapabilityProbe", "side": "host", "proposed_path": "host/peripherals/haptics/HapticCapabilityProbe", "responsibility_vi": "Query controller/Core Haptics availability; distinguish transient/continuous support and engine lifecycle."},
+        {"name": "HapticOutputBridge", "side": "host_guest", "proposed_path": "host/peripherals/haptics/HapticOutputBridge", "responsibility_vi": "Schedule haptic request with session epoch, stop on interruption and report played/fallback/unsupported."}
+      ],
+      "records": [
+        {"name": "SensorProfile", "fields": [
+          {"name": "sensor_id", "type": "string", "origin": "host_or_guest_probe", "mutability": "read_only", "constraints_vi": "Stable in session; profile changes require new capability revision."},
+          {"name": "sensor_type", "type": "enum(accelerometer,gyroscope,magnetometer,device_motion,rotation_vector,light,proximity,unknown)", "origin": "capability_probe", "mutability": "read_only", "constraints_vi": "Advertise only Android sensor types backed by a source or explicit user-generated route."},
+          {"name": "vendor_name", "type": "string_or_unknown", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Do not spoof OEM sensor vendor from phone model preset."},
+          {"name": "max_range_resolution_power", "type": "SensorCapabilities", "origin": "host_probe_or_policy", "mutability": "read_only", "constraints_vi": "Values must be source-backed or marked synthetic/default."},
+          {"name": "min_delay_us", "type": "uint32_or_unknown", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Do not advertise sample interval below source capability."},
+          {"name": "axis_convention", "type": "AxisConvention", "origin": "transform_policy", "mutability": "stopped_only", "constraints_vi": "Document natural orientation and handedness; apply rotation once."},
+          {"name": "availability", "type": "enum(available,unavailable,permission_denied,unknown)", "origin": "runtime_probe", "mutability": "read_only", "constraints_vi": "Unavailable list is valid and preferable to fabricated sensor."}
+        ]},
+        {"name": "SensorSample", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Stale sample rejected after restore/reattach."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Rotation/profile changes invalidate old axis mapping."},
+          {"name": "sensor_id", "type": "string", "origin": "SensorProfile", "mutability": "read_only", "constraints_vi": "Must be currently available."},
+          {"name": "timestamp_ns", "type": "uint64", "origin": "host_or_guest_monotonic_clock", "mutability": "read_only", "constraints_vi": "Monotonic per sensor stream; clock conversion revision recorded."},
+          {"name": "values", "type": "float_array", "origin": "motion_provider_or_route", "mutability": "read_only", "constraints_vi": "Units and axis order declared by SensorProfile."},
+          {"name": "accuracy", "type": "enum(unreliable,low,medium,high,unknown)", "origin": "source_or_policy", "mutability": "read_only", "constraints_vi": "Unknown if source cannot provide accuracy."},
+          {"name": "source", "type": "enum(coremotion,corelocation,fixed_route,controller,synthetic,unknown)", "origin": "provider", "mutability": "read_only", "constraints_vi": "Synthetic only when user explicitly enables it."}
+        ]},
+        {"name": "LocationProfile", "fields": [
+          {"name": "provider_id", "type": "string", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Provider identity separate from location value."},
+          {"name": "latitude_longitude", "type": "float64_pair", "origin": "corelocation_or_user_route", "mutability": "live", "constraints_vi": "Valid geographic range; fixed VN preset is a default candidate only."},
+          {"name": "altitude_speed_bearing", "type": "optional<float64>", "origin": "source_or_unknown", "mutability": "live", "constraints_vi": "Omit when unavailable; do not set zero as fake measurement."},
+          {"name": "horizontal_vertical_accuracy", "type": "float64_or_unknown", "origin": "source_or_policy", "mutability": "read_only", "constraints_vi": "Explicit unknown if no GPS/provider quality estimate."},
+          {"name": "authorization", "type": "enum(granted,denied,restricted,unknown)", "origin": "corelocation_query", "mutability": "read_only", "constraints_vi": "Guest cannot override host privacy denial."},
+          {"name": "source", "type": "enum(corelocation,fixed_route,disabled,unknown)", "origin": "provider", "mutability": "read_only", "constraints_vi": "Show source in diagnostics and guest-facing capability report."}
+        ]},
+        {"name": "HapticCapability", "fields": [
+          {"name": "backend", "type": "enum(core_haptics,game_controller,none,unknown)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Core Haptics availability must come from capabilitiesForHardware; controller from GCDeviceHaptics."},
+          {"name": "supports_transient", "type": "enum(yes,no,unknown)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Only play supported event types."},
+          {"name": "supports_continuous", "type": "enum(yes,no,unknown)", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Long patterns require engine support and interruption recovery."},
+          {"name": "max_channels", "type": "uint32_or_unknown", "origin": "host_probe", "mutability": "read_only", "constraints_vi": "Do not fabricate multiple actuators."},
+          {"name": "availability", "type": "enum(available,unavailable,permission_denied,unknown)", "origin": "runtime_probe", "mutability": "read_only", "constraints_vi": "Unavailable is a valid capability state."}
+        ]},
+        {"name": "HapticRequest", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Old requests are dropped."},
+          {"name": "request_id", "type": "uuid", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Used for completion/stop."},
+          {"name": "events", "type": "array<HapticEvent>", "origin": "guest_or_gamepad", "mutability": "read_only", "constraints_vi": "Intensity/sharpness/duration bounded; no unbounded queue."},
+          {"name": "preferred_backend", "type": "enum(auto,core_haptics,game_controller,none)", "origin": "user_input", "mutability": "live", "constraints_vi": "Fallback only to a verified backend."},
+          {"name": "state", "type": "enum(requested,scheduled,playing,stopped,fallback,error)", "origin": "haptic_engine", "mutability": "derived", "constraints_vi": "Engine stopped/interrupted must be visible."}
+        ]}
+      ],
+      "interfaces": [
+        {"name": "enumerate_sensors", "direction": "host_ui -> GuestSensorHalAdapter", "request": "{instance_id, session_epoch}", "response": "SensorProfile[]", "errors": ["session_unavailable", "probe_failed"], "side_effects_vi": "Read-only; no sensor stream opened."},
+        {"name": "subscribe_sensor", "direction": "guest_sensor_service -> HostMotionProvider", "request": "{sensor_id, period_us, max_report_latency_us, session_epoch}", "response": "subscription_id + effective_period", "errors": ["sensor_unavailable", "period_unsupported", "stale_epoch"], "side_effects_vi": "Starts source stream only after capability/permission check."},
+        {"name": "push_sensor_sample", "direction": "HostMotionProvider -> GuestSensorHalAdapter", "request": "SensorSample", "response": "{accepted, dropped_reason}", "errors": ["stale_epoch", "out_of_order", "queue_full", "unknown_sensor"], "side_effects_vi": "May coalesce sample according to max report latency; preserve timestamps."},
+        {"name": "set_location_profile", "direction": "host_ui -> LocationProvider", "request": "LocationProfile delta + expected_revision", "response": "effective LocationProfile", "errors": ["permission_denied", "invalid_coordinate", "provider_unavailable", "revision_conflict"], "side_effects_vi": "Fixed route only starts when explicitly enabled; source/accuracy reported."},
+        {"name": "play_haptic", "direction": "guest/gamepad -> HapticOutputBridge", "request": "HapticRequest", "response": "{state, backend, fallback_reason}", "errors": ["unsupported", "engine_stopped", "permission_denied", "stale_epoch"], "side_effects_vi": "May schedule transient/continuous output; interruption handler can stop it."},
+        {"name": "query_peripheral_capabilities", "direction": "host_ui -> peripheral_probe", "request": "{instance_id, session_epoch}", "response": "SensorProfile[] + LocationProfile + HapticCapability", "errors": ["probe_timeout", "session_unavailable"], "side_effects_vi": "Read-only."}
+      ],
+      "flows": [
+        {"name_vi": "Sensor capability and stream", "steps": ["Probe host source and permission.", "Construct SensorProfile only for source-backed types.", "Guest requests period/latency.", "Resolve effective period not below source limit.", "Stream SensorSample with orientation/timestamp/epoch metadata."]},
+        {"name_vi": "Rotation and sensor axes", "steps": ["Display controller increments transform_epoch on rotation/profile change.", "Stop or mark sensor subscriptions pending.", "Recompute natural-to-current orientation matrix.", "Resume samples with new epoch; old samples rejected."]},
+        {"name_vi": "Location fixed route or Core Location", "steps": ["Query authorization and source.", "If user selects fixed route, validate coordinates and label source=fixed_route.", "Deliver location updates with explicit accuracy/unknown values.", "On source loss or permission revoke, notify guest and stop updates."]},
+        {"name_vi": "Haptic lifecycle", "steps": ["Probe Core Haptics/controller capabilities.", "Schedule only supported event types.", "Handle engine stop/interruption and report fallback.", "Stop all requests on session_epoch change or focus/background policy."]}
+      ],
+      "persistence": [
+        {"path_template": "instances/{instance_id}/peripherals/sensor-policy.json", "contents_vi": "Enabled sensor types, requested rates, axis policy; no raw sample data.", "lifecycle_vi": "Persist policy; revalidate every boot and profile change."},
+        {"path_template": "instances/{instance_id}/peripherals/location-policy.json", "contents_vi": "Disabled/CoreLocation/fixed-route mode, optional route points, update interval; no claim of real GPS.", "lifecycle_vi": "Persist explicit user policy; permission remains external and checked each run."},
+        {"path_template": "instances/{instance_id}/peripherals/haptic-policy.json", "contents_vi": "Preferred backend, intensity cap, background behavior and fallback preference.", "lifecycle_vi": "Persist preference; capability re-probed each session."},
+        {"path_template": "instances/{instance_id}/peripherals/diagnostics.ndjson", "contents_vi": "Opt-in sample rates, dropped counts, source and epoch; do not persist sensor values by default.", "lifecycle_vi": "Bounded retention and clearable."}
+      ],
+      "depends_on": ["S08", "S09", "S19"],
+      "failure_modes_vi": [
+        "Mac host không có gyro/accelerometer/magnetometer: trả sensor unavailable; không lấy tên model phone để bịa sensor.",
+        "Core Motion sample chậm/out-of-order: drop hoặc mark accuracy, không reorder âm thầm.",
+        "Location permission denied/provider unavailable: guest nhận unavailable/denied; fixed route chỉ hoạt động khi user bật rõ.",
+        "Haptic hardware/engine không support: state=fallback/unsupported và không tuyên bố vibration thật.",
+        "Rotation/restore làm stale samples: reject theo transform_epoch/session_epoch.",
+        "Sensor queue đầy: áp max report latency/coalescing, ghi drop count và giữ sample timestamp mới nhất.",
+        "Haptic engine tự stop do interruption/background: gọi recovery hoặc tắt graceful theo policy."
+      ],
+      "acceptance_vi": [
+        "SensorManager.getSensorList() chỉ chứa sensor có SensorProfile availability=available; values/units/axis đúng.",
+        "Sample period, timestamp monotonic, rotation axis và epoch được kiểm thử bằng trace.",
+        "Location app phân biệt CoreLocation/fixed_route/disabled và nhận accuracy phù hợp hoặc unknown.",
+        "Haptic request không crash khi không có hardware; engine stop/resume và controller disconnect được xử lý.",
+        "Không lưu raw sensor/location values nếu diagnostics chưa được bật."
+      ],
+      "unknowns_vi": [
+        "MacBook Pro M3 Pro cụ thể có nguồn motion nào ngoài controller hay không.",
+        "MuMu guest sensor HAL/device list thực tế và active rotation sensor path.",
+        "MuMu location injection route và game-specific location policy.",
+        "Controller/Core Haptics hardware và latency thực tế."
+      ],
+      "source_ids": ["local-runtime-static", "android-sensors", "apple-coremotion", "apple-corelocation", "apple-corehaptics"]
+    },
+    {
+      "id": "S19",
+      "key": "locale_accessibility",
+      "name_vi": "Ngôn ngữ, nhập văn bản và accessibility",
+      "purpose_vi": "Giữ locale/timezone/IME/insets/accessibility của guest có thể cấu hình và quan sát được, bảo toàn semantics Android và không biến accessibility bridge thành quyền đọc dữ liệu tùy ý.",
+      "status": "design_only",
+      "observed_muMu_evidence_vi": "MuMu static có preset model/resolution/DPI, window rotation/cutout strings và terminal ADB surface; chưa có bằng chứng cho một accessibility implementation cụ thể.",
+      "modules": [
+        {"name": "LocaleProfileManager", "side": "host", "proposed_path": "host/settings/LocaleProfileManager", "responsibility_vi": "Resolve language list, script, layout direction, timezone, 12/24-hour, first day and measurement policy."},
+        {"name": "GuestLocaleAdapter", "side": "guest", "proposed_path": "guest/frameworks/base/core/java/android/app/LocaleManagerAdapter", "responsibility_vi": "Apply Android locales/timezone/keyboard settings with process/reboot requirement reporting."},
+        {"name": "ImeTextBridge", "side": "host_guest", "proposed_path": "host/input/ImeTextBridge", "responsibility_vi": "Route keyboard/clipboard/text composition to guest IME; redact sensitive text from diagnostics."},
+        {"name": "AccessibilitySettingsAdapter", "side": "guest", "proposed_path": "guest/frameworks/base/services/accessibility/AccessibilitySettingsAdapter", "responsibility_vi": "Expose Android accessibility settings and service permission state; preserve node sensitivity/focus semantics."},
+        {"name": "AccessibilityHostBridge", "side": "host", "proposed_path": "host/accessibility/AccessibilityHostBridge", "responsibility_vi": "Optionally mirror guest accessibility events to host UI with explicit consent and data minimization."},
+        {"name": "WindowInsetsCutoutAdapter", "side": "host_guest", "proposed_path": "host/display/WindowInsetsCutoutAdapter", "responsibility_vi": "Keep status/navigation/cutout/insets consistent between display, input and accessibility bounds."},
+        {"name": "ClipboardPolicy", "side": "host_guest", "proposed_path": "host/input/ClipboardPolicy", "responsibility_vi": "Explicit one-way/bidirectional clipboard policy with size/type/secret redaction limits."},
+        {"name": "LocaleAccessibilityValidator", "side": "host", "proposed_path": "host/settings/LocaleAccessibilityValidator", "responsibility_vi": "Validate locale tags, font scale, contrast and service dependencies before apply."}
+      ],
+      "records": [
+        {"name": "LocaleConfig", "fields": [
+          {"name": "locales", "type": "array<BCP47Tag>", "origin": "user_input", "mutability": "live", "constraints_vi": "Validate BCP-47; unsupported locale returns fallback and warning."},
+          {"name": "layout_direction", "type": "enum(ltr,rtl,auto)", "origin": "locale_resolver", "mutability": "live", "constraints_vi": "Derived from locale unless explicit supported override."},
+          {"name": "timezone", "type": "IanaTimezone", "origin": "user_input_or_host", "mutability": "live", "constraints_vi": "Validate against guest tzdata; no host location inference without permission."},
+          {"name": "clock_format", "type": "enum(12h,24h,locale_default)", "origin": "user_input", "mutability": "live", "constraints_vi": "Apply to guest settings and report effective value."},
+          {"name": "first_day_of_week", "type": "enum(locale_default,monday,sunday,saturday)", "origin": "user_input", "mutability": "live", "constraints_vi": "Do not alter locale data globally when app override exists."},
+          {"name": "measurement_system", "type": "enum(locale_default,metric,imperial)", "origin": "user_input", "mutability": "live", "constraints_vi": "Guest app may ignore; report requested/effective separately."},
+          {"name": "apply_state", "type": "enum(applied,process_restart_required,guest_restart_required,unsupported,error)", "origin": "guest_probe", "mutability": "derived", "constraints_vi": "Never report applied before guest acknowledgement."}
+        ]},
+        {"name": "AccessibilityConfig", "fields": [
+          {"name": "font_scale", "type": "float", "origin": "user_input", "mutability": "live", "constraints_vi": "Bounded to guest-supported range; display transform remains independent."},
+          {"name": "display_size_scale", "type": "float", "origin": "user_input", "mutability": "live", "constraints_vi": "Changes layout/insets and increments transform_epoch when bounds change."},
+          {"name": "talkback_or_screen_reader", "type": "enum(enabled,disabled,unavailable)", "origin": "guest_settings", "mutability": "live", "constraints_vi": "Requires guest service/permission; host bridge does not silently enable it."},
+          {"name": "touch_exploration", "type": "enum(enabled,disabled,unavailable)", "origin": "guest_settings", "mutability": "live", "constraints_vi": "May change touch dispatch; mapping UI must warn and adapt."},
+          {"name": "high_contrast_color_correction", "type": "AccessibilityVisualConfig", "origin": "user_input", "mutability": "live", "constraints_vi": "Only settings supported by guest are applied; no renderer promise."},
+          {"name": "reduce_animations", "type": "bool", "origin": "user_input", "mutability": "live", "constraints_vi": "Guest/window animation policy; game may not honor."},
+          {"name": "captions_mono_audio", "type": "AccessibilityMediaConfig", "origin": "user_input", "mutability": "live", "constraints_vi": "Requires guest media service support."},
+          {"name": "service_permission_state", "type": "map<string,enum(granted,denied,restricted,unknown)>", "origin": "guest_query", "mutability": "read_only", "constraints_vi": "No host action bypasses Android user consent."}
+        ]},
+        {"name": "ImeTextSession", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Old text commits rejected after restore/reattach."},
+          {"name": "connection_id", "type": "uuid", "origin": "host_generated", "mutability": "create_only", "constraints_vi": "Transient; never persist composing text."},
+          {"name": "input_type", "type": "enum(text,password,number,uri,unknown)", "origin": "guest_ime", "mutability": "read_only", "constraints_vi": "Password text never enters diagnostics or clipboard by default."},
+          {"name": "composition_state", "type": "CompositionState", "origin": "guest_ime", "mutability": "live", "constraints_vi": "Commit/cancel order preserved."},
+          {"name": "selection", "type": "Range", "origin": "guest_ime", "mutability": "live", "constraints_vi": "Bounds validated against guest text length; text itself may be redacted."}
+        ]},
+        {"name": "WindowInsetsState", "fields": [
+          {"name": "session_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "immutable", "constraints_vi": "Old accessibility/input bounds rejected after session change."},
+          {"name": "transform_epoch", "type": "uint64", "origin": "SessionIdentity", "mutability": "derived", "constraints_vi": "Changes with rotation, display size, cutout or font/layout bounds."},
+          {"name": "status_navigation_cutout_insets_px", "type": "InsetsCutout", "origin": "guest_window_manager", "mutability": "live", "constraints_vi": "Shared with S08/S09; apply once."},
+          {"name": "ime_visible_bounds_px", "type": "RectF_or_null", "origin": "guest_ime", "mutability": "live", "constraints_vi": "Host overlay/input mapping adjusts only after new state acknowledged."},
+          {"name": "accessibility_bounds_revision", "type": "uint64", "origin": "accessibility_bridge", "mutability": "derived", "constraints_vi": "Node bounds from old revision cannot be activated blindly."}
+        ]},
+        {"name": "ClipboardPolicy", "fields": [
+          {"name": "direction", "type": "enum(disabled,host_to_guest,guest_to_host,bidirectional)", "origin": "user_input", "mutability": "live", "constraints_vi": "Default disabled for sensitive workflows; permission shown."},
+          {"name": "max_bytes", "type": "uint32", "origin": "resource_policy", "mutability": "live", "constraints_vi": "Bounded; reject oversized payloads."},
+          {"name": "allowed_mime_types", "type": "array<string>", "origin": "user_input", "mutability": "live", "constraints_vi": "Text-only default; binary media requires explicit policy."},
+          {"name": "redact_password_fields", "type": "bool", "origin": "security_policy", "mutability": "live", "constraints_vi": "Never log or persist password/composing content."}
+        ]}
+      ],
+      "interfaces": [
+        {"name": "apply_locale_config", "direction": "host_ui -> GuestLocaleAdapter", "request": "LocaleConfig + expected_config_revision", "response": "effective LocaleConfig + apply_state", "errors": ["invalid_bcp47", "timezone_unsupported", "guest_restart_required", "revision_conflict"], "side_effects_vi": "May restart affected guest processes; increments config revision and possibly transform_epoch."},
+        {"name": "apply_accessibility_config", "direction": "host_ui -> AccessibilitySettingsAdapter", "request": "AccessibilityConfig + expected_revision", "response": "effective settings + service states", "errors": ["service_permission_denied", "unsupported_setting", "guest_restart_required", "revision_conflict"], "side_effects_vi": "May change window bounds/input semantics; S08/S09 receive new transform_epoch."},
+        {"name": "open_ime_text_session", "direction": "guest_ime -> ImeTextBridge", "request": "InputType + selection + session identity", "response": "ImeTextSession", "errors": ["stale_session", "ime_unavailable", "permission_denied"], "side_effects_vi": "Creates transient session; no persistent text."},
+        {"name": "commit_text", "direction": "host_keyboard -> ImeTextBridge", "request": "ImeTextSession + text/composition delta", "response": "{accepted, new_selection}", "errors": ["stale_connection", "input_type_rejected", "sensitive_data_policy"], "side_effects_vi": "Sends text to guest only while focused; diagnostics redact content."},
+        {"name": "set_clipboard_policy", "direction": "host_ui -> ClipboardPolicy", "request": "ClipboardPolicy + expected_revision", "response": "effective policy", "errors": ["payload_too_large", "mime_not_allowed", "permission_denied", "revision_conflict"], "side_effects_vi": "May copy one bounded item; never continuously sync without explicit policy."},
+        {"name": "query_window_accessibility_state", "direction": "host_ui -> guest_window_bridge", "request": "{instance_id, session_epoch}", "response": "WindowInsetsState + accessibility service states", "errors": ["guest_unavailable", "bridge_permission_denied", "stale_session"], "side_effects_vi": "Read-only query; node text redacted by default."}
+      ],
+      "flows": [
+        {"name_vi": "Locale boot/apply", "steps": ["Validate locale/timezone against guest tzdata and language resources.", "Commit config revision and apply before game launch where possible.", "If process/guest restart required, stop affected session safely and create new epoch as appropriate.", "Query effective settings and expose fallback warning." ]},
+        {"name_vi": "IME and Vietnamese text", "steps": ["Open transient IME session with input type and selection.", "Route key/composition updates through focused guest window.", "Preserve commit/cancel order and redact password/composing text from logs.", "Close session on focus loss, rotation or session epoch change." ]},
+        {"name_vi": "Accessibility and bounds", "steps": ["Query guest service permission and node sensitivity/focus state.", "Apply settings only with explicit user policy.", "Receive new insets/node bounds revision.", "Increment transform_epoch and notify S08/S09 before using new bounds.", "Stop host bridge if permission is revoked or guest service dies." ]},
+        {"name_vi": "Rotation/cutout/IME visibility", "steps": ["Guest WindowManager publishes insets state.", "Display compositor updates content rect and transform.", "Input and accessibility queues reject old revision/epoch.", "Resume interaction after first acknowledged layout." ]}
+      ],
+      "persistence": [
+        {"path_template": "instances/{instance_id}/settings/locale.json", "contents_vi": "Locale list, timezone, clock/measurement policy and last effective state.", "lifecycle_vi": "Persist user preference; validate every boot against guest resources."},
+        {"path_template": "instances/{instance_id}/settings/accessibility.json", "contents_vi": "Font/display scale, contrast, animation, captions and explicit service policy; no node text.", "lifecycle_vi": "Persist settings; permission state is read-only and rechecked each session."},
+        {"path_template": "instances/{instance_id}/settings/clipboard.json", "contents_vi": "Direction, size/MIME limits and password redaction policy; no clipboard payload.", "lifecycle_vi": "Persist policy only; clear transient clipboard on stop if policy requests."},
+        {"path_template": "instances/{instance_id}/diagnostics/text-input.ndjson", "contents_vi": "Counts, input type, error and epoch only; text/composing/password values omitted.", "lifecycle_vi": "Opt-in, bounded and clearable."}
+      ],
+      "depends_on": ["S08", "S09", "S17"],
+      "failure_modes_vi": [
+        "Locale tag hoặc timezone không tồn tại: reject hoặc fallback rõ ràng, không silently map sai.",
+        "Setting cần process/guest restart: trả apply_state tương ứng; không giả vờ live.",
+        "IME disconnect/focus loss: cancel composition and close transient session.",
+        "Clipboard exceeds size/MIME policy: reject and report; no partial secret copy.",
+        "Accessibility service permission denied/revoked: host bridge disabled; normal guest input vẫn hoạt động theo policy.",
+        "Font/display scale hoặc IME làm đổi bounds: increment transform_epoch và cancel/rebuild input mapping.",
+        "Guest accessibility node sensitive: do not persist/surface text to host diagnostics."
+      ],
+      "acceptance_vi": [
+        "Vietnamese locale/IME test preserves composed text, cursor/selection and backspace across focus/rotation.",
+        "Guest reports effective locale/timezone and restart requirement accurately.",
+        "Accessibility settings affect guest only when permission exists; node focus/bounds are not stale after resize/IME.",
+        "Clipboard policy tests enforce direction, MIME, size and password redaction; no payload persists by default.",
+        "Display/input/accessibility all share the same transform_epoch after insets/rotation changes."
+      ],
+      "unknowns_vi": [
+        "MuMu có expose Android AccessibilityNodeInfo bridge hay chỉ hỗ trợ host keymap/ADB.",
+        "Guest locale resources và IME package thực tế của Android 12 image.",
+        "Game Liên Quân có hạn chế IME/accessibility overlay nào trong login/game view.",
+        "Exact window cutout/inset behavior của chosen device profile."
+      ],
+      "source_ids": ["local-runtime-static", "android-accessibility-node", "android-input", "android-surfaceflinger-props"]
+    }
+  ]
+}

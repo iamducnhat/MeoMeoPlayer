@@ -1,0 +1,17 @@
+diff --git a/android-qemu2-glue/netsim/PacketStreamTransport.cpp b/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+index b1bda8b2..cc1a85f6 100644
+--- a/android-qemu2-glue/netsim/PacketStreamTransport.cpp
++++ b/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+@@ -77,7 +77,11 @@ void PacketStreamerTransport::OnDone(const grpc::Status& s) {
+     mAwaitCondition.notify_one();
+ 
+     if (mReconnect) {
+-        auto channel = mChannelFactory();
++        // OnDone must tolerate an absent reconnect provider. Calling an empty
++        // std::function throws std::bad_function_call and aborts the
++        // EventEngine worker. Treat an empty factory as the documented hard
++        // reconnect failure instead.
++        auto channel = mChannelFactory ? mChannelFactory() : nullptr;
+ 
+         if (!channel) {
+             auto info = mSerializer->chip_info();

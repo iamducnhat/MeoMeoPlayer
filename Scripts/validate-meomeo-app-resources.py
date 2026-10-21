@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Validate the compiled MeoMeo Android app resources before export.
+
+This check intentionally inspects the APK produced by the Android build.  It
+does not infer resource availability from Java source strings or from the
+source ``res`` directory.  ``aapt2 dump resources`` proves that the compiled
+resource table contains the names used by the launcher, while the ZIP check
+proves that the corresponding payload files are present in the APK.  The
+manifest/version and platform signer are checked with the same AAPT/APK
+signing tools used by the guest build.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any, Mapping, NoReturn, Sequence
+import zipfile
+
+
+SCHEMA = "meomeoplayer.android-app-resource-proof.v1"
+HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+PACKAGE_LINE_RE = re.compile(
+    r"^package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']+)'"
+)
+ACTIVITY_RE = re.compile(r"^launchable-activity:\s+name='([^']+)'(?:\s|$)")
+SIGNER_RE = re.compile(
+    r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})"
+)
+V3_RE = re.compile(r"Verified using v3(?:\.1)? scheme.*:\s*true\b", re.IGNORECASE)
+RESOURCE_RE = re.compile(r"\bresource\s+0x[0-9a-fA-F]+\s+([A-Za-z0-9_]+)/([A-Za-z0-9_]+)\b")
+
+
+class ResourceValidationError(RuntimeError):
+    """The compiled app artifact did not satisfy the guest resource contract."""
+
+
+def fail(message: str) -> NoReturn:
+    raise ResourceValidationError(message)
+
+
+def require_file(path: Path, label: str, *, executable: bool = False) -> Path:
+    value = path.expanduser()
+    if value.is_symlink() or not value.is_file():
+        fail(f"{label} must be a regular file: {value}")
+    if executable and not os.access(value, os.X_OK):
+        fail(f"{label} is not executable: {value}")
+    return value.resolve(strict=True)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def run_tool(argv: Sequence[str], label: str) -> str:
+    try:
+        result = subprocess.run(
+            list(argv),
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        fail(f"{label} failed to run: {exc}")
+    output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
+    if result.returncode != 0:
+        fail(f"{label} exited with {result.returncode}: {output.strip()[:4096]}")
+    return output
+
+
+def parse_badging(output: str, label: str) -> dict[str, str]:
+    package_line = next(
+        (line.strip() for line in output.splitlines() if line.strip().startswith("package:")),
+        None,
+    )
+    if package_line is None:
+        fail(f"{label} aapt2 badging output has no package line")
+    package_match = PACKAGE_LINE_RE.match(package_line)
+    if package_match is None:
+        fail(f"{label} aapt2 badging package line is malformed: {package_line!r}")
+    activity = None
+    for line in output.splitlines():
+        activity_match = ACTIVITY_RE.match(line.strip())
+        if activity_match is not None:
+            activity = activity_match.group(1)
+            break
+    if activity is None:
+        fail(f"{label} aapt2 badging output has no launchable activity")
+    return {
+        "package": package_match.group(1),
+        "version_code": package_match.group(2),
+        "version_name": package_match.group(3),
+        "launchable_activity": activity,
+    }
+
+
+def parse_signing(output: str, label: str) -> dict[str, Any]:
+    match = SIGNER_RE.search(output)
+    if match is None:
+        fail(f"{label} apksigner output has no active signer certificate digest")
+    if V3_RE.search(output) is None:
+        fail(f"{label} is not verified with APK Signature Scheme v3")
+    return {
+        "certificate_sha256": match.group(1).lower(),
+        "v3_verified": True,
+    }
+
+
+def resource_names(output: str, label: str, *, allow_empty: bool = False) -> set[str]:
+    names = {f"{kind}/{name}" for kind, name in RESOURCE_RE.findall(output)}
+    if not names and not allow_empty:
+        fail(f"{label} aapt2 resource dump contains no compiled resource entries")
+    return names
+
+
+def zip_entries(apk: Path, label: str) -> set[str]:
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            names = set(archive.namelist())
+            bad = [name for name in names if name.startswith("/") or ".." in Path(name).parts]
+            if bad:
+                fail(f"{label} contains unsafe ZIP paths: {bad[0]!r}")
+            if "AndroidManifest.xml" not in names or "resources.arsc" not in names:
+                fail(f"{label} is missing AndroidManifest.xml or resources.arsc")
+            return names
+    except zipfile.BadZipFile as exc:
+        fail(f"{label} is not a valid APK ZIP: {exc}")
+
+
+def _payload_entry(entries: set[str], resource_type: str, name: str, suffix: str) -> str:
+    prefix = f"res/{resource_type}"
+    candidates = sorted(
+        entry
+        for entry in entries
+        if entry.startswith(prefix) and Path(entry).name == f"{name}{suffix}"
+    )
+    if len(candidates) != 1:
+        fail(
+            f"APK resource {resource_type}/{name} must have exactly one compiled payload "
+            f"entry; found {candidates!r}"
+        )
+    return candidates[0]
+
+
+APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
+    "home": {
+        "apk_name": "MeoMeoHome.apk",
+        "package": "dev.meomeoplayer.home",
+        "version_code": "2026102101",
+        "version_name": "0.9.0",
+        "activity": "dev.meomeoplayer.home.MainActivity",
+        "resources": (
+            "drawable/meomeo_root",
+            "drawable/meomeo_settings",
+            "drawable/meomeo_folder",
+            "anim/meomeo_home_enter",
+            "anim/meomeo_home_exit",
+        ),
+        "payloads": (
+            ("drawable", "meomeo_root", ".png"),
+            ("drawable", "meomeo_settings", ".png"),
+            ("drawable", "meomeo_folder", ".png"),
+            ("anim", "meomeo_home_enter", ".xml"),
+            ("anim", "meomeo_home_exit", ".xml"),
+        ),
+    },
+    "root": {
+        "apk_name": "MeoMeoRoot.apk",
+        "package": "dev.meomeoplayer.root",
+        "version_code": "2026102101",
+        "version_name": "0.5.0",
+        "resources": (),
+        "payloads": (),
+        "activity": "dev.meomeoplayer.root.MainActivity",
+    },
+}
+
+
+def inspect_app(
+    role: str,
+    apk: Path,
+    aapt2: Path,
+    apksigner: Path,
+) -> dict[str, Any]:
+    contract = APP_CONTRACTS[role]
+    apk = require_file(apk, f"{role} APK")
+    label = f"{role} APK {apk}"
+    badging = parse_badging(
+        run_tool((str(aapt2), "dump", "badging", str(apk)), f"{label} aapt2 badging"),
+        label,
+    )
+    if badging["package"] != contract["package"]:
+        fail(f"{label} package must be {contract['package']!r}; got {badging['package']!r}")
+    if badging["version_code"] != contract["version_code"] or badging["version_name"] != contract["version_name"]:
+        fail(
+            f"{label} must be version {contract['version_code']}/{contract['version_name']}; "
+            f"got {badging['version_code']}/{badging['version_name']}"
+        )
+    if badging["launchable_activity"] != contract["activity"]:
+        fail(
+            f"{label} launchable activity must be {contract['activity']!r}; "
+            f"got {badging['launchable_activity']!r}"
+        )
+
+    resources_output = run_tool(
+        (str(aapt2), "dump", "resources", str(apk)),
+        f"{label} aapt2 resources",
+    )
+    compiled_resources = resource_names(
+        resources_output,
+        label,
+        allow_empty=not bool(contract["resources"]),
+    )
+    missing_resources = sorted(set(contract["resources"]) - compiled_resources)
+    if missing_resources:
+        fail(f"{label} is missing compiled resource IDs: {', '.join(missing_resources)}")
+    entries = zip_entries(apk, label)
+    payloads = {
+        f"{resource_type}/{name}": _payload_entry(entries, resource_type, name, suffix)
+        for resource_type, name, suffix in contract["payloads"]
+    }
+    # A filename alone is insufficient evidence that the resource was baked
+    # into the APK.  Require a non-empty ZIP member for every contract payload
+    # so an accidentally generated empty placeholder cannot pass export.
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            for resource_name, payload_entry in payloads.items():
+                if archive.getinfo(payload_entry).file_size <= 0:
+                    fail(
+                        f"APK resource {resource_name} has an empty compiled payload: "
+                        f"{payload_entry}"
+                    )
+    except KeyError as exc:
+        fail(f"{label} payload entry disappeared while validating ZIP: {exc}")
+    except zipfile.BadZipFile as exc:
+        fail(f"{label} is not a valid APK ZIP while validating payloads: {exc}")
+    signing = parse_signing(
+        run_tool(
+            (str(apksigner), "verify", "--verbose", "--print-certs", str(apk)),
+            f"{label} apksigner",
+        ),
+        label,
+    )
+    return {
+        "apk_name": contract["apk_name"],
+        "apk_path": str(apk),
+        "apk_sha256": sha256(apk),
+        "package": badging["package"],
+        "version_code": int(badging["version_code"]),
+        "version_name": badging["version_name"],
+        "launchable_activity": badging["launchable_activity"],
+        "signer_cert_sha256": signing["certificate_sha256"],
+        "v3_verified": signing["v3_verified"],
+        "compiled_resources": sorted(set(contract["resources"])),
+        "payload_entries": payloads,
+    }
+
+
+def validate(
+    home_apk: Path,
+    root_apk: Path,
+    aapt2: Path,
+    apksigner: Path,
+    expected_platform_cert_sha256: str | None = None,
+) -> dict[str, Any]:
+    aapt2 = require_file(aapt2, "aapt2", executable=True)
+    apksigner = require_file(apksigner, "apksigner", executable=True)
+    if expected_platform_cert_sha256 is not None:
+        expected_platform_cert_sha256 = expected_platform_cert_sha256.lower()
+        if not HASH_RE.fullmatch(expected_platform_cert_sha256):
+            fail("expected platform certificate must be a SHA-256 digest")
+    apps = {
+        "home": inspect_app("home", home_apk, aapt2, apksigner),
+        "root": inspect_app("root", root_apk, aapt2, apksigner),
+    }
+    signers = {apps[role]["signer_cert_sha256"] for role in apps}
+    if len(signers) != 1:
+        fail("Home and Root APKs are signed by different certificates")
+    platform_cert = next(iter(signers))
+    if expected_platform_cert_sha256 is not None and platform_cert != expected_platform_cert_sha256:
+        fail(
+            "Home/Root signer does not match the expected platform certificate: "
+            f"expected {expected_platform_cert_sha256}, got {platform_cert}"
+        )
+    return {
+        "schema": SCHEMA,
+        "status": "PASSED",
+        "platform_cert_sha256": platform_cert,
+        "apps": apps,
+        "contract": {
+            "home_resources": list(APP_CONTRACTS["home"]["resources"]),
+            "home_version_code": int(APP_CONTRACTS["home"]["version_code"]),
+            "root_version_code": int(APP_CONTRACTS["root"]["version_code"]),
+        },
+        "tools": {"aapt2": str(aapt2), "apksigner": str(apksigner)},
+    }
+
+
+def write_json(path: Path, value: Mapping[str, Any]) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        fail(f"resource proof output is not a replaceable regular file: {path}")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home-apk", required=True, type=Path)
+    parser.add_argument("--root-apk", required=True, type=Path)
+    parser.add_argument("--aapt2", required=True, type=Path)
+    parser.add_argument("--apksigner", required=True, type=Path)
+    parser.add_argument("--expected-platform-cert-sha256")
+    parser.add_argument("--output", required=True, type=Path)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        args = parse_args(sys.argv[1:] if argv is None else argv)
+        result = validate(
+            args.home_apk,
+            args.root_apk,
+            args.aapt2,
+            args.apksigner,
+            args.expected_platform_cert_sha256,
+        )
+        write_json(args.output, result)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except ResourceValidationError as exc:
+        print(f"validate-meomeo-app-resources: error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,418 @@
+#!/bin/bash
+set -euo pipefail
+
+# Build and package the native MeoMeoPlayer executable. This script owns only the
+# local development .app; it does not download Android SDK/system images or
+# copy proprietary MuMu assets.
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT"
+
+python3 "$ROOT/Scripts/check-macos-ui-policy.py"
+
+CONFIGURATION="release"
+CLEAN=0
+
+usage() {
+    cat <<'EOF'
+Usage: Scripts/build-app.sh [--debug] [--clean]
+
+Build MeoMeoPlayer and package it in ~/Library/Developer/MeoMeoPlayer/AppBuild.
+Set ORBIT_BUILD_DIR to choose another local output directory.
+
+  --debug  Build the debug SwiftPM configuration.
+  --clean  Run SwiftPM package clean before building.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --debug)
+            CONFIGURATION="debug"
+            shift
+            ;;
+        --clean)
+            CLEAN=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "build-app.sh: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "build-app.sh: macOS is required for the SwiftUI app and codesign" >&2
+    exit 2
+fi
+
+if [[ ! -f "$ROOT/Package.swift" ]]; then
+    echo "build-app.sh: Package.swift is missing" >&2
+    exit 2
+fi
+
+if [[ ! -f "$ROOT/Packaging/Info.plist" || ! -f "$ROOT/Packaging/Orbit.entitlements" ]]; then
+    echo "build-app.sh: packaging metadata is incomplete" >&2
+    exit 2
+fi
+
+XCRUN="/usr/bin/xcrun"
+DITTO="/usr/bin/ditto"
+INSTALL="/usr/bin/install"
+CODESIGN="/usr/bin/codesign"
+PLUTIL="/usr/bin/plutil"
+FILE_TOOL="/usr/bin/file"
+
+for tool in "$XCRUN" "$DITTO" "$INSTALL" "$CODESIGN" "$PLUTIL" "$FILE_TOOL"; do
+    if [[ ! -x "$tool" ]]; then
+        echo "build-app.sh: required tool is missing: $tool" >&2
+        exit 2
+    fi
+done
+
+SWIFT_BIN="$("$XCRUN" --find swift)"
+if [[ ! -x "$SWIFT_BIN" ]]; then
+    echo "build-app.sh: xcrun did not return an executable Swift toolchain" >&2
+    exit 2
+fi
+
+SDK_VERSION="$("$XCRUN" --sdk macosx --show-sdk-version)"
+if [[ "${SDK_VERSION%%.*}" -lt 27 ]]; then
+    echo "build-app.sh: MeoMeoPlayer requires the macOS 27 SDK or newer (selected: $SDK_VERSION)" >&2
+    exit 2
+fi
+
+# Xcode 27's native SwiftPM build system avoids the resource-finder path
+# issue seen with the default engine and keeps memory pressure bounded on the
+# target 18 GB Apple Silicon development machine.
+SWIFT_SCRATCH_DIR="${MEOMEOPLAYER_SWIFT_BUILD_DIR:-$HOME/Library/Developer/MeoMeoPlayer/SwiftProductBuild}"
+SWIFT_BUILD_FLAGS=(--build-system native --jobs 2 --scratch-path "$SWIFT_SCRATCH_DIR")
+
+# Documents can be managed by File Provider, which restores FinderInfo on app
+# and resource-bundle directories after xattr cleanup. Assemble and sign on a
+# local developer path so this metadata cannot invalidate the final signature.
+BUILD_DIR="${ORBIT_BUILD_DIR:-$HOME/Library/Developer/MeoMeoPlayer/AppBuild}"
+PRODUCT_NAME="MeoMeoPlayer"
+APP="$BUILD_DIR/$PRODUCT_NAME.app"
+RUNTIME_SOURCE="$ROOT/RuntimeBridge"
+RUNTIME_VENV_SOURCE="$RUNTIME_SOURCE/.runtime-venv"
+RUNTIME_PYTHON_SOURCE="$RUNTIME_SOURCE/python"
+RUNTIME_BUNDLE="$APP/Contents/Resources/RuntimeBridge"
+RUNTIME_VENV_BUNDLE="$RUNTIME_BUNDLE/.runtime-venv"
+RUNTIME_PYTHON_BUNDLE="$RUNTIME_BUNDLE/python"
+
+# A dangling runtime alias survives ditto but breaks recursive metadata cleanup
+# and signing later. Report its source path before starting app assembly.
+if [[ -x "$RUNTIME_PYTHON_SOURCE/bin/python3.13" ]]; then
+    while IFS= read -r -d '' runtime_link; do
+        if [[ ! -e "$runtime_link" ]]; then
+            echo "build-app.sh: standalone Python contains a dangling symlink: $runtime_link" >&2
+            echo "Repair or preserve that link outside RuntimeBridge/python before building the app." >&2
+            exit 1
+        fi
+    done < <(find "$RUNTIME_PYTHON_SOURCE" -type l -print0)
+fi
+
+if (( CLEAN )); then
+    echo "[MeoMeoPlayer] cleaning SwiftPM package"
+    "$SWIFT_BIN" package clean
+fi
+
+echo "[MeoMeoPlayer] building product $PRODUCT_NAME ($CONFIGURATION)"
+"$SWIFT_BIN" build "${SWIFT_BUILD_FLAGS[@]}" --configuration "$CONFIGURATION" --product "$PRODUCT_NAME"
+BIN_DIR="$("$SWIFT_BIN" build "${SWIFT_BUILD_FLAGS[@]}" --configuration "$CONFIGURATION" --show-bin-path)"
+EXECUTABLE="$BIN_DIR/$PRODUCT_NAME"
+if [[ ! -x "$EXECUTABLE" ]]; then
+    echo "build-app.sh: SwiftPM did not produce an executable at $EXECUTABLE" >&2
+    exit 1
+fi
+EXECUTABLE_MIN_OS="$("$XCRUN" vtool -show-build "$EXECUTABLE" | awk '$1 == "minos" { print $2; exit }')"
+if [[ -z "$EXECUTABLE_MIN_OS" || "${EXECUTABLE_MIN_OS%%.*}" -lt 27 ]]; then
+    echo "build-app.sh: executable deployment target must be macOS 27 or newer (got: $EXECUTABLE_MIN_OS)" >&2
+    exit 1
+fi
+
+mkdir -p "$BUILD_DIR"
+/bin/rm -rf "$APP"
+
+echo "[MeoMeoPlayer] assembling app bundle"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+"$INSTALL" -m 0755 "$EXECUTABLE" "$APP/Contents/MacOS/$PRODUCT_NAME"
+"$INSTALL" -m 0644 "$ROOT/Packaging/Info.plist" "$APP/Contents/Info.plist"
+if [[ "$("$PLUTIL" -extract LSMinimumSystemVersion raw -o - "$APP/Contents/Info.plist")" != "27.0" ]]; then
+    echo "build-app.sh: packaged minimum macOS version must be 27.0" >&2
+    exit 1
+fi
+
+# SwiftPM resource bundles are part of the product output. Copy every bundle
+# beside the executable so resources remain available inside the .app.
+shopt -s nullglob
+for resource_bundle in "$BIN_DIR"/MeoMeoPlayer_*.bundle; do
+    "$DITTO" "$resource_bundle" "$APP/Contents/Resources/$(basename "$resource_bundle")"
+done
+shopt -u nullglob
+
+# Keep project resources explicit and inspectable. These directories are
+# optional while the product is being built; no placeholder runtime is made.
+has_files() {
+    [[ -d "$1" ]] && [[ -n "$(find "$1" -type f -print -quit)" ]]
+}
+
+if has_files "$ROOT/Sources/OrbitApp/Resources"; then
+    "$DITTO" "$ROOT/Sources/OrbitApp/Resources" "$APP/Contents/Resources/OrbitAppResources"
+fi
+
+python3 "$ROOT/Scripts/compile-app-icons.py" --resources "$APP/Contents/Resources"
+
+RUNTIME_BRIDGE_BUNDLED=false
+RUNTIME_VENV_BUNDLED=false
+RUNTIME_PYTHON_BUNDLED=false
+RUNTIME_PYTHON_FRAMEWORK_BUNDLED=false
+RUNTIME_PYTHON_SELF_CONTAINED=false
+RUNTIME_PYTHON_MODE="unavailable"
+RUNTIME_PYTHON_HOST_EXECUTABLE=""
+RUNTIME_PYTHON_FRAMEWORK_HOST_PATH=""
+RUNTIME_BRIDGE_LAUNCHER=""
+
+# The bridge source, its bootstrap venv, and the standalone runtime have
+# different lifecycle and portability properties. Keep the source small and
+# inspectable. The standalone runtime is copied separately so it cannot be
+# accidentally omitted by the source filter or mixed with the development
+# environment.
+if [[ -f "$RUNTIME_SOURCE/runtime_bridge.py" ]]; then
+    mkdir -p "$RUNTIME_BUNDLE"
+    while IFS= read -r -d '' runtime_file; do
+        runtime_relative="${runtime_file#"$RUNTIME_SOURCE"/}"
+        runtime_destination="$RUNTIME_BUNDLE/$runtime_relative"
+        mkdir -p "$(dirname -- "$runtime_destination")"
+        if [[ -L "$runtime_file" ]]; then
+            ln -s "$(readlink "$runtime_file")" "$runtime_destination"
+        else
+            "$DITTO" "$runtime_file" "$runtime_destination"
+        fi
+    done < <(
+        find "$RUNTIME_SOURCE" \
+            \( \
+                -path "$RUNTIME_SOURCE/.runtime-venv" -o \
+                -path "$RUNTIME_SOURCE/.runtime-venv/*" -o \
+                -path "$RUNTIME_SOURCE/python" -o \
+                -path "$RUNTIME_SOURCE/python/*" -o \
+                -path "$RUNTIME_SOURCE/tests" -o \
+                -path "$RUNTIME_SOURCE/tests/*" -o \
+                -path '*/__pycache__' -o \
+                -path '*/__pycache__/*' \
+            \) -prune -o \
+            \( -type f -o -type l \) ! -name '*.pyc' -print0
+    )
+    RUNTIME_BRIDGE_BUNDLED=true
+fi
+
+# A project-local venv is useful for development and protobuf generation, but
+# it may point at Homebrew's Python framework. Once the standalone runtime is
+# available it is deliberately left out of the app so the bundle has no
+# latent host-Python dependency. It remains available in the checkout.
+if [[ -x "$RUNTIME_PYTHON_SOURCE/bin/python3.13" ]]; then
+    mkdir -p "$RUNTIME_PYTHON_BUNDLE"
+    "$DITTO" "$RUNTIME_PYTHON_SOURCE" "$RUNTIME_PYTHON_BUNDLE"
+    RUNTIME_PYTHON_BUNDLED=true
+    RUNTIME_PYTHON_SELF_CONTAINED=true
+    RUNTIME_PYTHON_MODE="standalone_python_build_standalone"
+fi
+
+if [[ "$RUNTIME_PYTHON_BUNDLED" != true ]] && has_files "$RUNTIME_VENV_SOURCE"; then
+    mkdir -p "$RUNTIME_BUNDLE"
+    while IFS= read -r -d '' venv_file; do
+        venv_relative="${venv_file#"$RUNTIME_VENV_SOURCE"/}"
+        venv_destination="$RUNTIME_VENV_BUNDLE/$venv_relative"
+        mkdir -p "$(dirname -- "$venv_destination")"
+        if [[ -L "$venv_file" ]]; then
+            ln -s "$(readlink "$venv_file")" "$venv_destination"
+        else
+            "$DITTO" "$venv_file" "$venv_destination"
+        fi
+    done < <(
+        find "$RUNTIME_VENV_SOURCE" \
+            \( -path '*/__pycache__' -o -path '*/__pycache__/*' \) -prune -o \
+            \( -type f -o -type l \) ! -name '*.pyc' -print0
+    )
+    RUNTIME_VENV_BUNDLED=true
+fi
+
+if [[ -f "$RUNTIME_VENV_SOURCE/pyvenv.cfg" ]]; then
+    RUNTIME_PYTHON_HOST_EXECUTABLE="$(awk -F ' = ' '$1 == "executable" { print $2; exit }' "$RUNTIME_VENV_SOURCE/pyvenv.cfg")"
+    if [[ -n "$RUNTIME_PYTHON_HOST_EXECUTABLE" ]]; then
+        RUNTIME_PYTHON_MODE="project_venv_host_python"
+    else
+        RUNTIME_PYTHON_MODE="project_venv"
+    fi
+    if [[ "$RUNTIME_PYTHON_HOST_EXECUTABLE" == */Python.framework/Versions/* ]]; then
+        RUNTIME_PYTHON_FRAMEWORK_HOST_PATH="${RUNTIME_PYTHON_HOST_EXECUTABLE%%/Versions/*}"
+        RUNTIME_PYTHON_MODE="project_venv_host_framework"
+    fi
+fi
+
+if [[ "$RUNTIME_PYTHON_BUNDLED" == true ]]; then
+    RUNTIME_PYTHON_MODE="standalone_python_build_standalone"
+    RUNTIME_PYTHON_SELF_CONTAINED=true
+    RUNTIME_PYTHON_HOST_EXECUTABLE=""
+    RUNTIME_PYTHON_FRAMEWORK_HOST_PATH=""
+fi
+
+if [[ "$RUNTIME_PYTHON_BUNDLED" == true ]]; then
+    # The standalone distribution contains CPython and native extension
+    # modules. Sign each nested Mach-O before signing the enclosing app so the
+    # app's deep verification does not rely on an unsigned copied runtime.
+    echo "[MeoMeoPlayer] signing standalone Python Mach-O files"
+    RUNTIME_MACHO_COUNT=0
+    while IFS= read -r -d '' runtime_macho; do
+        runtime_description="$($FILE_TOOL "$runtime_macho")"
+        if [[ "$runtime_description" == *Mach-O* ]]; then
+            "$CODESIGN" --force --sign - --timestamp=none "$runtime_macho"
+            "$CODESIGN" --verify --strict "$runtime_macho"
+            RUNTIME_MACHO_COUNT=$((RUNTIME_MACHO_COUNT + 1))
+        fi
+    done < <(find "$RUNTIME_PYTHON_BUNDLE" -type f -print0)
+    if (( RUNTIME_MACHO_COUNT == 0 )); then
+        echo "build-app.sh: standalone Python bundle contains no Mach-O files" >&2
+        exit 1
+    fi
+fi
+
+if [[ "$RUNTIME_BRIDGE_BUNDLED" == true ]]; then
+    cat > "$RUNTIME_BUNDLE/run-runtime-bridge.sh" <<'EOF'
+#!/bin/sh
+set -eu
+
+# This launcher is generated into the app bundle. It prefers the relocatable
+# standalone interpreter, then keeps explicit and development fallbacks for
+# local diagnostics.
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PYTHON=""
+USE_STANDALONE=0
+
+if [ -x "$HERE/python/bin/python3.13" ]; then
+    PYTHON="$HERE/python/bin/python3.13"
+    USE_STANDALONE=1
+elif [ -n "${ORBIT_RUNTIME_PYTHON:-}" ] && [ -x "${ORBIT_RUNTIME_PYTHON}" ]; then
+    PYTHON="$ORBIT_RUNTIME_PYTHON"
+elif [ -x "$HERE/.runtime-venv/bin/python" ]; then
+    PYTHON="$HERE/.runtime-venv/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+    PYTHON=$(command -v python3)
+fi
+
+if [ -z "$PYTHON" ]; then
+    echo "MeoMeoPlayer RuntimeBridge: no Python interpreter is available" >&2
+    exit 127
+fi
+
+if [ "$USE_STANDALONE" -eq 0 ]; then
+    SITE_PACKAGES=""
+    for candidate in "$HERE"/.runtime-venv/lib/python*/site-packages; do
+        if [ -d "$candidate" ]; then
+            SITE_PACKAGES="$candidate"
+            break
+        fi
+    done
+    if [ -n "$SITE_PACKAGES" ]; then
+        if [ -n "${PYTHONPATH:-}" ]; then
+            PYTHONPATH="$SITE_PACKAGES:$PYTHONPATH"
+        else
+            PYTHONPATH="$SITE_PACKAGES"
+        fi
+        export PYTHONPATH
+    fi
+fi
+
+export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
+exec "$PYTHON" -B "$HERE/runtime_bridge.py" "$@"
+EOF
+    chmod 0755 "$RUNTIME_BUNDLE/run-runtime-bridge.sh"
+    RUNTIME_BRIDGE_LAUNCHER="Contents/Resources/RuntimeBridge/run-runtime-bridge.sh"
+fi
+
+GIT_REVISION="unknown"
+if GIT_REVISION="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"; then
+    :
+else
+    GIT_REVISION="unknown"
+fi
+BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+cat > "$APP/Contents/Resources/MeoMeoPlayerBuildInfo.json" <<EOF
+{
+  "product": "MeoMeoPlayer",
+  "configuration": "$CONFIGURATION",
+  "bundle_identifier": "dev.meomeoplayer.emulator",
+  "git_revision": "$GIT_REVISION",
+  "built_at_utc": "$BUILD_TIMESTAMP",
+  "swiftpm_bin_path": "$BIN_DIR",
+  "runtime_bridge_bundled": $RUNTIME_BRIDGE_BUNDLED,
+  "runtime_venv_bundled": $RUNTIME_VENV_BUNDLED,
+  "runtime_bridge_resource_path": "Contents/Resources/RuntimeBridge",
+  "runtime_venv_source_path": "RuntimeBridge/.runtime-venv",
+  "runtime_venv_bundle_path": "Contents/Resources/RuntimeBridge/.runtime-venv",
+  "runtime_bridge_launcher": "$RUNTIME_BRIDGE_LAUNCHER",
+  "runtime_python_bundled": $RUNTIME_PYTHON_BUNDLED,
+  "runtime_python_bundle_path": "Contents/Resources/RuntimeBridge/python",
+  "runtime_python_executable": "Contents/Resources/RuntimeBridge/python/bin/python3.13",
+  "runtime_python_version": "3.13",
+  "runtime_python_mode": "$RUNTIME_PYTHON_MODE",
+  "runtime_python_self_contained": $RUNTIME_PYTHON_SELF_CONTAINED,
+  "runtime_python_framework_bundled": $RUNTIME_PYTHON_FRAMEWORK_BUNDLED,
+  "runtime_python_host_executable": "$RUNTIME_PYTHON_HOST_EXECUTABLE",
+  "runtime_python_framework_host_path": "$RUNTIME_PYTHON_FRAMEWORK_HOST_PATH",
+  "android_images_included": false,
+  "proprietary_mumu_assets_included": false,
+  "signing_mode": "development_ad_hoc",
+  "notarization_claim": false
+}
+EOF
+
+echo "[MeoMeoPlayer] removing copied Finder metadata"
+/usr/bin/xattr -cr "$APP"
+
+echo "[MeoMeoPlayer] applying development ad-hoc signature"
+"$CODESIGN" --force --deep --sign - --entitlements "$ROOT/Packaging/Orbit.entitlements" "$APP"
+"$CODESIGN" --verify --deep --strict "$APP"
+
+BUNDLE_ID="$("$PLUTIL" -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist")"
+if [[ "$BUNDLE_ID" != "dev.meomeoplayer.emulator" ]]; then
+    echo "build-app.sh: unexpected bundle identifier: $BUNDLE_ID" >&2
+    exit 1
+fi
+
+SIGNING_DETAILS="$("$CODESIGN" -dv --verbose=2 "$APP" 2>&1 || true)"
+echo "$SIGNING_DETAILS" | sed -n 's/^Authority=//p;s/^TeamIdentifier=//p;s/^Identifier=//p' | sed 's/^/[MeoMeoPlayer] signing: /'
+
+# Ad-hoc development signing is intentionally not treated as a distribution
+# signature. spctl commonly rejects it; report the result without claiming
+# notarization or App Store readiness.
+if SPCTL_RESULT="$(/usr/sbin/spctl --assess --type execute --verbose=2 "$APP" 2>&1)"; then
+    echo "[MeoMeoPlayer] spctl: accepted by this host (development result)"
+else
+    echo "[MeoMeoPlayer] spctl: not accepted (expected for ad-hoc development signing; no notarization claim)"
+    echo "$SPCTL_RESULT" | sed 's/^/[MeoMeoPlayer] spctl detail: /' || true
+fi
+
+echo "[MeoMeoPlayer] build complete"
+echo "[MeoMeoPlayer] configuration=$CONFIGURATION"
+echo "[MeoMeoPlayer] app=$APP"
+echo "[MeoMeoPlayer] bundle_id=$BUNDLE_ID"
+echo "[MeoMeoPlayer] signing=development ad-hoc"
+echo "[MeoMeoPlayer] runtime_bridge_bundled=$RUNTIME_BRIDGE_BUNDLED"
+echo "[MeoMeoPlayer] runtime_venv_bundled=$RUNTIME_VENV_BUNDLED"
+echo "[MeoMeoPlayer] runtime_python_bundled=$RUNTIME_PYTHON_BUNDLED"
+echo "[MeoMeoPlayer] runtime_python_executable=Contents/Resources/RuntimeBridge/python/bin/python3.13"
+echo "[MeoMeoPlayer] runtime_python_mode=$RUNTIME_PYTHON_MODE"
+echo "[MeoMeoPlayer] runtime_python_self_contained=$RUNTIME_PYTHON_SELF_CONTAINED"
+echo "[MeoMeoPlayer] runtime_python_framework_bundled=$RUNTIME_PYTHON_FRAMEWORK_BUNDLED"
+echo "[MeoMeoPlayer] android_images_included=false"
+echo "[MeoMeoPlayer] proprietary_mumu_assets_included=false"
+echo "[MeoMeoPlayer] notarization=not claimed"

@@ -1,0 +1,490 @@
+import CMeoMeoSurfaceTransport
+import Darwin
+import Foundation
+import IOSurface
+
+/// Metadata for one IOSurface-backed guest frame.  The surface itself is kept
+/// alive by `IOSurfaceDisplayFrame` until its Metal command buffer has finished
+/// sampling it.
+public struct IOSurfaceDisplayFrameMetadata: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+    public let bytesPerRow: Int
+    public let pixelFormat: UInt32
+    public let slot: UInt32
+    public let generation: UInt64
+    public let sequence: UInt64
+    public let requestID: UInt64
+
+    fileprivate init(_ metadata: mm_surface_metadata_t, requestID: UInt64) {
+        width = Int(metadata.width)
+        height = Int(metadata.height)
+        bytesPerRow = Int(metadata.bytes_per_row)
+        pixelFormat = metadata.pixel_format
+        slot = metadata.slot
+        generation = metadata.generation
+        sequence = metadata.sequence
+        self.requestID = requestID
+    }
+}
+
+public enum IOSurfaceDisplayTransportError: LocalizedError, Sendable {
+    case invalidServiceName
+    case invalidServerPID
+    case unavailable(String)
+    case notAuthorized
+    case protocolError
+    case disconnected
+    case surfaceError
+    case receiveError(String)
+    case sendError(String)
+    case stopped
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidServiceName:
+            return "The IOSurface display service name is invalid."
+        case .invalidServerPID:
+            return "The Android engine PID for the IOSurface display is invalid."
+        case .unavailable(let message):
+            return "The IOSurface display service is unavailable: \(message)"
+        case .notAuthorized:
+            return "The IOSurface display service rejected this engine identity."
+        case .protocolError:
+            return "The IOSurface display service returned an invalid frame."
+        case .disconnected:
+            return "The IOSurface display service disconnected."
+        case .surfaceError:
+            return "The IOSurface display service returned an unusable surface."
+        case .receiveError(let message):
+            return "The IOSurface display receive failed: \(message)"
+        case .sendError(let message):
+            return "The IOSurface display acknowledgement failed: \(message)"
+        case .stopped:
+            return "The IOSurface display transport has stopped."
+        }
+    }
+}
+
+/// A lease returned by the native per-instance IOSurface service.
+///
+/// The engine owns the producer slot until the last host reference to this
+/// lease is released.  A submitted frame is therefore kept alive by the Metal
+/// texture slot until the command buffer that sampled it has completed.  The
+/// explicit `complete()` operation is reserved for a lease that was dropped
+/// before submission; normal submitted frames are acknowledged by `deinit`.
+public final class IOSurfaceDisplayFrame: @unchecked Sendable {
+    public let surface: IOSurfaceRef
+    public let metadata: IOSurfaceDisplayFrameMetadata
+
+    // Keep the authenticated client alive for the whole lease.  The bridge
+    // can stop its request worker while Metal is still sampling the previous
+    // surface; a weak reference here would leak the native frame without an
+    // ACK when that happens.
+    private let transport: IOSurfaceDisplayTransport
+    private var rawFrame: mm_surface_frame_t?
+    private let lock = NSLock()
+    private var completed = false
+
+    fileprivate init(
+        rawFrame: mm_surface_frame_t,
+        transport: IOSurfaceDisplayTransport
+    ) {
+        self.surface = rawFrame.surface!.takeUnretainedValue()
+        self.metadata = IOSurfaceDisplayFrameMetadata(
+            rawFrame.metadata,
+            requestID: rawFrame.request_id
+        )
+        self.rawFrame = rawFrame
+        self.transport = transport
+    }
+
+    /// Completes a lease that was never submitted to Metal.  Submitted leases
+    /// must stay referenced until the GPU completion path releases them; an
+    /// early ACK here would let the producer reuse the IOSurface while Metal
+    /// is still reading it.
+    public func complete() {
+        let frame: mm_surface_frame_t?
+        lock.lock()
+        guard !completed else {
+            lock.unlock()
+            return
+        }
+        completed = true
+        frame = rawFrame
+        rawFrame = nil
+        let transport = self.transport
+        lock.unlock()
+
+        guard let frame else { return }
+        transport.enqueueAcknowledgement(frame: frame)
+    }
+
+    public var isCompleted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return completed
+    }
+
+    deinit {
+        complete()
+    }
+}
+
+/// Native, per-instance IOSurface transport.
+///
+/// The engine and host exchange a Mach send right for each ready IOSurface.
+/// This object owns the authenticated client endpoint and serializes requests
+/// so a producer slot cannot be reused before the matching lease is completed.
+/// The object deliberately does not expose an IOSurface ID across the process
+/// boundary; the C transport receives the surface through a Mach port.
+public final class IOSurfaceDisplayTransport: @unchecked Sendable {
+    private let lock = NSLock()
+    private let acknowledgementQueue = DispatchQueue(
+        label: "dev.meomeoplayer.iosurface-ack",
+        qos: .userInitiated
+    )
+    private let metricsWriteQueue = DispatchQueue(
+        label: "dev.meomeoplayer.iosurface-metrics",
+        qos: .utility,
+        autoreleaseFrequency: .workItem
+    )
+    private var client: OpaquePointer?
+    private var stopped = false
+    private let serviceName: String
+    private let expectedServerPID: Int32
+    private let metricsURL: URL?
+    private var metricsWriteScheduled = false
+
+    private var requests: UInt64 = 0
+    private var frames: UInt64 = 0
+    private var noFrame: UInt64 = 0
+    private var timeouts: UInt64 = 0
+    private var errors: UInt64 = 0
+    private var acknowledgements: UInt64 = 0
+    private var acknowledgementFailures: UInt64 = 0
+    private var requestLatencyMilliseconds: [Double] = []
+
+    private static let metricsSchema = 1
+    private static let maxLatencySamples = 120
+
+    public init(serviceName: String, expectedServerPID: Int32) throws {
+        guard !serviceName.isEmpty,
+              serviceName.utf8.count < Int(MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME) else {
+            throw IOSurfaceDisplayTransportError.invalidServiceName
+        }
+        guard expectedServerPID > 0 else {
+            throw IOSurfaceDisplayTransportError.invalidServerPID
+        }
+        self.serviceName = serviceName
+        self.expectedServerPID = expectedServerPID
+        if let path = ProcessInfo.processInfo.environment["MEOMEOPLAYER_SURFACE_METRICS_PATH"],
+           path.hasPrefix("/"),
+           !path.isEmpty {
+            metricsURL = URL(fileURLWithPath: path).standardizedFileURL
+        } else {
+            metricsURL = nil
+        }
+
+        var createdClient: OpaquePointer?
+        var result: mm_surface_result_t = MM_SURFACE_RESULT_INTERNAL_ERROR
+        serviceName.withCString { serviceCString in
+            var config = mm_surface_client_config_t()
+            config.service_name = serviceCString
+            config.bootstrap_port = mach_port_t(MACH_PORT_NULL)
+            config.expected_server_pid = expectedServerPID
+            // Match the C (uid_t)-1 sentinel without a signed Swift literal.
+            config.expected_server_euid = .max
+            result = mm_surface_client_create(&config, &createdClient)
+        }
+        guard result == MM_SURFACE_RESULT_OK, let createdClient else {
+            throw Self.map(result)
+        }
+        client = createdClient
+    }
+
+    deinit {
+        lock.lock()
+        let client = self.client
+        self.client = nil
+        stopped = true
+        lock.unlock()
+        if let client {
+            mm_surface_client_destroy(client)
+        }
+    }
+
+    /// Requests one ready IOSurface. No CPU pixel bytes cross this API.
+    /// `nil` means the producer had no frame ready before the bounded timeout.
+    public func request(timeoutMilliseconds: UInt32 = 100) throws -> IOSurfaceDisplayFrame? {
+        let client: OpaquePointer
+        lock.lock()
+        guard !stopped, let currentClient = self.client else {
+            lock.unlock()
+            throw IOSurfaceDisplayTransportError.stopped
+        }
+        self.requests &+= 1
+        client = currentClient
+        lock.unlock()
+
+        var rawFrame = mm_surface_frame_t()
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let result = mm_surface_client_request(client, timeoutMilliseconds, &rawFrame)
+        let latencyMilliseconds = max(
+            0,
+            (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+        )
+        lock.lock()
+        switch result {
+        case MM_SURFACE_RESULT_OK:
+            frames &+= 1
+        case MM_SURFACE_RESULT_NO_FRAME:
+            noFrame &+= 1
+        case MM_SURFACE_RESULT_TIMEOUT:
+            timeouts &+= 1
+        default:
+            errors &+= 1
+        }
+        requestLatencyMilliseconds.append(latencyMilliseconds)
+        if requestLatencyMilliseconds.count > Self.maxLatencySamples {
+            requestLatencyMilliseconds.removeFirst(
+                requestLatencyMilliseconds.count - Self.maxLatencySamples
+            )
+        }
+        let isStopped = stopped
+        lock.unlock()
+        scheduleMetricsWrite()
+
+        if result == MM_SURFACE_RESULT_NO_FRAME || result == MM_SURFACE_RESULT_TIMEOUT {
+            return nil
+        }
+        guard result == MM_SURFACE_RESULT_OK else {
+            if isStopped { throw IOSurfaceDisplayTransportError.stopped }
+            throw Self.map(result)
+        }
+        guard Self.isValidFrame(rawFrame) else {
+            mm_surface_frame_release(&rawFrame)
+            throw IOSurfaceDisplayTransportError.protocolError
+        }
+        return IOSurfaceDisplayFrame(rawFrame: rawFrame, transport: self)
+    }
+
+    private static func isValidFrame(_ rawFrame: mm_surface_frame_t) -> Bool {
+        guard let surfaceHandle = rawFrame.surface,
+              rawFrame.metadata.width > 0,
+              rawFrame.metadata.height > 0,
+              rawFrame.metadata.generation > 0,
+              rawFrame.metadata.sequence > 0,
+              rawFrame.metadata.slot < 3 else {
+            return false
+        }
+        let width = UInt64(rawFrame.metadata.width)
+        let height = UInt64(rawFrame.metadata.height)
+        guard width <= 8_192, height <= 8_192,
+              width.multipliedReportingOverflow(by: 4).overflow == false else {
+            return false
+        }
+        let minimumRowBytes = width * 4
+        let rowBytes = UInt64(rawFrame.metadata.bytes_per_row)
+        guard rowBytes >= minimumRowBytes,
+              rowBytes.multipliedReportingOverflow(by: height).overflow == false,
+              rowBytes * height <= 128 * 1024 * 1024 else {
+            return false
+        }
+        let surface = surfaceHandle.takeUnretainedValue()
+        let surfaceWidth = IOSurfaceGetWidth(surface)
+        let surfaceHeight = IOSurfaceGetHeight(surface)
+        let surfaceBytesPerRow = IOSurfaceGetBytesPerRow(surface)
+        let surfacePixelFormat = IOSurfaceGetPixelFormat(surface)
+        return surfaceWidth == Int(rawFrame.metadata.width)
+            && surfaceHeight == Int(rawFrame.metadata.height)
+            && surfaceBytesPerRow == Int(rawFrame.metadata.bytes_per_row)
+            && surfacePixelFormat == rawFrame.metadata.pixel_format
+    }
+
+    private final class AcknowledgementLease: @unchecked Sendable {
+        var frame: mm_surface_frame_t
+
+        init(frame: mm_surface_frame_t) {
+            self.frame = frame
+        }
+    }
+
+    fileprivate func enqueueAcknowledgement(frame: mm_surface_frame_t) {
+        let lease = AcknowledgementLease(frame: frame)
+        acknowledgementQueue.async { [self, lease] in
+            defer { mm_surface_frame_release(&lease.frame) }
+            var acknowledged = false
+            for attempt in 0..<3 {
+                lock.lock()
+                let client = self.client
+                let stopped = self.stopped
+                lock.unlock()
+                guard let client else { break }
+                let result = mm_surface_client_ack(client, &lease.frame.metadata, 100)
+                if result == MM_SURFACE_RESULT_OK {
+                    acknowledged = true
+                    lock.lock()
+                    acknowledgements &+= 1
+                    lock.unlock()
+                    break
+                }
+                if attempt < 2 && !stopped {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
+            if !acknowledged {
+                lock.lock()
+                acknowledgementFailures &+= 1
+                lock.unlock()
+            }
+            scheduleMetricsWrite()
+        }
+    }
+
+    public func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    public struct Statistics: Codable, Equatable, Sendable {
+        public let serviceName: String
+        public let expectedServerPID: Int32
+        public let requests: UInt64
+        public let frames: UInt64
+        public let noFrame: UInt64
+        public let timeouts: UInt64
+        public let errors: UInt64
+        public let acknowledgements: UInt64
+        public let acknowledgementFailures: UInt64
+        public let requestLatencyP50Milliseconds: Double?
+        public let requestLatencyP95Milliseconds: Double?
+    }
+
+    public var statistics: Statistics {
+        lock.lock()
+        defer { lock.unlock() }
+        return Statistics(
+            serviceName: serviceName,
+            expectedServerPID: expectedServerPID,
+            requests: requests,
+            frames: frames,
+            noFrame: noFrame,
+            timeouts: timeouts,
+            errors: errors,
+            acknowledgements: acknowledgements,
+            acknowledgementFailures: acknowledgementFailures,
+            requestLatencyP50Milliseconds: Self.percentile(
+                requestLatencyMilliseconds,
+                fraction: 0.50
+            ),
+            requestLatencyP95Milliseconds: Self.percentile(
+                requestLatencyMilliseconds,
+                fraction: 0.95
+            )
+        )
+    }
+
+    private struct MetricsSnapshot: Codable {
+        let schema: Int
+        let generatedAt: Date
+        let serviceName: String
+        let expectedServerPID: Int32
+        let requests: UInt64
+        let frames: UInt64
+        let noFrame: UInt64
+        let timeouts: UInt64
+        let errors: UInt64
+        let acknowledgements: UInt64
+        let acknowledgementFailures: UInt64
+        let requestLatencyP50Milliseconds: Double?
+        let requestLatencyP95Milliseconds: Double?
+        let recentRequestLatencyMilliseconds: [Double]
+    }
+
+    private func scheduleMetricsWrite() {
+        guard metricsURL != nil else { return }
+        lock.lock()
+        guard !metricsWriteScheduled else {
+            lock.unlock()
+            return
+        }
+        metricsWriteScheduled = true
+        lock.unlock()
+        metricsWriteQueue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.writeMetricsSnapshot()
+        }
+    }
+
+    private func writeMetricsSnapshot() {
+        guard let metricsURL else { return }
+        let snapshot: MetricsSnapshot
+        lock.lock()
+        let latencies = requestLatencyMilliseconds
+        snapshot = MetricsSnapshot(
+            schema: Self.metricsSchema,
+            generatedAt: Date(),
+            serviceName: serviceName,
+            expectedServerPID: expectedServerPID,
+            requests: requests,
+            frames: frames,
+            noFrame: noFrame,
+            timeouts: timeouts,
+            errors: errors,
+            acknowledgements: acknowledgements,
+            acknowledgementFailures: acknowledgementFailures,
+            requestLatencyP50Milliseconds: Self.percentile(latencies, fraction: 0.50),
+            requestLatencyP95Milliseconds: Self.percentile(latencies, fraction: 0.95),
+            recentRequestLatencyMilliseconds: latencies
+        )
+        metricsWriteScheduled = false
+        lock.unlock()
+
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        do {
+            let directory = metricsURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            try data.write(to: metricsURL, options: [.atomic])
+        } catch {
+            // Metrics are diagnostic only. A non-writable path must never
+            // affect frame transport or acknowledgement timing.
+        }
+    }
+
+    private static func percentile(_ samples: [Double], fraction: Double) -> Double? {
+        guard !samples.isEmpty else { return nil }
+        let sorted = samples.sorted()
+        let index = min(
+            sorted.count - 1,
+            max(0, Int((Double(sorted.count - 1) * fraction).rounded()))
+        )
+        return sorted[index]
+    }
+
+    private static func map(_ result: mm_surface_result_t) -> IOSurfaceDisplayTransportError {
+        switch result {
+        case MM_SURFACE_RESULT_INVALID_ARGUMENT:
+            return .invalidServiceName
+        case MM_SURFACE_RESULT_NOT_AUTHORIZED:
+            return .notAuthorized
+        case MM_SURFACE_RESULT_PROTOCOL_ERROR:
+            return .protocolError
+        case MM_SURFACE_RESULT_DISCONNECTED:
+            return .disconnected
+        case MM_SURFACE_RESULT_SERVICE_UNAVAILABLE:
+            return .unavailable(String(cString: mm_surface_result_string(result)))
+        case MM_SURFACE_RESULT_SURFACE_ERROR:
+            return .surfaceError
+        case MM_SURFACE_RESULT_RECEIVE_ERROR:
+            return .receiveError(String(cString: mm_surface_result_string(result)))
+        case MM_SURFACE_RESULT_SEND_ERROR:
+            return .sendError(String(cString: mm_surface_result_string(result)))
+        default:
+            return .unavailable(String(cString: mm_surface_result_string(result)))
+        }
+    }
+}

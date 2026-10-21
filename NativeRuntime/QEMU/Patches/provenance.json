@@ -1,0 +1,111 @@
+{
+  "schema": "meomeoplayer.android-engine.netsim-callback-fix.source.v1",
+  "product": "MeoMeoPlayer",
+  "component": "android-engine-netsim-shutdown",
+  "target": "darwin_aarch64",
+  "scope": {
+    "source_patch_only": true,
+    "production_artifact_installed": false,
+    "production_runtime_started": false,
+    "guest_images_modified": false,
+    "guest_userdata_modified": false,
+    "standalone_upstream_qemu_patchable": false
+  },
+  "combined_patch": {
+    "path": "NativeRuntime/QEMU/Patches/0001-netsim-callback-lifetime-null-function.patch",
+    "sha256": "0307b9322d7aeec72a19630e822e0a80a567c10250a9b6db7dfb4854740f5e70"
+  },
+  "operational_patches": [
+    {
+      "project": "external/grpc",
+      "path": "NativeRuntime/AndroidEngine/patches/0004-grpc-callback-null-function.patch",
+      "sha256": "94ed3e7ba02b88915e143e7b5f551fd12724a363e39b5e84e0e6f7368fd693e5",
+      "baseline_commit": "fea7de5acfa2da17203f8eea78f974b41bcb6807",
+      "baseline_file": "include/grpcpp/support/callback_common.h",
+      "baseline_blob": "6227e7942507fa4838b499ded55045e4378872b0",
+      "patched_sha256": "140dc874b72579f4ee8583be174cae5eb8fc4a753871d67311771126cec6e5cb"
+    },
+    {
+      "project": "external/qemu",
+      "path": "NativeRuntime/AndroidEngine/patches/0005-netsim-callback-null-factory.patch",
+      "sha256": "248d5b311189acf6808e63dd2433e3f21dd44587e54daae5479f2c05b6421eb1",
+      "baseline_commit": "f0c183f1cc7456ecd6f3607f2f47893768ae4334",
+      "baseline_file": "android-qemu2-glue/netsim/PacketStreamTransport.cpp",
+      "baseline_blob": "b1bda8b22c1a2319ab3427728f0135640df27c48",
+      "patched_sha256": "8b3611409fab18b861fc80667a972cf6b5ededea2612657488fc416847d1cd4c"
+    }
+  ],
+  "gfxstream_integration": {
+    "project": "hardware/google/gfxstream",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "strip_level": 4,
+    "consumer_rebuild_policy": "Ninja dependency tracking rebuilds every gfxstream source/header consumer; no handwritten TU allowlist",
+    "managed_patches": [
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0004-explicit-angle-libraries.patch",
+        "sha256": "4c17d00c12093427c90292dff00723a0458946754e2b36342dc50e4eeebfc405",
+        "baseline_files": {
+          "host/gl/glestranslator/egl/egl_os_api_egl.cpp": "9a9038dae7658b35ed98b738ec1b3bb4b2f0763a"
+        }
+      },
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0005-egl-on-egl-es-profile.patch",
+        "sha256": "ed61791680a730e9777ab7b1b25f2d6d84d81b322546a77820b002428e63cff2",
+        "baseline_files": {
+          "host/gl/gles_version_detector.cpp": "34415eb02cae7dbd620e82d9f60ae16e2edcf3ea"
+        }
+      },
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0006-colorbuffer-lifetime.patch",
+        "sha256": "b0a799ae187f93666c8e44c6e537f6cb2b76c0034dfcd33abfbfd3d438be785b",
+        "private_backend_sha256": "5c9f3e88d71e72756a8e6308a3b9eb23702a39c7114464d0a206c4bb7a921971",
+        "baseline_files": {
+          "host/common/include/gfxstream/host/global_state.h": "81f87bd2d65528de42b7ce104e50d31320bde30b",
+          "host/frame_buffer.cpp": "be726e60e5ab31e555cec58bbb4f9c0a73a211a1",
+          "host/frame_buffer_unittest.cpp": "1429d6a64636a17e8056a9b6354df256291ca07c",
+          "host/vulkan/vk_decoder_global_state.cpp": "d7bd6c630e70776870abcf4590459a9c58fd6b6c",
+          "host/vulkan/vk_decoder_internal_structs.h": "ed166d7289351ebfc053d28bd68bb0e1c265031a"
+        }
+      }
+    ]
+  },
+  "source_semantics": {
+    "callback_status": "empty CallbackWithStatusTag target is skipped in both exception configurations",
+    "callback_success": "empty CallbackWithSuccessTag target is skipped in both exception configurations",
+    "netsim_on_done": "empty mChannelFactory follows the existing null-channel hard reconnect failure path"
+  },
+  "incremental_build_contract": {
+    "header": "external/grpc/include/grpcpp/support/callback_common.h",
+    "consumer_discovery": "read-only ninja -t deps query for every target containing callback_common.h",
+    "depfile_formats": [
+      ".d",
+      ".daux"
+    ],
+    "depfile_fallback": "only when the output tree has no .ninja_deps database",
+    "unresolved_target_policy": "fail closed before deleting or rebuilding partial coverage",
+    "marker_fingerprints": [
+      ".ninja_deps metadata",
+      "all build archive paths, sizes, and mtimes"
+    ],
+    "stale_object_policy": "invalidate every discovered object and depfile before Ninja",
+    "handwritten_consumer_allowlist": false
+  },
+  "binary_gate": {
+    "checker": "Scripts/verify-native-qemu-callback-fix.py",
+    "required_link_owner": "archives/libadb-service.a(adb_service.grpc.pb.cc.o)",
+    "required_symbols": [
+      "grpc::internal::CallbackWithSuccessTag::Proceed",
+      "absl::functional_internal::InvokeObject<CallbackWithSuccessTag::Proceed lambda>"
+    ],
+    "empty_target_behavior": "normal return",
+    "forbidden_behavior": "branch to __throw_bad_function_call",
+    "candidate_artifact_sha256": "3a819b81351f19274820b91a5a74c680f2d2a3a92432af7d33262c1be661982a",
+    "candidate_link_map": "output/netsim-callback-fix-v2/qemu-link-map-v2.txt",
+    "candidate_disassembly": "output/netsim-callback-fix-v2/disasm-invoke-object-v2.txt"
+  },
+  "runtime_validation": {
+    "status": "pending_disposable_lifecycle_cycles",
+    "long_soak_claim": false,
+    "package_inventory_warning": "The manually prepared v2 package is not the source of truth; use the full guest regression helper to regenerate system.json inventory before runtime testing."
+  }
+}
