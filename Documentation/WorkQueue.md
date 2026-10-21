@@ -23,6 +23,14 @@ The daemon binds the decision to the actual socket peer and request ID. Manual
 grant/revoke management remains available. These changes are not a verified
 runtime result until the rebuilt image passes the acceptance criteria below.
 
+The 22 October disposable-instance check found another startup boundary: a
+host-driven replacement of the platform-signed Root APK left its consent
+watcher stopped. The host updater now explicitly requests foreground-service
+activation after verifying the installed APK, including the already-current
+digest path. Eight focused updater tests pass. An activation acknowledgement
+is not proof that a dialog appeared or a command was approved; fresh-boot
+ordinary-app acceptance is still required. Root remains version 0.5.2.
+
 ### Acceptance criteria for implementation
 
 - Identify the requesting application in the dialog and bind the decision to
@@ -75,14 +83,43 @@ high-DPI layouts and reports the calculated workspace instead of silently
 changing the configuration. Focused validation and runtime-preflight tests
 pass; rendered failure-state verification remains pending.
 
-Runtime acceptance is blocked by a reproduced Host GPU failure in the private
-`new0018r1` candidate. LLDB observed `EXC_BAD_ACCESS` at
+The private `new0018r1` candidate reproduced a Host GPU failure. LLDB observed `EXC_BAD_ACCESS` at
 `FormatBase::actualAngleFormat()` with a null format receiver, reached from
 ANGLE Metal's framebuffer blit. The render target existed but its `mFormat`
 was null. This is a confirmed fault location, not proof of the underlying
 cache/lifetime cause. Neither occlusion nor an EGL lock deadlock has been
 established as its cause. The diagnostic VM ended after debugger detachment;
 it did not supply a clean-shutdown or visual-acceptance result.
+
+The isolated `new0019` ANGLE library now rebuilds successfully from pinned
+dependencies. The patch refreshes and validates the Metal read attachment
+before the framebuffer blit. Its first 900-second native IOSurface workload
+with Home 0.9.2 / Root 0.5.2 reached normal shutdown (runtime exit 0, no forced
+netsim cleanup), with hardware ANGLE/Metal and unchanged package bytes. The
+test itself **failed**: its three early pixel probes sampled black outer-edge
+regions. A separate authenticated IOSurface snapshot showed actual Home
+content, but does not replace the failed in-process gate. The harness now
+samples bounded interior regions across the workload; the corrected long run
+remains pending. This is a repair candidate, not a production stability claim.
+
+The booted image confirms the Compose QS and expressive-tile flags are active,
+along with the product resource overlays. Real QS tiles, editing, notifications
+and media controls were inspected semantically. With normal window blur, ADB
+and virtual-display captures can retain the underlying app pixels. A temporary
+blur-disabled diagnostic rendered the real QS and notifications, but is not
+normal-path acceptance and was restored. All four RenderEngine blur algorithms
+showed the same capture mismatch. The baseline ANGLE comparison and independent
+native IOSurface/gRPC captures remain necessary before assigning a root cause.
+
+An actual Home capture exposed a separate wallpaper defect:
+the framework's large-screen resource qualifiers selected the old image.
+Fixing only the launcher or setting a wallpaper through ADB does not satisfy
+the default-image requirement. The framework RRO now contains a single copy of
+the supplied photograph and aliases for the three relevant AOSP qualifiers.
+Build validation checks the generated vendor RRO rather than assuming its
+resources are merged into the base framework APK. Offline mapping checks do
+not establish activation by the running OverlayManager. Final image download,
+fresh-boot default wallpaper and runtime overlay verification remain pending.
 
 The primary instance remains stopped and protected. Do not mark ROOT-001 or
 UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
