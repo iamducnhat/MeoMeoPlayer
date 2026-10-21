@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **In implementation; booted-image acceptance pending**.
+- Status: **Ordinary-app consent verified on a disposable candidate; lifecycle repair acceptance pending**.
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -28,8 +28,17 @@ host-driven replacement of the platform-signed Root APK left its consent
 watcher stopped. The host updater now explicitly requests foreground-service
 activation after verifying the installed APK, including the already-current
 digest path. Eight focused updater tests pass. An activation acknowledgement
-is not proof that a dialog appeared or a command was approved; fresh-boot
-ordinary-app acceptance is still required. Root remains version 0.5.2.
+is not proof that a dialog appeared or a command was approved.
+
+The subsequent disposable b659-image run verified the native request dialog
+before opening the manager, Allow once, a second prompt after Allow once,
+Always allow, persistence, revoke and Deny. An ordinary test app received
+UID 0 through app-facing `su` and read its own 32-byte memory canary while
+Play Store was running in the same boot. This is scoped to the test app's
+own memory. Timeout, disconnect and disabling root denied access, but exposed
+a stale consent dialog. Root 0.5.3 now contains an event-driven dismissal
+repair; its compile/package checks pass. Platform-signed packaging and
+fresh-runtime dismissal checks remain required before closing this item.
 
 ### Acceptance criteria for implementation
 
@@ -108,8 +117,15 @@ and media controls were inspected semantically. With normal window blur, ADB
 and virtual-display captures can retain the underlying app pixels. A temporary
 blur-disabled diagnostic rendered the real QS and notifications, but is not
 normal-path acceptance and was restored. All four RenderEngine blur algorithms
-showed the same capture mismatch. The baseline ANGLE comparison and independent
-native IOSurface/gRPC captures remain necessary before assigning a root cause.
+showed the same capture mismatch. The baseline ANGLE comparison reproduced
+the blit stall through the same Metal framebuffer path. Independent captures
+did not provide a frame during that stall. A real Metal-texture regression
+then identified a concrete source defect: the pinned RenderTargetMtl move
+constructor moved the texture but omitted its format pointer. The unpatched
+object loses its format on move and vector relocation; the single-field
+new0020 repair preserves it. The signed new0020 EGL pixel regression passes.
+This establishes the move defect and a bounded regression result; actual guest
+blur rendering and long-run stability remain pending.
 
 An actual Home capture exposed a separate wallpaper defect:
 the framework's large-screen resource qualifiers selected the old image.
@@ -118,10 +134,52 @@ the default-image requirement. The framework RRO now contains a single copy of
 the supplied photograph and aliases for the three relevant AOSP qualifiers.
 Build validation checks the generated vendor RRO rather than assuming its
 resources are merged into the base framework APK. Offline mapping checks do
-not establish activation by the running OverlayManager. Final image download,
-fresh-boot default wallpaper and runtime overlay verification remain pending.
+not establish activation by the running OverlayManager. Source inspection
+also found that WallpaperManager raw-decodes this resource: drawable XML
+bitmap wrappers are incompatible with that path. They are being replaced by
+compiled value references to the single JPEG. The previous 79d52 export is
+retained as build/integrity evidence, not final wallpaper acceptance. A new
+build, fresh-boot default wallpaper and runtime overlay verification remain
+pending.
 
 The primary instance remains stopped and protected. Do not mark ROOT-001 or
 UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
 software rendering to satisfy this gate. Rebuild the affected GPU path and
 perform fresh native IOSurface, consent, Store and rendered UI checks first.
+
+## INPUT-003 — Game controls and editable key maps
+
+- Status: **In implementation; requested 22 October 2026**.
+- User target: a complete, polished control experience comparable to
+  BlueStacks, including controls, key bindings and editable key maps.
+- Preserve native SwiftUI host controls and the separate Android input canvas.
+- Provide named per-game profiles, direct placement/editing on the guest
+  display, key recording, conflict feedback, show/hide and opacity, validated
+  import/export, duplicate and reset.
+- Implement the actions through real input: tap/hold/repeated tap, swipe,
+  directional movement, continuous joystick and MOBA skill aiming/casting,
+  mouse pan, scroll and pinch. Movement and skills must work simultaneously.
+- Keep typing, IME, Mac Command shortcuts and normal keyboard navigation
+  usable. Focus loss, editing, profile changes, stop and session replacement
+  must release the contacts and keys owned by the control layer.
+- Coordinate pointer ownership with mouse, gestures and macro playback;
+  silently reusing another input source's touch ID is not acceptable.
+- Acceptance requires deterministic planner/persistence tests, actual native
+  editor states and real Android input-event observations. A list of control
+  names or a static overlay is not completion.
+
+## WINDOW-004 — Resize the player to its Android canvas
+
+- Status: **In implementation; requested 22 October 2026**.
+- In a normal window, the Android image must meet the display region's edges
+  without letterboxing while the window remains resizable.
+- Constrain the Android canvas aspect, then account separately for the
+  measured title/toolbar, status area, error banner and any other host chrome.
+  Applying the guest ratio to the entire window is insufficient.
+- Use the actual incoming guest frame dimensions, with configured dimensions
+  before a frame exists. Handle portrait/landscape, resolution changes,
+  native zoom, screen bounds and leaving full screen.
+- Preserve manager/per-instance identities and native window lifecycle.
+- Acceptance includes pure geometry tests, actual before/after window
+  captures, resizing in both directions, dynamic chrome and a running guest.
+  A fixed window size or a stretched Android image does not satisfy this item.
