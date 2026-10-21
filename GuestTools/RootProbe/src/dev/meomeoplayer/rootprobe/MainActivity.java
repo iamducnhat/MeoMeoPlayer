@@ -24,7 +24,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +84,8 @@ public final class MainActivity extends Activity {
             "root consent decisions require the MeoMeoRoot manager\n";
     private static final String ERROR_ROOT_CONTROL =
             "root control requires the MeoMeoRoot manager\n";
+    private static final String MEMORY_MODE_EXTRA = "root_probe_memory";
+    private static final String OWN_CANARY_MEMORY_MODE = "own-canary";
     /** Test-only launch override for the 45-second native consent window. */
     private static final String COMMAND_TIMEOUT_EXTRA =
             "root_probe_command_timeout_ms";
@@ -93,6 +97,7 @@ public final class MainActivity extends Activity {
     private long commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS;
     private String protocolDiagnostic;
     private long protocolTimeoutMs = DEFAULT_PROTOCOL_TIMEOUT_MS;
+    private String memoryMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,6 +106,7 @@ public final class MainActivity extends Activity {
         readNonce(getIntent());
         readCommandTimeout(getIntent());
         readProtocolDiagnostic(getIntent());
+        readMemoryMode(getIntent());
         runProbe();
     }
 
@@ -111,6 +117,7 @@ public final class MainActivity extends Activity {
         readNonce(intent);
         readCommandTimeout(intent);
         readProtocolDiagnostic(intent);
+        readMemoryMode(intent);
         runProbe();
     }
 
@@ -205,11 +212,23 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void readMemoryMode(android.content.Intent intent) {
+        memoryMode = null;
+        if (intent == null) return;
+        String requested = intent.getStringExtra(MEMORY_MODE_EXTRA);
+        if (OWN_CANARY_MEMORY_MODE.equals(requested)) {
+            memoryMode = requested;
+        } else if (requested != null && !requested.trim().isEmpty()) {
+            Log.w(TAG, "Ignoring unknown root memory probe mode: " + requested);
+        }
+    }
+
     private void runProbe() {
         final String requestedNonce = nonce;
         final long requestedTimeoutMs = commandTimeoutMs;
         final String requestedDiagnostic = protocolDiagnostic;
         final long requestedProtocolTimeoutMs = protocolTimeoutMs;
+        final String requestedMemoryMode = memoryMode;
         if (MANAGER_ROUTES_DIAGNOSTIC.equals(requestedDiagnostic)) {
             if (resultView != null) {
                 resultView.setText("Running manager-route rejection probe…");
@@ -223,6 +242,22 @@ public final class MainActivity extends Activity {
                     });
                 }
                 Log.i(TAG, PROTOCOL_RESULT_MARKER + result.toJSON());
+            });
+            return;
+        }
+        if (OWN_CANARY_MEMORY_MODE.equals(requestedMemoryMode)) {
+            if (resultView != null) {
+                resultView.setText("Running own-memory canary root probe…");
+            }
+            executor.execute(() -> {
+                ProbeResult result = executeOwnCanaryProbe(
+                        requestedNonce, requestedTimeoutMs);
+                if (!destroyed) {
+                    runOnUiThread(() -> {
+                        if (resultView != null) resultView.setText(result.summary());
+                    });
+                }
+                Log.i(TAG, RESULT_MARKER + result.toJSON());
             });
             return;
         }
@@ -262,6 +297,140 @@ public final class MainActivity extends Activity {
                 requestedTimeoutMs);
     }
 
+    /**
+     * Runs exactly one app-facing su request. The command prints its UID and
+     * then reads the 32-byte native canary from this same app PID. Keeping both
+     * operations in one connection is required for Allow once: a second su
+     * invocation would correctly create a second consent request.
+     */
+    private ProbeResult executeOwnCanaryProbe(String requestedNonce, long requestedTimeoutMs) {
+        final int callerUID = Process.myUid();
+        final int callerPID = Process.myPid();
+        CommandResult callerIdentity = runCommand(
+                new String[]{"/system/bin/id", "-Z"}, requestedTimeoutMs);
+        String callerContext = callerIdentity.output.trim();
+
+        OwnCanaryResult memory = null;
+        CommandResult su = null;
+        Integer suUID = null;
+        String suOutput = "";
+        String status = "probe_failed";
+
+        try {
+            long address = OwnCanary.initialize();
+            byte[] expected = OwnCanary.marker();
+            int length = OwnCanary.length();
+            boolean nativeIntactBefore = address > 0 && OwnCanary.intact();
+            if (address <= 0 || length != OwnCanaryCommand.CANARY_BYTES
+                    || expected == null || expected.length != length
+                    || !nativeIntactBefore) {
+                memory = OwnCanaryResult.setupFailed(
+                        callerPID, "native canary allocation or bounds validation failed");
+                su = new CommandResult(125, memory.reason);
+            } else {
+                String command = OwnCanaryCommand.build(callerPID, address);
+                su = runCommand(
+                        new String[]{"/system/bin/su", "-c", command}, requestedTimeoutMs);
+                suUID = parseUIDPrefix(su.outputBytes);
+                boolean root = su.exitCode == 0 && suUID != null && suUID == 0;
+                if (!root) {
+                    status = "denied";
+                    suOutput = su.output;
+                    String reason = su.exitCode == 124
+                            ? "app-facing su command timed out before approval"
+                            : "app-facing su did not return UID 0; canary read was not attempted";
+                    memory = OwnCanaryResult.notAttempted(
+                            callerPID, address, expected, reason, su.exitCode == 124,
+                            OwnCanary.intact());
+                } else {
+                    byte[] returned;
+                    try {
+                        returned = OwnCanaryCommand.parse(su.outputBytes);
+                    } catch (IllegalArgumentException error) {
+                        returned = new byte[0];
+                    }
+                    boolean processStillSelf = Process.myPid() == callerPID;
+                    boolean nativeIntact = OwnCanary.intact();
+                    boolean markerMatch = Arrays.equals(expected, returned);
+                    boolean complete = processStillSelf && nativeIntact && markerMatch;
+                    status = "root";
+                    // The successful command contains raw canary bytes after
+                    // the UID line. Keep the app-facing result log textual;
+                    // the exact read is represented by marker_match and its
+                    // SHA-256 instead of embedding binary data in JSON.
+                    suOutput = complete
+                            ? "uid=0;canary=matched"
+                            : "uid=0;canary=invalid";
+                    memory = new OwnCanaryResult(
+                            complete ? "complete" : "failed",
+                            complete ? "" : "self PID, native page, or marker validation failed",
+                            "app-facing-su",
+                            callerPID,
+                            address,
+                            expected.length,
+                            processStillSelf,
+                            nativeIntact,
+                            markerMatch,
+                            sha256(expected));
+                }
+            }
+        } catch (LinkageError error) {
+            memory = OwnCanaryResult.setupFailed(
+                    callerPID, "native canary library unavailable: " + error.getClass().getSimpleName());
+            su = new CommandResult(125, memory.reason);
+        } catch (RuntimeException error) {
+            memory = OwnCanaryResult.setupFailed(
+                    callerPID, "native canary setup failed: " + error.getClass().getSimpleName());
+            su = new CommandResult(125, memory.reason);
+        }
+
+        if (su == null) {
+            su = new CommandResult(125, "own-canary su request was not created");
+        }
+        if (status.equals("probe_failed") && suUID != null && suUID == 0) {
+            status = "root";
+        }
+        return new ProbeResult(
+                requestedNonce,
+                getPackageName(),
+                callerPID,
+                callerUID,
+                callerContext,
+                callerIdentity.exitCode,
+                status,
+                su.exitCode,
+                suUID,
+                suOutput.isEmpty() ? su.output : suOutput,
+                requestedTimeoutMs,
+                memory);
+    }
+
+    private static Integer parseUIDPrefix(byte[] output) {
+        if (output == null || output.length < 2) return null;
+        int lineEnd = -1;
+        for (int index = 0; index < output.length; index++) {
+            if (output[index] == '\n') {
+                lineEnd = index;
+                break;
+            }
+        }
+        if (lineEnd <= 0) return null;
+        return parseSingleUID(new String(output, 0, lineEnd, StandardCharsets.UTF_8));
+    }
+
+    private static String sha256(byte[] value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value);
+            StringBuilder output = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                output.append(String.format("%02x", item & 0xff));
+            }
+            return output.toString();
+        } catch (Exception error) {
+            return "unavailable";
+        }
+    }
+
     private static Integer parseSingleUID(String output) {
         String value = output == null ? "" : output.trim();
         if (!value.matches("[0-9]+")) return null;
@@ -283,7 +452,7 @@ public final class MainActivity extends Activity {
                 process.destroyForcibly();
                 process.waitFor(500, TimeUnit.MILLISECONDS);
                 append(output, "command timed out");
-                return new CommandResult(124, output.toString(StandardCharsets.UTF_8.name()));
+                return new CommandResult(124, output.toByteArray());
             }
             exitCode = process.exitValue();
             InputStream stream = process.getInputStream();
@@ -300,7 +469,7 @@ public final class MainActivity extends Activity {
             if (process != null) process.destroyForcibly();
             append(output, "command interrupted");
         }
-        return new CommandResult(exitCode, output.toString(StandardCharsets.UTF_8));
+        return new CommandResult(exitCode, output.toByteArray());
     }
 
     private static void append(ByteArrayOutputStream output, String value) {
@@ -474,10 +643,18 @@ public final class MainActivity extends Activity {
     private static final class CommandResult {
         final int exitCode;
         final String output;
+        final byte[] outputBytes;
 
         CommandResult(int exitCode, String output) {
+            this(exitCode, output == null
+                    ? new byte[0] : output.getBytes(StandardCharsets.UTF_8));
+        }
+
+        CommandResult(int exitCode, byte[] outputBytes) {
             this.exitCode = exitCode;
-            this.output = output == null ? "" : output;
+            this.outputBytes = outputBytes == null
+                    ? new byte[0] : Arrays.copyOf(outputBytes, outputBytes.length);
+            this.output = new String(this.outputBytes, StandardCharsets.UTF_8);
         }
     }
 
@@ -493,10 +670,18 @@ public final class MainActivity extends Activity {
         final Integer suUID;
         final String suOutput;
         final long commandTimeoutMs;
+        final OwnCanaryResult ownCanary;
 
         ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
                 int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
                 long commandTimeoutMs) {
+            this(nonce, packageName, pid, callerUID, callerContext, callerContextExit, status,
+                    suExit, suUID, suOutput, commandTimeoutMs, null);
+        }
+
+        ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
+                int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
+                long commandTimeoutMs, OwnCanaryResult ownCanary) {
             this.nonce = nonce;
             this.packageName = packageName;
             this.pid = pid;
@@ -508,6 +693,7 @@ public final class MainActivity extends Activity {
             this.suUID = suUID;
             this.suOutput = suOutput == null ? "" : suOutput;
             this.commandTimeoutMs = commandTimeoutMs;
+            this.ownCanary = ownCanary;
         }
 
         String toJSON() {
@@ -525,6 +711,9 @@ public final class MainActivity extends Activity {
                 if (suUID == null) object.put("su_uid", JSONObject.NULL);
                 else object.put("su_uid", suUID);
                 object.put("su_output", suOutput);
+                if (ownCanary != null) {
+                    ownCanary.writeJSON(object);
+                }
             } catch (JSONException impossible) {
                 return "{\"status\":\"internal_error\"}";
             }
@@ -540,7 +729,84 @@ public final class MainActivity extends Activity {
                     + "su status=" + status + "\n"
                     + "su exit=" + suExit + "\n"
                     + "su UID=" + (suUID == null ? "unknown" : suUID) + "\n"
-                    + "command timeout ms=" + commandTimeoutMs;
+                    + "command timeout ms=" + commandTimeoutMs
+                    + (ownCanary == null ? "" : "\n" + ownCanary.summary());
+        }
+    }
+
+    private static final class OwnCanaryResult {
+        final String status;
+        final String reason;
+        final String via;
+        final int targetPID;
+        final long address;
+        final int bytes;
+        final boolean targetSelf;
+        final boolean nativeIntact;
+        final boolean markerMatch;
+        final String markerSHA256;
+        final boolean timedOut;
+
+        OwnCanaryResult(String status, String reason, String via, int targetPID, long address,
+                int bytes, boolean targetSelf, boolean nativeIntact, boolean markerMatch,
+                String markerSHA256) {
+            this(status, reason, via, targetPID, address, bytes, targetSelf, nativeIntact,
+                    markerMatch, markerSHA256, false);
+        }
+
+        OwnCanaryResult(String status, String reason, String via, int targetPID, long address,
+                int bytes, boolean targetSelf, boolean nativeIntact, boolean markerMatch,
+                String markerSHA256, boolean timedOut) {
+            this.status = status;
+            this.reason = reason == null ? "" : reason;
+            this.via = via;
+            this.targetPID = targetPID;
+            this.address = address;
+            this.bytes = bytes;
+            this.targetSelf = targetSelf;
+            this.nativeIntact = nativeIntact;
+            this.markerMatch = markerMatch;
+            this.markerSHA256 = markerSHA256 == null ? "unavailable" : markerSHA256;
+            this.timedOut = timedOut;
+        }
+
+        static OwnCanaryResult setupFailed(int targetPID, String reason) {
+            return new OwnCanaryResult(
+                    "setup_failed", reason, "app-facing-su", targetPID, 0, 0,
+                    false, false, false, "unavailable");
+        }
+
+        static OwnCanaryResult notAttempted(int targetPID, long address, byte[] expected,
+                String reason, boolean timedOut, boolean nativeIntact) {
+            return new OwnCanaryResult(
+                    timedOut ? "timeout" : "not_attempted", reason, "app-facing-su",
+                    targetPID, address, expected == null ? 0 : expected.length,
+                    targetPID == Process.myPid(), nativeIntact, false,
+                    expected == null ? "unavailable" : sha256(expected), timedOut);
+        }
+
+        void writeJSON(JSONObject object) throws JSONException {
+            object.put("memory_mode", "own-canary");
+            object.put("memory_status", status);
+            object.put("memory_reason", reason);
+            object.put("memory_read_via", via);
+            object.put("memory_target_pid", targetPID);
+            object.put("memory_target_self", targetSelf);
+            object.put("memory_address", address == 0
+                    ? JSONObject.NULL : "0x" + Long.toHexString(address));
+            object.put("memory_bytes", bytes);
+            object.put("memory_native_intact", nativeIntact);
+            object.put("memory_marker_match", markerMatch);
+            object.put("memory_marker_sha256", markerSHA256);
+            object.put("memory_timed_out", timedOut);
+        }
+
+        String summary() {
+            return "memory status=" + status
+                    + " via=" + via
+                    + " target self=" + targetSelf
+                    + " bytes=" + bytes
+                    + " marker match=" + markerMatch;
         }
     }
 

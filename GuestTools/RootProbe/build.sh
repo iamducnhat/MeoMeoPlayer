@@ -9,6 +9,9 @@ set -euo pipefail
 #   ANDROID_SDK_ROOT=/path/to/sdk GuestTools/RootProbe/build.sh \
 #       --keystore "$HOME/.android/debug.keystore" \
 #       --output /tmp/MeoMeoRootProbe.apk
+#   ANDROID_SDK_ROOT=/path/to/sdk ANDROID_NDK_ROOT=/path/to/ndk GuestTools/RootProbe/build.sh \
+#       --own-canary --keystore "$HOME/.android/debug.keystore" \
+#       --output /tmp/MeoMeoRootProbe-own-canary.apk
 #
 # The output must be outside this repository. The acceptance runner receives
 # the APK explicitly with --root-probe-apk and never silently builds or installs
@@ -17,8 +20,10 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd "$script_dir/../.." && pwd)"
 sdk_dir="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+ndk_dir="${ANDROID_NDK_ROOT:-}"
 output_path=""
 keystore_path="${MEOMEOPLAYER_ROOT_PROBE_KEYSTORE:-}"
+own_canary=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -35,6 +40,15 @@ while [[ $# -gt 0 ]]; do
         --keystore)
             [[ $# -ge 2 ]] || { echo "--keystore requires a path" >&2; exit 2; }
             keystore_path="$2"
+            shift 2
+            ;;
+        --own-canary|--memory-canary)
+            own_canary=true
+            shift
+            ;;
+        --ndk)
+            [[ $# -ge 2 ]] || { echo "--ndk requires a path" >&2; exit 2; }
+            ndk_dir="$2"
             shift 2
             ;;
         *)
@@ -89,13 +103,68 @@ dex_dir="$work_dir/dex"
 generated_dir="$work_dir/generated"
 mkdir -p "$classes_dir" "$dex_dir" "$generated_dir"
 
+native_staging_dir="$work_dir/native/lib/arm64-v8a"
+native_library_path=""
+if [[ "$own_canary" == true ]]; then
+    if [[ -z "$ndk_dir" ]]; then
+        ndk_dir="$(find "$sdk_dir/ndk" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort | tail -n 1 || true)"
+    fi
+    [[ -n "$ndk_dir" && -d "$ndk_dir" ]] || {
+        echo "--own-canary requires an Android NDK; pass --ndk or set ANDROID_NDK_ROOT." >&2
+        exit 2
+    }
+    host_tags=()
+    if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+        # Older NDK packages ship only the x86_64 Darwin host tools; macOS
+        # runs that toolchain through the platform's translation layer.
+        host_tags=("darwin-arm64" "darwin-x86_64")
+    elif [[ "$(uname -s)" == "Darwin" ]]; then
+        host_tags=("darwin-x86_64")
+    elif [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "aarch64" ]]; then
+        host_tags=("linux-aarch64" "linux-x86_64")
+    else
+        host_tags=("linux-x86_64")
+    fi
+    toolchain_dir=""
+    clang=""
+    for host_tag in "${host_tags[@]}"; do
+        candidate_toolchain="$ndk_dir/toolchains/llvm/prebuilt/$host_tag"
+        candidate_clang="$candidate_toolchain/bin/aarch64-linux-android31-clang"
+        if [[ -x "$candidate_clang" ]]; then
+            toolchain_dir="$candidate_toolchain"
+            clang="$candidate_clang"
+            break
+        fi
+    done
+    [[ -n "$clang" ]] || {
+        echo "Android arm64 NDK clang not found under $ndk_dir" >&2
+        exit 2
+    }
+    native_library_path="$native_staging_dir/libmeomeo_root_probe_canary.so"
+    mkdir -p "$native_staging_dir"
+    "$clang" \
+        -fPIC \
+        -shared \
+        -fvisibility=hidden \
+        -ffunction-sections \
+        -fdata-sections \
+        -Wl,--gc-sections \
+        -Wl,-soname,libmeomeo_root_probe_canary.so \
+        -Werror -Wall -Wextra \
+        -I"$toolchain_dir/sysroot/usr/include" \
+        -o "$native_library_path" \
+        "$script_dir/src/native/root_probe_canary.c"
+fi
+
 javac \
     -source 8 \
     -target 8 \
     -Xlint:-options \
     -classpath "$platform_jar" \
     -d "$classes_dir" \
-    "$script_dir/src/dev/meomeoplayer/rootprobe/MainActivity.java"
+    "$script_dir/src/dev/meomeoplayer/rootprobe/MainActivity.java" \
+    "$script_dir/src/dev/meomeoplayer/rootprobe/OwnCanary.java" \
+    "$script_dir/src/dev/meomeoplayer/rootprobe/OwnCanaryCommand.java"
 
 class_files=()
 while IFS= read -r class_file; do
@@ -120,6 +189,9 @@ unsigned_apk="$work_dir/unsigned.apk"
     -o "$unsigned_apk"
 
 (cd "$dex_dir" && zip -q -j "$unsigned_apk" classes.dex)
+if [[ "$own_canary" == true ]]; then
+    (cd "$work_dir/native" && zip -q -r "$unsigned_apk" lib)
+fi
 
 aligned_apk="$work_dir/aligned.apk"
 "$zipalign" -f 4 "$unsigned_apk" "$aligned_apk"

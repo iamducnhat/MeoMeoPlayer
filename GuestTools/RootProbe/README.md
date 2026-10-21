@@ -84,6 +84,70 @@ PID. For a completed run, the JSON record should contain the requested nonce,
 the RootProbe UID, `command_timeout_ms:60000`, and either `status:"root"` or
 `status:"denied"`.
 
+## Opt-in app-facing own-memory canary
+
+The normal APK does not allocate or read a memory canary. An opt-in APK can
+include the small arm64 JNI library and run one fixed, bounded read through the
+same app-facing `su` connection that carries the consent decision. This is a
+separate acceptance diagnostic; it does not change the default probe or the
+manager-route diagnostic.
+
+Build it outside the repository with the stable QA debug keystore:
+
+```bash
+SDK="$HOME/Library/Android/sdk"
+NDK="${ANDROID_NDK_ROOT:?set ANDROID_NDK_ROOT to an Android NDK}"
+QA_KEYSTORE="$HOME/Library/Developer/MeoMeoPlayer/RootProbe/debug.keystore"
+ANDROID_SDK_ROOT="$SDK" ANDROID_NDK_ROOT="$NDK" \
+  GuestTools/RootProbe/build.sh \
+    --own-canary \
+    --keystore "$QA_KEYSTORE" \
+    --output "$HOME/Library/Developer/MeoMeoPlayer/RootProbe/MeoMeoRootProbe-own-canary.apk"
+```
+
+The APK is still an ordinary application. The native library allocates one
+private page, writes a deterministic 32-byte marker, changes the page to
+read-only, and keeps it alive for the process lifetime. The activity obtains
+its own PID and native address internally. It accepts only the exact
+`root_probe_memory=own-canary` mode; it never accepts a PID, address, length,
+path, or shell command from an Intent.
+
+After the user has approved the native consent prompt, the app sends one fixed
+command through `su`:
+
+```text
+id -u; dd if=/proc/<own-pid>/mem bs=1 skip=<native-address> count=32 2>/dev/null
+```
+
+The UID check and canary read intentionally share one `su` connection so
+**Allow once** is sufficient. The result is complete only when the command
+returns UID 0, the process PID is still the same, the native page remains
+intact, and all 32 returned bytes match the marker. The JSON result records
+`memory_read_via:"app-facing-su"`, `memory_target_self:true`,
+`memory_status:"complete"`, `memory_marker_match:true`, and the marker hash.
+Denial, timeout, disconnect, root disable, setup failure, or a mismatched read
+are recorded as `not_attempted`, `timeout`, `setup_failed`, or `failed`; none
+is converted into a successful memory result.
+
+The proposed launch form is:
+
+```bash
+NONCE="own-canary-$(date +%s)"
+$ADB shell am force-stop dev.meomeoplayer.rootprobe
+$ADB shell am start -W \
+  -n dev.meomeoplayer.rootprobe/.MainActivity \
+  --es root_probe_nonce "$NONCE" \
+  --es root_probe_memory own-canary \
+  --es root_probe_command_timeout_ms 60000
+$ADB logcat -d -s RootProbe:V '*:S' | grep 'ROOT_PROBE_RESULT'
+```
+
+This command is valid only for the APK built with `--own-canary`. A normal
+RootProbe APK ignores the unknown memory mode and keeps its existing
+`su -c id -u` behavior. The test must use the real MeoMeoRoot consent UI; an
+ADB-root `/proc/<pid>/mem` read from the host is a separate capability and does
+not satisfy this app-facing acceptance.
+
 ## Manager-route rejection diagnostic (opt-in)
 
 The ordinary app can also verify that it cannot reach the root manager's
