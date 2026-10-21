@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        WallpaperManager opens this resource as a raw image stream. Keep the
+        qualifier as a values reference so the compiled entry resolves to the
+        single JPEG payload rather than an XML drawable wrapper.
+    -->
+    <item type="drawable" name="default_wallpaper">@drawable/meomeo_default_wallpaper</item>
+</resources>

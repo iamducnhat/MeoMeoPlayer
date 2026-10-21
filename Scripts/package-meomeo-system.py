@@ -99,10 +99,21 @@ AOSP_GOLDFISH_COMMIT = "f3487b53aafe47000f08501243f5924526f1809a"
 EXPECTED_WALLPAPER_SOURCE_SHA256 = "1d5afe1c57a9ccb75c59d6fa7dc5727c2cc8f0733a72735ffac9ea5d6518dad1"
 EXPECTED_WALLPAPER_BASE_RESOURCE_ID = "0x01080305"
 EXPECTED_WALLPAPER_QUALIFIER_LOOKUPS = {
-    "nodpi": "res/drawable-nodpi-v4/default_wallpaper.xml",
-    "sw600dp-nodpi": "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
-    "sw720dp-nodpi": "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+    "nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
+    "sw600dp-nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
+    "sw720dp-nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
 }
+EXPECTED_WALLPAPER_ALIAS_PATHS = {
+    "overlay/frameworks/base/core/res/res/values-nodpi-v4/default_wallpaper.xml",
+    "overlay/frameworks/base/core/res/res/values-sw600dp-nodpi-v13/default_wallpaper.xml",
+    "overlay/frameworks/base/core/res/res/values-sw720dp-nodpi-v13/default_wallpaper.xml",
+}
+EXPECTED_WALLPAPER_COMPILED_PATH = "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg"
+EXPECTED_WALLPAPER_COMPILED_REFERENCE_TYPE = "TYPE_REFERENCE"
+EXPECTED_WALLPAPER_COMPILED_REFERENCE = "@drawable/meomeo_default_wallpaper"
+EXPECTED_WALLPAPER_RUNTIME_DECODE = (
+    "not executed during offline build; verify after boot"
+)
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ANDROID_API_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$")
@@ -423,14 +434,9 @@ def validate_wallpaper_resource_proof(
         fail(f"{label} identifies an unexpected wallpaper source")
     source_sha256 = required_hash(overlay.get("source_sha256"), f"{label} overlay.source_sha256")
     aliases = overlay.get("aliases")
-    expected_aliases = {
-        "overlay/frameworks/base/core/res/res/drawable-nodpi-v4/default_wallpaper.xml",
-        "overlay/frameworks/base/core/res/res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
-        "overlay/frameworks/base/core/res/res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
-    }
-    if not isinstance(aliases, list) or len(aliases) != len(expected_aliases) or {
+    if not isinstance(aliases, list) or len(aliases) != len(EXPECTED_WALLPAPER_ALIAS_PATHS) or {
         item.get("path") for item in aliases if isinstance(item, dict)
-    } != expected_aliases:
+    } != EXPECTED_WALLPAPER_ALIAS_PATHS:
         fail(f"{label} does not cover all reviewed wallpaper qualifiers")
     if any(
         not isinstance(item, dict)
@@ -438,6 +444,13 @@ def validate_wallpaper_resource_proof(
         for item in aliases
     ):
         fail(f"{label} contains an invalid wallpaper alias source")
+    if overlay.get("alias_kind") != "values-resource-reference":
+        fail(f"{label} does not identify values-resource wallpaper references")
+    if overlay.get("runtime_decode_contract") != (
+        "WallpaperManager-openRawResource-resolves-to-single-jpeg; "
+        "runtime-bitmap-decode-not-executed"
+    ):
+        fail(f"{label} makes an invalid runtime wallpaper decode claim")
 
     compiled = value.get("compiled")
     if not isinstance(compiled, dict):
@@ -449,6 +462,37 @@ def validate_wallpaper_resource_proof(
     artifact_kind = compiled.get("artifact_kind", "merged-framework-res")
     if artifact_kind not in {"merged-framework-res", "runtime-resource-overlay"}:
         fail(f"{label} has an unsupported compiled artifact kind")
+    if compiled.get("compiled_reference_type") != EXPECTED_WALLPAPER_COMPILED_REFERENCE_TYPE:
+        fail(f"{label} does not prove a compiled TYPE_REFERENCE wallpaper entry")
+    if compiled.get("compiled_reference_target") != EXPECTED_WALLPAPER_COMPILED_REFERENCE:
+        fail(f"{label} compiled wallpaper reference target is invalid")
+    compiled_payload_id = compiled.get("compiled_reference_payload_resource_id")
+    if (
+        not isinstance(compiled_payload_id, str)
+        or re.fullmatch(r"0x[0-9a-fA-F]{8}", compiled_payload_id) is None
+    ):
+        fail(f"{label} has no compiled JPEG resource ID for the wallpaper reference")
+    if compiled.get("runtime_bitmap_decode") != EXPECTED_WALLPAPER_RUNTIME_DECODE:
+        fail(f"{label} makes an offline runtime BitmapFactory claim")
+    compiled_qualifiers = compiled.get("compiled_qualifier_configs")
+    if not isinstance(compiled_qualifiers, list) or set(compiled_qualifiers) != {
+        "nodpi",
+        "sw600dp-nodpi",
+        "sw720dp-nodpi",
+    }:
+        fail(f"{label} compiled TYPE_REFERENCE qualifier table is incomplete")
+    compiled_entries = compiled.get("compiled_qualifier_entries")
+    if not isinstance(compiled_entries, dict) or set(compiled_entries) != set(compiled_qualifiers):
+        fail(f"{label} compiled TYPE_REFERENCE qualifier entries are incomplete")
+    for qualifier in compiled_qualifiers:
+        entry = compiled_entries.get(qualifier)
+        if (
+            not isinstance(entry, dict)
+            or entry.get("type") != EXPECTED_WALLPAPER_COMPILED_REFERENCE_TYPE
+            or entry.get("reference") != EXPECTED_WALLPAPER_COMPILED_REFERENCE
+            or entry.get("payload") != EXPECTED_WALLPAPER_COMPILED_PATH
+        ):
+            fail(f"{label} compiled wallpaper entry {qualifier} does not resolve to the JPEG")
     if artifact_kind == "runtime-resource-overlay":
         compiled_overlay = compiled.get("compiled_overlay")
         if (
@@ -498,18 +542,28 @@ def validate_wallpaper_resource_proof(
                     f"{label} offline lookup {qualifier} resolved unexpectedly: "
                     f"expected {expected_path!r}, got {lookup.get('resolved_path')!r}"
                 )
+            if lookup.get("type") != EXPECTED_WALLPAPER_COMPILED_REFERENCE_TYPE:
+                fail(f"{label} offline lookup {qualifier} is not TYPE_REFERENCE")
+            resolved_id = lookup.get("resolved_resource_id")
+            if (
+                not isinstance(resolved_id, str)
+                or re.fullmatch(r"0x[0-9a-fA-F]{8}", resolved_id) is None
+                or int(resolved_id, 16) & 0x00FFFFFF
+                != int(compiled_payload_id, 16) & 0x00FFFFFF
+            ):
+                fail(f"{label} offline lookup {qualifier} does not target the compiled JPEG resource")
+            if lookup.get("overlay_payload_resource_id") != compiled_payload_id:
+                fail(f"{label} offline lookup {qualifier} is not bound to the compiled JPEG resource ID")
             if not isinstance(lookup.get("raw"), str) or not lookup["raw"].strip():
                 fail(f"{label} offline lookup {qualifier} has no raw idmap evidence")
         if compiled.get("runtime_idmap") != "not generated during offline build; verify after boot":
             fail(f"{label} has an invalid runtime idmap status")
     compiled_paths = compiled.get("compiled_resource_paths")
-    expected_compiled_paths = {
-        "res/drawable-nodpi-v4/default_wallpaper.xml",
-        "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
-        "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
-    }
-    if not isinstance(compiled_paths, list) or len(compiled_paths) != len(expected_compiled_paths) or set(compiled_paths) != expected_compiled_paths:
-        fail(f"{label} compiled qualifier evidence is incomplete")
+    if (
+        not isinstance(compiled_paths, list)
+        or compiled_paths != [EXPECTED_WALLPAPER_COMPILED_PATH]
+    ):
+        fail(f"{label} compiled wallpaper payload evidence is incomplete")
     if source_sha256 != EXPECTED_WALLPAPER_SOURCE_SHA256:
         fail(
             f"{label} source digest does not match the reviewed wallpaper: "

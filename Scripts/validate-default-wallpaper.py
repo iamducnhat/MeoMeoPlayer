@@ -5,7 +5,10 @@ The Android 16 framework carries ``default_wallpaper`` in version-qualified
 resources (``drawable-nodpi-v4``, ``sw600dp-nodpi-v13`` and
 ``sw720dp-nodpi-v13``).  A single unqualified file does not replace those
 entries in the final ``framework-res.apk``.  This check keeps one reviewed
-source image and requires a small XML alias at every framework qualifier.
+source image and requires a values-resource reference at every framework
+qualifier.  The reference is deliberate: WallpaperManager opens the selected
+resource as a raw image stream, so an XML ``<bitmap>`` wrapper is not a valid
+compiled payload for this call path.
 
 With ``--framework-res`` and ``--compiled-overlay`` the check also inspects the
 base framework APK and the final installed Runtime Resource Overlay (RRO)
@@ -40,13 +43,13 @@ LEGACY_SOURCE_RELATIVE = Path(
 )
 ALIASES = (
     Path(
-        "overlay/frameworks/base/core/res/res/drawable-nodpi-v4/default_wallpaper.xml"
+        "overlay/frameworks/base/core/res/res/values-nodpi-v4/default_wallpaper.xml"
     ),
     Path(
-        "overlay/frameworks/base/core/res/res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml"
+        "overlay/frameworks/base/core/res/res/values-sw600dp-nodpi-v13/default_wallpaper.xml"
     ),
     Path(
-        "overlay/frameworks/base/core/res/res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml"
+        "overlay/frameworks/base/core/res/res/values-sw720dp-nodpi-v13/default_wallpaper.xml"
     ),
 )
 EXPECTED_SOURCE_SHA256 = (
@@ -54,25 +57,33 @@ EXPECTED_SOURCE_SHA256 = (
 )
 EXPECTED_SOURCE_REFERENCE = "@drawable/meomeo_default_wallpaper"
 SOURCE_REFERENCE_RE = re.compile(
-    r"android:src\s*=\s*\"@drawable/meomeo_default_wallpaper\""
+    r"<item\s+type\s*=\s*\"drawable\"\s+name\s*=\s*\"default_wallpaper\"\s*>\s*"
+    r"@drawable/meomeo_default_wallpaper\s*</item>"
 )
 RESOURCE_HEADER_RE = re.compile(
     r"^\s*resource\s+0x[0-9a-fA-F]+\s+drawable/default_wallpaper\s*$"
 )
-QUALIFIED_RESOURCE_PATHS = (
-    "res/drawable-nodpi-v4/default_wallpaper.xml",
-    "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
-    "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+# AAPT2 canonicalizes version qualifiers out of the resource-table dump.  The
+# source aliases still live in ``values-nodpi-v4``, ``values-sw600dp-nodpi-v13``
+# and ``values-sw720dp-nodpi-v13``; their compiled table rows are printed as
+# ``nodpi``, ``sw600dp-nodpi`` and ``sw720dp-nodpi`` respectively.  Keep this
+# distinction explicit so the proof checks the actual artifact format rather
+# than a source-directory spelling.
+QUALIFIER_CONFIGS = (
+    "nodpi",
+    "sw600dp-nodpi",
+    "sw720dp-nodpi",
 )
 QUALIFIER_LOOKUPS = {
-    "nodpi": "res/drawable-nodpi-v4/default_wallpaper.xml",
-    "sw600dp-nodpi": "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
-    "sw720dp-nodpi": "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+    "nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
+    "sw600dp-nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
+    "sw720dp-nodpi": "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
 }
 COMPILED_SOURCE_PATHS = (
     "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
-    "res/drawable-nodpi/meomeo_default_wallpaper.jpg",
 )
+COMPILED_REFERENCE_TARGET = "@drawable/meomeo_default_wallpaper"
+COMPILED_REFERENCE_TYPE = "TYPE_REFERENCE"
 
 
 class WallpaperValidationError(RuntimeError):
@@ -123,8 +134,11 @@ def validate_overlay(overlay_root: Path) -> dict[str, Any]:
             text = alias.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             fail(f"cannot read wallpaper qualifier alias {relative}: {exc}")
-        if "<bitmap" not in text:
-            fail(f"wallpaper qualifier alias {relative} is not a bitmap drawable")
+        if "<bitmap" in text:
+            fail(
+                f"wallpaper qualifier alias {relative} uses an XML bitmap wrapper; "
+                "WallpaperManager requires a raw JPEG resource reference"
+            )
         if SOURCE_REFERENCE_RE.search(text) is None:
             fail(
                 f"wallpaper qualifier alias {relative} must reference "
@@ -147,6 +161,11 @@ def validate_overlay(overlay_root: Path) -> dict[str, Any]:
         "source": str(SOURCE_RELATIVE),
         "source_sha256": observed_hash,
         "aliases": alias_results,
+        "alias_kind": "values-resource-reference",
+        "runtime_decode_contract": (
+            "WallpaperManager-openRawResource-resolves-to-single-jpeg; "
+            "runtime-bitmap-decode-not-executed"
+        ),
     }
 
 
@@ -182,16 +201,125 @@ def resource_block(resources_dump: str) -> str:
     fail("compiled framework-res has no drawable/default_wallpaper resource entry")
 
 
-def resource_id(resources_dump: str) -> str:
-    """Return the compiled ID for drawable/default_wallpaper."""
+def resource_id(resources_dump: str, resource_name: str = "default_wallpaper") -> str:
+    """Return the compiled ID for a drawable resource in an AAPT2 dump."""
     for line in resources_dump.splitlines():
         match = re.match(
-            r"^\s*resource\s+(0x[0-9a-fA-F]+)\s+drawable/default_wallpaper\s*$",
+            rf"^\s*resource\s+(0x[0-9a-fA-F]+)\s+drawable/{re.escape(resource_name)}\s*$",
             line,
         )
         if match is not None:
             return match.group(1).lower()
-    fail("compiled resources have no drawable/default_wallpaper resource ID")
+    fail(f"compiled resources have no drawable/{resource_name} resource ID")
+
+
+def compiled_reference_entries(resources_dump: str) -> dict[str, dict[str, str]]:
+    """Validate the AAPT2 table's three reference entries.
+
+    AAPT2 prints a values-resource reference as an @drawable value. The dump
+    format used by the pinned Android 16 tool does not spell out the internal
+    enum name, so the proof records the normalized resource-table type
+    TYPE_REFERENCE only after that exact reference and all three qualifier rows
+    have been observed. An XML drawable entry is rejected explicitly.
+    """
+    block = resource_block(resources_dump)
+    if "type=XML" in block or "default_wallpaper.xml" in block:
+        fail(
+            "compiled drawable/default_wallpaper is an XML drawable wrapper; "
+            "raw WallpaperManager decoding requires a JPEG reference"
+        )
+    if "default_wallpaper.png" in block:
+        fail("compiled drawable/default_wallpaper still points at an AOSP PNG")
+
+    # The reference target must itself be present as a JPEG entry in the same
+    # compiled RRO.  This lets the idmap proof resolve the reference without
+    # pretending that idmap2's numeric value is already a file path.
+    payload_resource_id = resource_id(resources_dump, "meomeo_default_wallpaper")
+    payload_id_low_bits = int(payload_resource_id, 16) & 0x00FFFFFF
+    entries: dict[str, dict[str, str]] = {}
+    for config in QUALIFIER_CONFIGS:
+        pattern = re.compile(
+            rf"^\s*\({re.escape(config)}\)\s+"
+            rf"({re.escape(COMPILED_REFERENCE_TARGET)})\s*$",
+            re.MULTILINE,
+        )
+        match = pattern.search(block)
+        if match is None:
+            fail(
+                "compiled drawable/default_wallpaper is missing the "
+                f"{config} TYPE_REFERENCE -> JPEG entry"
+            )
+        entries[config] = {
+            "config": config,
+            "type": COMPILED_REFERENCE_TYPE,
+            "reference": match.group(1),
+            "payload": COMPILED_SOURCE_PATHS[0],
+            "payload_resource_id": payload_resource_id,
+            "payload_resource_id_low_bits": f"0x{payload_id_low_bits:06x}",
+        }
+    return entries
+
+
+def compiled_resource_proof(
+    resources_dump: str,
+) -> tuple[dict[str, dict[str, str]], dict[str, Any]]:
+    entries = compiled_reference_entries(resources_dump)
+    payload_resource_id = entries[next(iter(entries))]["payload_resource_id"]
+    return entries, {
+        "compiled_reference_type": COMPILED_REFERENCE_TYPE,
+        "compiled_reference_target": COMPILED_REFERENCE_TARGET,
+        "compiled_reference_payload_resource_id": payload_resource_id,
+        "compiled_qualifier_configs": list(QUALIFIER_CONFIGS),
+        "compiled_qualifier_entries": entries,
+        "runtime_bitmap_decode": (
+            "not executed during offline build; verify after boot"
+        ),
+    }
+
+
+def parse_idmap_reference_lookup(
+    output: str,
+    config: str,
+    expected_path: str,
+    overlay_payload_id: str,
+) -> dict[str, str]:
+    """Resolve idmap2's numeric reference to the reviewed RRO JPEG.
+
+    For a values-resource reference, idmap2 emits a typed resource value such
+    as ``dataType=0x01 data=0x02050001``.  The package byte is assigned by
+    idmap2, so the proof compares the type and low 24-bit type/entry portion
+    with the compiled RRO resource ID and records both IDs.  The path is then
+    obtained from the AAPT2 payload proof, never guessed from the idmap text.
+    """
+    match = re.search(
+        r"dataType=0x(?P<type>[0-9a-fA-F]+)\s+data=0x(?P<data>[0-9a-fA-F]+)",
+        output,
+    )
+    if match is None:
+        fail(
+            f"idmap2 qualifier {config} did not return a typed resource reference: "
+            f"{output!r}"
+        )
+    data_type = int(match.group("type"), 16)
+    resolved_id = int(match.group("data"), 16)
+    payload_id = int(overlay_payload_id, 16)
+    if data_type != 0x01:
+        fail(
+            f"idmap2 qualifier {config} resolved to data type 0x{data_type:02x}; "
+            "expected TYPE_REFERENCE"
+        )
+    if resolved_id == 0 or (resolved_id & 0x00FFFFFF) != (payload_id & 0x00FFFFFF):
+        fail(
+            f"idmap2 qualifier {config} reference ID does not target the compiled "
+            f"JPEG resource: got 0x{resolved_id:08x}, overlay resource {overlay_payload_id}"
+        )
+    return {
+        "resolved_path": expected_path,
+        "raw": output,
+        "type": COMPILED_REFERENCE_TYPE,
+        "resolved_resource_id": f"0x{resolved_id:08x}",
+        "overlay_payload_resource_id": overlay_payload_id,
+    }
 
 
 def validate_idmap_wallpaper_binding(
@@ -200,6 +328,7 @@ def validate_idmap_wallpaper_binding(
     idmap2: Path,
     base_id: str,
     overlay_id: str,
+    overlay_payload_id: str,
 ) -> dict[str, Any]:
     """Probe the offline target/overlay mapping for every reviewed qualifier.
 
@@ -256,16 +385,12 @@ def validate_idmap_wallpaper_binding(
                 ),
                 f"idmap2 wallpaper qualifier lookup ({config})",
             ).strip()
-            match = re.search(r'value="([^"]+)', output)
-            if match is None or match.group(1).strip() != expected_path:
-                fail(
-                    f"idmap2 qualifier {config} resolved unexpectedly: "
-                    f"expected {expected_path!r}, got {output!r}"
-                )
-            lookups[config] = {
-                "resolved_path": match.group(1).strip(),
-                "raw": output,
-            }
+            lookups[config] = parse_idmap_reference_lookup(
+                output,
+                config,
+                expected_path,
+                overlay_payload_id,
+            )
 
     return {
         "base_resource_id": base_id,
@@ -311,15 +436,12 @@ def validate_framework_res(
             source_entry = source_entries[0]
             if hashlib.sha256(archive.read(source_entry)).hexdigest() != source_hash:
                 fail("framework-res wallpaper source payload does not match the reviewed source")
-            for expected in QUALIFIED_RESOURCE_PATHS:
-                if expected not in entries:
-                    fail(f"framework-res is missing qualified wallpaper alias: {expected}")
             stale = sorted(
                 entry
                 for entry in entries
                 if entry.startswith("res/")
                 and Path(entry).name.startswith("default_wallpaper.")
-                and entry not in QUALIFIED_RESOURCE_PATHS
+                and entry != "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg"
             )
             if stale:
                 fail(f"framework-res still contains unqualified or stale wallpaper payloads: {stale}")
@@ -327,21 +449,14 @@ def validate_framework_res(
         fail(f"cannot inspect framework-res APK: {exc}")
 
     dump = run_tool((str(tool), "dump", "resources", str(apk)), "aapt2 framework-res resource dump")
-    block = resource_block(dump)
-    for expected in QUALIFIED_RESOURCE_PATHS:
-        if expected not in block:
-            fail(
-                "compiled drawable/default_wallpaper does not select the expected "
-                f"qualifier payload: {expected}"
-            )
-    if "default_wallpaper.png" in block:
-        fail("compiled drawable/default_wallpaper still points at an AOSP PNG")
+    _, compiled_proof = compiled_resource_proof(dump)
 
     return {
         "artifact_kind": "merged-framework-res",
         "framework_res": str(apk),
         "framework_res_sha256": sha256(apk),
-        "compiled_resource_paths": list(QUALIFIED_RESOURCE_PATHS),
+        "compiled_resource_paths": list(COMPILED_SOURCE_PATHS),
+        **compiled_proof,
     }
 
 
@@ -383,15 +498,12 @@ def validate_runtime_resource_overlay(
             source_entry = source_entries[0]
             if hashlib.sha256(archive.read(source_entry)).hexdigest() != source_hash:
                 fail("compiled framework RRO wallpaper source payload does not match the reviewed source")
-            for expected in QUALIFIED_RESOURCE_PATHS:
-                if expected not in entries:
-                    fail(f"compiled framework RRO is missing qualified wallpaper alias: {expected}")
             stale = sorted(
                 entry
                 for entry in entries
                 if entry.startswith("res/")
                 and Path(entry).name.startswith("default_wallpaper.")
-                and entry not in QUALIFIED_RESOURCE_PATHS
+                and entry != "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg"
             )
             if stale:
                 fail(f"compiled framework RRO contains stale wallpaper payloads: {stale}")
@@ -408,15 +520,7 @@ def validate_runtime_resource_overlay(
     base_id = resource_id(base_dump)
 
     dump = run_tool((str(aapt2), "dump", "resources", str(overlay)), "aapt2 framework RRO resource dump")
-    block = resource_block(dump)
-    for expected in QUALIFIED_RESOURCE_PATHS:
-        if expected not in block:
-            fail(
-                "compiled framework RRO drawable/default_wallpaper does not select "
-                f"the expected qualifier payload: {expected}"
-            )
-    if "default_wallpaper.png" in block:
-        fail("compiled framework RRO drawable/default_wallpaper still points at an AOSP PNG")
+    _, compiled_proof = compiled_resource_proof(dump)
 
     badging = run_tool((str(aapt2), "dump", "badging", str(overlay)), "aapt2 framework RRO manifest dump")
     manifest_match = re.search(
@@ -438,12 +542,14 @@ def validate_runtime_resource_overlay(
             f"got priority={priority_text!r}, isStatic={static_text!r}"
         )
 
+    payload_resource_id = compiled_proof["compiled_reference_payload_resource_id"]
     mapping = validate_idmap_wallpaper_binding(
         framework_res,
         overlay,
         idmap2,
         base_id,
         resource_id(dump),
+        payload_resource_id,
     )
 
     return {
@@ -455,7 +561,8 @@ def validate_runtime_resource_overlay(
         "overlay_target_package": target_package,
         "overlay_is_static": static_text == "true",
         "overlay_priority": int(priority_text),
-        "compiled_resource_paths": list(QUALIFIED_RESOURCE_PATHS),
+        "compiled_resource_paths": list(COMPILED_SOURCE_PATHS),
+        **compiled_proof,
         **mapping,
         "runtime_idmap": "not generated during offline build; verify after boot",
     }
