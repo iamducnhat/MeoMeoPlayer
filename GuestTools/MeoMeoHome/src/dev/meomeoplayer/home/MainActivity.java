@@ -42,7 +42,6 @@ import android.content.res.Configuration;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
-import android.text.TextPaint;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -56,7 +55,6 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.util.TypedValue;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -1199,16 +1197,19 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Five columns is the product default. A narrow portrait window is the
-     * only exception: reduce the count when the measured content width cannot
-     * hold the native 48dp touch target and a representative scaled label in
-     * every column plus the real spacing. This keeps enlarged text from being
-     * broken into character fragments such as "File/s" while retaining the
-     * five-column layout at the normal font scale.
-     * This uses the laid-out window and inset-adjusted padding rather than
-     * DisplayMetrics' physical display width, so a resizable guest and RTL
-     * window follow the same accessibility rule. GridView keeps native
-     * keyboard focus traversal for the resulting rows.
+     * Five columns is the product default. Reduce the count only when the
+     * actual inset-adjusted viewport cannot hold five native 48dp touch
+     * targets plus their spacing. Text remains an independent measured child:
+     * at accessibility font sizes a narrow tile may ellipsize its one-line
+     * visual label, while the full app name remains available through the
+     * tile's content description and the drawer. This keeps the landscape
+     * 400dp workspace at five columns instead of silently changing the Home
+     * contract because a scaled label is wider than a tile.
+     *
+     * The calculation uses the laid-out window rather than physical display
+     * metrics, so a resizable guest and RTL window follow the same target-size
+     * rule. GridView keeps native keyboard focus traversal for the resulting
+     * rows.
      */
     private void adaptGridColumns(GridView grid, int maximumColumns) {
         if (grid == null || grid.getWidth() <= 0) {
@@ -1228,22 +1229,12 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Returns the narrowest usable native tile for the current text scale.
-     * TextPaint receives the platform SP conversion, including Android's
-     * nonlinear accessibility scaling; no Configuration.fontScale arithmetic
-     * is performed here. The extra 8dp is the tile's existing horizontal
-     * padding and the 48dp floor preserves the touch target contract.
-     */
     private int minimumTileWidthPx() {
-        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
-        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        paint.setTextSize(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, labelTextSizeSp(), metrics));
-        float representativeLabel = paint.measureText("Settings");
-        int labelWidth = (int) Math.ceil(representativeLabel);
-        return Math.max(dp(48), labelWidth + dp(8));
+        // Labels are measured by TextView itself. Do not make a scaled string
+        // width an implicit column-count policy: that turned the real
+        // 400dp/font2 matrix into three columns even though five 48dp targets
+        // fit comfortably. The 48dp target is the only column invariant.
+        return dp(48);
     }
 
     private int imeBottomInset(WindowInsets insets) {
