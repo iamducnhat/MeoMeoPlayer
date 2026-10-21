@@ -230,32 +230,55 @@ public enum IOSurfaceSnapshot {
         outputURL: URL,
         limits: Limits = .default
     ) throws -> Result {
-        let output = try validateOutputURL(outputURL)
-        try validateLimits(limits)
         guard let pin = frame.beginReadback() else {
             throw Error.noFrame
         }
+        return try capture(
+            frame: frame,
+            readbackPin: pin,
+            outputURL: outputURL,
+            limits: limits
+        )
+    }
+
+    /// Captures a cached production frame with a pin acquired by the caller.
+    ///
+    /// DisplayBridge acquires this pin synchronously while selecting the
+    /// cached frame, before it starts detached readback work. That ordering
+    /// closes the replacement/completion race: a frame observed in the store
+    /// can never silently turn into a second transport subscriber between
+    /// selection and the IOSurface lock. This method owns the supplied pin
+    /// for the duration of the bounded copy and releases it before PNG work.
+    public static func capture(
+        frame: IOSurfaceDisplayFrame,
+        readbackPin: IOSurfaceDisplayFrame.ReadbackPin,
+        outputURL: URL,
+        limits: Limits = .default
+    ) throws -> Result {
+        var pinReleased = false
+        defer {
+            if !pinReleased { readbackPin.release() }
+        }
+
+        let output = try validateOutputURL(outputURL)
+        try validateLimits(limits)
 
         let metadata = frame.metadata
-        let layout: SurfaceLayout
-        let rgba: Data
-        do {
-            layout = try validateSurface(
-                frame.surface,
-                metadata: metadata,
-                limits: limits
-            )
-            rgba = try copyRGBABytes(
-                from: frame.surface,
-                layout: layout,
-                limits: limits
-            )
-        } catch {
-            pin.release()
-            throw error
-        }
-        // The producer lease is no longer needed once the owned bytes exist.
-        pin.release()
+        let layout = try validateSurface(
+            frame.surface,
+            metadata: metadata,
+            limits: limits
+        )
+        let rgba = try copyRGBABytes(
+            from: frame.surface,
+            layout: layout,
+            limits: limits
+        )
+        // The producer lease is no longer needed once the owned bytes exist;
+        // release it before Core Graphics/ImageIO encodes the buffer. The
+        // defer above still covers validation/readback failures.
+        readbackPin.release()
+        pinReleased = true
 
         let image = try makeImage(width: layout.width, height: layout.height, rgba: rgba)
         let pngBytes = try writePNGCreateOnly(

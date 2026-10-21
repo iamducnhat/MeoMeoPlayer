@@ -201,9 +201,10 @@ public final class IOSurfaceDisplayFrame: @unchecked Sendable {
         transport?.enqueueAcknowledgement(frame: frame)
     }
 
-    /// Acquires a scoped read-only diagnostic fence.  A completed lease cannot
-    /// be read again; callers must treat `nil` as a stale frame and fall back
-    /// to the bridge's bounded compatibility capture path.
+    /// Acquires a scoped read-only diagnostic fence. A completed lease cannot
+    /// be read again; callers must treat `nil` as a stale cached frame. The
+    /// bridge may use its separate diagnostic transport only when no cached
+    /// production frame existed at selection time.
     public func beginReadback() -> ReadbackPin? {
         lock.lock()
         guard !completed, leaseAvailable else {

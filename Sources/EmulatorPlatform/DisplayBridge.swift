@@ -1549,6 +1549,14 @@ public final class DisplayBridge: ObservableObject {
         timeoutMilliseconds: UInt32 = 1_000
     ) async throws -> DisplayDiagnosticSnapshot {
         let retainedFrame = frameStore.surfaceFrame
+        // Acquire the readback fence while the cached frame is still the
+        // selected production lease. If the store contained a frame but it
+        // was completed concurrently, report a stale cache rather than
+        // opening a second diagnostic transport client.
+        let retainedReadbackPin = retainedFrame?.beginReadback()
+        if retainedFrame != nil, retainedReadbackPin == nil {
+            throw DisplayDiagnosticSnapshotError.surfaceUnavailable
+        }
         let fallbackService = surfaceServiceName
         let fallbackPID = surfaceServerPID
         guard retainedFrame != nil
@@ -1562,26 +1570,20 @@ public final class DisplayBridge: ObservableObject {
 
         let snapshot = try await Task.detached(priority: .utility) {
             defer { try? FileManager.default.removeItem(at: outputURL) }
+            defer { retainedReadbackPin?.release() }
             let result: IOSurfaceSnapshot.Result
             if let retainedFrame {
-                do {
-                    result = try IOSurfaceSnapshot.capture(
-                        frame: retainedFrame,
-                        outputURL: outputURL
-                    )
-                } catch let error as IOSurfaceSnapshot.Error where error == .noFrame {
-                    guard let fallbackService,
-                          let fallbackPID,
-                          fallbackPID > 0 else {
-                        throw error
-                    }
-                    result = try IOSurfaceSnapshot.capture(
-                        serviceName: fallbackService,
-                        expectedServerPID: fallbackPID,
-                        outputURL: outputURL,
-                        timeoutMilliseconds: timeoutMilliseconds
-                    )
+                guard let retainedReadbackPin else {
+                    throw IOSurfaceSnapshot.Error.noFrame
                 }
+                // The pin was acquired before this task was detached. A
+                // stale cached frame is an honest diagnostic failure; it
+                // must not be converted into a competing second subscriber.
+                result = try IOSurfaceSnapshot.capture(
+                    frame: retainedFrame,
+                    readbackPin: retainedReadbackPin,
+                    outputURL: outputURL
+                )
             } else {
                 guard let fallbackService,
                       let fallbackPID,

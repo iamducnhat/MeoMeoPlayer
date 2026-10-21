@@ -109,7 +109,17 @@ final class IOSurfaceSnapshotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let output = directory.appendingPathComponent("cached.png")
 
-        let result = try IOSurfaceSnapshot.capture(frame: frame, outputURL: output)
+        // Mirror DisplayBridge: pin the cached lease before any detached
+        // readback work, then prove completion is deferred until the copy has
+        // released that pin.
+        let pin = try XCTUnwrap(frame.beginReadback())
+        frame.complete()
+        XCTAssertFalse(frame.isCompleted)
+        let result = try IOSurfaceSnapshot.capture(
+            frame: frame,
+            readbackPin: pin,
+            outputURL: output
+        )
         XCTAssertEqual(result.serviceName, "retained-display-frame")
         XCTAssertEqual(result.expectedServerPID, 0)
         XCTAssertEqual(result.sequence, 42)
@@ -119,7 +129,6 @@ final class IOSurfaceSnapshotTests: XCTestCase {
 
         // The capture releases its pin immediately after the byte copy, so a
         // later normal teardown can complete the cached frame exactly once.
-        frame.complete()
         XCTAssertTrue(frame.isCompleted)
     }
 
