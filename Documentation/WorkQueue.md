@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Ordinary-app consent verified on a disposable candidate; lifecycle repair acceptance pending**.
+- Status: **Root 0.5.3 verified on a disposable candidate; primary rollout pending**.
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -36,9 +36,22 @@ Always allow, persistence, revoke and Deny. An ordinary test app received
 UID 0 through app-facing `su` and read its own 32-byte memory canary while
 Play Store was running in the same boot. This is scoped to the test app's
 own memory. Timeout, disconnect and disabling root denied access, but exposed
-a stale consent dialog. Root 0.5.3 now contains an event-driven dismissal
-repair; its compile/package checks pass. Platform-signed packaging and
-fresh-runtime dismissal checks remain required before closing this item.
+a stale consent dialog. Root 0.5.3 contains an event-driven dismissal repair.
+Its first checks covered compilation and packaging; the platform-signed
+rerun below provides the runtime observations.
+
+The platform-signed 0.5.3 rerun subsequently verified automatic prompting
+without opening the manager, Allow once, Back/default deny, broker timeout,
+requester disconnect, disabling root while pending, a persistent grant and
+revoke. The stale prompt disappeared in the lifecycle cases. The ordinary
+probe again received UID 0 and read its own 32-byte canary. The host activated
+the foreground watcher; this run does not isolate Android-only boot activation.
+The initial persistent-grant tap timed out before a decision and is retained
+as an inconclusive input attempt; its stabilized retry and subsequent
+grant/revoke checks passed. Play Store, Google Play services and the root
+watcher were present in the same boot. Store account/download behavior and
+device attestation are outside that package/process observation. The primary
+instance remains protected until the complete image and GPU gates pass.
 
 ### Acceptance criteria for implementation
 
@@ -149,9 +162,11 @@ not establish activation by the running OverlayManager. Source inspection
 also found that WallpaperManager raw-decodes this resource: drawable XML
 bitmap wrappers are incompatible with that path. They are being replaced by
 compiled value references to the single JPEG. The previous 79d52 export is
-retained as build/integrity evidence, not final wallpaper acceptance. A new
-build, fresh-boot default wallpaper and runtime overlay verification remain
-pending.
+retained as build/integrity evidence, not final wallpaper acceptance. The
+subsequent 44b7 build completed with exit 0 and its image/support inventory
+downloaded and verified. It includes Root 0.5.3 and the compiled wallpaper
+references. The composed ANGLE0020 package passed file-integrity validation;
+fresh-boot default wallpaper and runtime overlay verification remain pending.
 
 The primary instance remains stopped and protected. Do not mark ROOT-001 or
 UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
@@ -179,6 +194,14 @@ perform fresh native IOSurface, consent, Store and rendered UI checks first.
   editor states and real Android input-event observations. A list of control
   names or a static overlay is not completion.
 
+The host005 packaging candidate includes the current controls integration.
+Seventeen planner/model tests cover independent profiles with many inactive
+bindings, ten simultaneous contacts, bounded capacity rejection, one-contact
+WASD transitions, continuous joystick updates, simultaneous aimed skills and
+portrait geometry. This is source/package validation. Real Android event
+observations, editor screenshots and focus/session cleanup checks remain
+required before this item is complete.
+
 ## WINDOW-004 — Resize the player to its Android canvas
 
 - Status: **In implementation; requested 22 October 2026**.
@@ -194,3 +217,9 @@ perform fresh native IOSurface, consent, Store and rendered UI checks first.
 - Acceptance includes pure geometry tests, actual before/after window
   captures, resizing in both directions, dynamic chrome and a running guest.
   A fixed window size or a stretched Android image does not satisfy this item.
+
+The host005 candidate contains the native window delegate bridge and measured
+canvas/chrome geometry. Eight geometry tests pass, including portrait minimum
+sizes and available-screen bounds. The actual window/content-layout relation,
+resize behavior and fullscreen transitions still require runtime screenshots
+and measurements; these tests alone do not establish an edge-to-edge result.
