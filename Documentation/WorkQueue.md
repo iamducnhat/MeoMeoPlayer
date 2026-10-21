@@ -240,6 +240,16 @@ fixed 50-pixel radius does not cover every live QS radius. Test counts,
 non-skipped pixel assertions, blur enablement and the actual hardware renderer
 must all be verified; a zero-error diagnostic counter alone is insufficient.
 
+The actual AOSP GL/Ganesh matrix has now run on the M3 Pro with signed
+new0021 libraries. All three full-buffer radius-50 cases failed their center
+pixel assertions: the expected red/green blend remained pure red or green.
+All three 1×1-layer blur cases and two non-blur red-fill controls passed.
+Each case ran one test without a skip; PID-scoped logs confirmed Kawase blur
+enabled and the ANGLE Metal M3 Pro renderer. The isolated guest test directory
+was removed and its absence verified. This reproduces a blur-output defect
+inside RenderEngine before SurfaceFlinger posting and native capture, while
+leaving shader, uniform, temporary-target and backend causes unresolved.
+
 Source repairs now include Home 0.9.3, Root 0.5.4 and status-bar geometry in dp
 instead of font-scaled sp. Home's grid capacity is based on touch targets,
 so large labels no longer reduce a sufficiently wide Home from five columns
