@@ -277,8 +277,8 @@ def validate_app_resource_proof(
     contracts = {
         "home": {
             "package": "dev.meomeoplayer.home",
-            "version_code": 2026102102,
-            "version_name": "0.9.1",
+            "version_code": 2026102201,
+            "version_name": "0.9.2",
             "activity": "dev.meomeoplayer.home.MainActivity",
             "resources": {
                 "drawable/meomeo_root",
@@ -307,18 +307,20 @@ def validate_app_resource_proof(
         },
         "root": {
             "package": "dev.meomeoplayer.root",
-            "version_code": 2026102102,
-            "version_name": "0.5.1",
+            "version_code": 2026102201,
+            "version_name": "0.5.2",
             "activity": "dev.meomeoplayer.root.MainActivity",
             "resources": {
                 "drawable/ic_root_foreground",
                 "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_shield_check_bold",
                 "drawable/phosphor_x_bold",
                 "mipmap/ic_launcher",
             },
             "payload_suffixes": {
                 "drawable/ic_root_foreground": ".xml",
                 "drawable/phosphor_magnifying_glass_bold": ".xml",
+                "drawable/phosphor_shield_check_bold": ".xml",
                 "drawable/phosphor_x_bold": ".xml",
                 "mipmap/ic_launcher": ".xml",
             },
@@ -668,10 +670,22 @@ GUEST_SOURCE_FILE_PATHS = {
     "goldfish-emu-img-zip-patched": "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk",
     "goldfish-emu-img-zip-patch": "device/generic/goldfish/build/tasks.workaround/emu_img_zip.mk.meomeoplayer.patch",
 }
+# Newer Linux guest exports also record the source and applied receipt for the
+# gfxstream bind/sync compatibility patch.  These records are optional for
+# older, already-built guest exports, but when present they must be typed and
+# path-bound just like the required source inventory rows.
+GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
+    "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
+    "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
+    "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
+}
 GUEST_SOURCE_SUFFIX_PATHS = {
     "safety-center-patch-script",
     "safety-center-patch-report",
     "safety-center-patch-report-export",
+    "gfxstream-bind-sync-patch",
+    "gfxstream-bind-sync-report",
+    "gfxstream-bind-sync-report-export",
 }
 
 
@@ -708,7 +722,8 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
     """
     regular_file(path, "guest source hashes")
     result: dict[str, str] = {}
-    expected_paths = {**GUEST_SOURCE_TREE_PATHS, **GUEST_SOURCE_FILE_PATHS}
+    required_paths = {**GUEST_SOURCE_TREE_PATHS, **GUEST_SOURCE_FILE_PATHS}
+    expected_paths = {**required_paths, **GUEST_OPTIONAL_SOURCE_FILE_PATHS}
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
@@ -729,7 +744,7 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
             fail(f"guest source hashes contains a duplicate record: {role}")
         _validate_guest_source_path(role, recorded_path, expected_suffix)
         result[role] = digest.lower()
-    missing = sorted(set(expected_paths) - set(result))
+    missing = sorted(set(required_paths) - set(result))
     if missing:
         fail(f"guest source hashes is missing record: {missing[0]}")
     return result

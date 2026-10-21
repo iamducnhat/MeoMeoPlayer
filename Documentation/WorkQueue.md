@@ -45,7 +45,8 @@ test alone: verify startup after boot without opening the manager first.
 
 ## UI-002: Android 16 system modernization
 
-- Status: In implementation; full OS build and rendered acceptance pending.
+- Status: In implementation; OS build passed, rendered and runtime acceptance
+  remain pending.
 - Target: coherent guest design informed by Pixel Android 16, iOS 26/27 and
   current Huawei research, using Phosphor system glyphs. See
   `GuestVisualDesign.md`; the pinned Android 16 r4 platform remains in use.
@@ -57,3 +58,25 @@ test alone: verify startup after boot without opening the manager first.
   is a runtime blocker, not a reason to switch to software rendering.
 - Source publication: private `iamducnhat` repository, with licensing,
   provenance and private-artifact review before any future public release.
+
+### Current acceptance boundary (22 October 2026)
+
+The complete SystemUI image has built on Linux, downloaded with its full
+SHA-256 verified, and passed managed-package integrity verification. Home
+0.9.2 and Root 0.5.2 add density/font, RTL, IME and lifecycle fixes; their
+platform-signed APK resource checks pass. A subsequent Linux build integrates
+these app revisions into the image itself.
+
+Runtime acceptance is blocked by a reproduced Host GPU failure in the private
+`new0018r1` candidate. LLDB observed `EXC_BAD_ACCESS` at
+`FormatBase::actualAngleFormat()` with a null format receiver, reached from
+ANGLE Metal's framebuffer blit. The render target existed but its `mFormat`
+was null. This is a confirmed fault location, not proof of the underlying
+cache/lifetime cause. Neither occlusion nor an EGL lock deadlock has been
+established as its cause. The diagnostic VM ended after debugger detachment;
+it did not supply a clean-shutdown or visual-acceptance result.
+
+The primary instance remains stopped and protected. Do not mark ROOT-001 or
+UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
+software rendering to satisfy this gate. Rebuild the affected GPU path and
+perform fresh native IOSurface, consent, Store and rendered UI checks first.
