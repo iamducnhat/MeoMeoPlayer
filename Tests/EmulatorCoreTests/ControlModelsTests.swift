@@ -46,9 +46,26 @@ final class ControlModelsTests: XCTestCase {
         return command
     }
 
+    private func physicalDistance(
+        _ lhs: ControlPoint,
+        _ rhs: ControlPoint,
+        metrics: ControlDisplayMetrics
+    ) -> Double {
+        hypot(
+            (rhs.x - lhs.x) * metrics.width,
+            (rhs.y - lhs.y) * metrics.height
+        )
+    }
+
     func testNormalizedValuesAndProfileValidation() throws {
         XCTAssertThrowsError(try ControlPoint(x: -0.01, y: 0.5))
         XCTAssertThrowsError(try ControlVector(x: 1.1, y: 0))
+        XCTAssertThrowsError(try ControlDisplayMetrics(width: 0, height: 900)) { error in
+            XCTAssertEqual(
+                error as? ControlValidationError,
+                .invalidDisplaySize(width: 0, height: 900)
+            )
+        }
 
         let duplicate = UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!
         let bindings = [
@@ -284,6 +301,142 @@ final class ControlModelsTests: XCTestCase {
 
         let released = planner.step(.pointerUp(button: .right, at: active.point), at: 0.02)
         XCTAssertEqual(touchFrame(released)?.released.map(\.identifier), [4])
+    }
+
+    func testShortEdgeRadiusStaysCircularAcrossLandscapeAndPortrait() throws {
+        let joystickProfile = try profile([
+            binding(
+                id: "31000000-0000-0000-0000-000000000001",
+                label: "Move",
+                trigger: .key("W"),
+                action: .joystick(
+                    center: point(0.5, 0.5),
+                    radius: 0.1,
+                    vector: vector(1, 0)
+                )
+            )
+        ])
+
+        for metrics in [
+            try ControlDisplayMetrics(width: 1_600, height: 900),
+            try ControlDisplayMetrics(width: 900, height: 1_600)
+        ] {
+            var planner = try ControlPlanner(
+                profile: joystickProfile,
+                guestDisplaySize: metrics
+            )
+            let started = planner.step(.keyDown("w"), at: 0)
+            guard let active = touchFrame(started)?.active.first else {
+                return XCTFail("joystick did not produce a touch")
+            }
+            XCTAssertEqual(
+                physicalDistance(.center, active.point, metrics: metrics),
+                metrics.shortEdge * 0.1,
+                accuracy: 0.000_001
+            )
+        }
+
+        let aimProfile = try profile([
+            binding(
+                id: "31000000-0000-0000-0000-000000000002",
+                label: "Aim",
+                trigger: .mouseButton(.right),
+                action: .aim(
+                    center: point(0.95, 0.95),
+                    radius: 0.1,
+                    sensitivity: 1
+                )
+            )
+        ])
+        for metrics in [
+            try ControlDisplayMetrics(width: 1_600, height: 900),
+            try ControlDisplayMetrics(width: 900, height: 1_600)
+        ] {
+            var planner = try ControlPlanner(
+                profile: aimProfile,
+                guestDisplaySize: metrics
+            )
+            let started = planner.step(
+                .pointerDown(button: .right, at: point(1, 1)),
+                at: 0
+            )
+            guard let active = touchFrame(started)?.active.first else {
+                return XCTFail("aim did not produce a touch")
+            }
+            // The unbounded corner point would be outside the physical circle;
+            // clamping therefore pulls it just inside both screen edges while
+            // preserving the short-edge radius.
+            XCTAssertLessThan(active.point.x, 1)
+            XCTAssertLessThan(active.point.y, 1)
+            XCTAssertEqual(
+                physicalDistance(point(0.95, 0.95), active.point, metrics: metrics),
+                metrics.shortEdge * 0.1,
+                accuracy: 0.000_001
+            )
+        }
+    }
+
+    func testPointerDeltaUsesShortEdgeInLandscapeAndPortrait() throws {
+        let aim = try profile([
+            binding(
+                id: "32000000-0000-0000-0000-000000000001",
+                label: "Aim",
+                trigger: .mouseButton(.right),
+                action: .aim(center: .center, radius: 0.25, sensitivity: 1)
+            )
+        ])
+
+        for metrics in [
+            try ControlDisplayMetrics(width: 1_600, height: 900),
+            try ControlDisplayMetrics(width: 900, height: 1_600)
+        ] {
+            var planner = try ControlPlanner(profile: aim, guestDisplaySize: metrics)
+            _ = planner.step(.pointerDown(button: .right, at: .center), at: 0)
+            let moved = planner.step(
+                .pointerMove(delta: vector(0.1, 0.1)),
+                at: 0.01
+            )
+            guard let active = touchFrame(moved)?.active.first else {
+                return XCTFail("aim delta did not produce a touch")
+            }
+            XCTAssertEqual(
+                physicalDistance(.center, active.point, metrics: metrics),
+                hypot(metrics.shortEdge * 0.1, metrics.shortEdge * 0.1),
+                accuracy: 0.000_001
+            )
+            XCTAssertEqual(
+                (active.point.x - 0.5) * metrics.width,
+                (active.point.y - 0.5) * metrics.height,
+                accuracy: 0.000_001
+            )
+        }
+    }
+
+    func testPinchRadiusUsesTheGuestShortEdge() throws {
+        for metrics in [
+            try ControlDisplayMetrics(width: 1_600, height: 900),
+            try ControlDisplayMetrics(width: 900, height: 1_600)
+        ] {
+            var planner = try ControlPlanner(
+                profile: .empty(),
+                guestDisplaySize: metrics
+            )
+            let began = planner.step(
+                .pinch(center: .center, radius: 0.1, phase: .began),
+                at: 0
+            )
+            guard let active = touchFrame(began)?.active else {
+                return XCTFail("pinch did not produce contacts")
+            }
+            XCTAssertEqual(active.count, 2)
+            for contact in active {
+                XCTAssertEqual(
+                    physicalDistance(.center, contact.point, metrics: metrics),
+                    metrics.shortEdge * 0.1,
+                    accuracy: 0.000_001
+                )
+            }
+        }
     }
 
     func testPinchUsesReservedContactsAndReleasesOnlyItsContacts() throws {

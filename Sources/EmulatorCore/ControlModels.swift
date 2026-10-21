@@ -48,6 +48,29 @@ public struct ControlVector: Codable, Equatable, Hashable, Sendable {
     public static let zero = try! ControlVector(x: 0, y: 0)
 }
 
+/// Physical guest dimensions used to convert short-edge control distances to
+/// the guest's independently normalized x/y coordinates. A profile remains
+/// resolution independent: this value belongs to the active guest session,
+/// not to persisted profile data.
+public struct ControlDisplayMetrics: Codable, Equatable, Hashable, Sendable {
+    public let width: Double
+    public let height: Double
+    public let shortEdge: Double
+
+    public init(width: Double, height: Double) throws {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else {
+            throw ControlValidationError.invalidDisplaySize(width: width, height: height)
+        }
+        self.width = width
+        self.height = height
+        self.shortEdge = min(width, height)
+    }
+
+    /// Unit-square fallback retained for existing callers that do not yet
+    /// have a guest frame size. It preserves the historical normalized math.
+    public static let normalized = try! ControlDisplayMetrics(width: 1, height: 1)
+}
+
 public enum ControlMouseButton: String, Codable, CaseIterable, Hashable, Sendable {
     case left
     case right
@@ -333,7 +356,7 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
 
     static func validateRadius(_ radius: Double) throws {
         guard radius.isFinite, (0.01...0.25).contains(radius) else {
-            throw ControlValidationError.invalidAction("contact radius must be 0.01…0.25 of the guest display")
+            throw ControlValidationError.invalidAction("contact radius must be 0.01…0.25 of the guest display short edge")
         }
     }
 
@@ -387,6 +410,7 @@ public struct ControlBinding: Codable, Equatable, Hashable, Identifiable, Sendab
 public enum ControlValidationError: LocalizedError, Equatable, Sendable {
     case emptyProfileName
     case unsupportedSchemaVersion(Int)
+    case invalidDisplaySize(width: Double, height: Double)
     case emptyBindingLabel
     case invalidPoint(x: Double, y: Double)
     case invalidVector(x: Double, y: Double)
@@ -405,6 +429,8 @@ public enum ControlValidationError: LocalizedError, Equatable, Sendable {
             return "Control profile name must not be empty."
         case .unsupportedSchemaVersion(let version):
             return "Control profile schema version \(version) is not supported."
+        case .invalidDisplaySize(let width, let height):
+            return "Guest display size must be finite and positive (received \(width) × \(height))."
         case .emptyBindingLabel:
             return "Control label must not be empty."
         case .invalidPoint(let x, let y):

@@ -4,6 +4,10 @@ public enum ControlInputEvent: Equatable, Sendable {
     case keyDown(String)
     case keyUp(String)
     case pointerDown(button: ControlMouseButton, at: ControlPoint)
+    /// A pointer delta normalized by the active guest display's short edge.
+    /// The planner converts it back to independently normalized x/y
+    /// coordinates, so the same physical motion has the same meaning in
+    /// landscape and portrait.
     case pointerMove(delta: ControlVector)
     case pointerUp(button: ControlMouseButton, at: ControlPoint?)
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
@@ -75,6 +79,7 @@ public struct ControlPlanner: Sendable {
     private var contactIDs: [UUID: Int] = [:]
     private var contactAllocator: ControlContactAllocator
     private let maximumActiveContacts: Int
+    private let displayMetrics: ControlDisplayMetrics
     private var activeBindings: [UUID: ActiveBinding] = [:]
     private var activeContacts: [Int: ControlContact] = [:]
     private var activeKeys: Set<String> = []
@@ -84,7 +89,8 @@ public struct ControlPlanner: Sendable {
 
     public init(
         profile: ControlProfile,
-        maximumActiveContacts: Int = ControlContactAllocator.defaultMaximumActiveContacts
+        maximumActiveContacts: Int = ControlContactAllocator.defaultMaximumActiveContacts,
+        guestDisplaySize: ControlDisplayMetrics = .normalized
     ) throws {
         let validatedProfile = try profile.validated()
         self.profile = validatedProfile
@@ -102,6 +108,7 @@ public struct ControlPlanner: Sendable {
             }
         )
         self.contactAllocator = allocator
+        self.displayMetrics = guestDisplaySize
     }
 
     public var activeContactIDs: [Int] { activeContacts.keys.sorted() }
@@ -339,9 +346,10 @@ public struct ControlPlanner: Sendable {
                   let active = activeBindings[binding.id],
                   let id = active.contactID,
                   let current = active.currentPoint else { continue }
+            let normalizedDelta = normalizedCoordinateDelta(delta)
             let next = clampedPoint(
-                x: current.x + delta.x * sensitivity,
-                y: current.y + delta.y * sensitivity,
+                x: current.x + normalizedDelta.x * sensitivity,
+                y: current.y + normalizedDelta.y * sensitivity,
                 around: center,
                 radius: radius
             )
@@ -404,7 +412,8 @@ public struct ControlPlanner: Sendable {
             return activateContact(binding, id: id, point: point)
         case .dpad(let center, let radius, let direction), .joystick(let center, let radius, let direction):
             guard let id = acquireContact(for: binding) else { return [] }
-            let point = clampedPoint(x: center.x + direction.x * radius, y: center.y + direction.y * radius, around: center, radius: radius)
+            let offset = normalizedCoordinateOffset(direction, shortEdgeRadius: radius)
+            let point = clampedPoint(x: center.x + offset.x, y: center.y + offset.y, around: center, radius: radius)
             return activateContact(binding, id: id, point: point)
         case .aim(let center, let radius, _):
             guard let id = acquireContact(for: binding) else { return [] }
@@ -484,14 +493,39 @@ public struct ControlPlanner: Sendable {
     }
 
     private func pinchPoint(center: ControlPoint, radius: Double, side: Double) -> ControlPoint {
-        let x = min(1, max(0, center.x + side * radius))
+        let xOffset = side * radius * displayMetrics.shortEdge / displayMetrics.width
+        let x = min(1, max(0, center.x + xOffset))
         return try! ControlPoint(x: x, y: center.y)
+    }
+
+    /// Converts a normalized pointer delta expressed in short-edge units into
+    /// the independent normalized coordinate axes used by ControlPoint.
+    private func normalizedCoordinateDelta(_ delta: ControlVector) -> (x: Double, y: Double) {
+        (
+            delta.x * displayMetrics.shortEdge / displayMetrics.width,
+            delta.y * displayMetrics.shortEdge / displayMetrics.height
+        )
+    }
+
+    /// Converts a direction and a radius expressed as a fraction of the
+    /// display short edge into independently normalized coordinates.
+    private func normalizedCoordinateOffset(_ direction: ControlVector, shortEdgeRadius: Double) -> (x: Double, y: Double) {
+        (
+            direction.x * shortEdgeRadius * displayMetrics.shortEdge / displayMetrics.width,
+            direction.y * shortEdgeRadius * displayMetrics.shortEdge / displayMetrics.height
+        )
     }
 
     private func clampedPoint(x: Double, y: Double, around center: ControlPoint, radius: Double) -> ControlPoint {
         let dx = x - center.x
         let dy = y - center.y
-        let length = sqrt(dx * dx + dy * dy)
+        // ControlPoint is independently normalized, so a Euclidean distance
+        // in x/y would describe an ellipse on a non-square guest. Measure
+        // the candidate in physical coordinates normalized by the short edge
+        // instead; the resulting bound is circular in guest pixels.
+        let physicalDX = dx * displayMetrics.width / displayMetrics.shortEdge
+        let physicalDY = dy * displayMetrics.height / displayMetrics.shortEdge
+        let length = hypot(physicalDX, physicalDY)
         let factor = length > radius && length > 0 ? radius / length : 1
         return try! ControlPoint(
             x: min(1, max(0, center.x + dx * factor)),
