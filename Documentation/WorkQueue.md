@@ -127,6 +127,17 @@ new0020 repair preserves it. The signed new0020 EGL pixel regression passes.
 This establishes the move defect and a bounded regression result; actual guest
 blur rendering and long-run stability remain pending.
 
+The next disposable run loaded the exact signed new0020 ANGLE library
+(`726a182d…0849be`), confirmed Apple M3 Pro hardware rendering, and booted the
+complete b659 guest with the host-updated Root 0.5.3. With blur unchanged at
+its default, Quick Settings appeared in the native UI hierarchy while the
+actual Mac window and ADB image retained Home pixels. A separate native
+IOSurface snapshot completed at sequence 271 but also showed Home. The
+two-second engine sample did not reproduce the earlier blit fault stack.
+The move repair therefore does not yet satisfy the normal-blur visual gate.
+This fixture uses a fresh 8 GB test data partition after the 16 GB launch was
+refused by the disk-space preflight; it does not change the primary instance.
+
 An actual Home capture exposed a separate wallpaper defect:
 the framework's large-screen resource qualifiers selected the old image.
 Fixing only the launcher or setting a wallpaper through ADB does not satisfy
