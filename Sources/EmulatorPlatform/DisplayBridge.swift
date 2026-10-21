@@ -1059,6 +1059,11 @@ private struct PendingCompressedDisplayFrame {
 
 @MainActor
 public final class DisplayFrameStore: ObservableObject {
+    /// Creates an empty frame store for lightweight consumers such as the
+    /// control editor preview.  The display bridge still installs its normal
+    /// compatibility-demand callback when it owns the store.
+    public init() {}
+
     /// A scoped request for compatibility `CGImage` delivery at the native
     /// frame rate.  The Android Metal surface does not need this demand; it
     /// consumes `rawFrame` directly.  Recording holds one token while it is
