@@ -266,6 +266,7 @@ public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
 
 public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable, Sendable {
     case invalidValue(field: DeviceConfigurationField, value: String, allowed: String)
+    case logicalWorkspaceTooSmall(widthDP: Double, heightDP: Double, minimumDP: Double)
     case invalidKeyMapping(row: Int, key: String, issue: KeyMappingValidationIssue)
     case requiresStopped(fields: [DeviceConfigurationField], phase: DevicePhase)
 
@@ -273,6 +274,11 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
         switch self {
         case let .invalidValue(field, value, allowed):
             return "Invalid \(field.rawValue)=\(value); allowed \(allowed)."
+        case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP):
+            let width = String(format: "%.1f", widthDP)
+            let height = String(format: "%.1f", heightDP)
+            let minimum = String(format: "%.1f", minimumDP)
+            return "The selected resolution and DPI leave an Android workspace of \(width) × \(height) dp. MeoMeoPlayer needs at least \(minimum) dp on each edge. Increase the resolution or lower the DPI."
         case let .invalidKeyMapping(row, _, issue):
             switch issue {
             case .requiresSingleCharacter:
@@ -299,6 +305,11 @@ public extension DeviceConfiguration {
     static var displayWidthRange: ClosedRange<Int> { 320...7_680 }
     static var displayHeightRange: ClosedRange<Int> { 240...4_320 }
     static var displayDPIRange: ClosedRange<Int> { 72...640 }
+    /// The smallest logical edge in the documented MeoMeoHome support
+    /// envelope. This is a product layout policy, not an Android platform
+    /// restriction: the framework may boot smaller displays, but MeoMeoHome
+    /// cannot provide its native touch targets and launcher controls there.
+    static var minimumLogicalWorkspaceDP: Double { 225.0 }
     static var maxFPSRange: ClosedRange<Int> { 1...240 }
     static var windowScaleRange: ClosedRange<Double> { 0.5...3.0 }
 
@@ -314,6 +325,20 @@ public extension DeviceConfiguration {
         check(.displayWidth, displayWidth, Self.displayWidthRange)
         check(.displayHeight, displayHeight, Self.displayHeightRange)
         check(.displayDPI, displayDPI, Self.displayDPIRange)
+        let displayValuesAreValid = Self.displayWidthRange.contains(displayWidth)
+                && Self.displayHeightRange.contains(displayHeight)
+                && Self.displayDPIRange.contains(displayDPI)
+        if displayValuesAreValid {
+            let logicalWidthDP = Double(displayWidth) * 160.0 / Double(displayDPI)
+            let logicalHeightDP = Double(displayHeight) * 160.0 / Double(displayDPI)
+            if min(logicalWidthDP, logicalHeightDP) < Self.minimumLogicalWorkspaceDP {
+                errors.append(.logicalWorkspaceTooSmall(
+                    widthDP: logicalWidthDP,
+                    heightDP: logicalHeightDP,
+                    minimumDP: Self.minimumLogicalWorkspaceDP
+                ))
+            }
+        }
         check(.maxFPS, maxFPS, Self.maxFPSRange)
         if Self.windowScaleRange.contains(windowScale) == false {
             errors.append(.invalidValue(field: .windowScale, value: String(windowScale), allowed: "0.5...3.0"))

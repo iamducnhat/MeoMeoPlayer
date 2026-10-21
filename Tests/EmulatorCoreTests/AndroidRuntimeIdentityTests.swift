@@ -435,6 +435,77 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedPrepareRejectsTooSmallLogicalWorkspaceBeforeCreatingAVD() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        var instance = fixture.instance
+        instance.configuration.displayWidth = 320
+        instance.configuration.displayHeight = 240
+        instance.configuration.displayDPI = 640
+
+        do {
+            try await fixture.runtime.prepare(
+                instance: instance,
+                sdk: fixture.sdk,
+                image: fixture.image,
+                distribution: fixture.identity()
+            )
+            XCTFail("Managed prepare must reject an 80x60dp logical workspace")
+        } catch let error as DeviceConfigurationValidationError {
+            guard case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP) = error else {
+                return XCTFail("Expected logical workspace validation, got \(error)")
+            }
+            XCTAssertEqual(widthDP, 80.0, accuracy: 0.001)
+            XCTAssertEqual(heightDP, 60.0, accuracy: 0.001)
+            XCTAssertEqual(minimumDP, 225.0, accuracy: 0.001)
+        } catch {
+            XCTFail("Expected logical workspace validation, got \(error)")
+        }
+
+        let runtimeData = fixture.runtime.dataDirectory(for: instance)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: runtimeData.path),
+            "The preflight must fail before creating an AVD directory."
+        )
+    }
+
+    @MainActor
+    func testManagedStartRejectsTooSmallLogicalWorkspaceBeforeLifecycleWork() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        var instance = fixture.instance
+        instance.configuration.displayWidth = 320
+        instance.configuration.displayHeight = 240
+        instance.configuration.displayDPI = 640
+
+        do {
+            _ = try await fixture.runtime.start(
+                instance: instance,
+                sdk: fixture.sdk,
+                image: fixture.image,
+                distribution: fixture.identity()
+            )
+            XCTFail("Managed start must reject an 80x60dp logical workspace")
+        } catch let error as DeviceConfigurationValidationError {
+            guard case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP) = error else {
+                return XCTFail("Expected logical workspace validation, got \(error)")
+            }
+            XCTAssertEqual(widthDP, 80.0, accuracy: 0.001)
+            XCTAssertEqual(heightDP, 60.0, accuracy: 0.001)
+            XCTAssertEqual(minimumDP, 225.0, accuracy: 0.001)
+        } catch {
+            XCTFail("Expected logical workspace validation, got \(error)")
+        }
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: fixture.runtime.dataDirectory(for: instance).path),
+            "The start preflight must fail before creating runtime state."
+        )
+    }
+
+    @MainActor
     func testChangedManagedImageBindingRefusesBeforeUserdataConfigRewrite() async throws {
         let fixture = try ManagedPrepareFixture()
         defer { fixture.remove() }

@@ -223,6 +223,62 @@ final class IdentityStoreTests: XCTestCase {
         XCTAssertTrue(DeviceConfigurationField.maxFPS.requiresStopped)
     }
 
+    func testLogicalWorkspacePolicyPreservesSupportedDensityEnvelope() throws {
+        let supported: [(width: Int, height: Int, dpi: Int)] = [
+            (320, 240, 72),       // Low physical resolution, large logical workspace.
+            (1600, 900, 480),     // Documented compact landscape workspace.
+            (1600, 900, 640),     // Smallest documented landscape edge: 225dp.
+            (900, 1600, 640),     // Portrait equivalent: 225dp short edge.
+            (900, 900, 640),      // Exact square 225dp boundary.
+        ]
+
+        for display in supported {
+            var configuration = DeviceConfiguration()
+            configuration.displayWidth = display.width
+            configuration.displayHeight = display.height
+            configuration.displayDPI = display.dpi
+            XCTAssertNoThrow(
+                try configuration.validate(),
+                "Expected \(display.width)x\(display.height)@\(display.dpi) to remain within the logical workspace envelope."
+            )
+        }
+    }
+
+    func testLogicalWorkspacePolicyRejectsTooSmallDerivedDisplay() throws {
+        var configuration = DeviceConfiguration()
+        configuration.displayWidth = 320
+        configuration.displayHeight = 240
+        configuration.displayDPI = 640
+
+        let errors = configuration.validationErrors()
+        guard case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP) = errors.first else {
+            return XCTFail("Expected a derived logical workspace validation error, got \(errors)")
+        }
+        XCTAssertEqual(widthDP, 80.0, accuracy: 0.001)
+        XCTAssertEqual(heightDP, 60.0, accuracy: 0.001)
+        XCTAssertEqual(minimumDP, 225.0, accuracy: 0.001)
+        XCTAssertTrue(errors.first?.localizedDescription.contains("selected resolution and DPI") == true)
+        XCTAssertTrue(errors.first?.localizedDescription.contains("MeoMeoPlayer needs at least 225.0 dp") == true)
+        XCTAssertTrue(errors.first?.localizedDescription.contains("Increase the resolution or lower the DPI") == true)
+        XCTAssertThrowsError(try configuration.validate())
+    }
+
+    func testLogicalWorkspacePolicyRejectsJustBelowBoundaryInEitherOrientation() throws {
+        for display in [(899, 900), (900, 899)] {
+            var configuration = DeviceConfiguration()
+            configuration.displayWidth = display.0
+            configuration.displayHeight = display.1
+            configuration.displayDPI = 640
+            XCTAssertTrue(
+                configuration.validationErrors().contains {
+                    if case .logicalWorkspaceTooSmall = $0 { return true }
+                    return false
+                },
+                "Expected \(display.0)x\(display.1)@640 to fall below the 225dp logical edge."
+            )
+        }
+    }
+
     func testKeyboardMappingsRequireSingleUniqueCaseInsensitiveKeys() throws {
         var invalid = DeviceConfiguration()
         invalid.keyMappings = [

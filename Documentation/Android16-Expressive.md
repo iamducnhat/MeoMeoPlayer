@@ -41,6 +41,14 @@ about 533 x 300 dp and 640 DPI is 400 x 225 dp. A fixed-height dock, search
 control and unconstrained grid cannot share that height without reflow.
 Reducing DPI is not an accessibility repair.
 
+The host therefore keeps the documented physical ranges but rejects a derived
+logical workspace whose either edge is below 225dp (`pixels × 160 / DPI`). This
+matches the smallest supported compact envelope above, while still accepting
+the 72 DPI endpoint when its logical size is large. The check is a MeoMeoHome
+layout support policy rather than an Android platform limitation; the host
+reports the computed logical size instead of silently clamping resolution or
+DPI.
+
 ## Shared decisions
 
 | Purpose | Implementation rule | Verification |

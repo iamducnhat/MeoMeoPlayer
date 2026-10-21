@@ -72,6 +72,23 @@ It scrolls instead of allowing the search or dock to cover a label.
   wallpaper message behind the drawer, and drawer feedback uses measured
   `WRAP_CONTENT` height at enlarged font scales.
 
+## Supported logical workspace
+
+The host keeps its physical display ranges (`320...7680` px wide,
+`240...4320` px high, and `72...640` DPI), but MeoMeoPlayer also validates the
+derived Android logical workspace before saving or preparing a device. Both
+logical edges must be at least `225dp`, calculated as `pixels × 160 / DPI`.
+This is the smallest edge in the documented compact QA envelope: `1600 × 900`
+at `640 DPI` is `400 × 225dp`, and its portrait equivalent is `225 × 400dp`.
+
+The rule is a MeoMeoHome layout support policy, not an Android platform
+restriction. Android can boot a smaller logical display, but the native 48dp
+touch targets, search/dock controls, and SystemUI surfaces cannot provide a
+usable launcher workspace there. The host reports the computed logical size
+and asks for a larger resolution or lower DPI; it does not silently clamp the
+user's physical configuration. The existing `72 DPI` low-density endpoint
+remains valid when its derived logical workspace is large enough.
+
 ## Dynamic visual system
 
 The launcher resolves Android's exposed `system_*` dynamic-color resources for

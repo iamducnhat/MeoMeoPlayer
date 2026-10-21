@@ -716,6 +716,11 @@ public final class AndroidRuntime: ObservableObject {
         engineIdentity: AndroidRuntimeEngineIdentity? = nil,
         distribution: AndroidRuntimeDistributionIdentity? = nil
     ) async throws {
+        // Keep the runtime entry point safe for callers that do not pass
+        // through AppModel/Settings.  This is a derived MeoMeo layout policy,
+        // so fail before creating or mutating an AVD when the logical display
+        // workspace is too small for the guest's native controls.
+        try instance.configuration.validate()
         guard sessionLifecycleOperations[instance.id] == nil else {
             throw OrbitError.message("The runtime session is still completing a lifecycle operation")
         }
@@ -1751,6 +1756,10 @@ public final class AndroidRuntime: ObservableObject {
         engineIdentity: AndroidRuntimeEngineIdentity? = nil,
         distribution: AndroidRuntimeDistributionIdentity? = nil
     ) async throws -> RuntimeSession {
+        // A stopped prepared runtime can be started directly without calling
+        // prepare again. Revalidate here as well so every public launch path
+        // applies the same logical-workspace policy.
+        try instance.configuration.validate()
         guard sessionLifecycleOperations[instance.id] == nil else {
             throw OrbitError.message("The runtime session is still completing its prior lifecycle operation")
         }
