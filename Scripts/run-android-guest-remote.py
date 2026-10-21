@@ -919,8 +919,15 @@ def plan_json(plan: Plan, mode: str) -> dict[str, Any]:
 def execute_new(plan: Plan, args: argparse.Namespace) -> dict[str, Any]:
     check=preflight(plan)
     if check.get("status") != "passed": raise RemoteGuestError(f"remote preflight did not pass: {check}")
+    # ``prepare`` is the ownership boundary for a new run.  It refuses to
+    # overwrite an existing UUID directory, so a duplicate invocation must
+    # leave that run's status/provenance untouched.  Only mark a run failed
+    # after this invocation has successfully created its own run root.
+    prepared = False
     try:
-        prepare(plan); transfer(plan)
+        prepare(plan)
+        prepared = True
+        transfer(plan)
         reused = None
         if plan.reuse_gms_from_run is not None:
             reused = reuse_gms(plan)
@@ -928,7 +935,9 @@ def execute_new(plan: Plan, args: argparse.Namespace) -> dict[str, Any]:
         if verified.get("status") != "passed": raise RemoteGuestError(f"source verification did not pass: {verified}")
         started=launch(plan)
     except Exception as error:
-        mark_failure(plan, str(error)); raise
+        if prepared:
+            mark_failure(plan, str(error))
+        raise
     result={"preflight":check,"verification":verified,"launch":started}
     if reused is not None:
         result["google_bundle_reuse"] = reused

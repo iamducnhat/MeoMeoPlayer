@@ -132,6 +132,35 @@ class GuestRemoteBuildTests(unittest.TestCase):
             with self.assertRaises(module.RemoteGuestError):
                 module.execute_new(plan, args)
 
+    def test_prepare_refusal_does_not_mark_existing_run_failed(self) -> None:
+        """A duplicate UUID must preserve the already-owned status record."""
+        args = module.build_parser().parse_args(self.base + ["--execute"])
+        plan = module.make_plan(args)
+        refusal = module.RemoteGuestError(
+            f"remote run preparation failed with exit 1:\nrefusing to overwrite existing run root: {plan.paths.run}"
+        )
+        with patch.object(module, "preflight", return_value={"status": "passed"}), \
+             patch.object(module, "prepare", side_effect=refusal), \
+             patch.object(module, "mark_failure", side_effect=AssertionError("existing run was mutated")), \
+             patch.object(module, "transfer", side_effect=AssertionError("transfer ran after prepare refusal")):
+            with self.assertRaisesRegex(module.RemoteGuestError, "refusing to overwrite existing run root"):
+                module.execute_new(plan, args)
+
+    def test_failure_after_prepare_marks_only_new_run_failed(self) -> None:
+        """Once this invocation owns a prepared root, later failures are recorded."""
+        args = module.build_parser().parse_args(self.base + ["--execute"])
+        plan = module.make_plan(args)
+        mark_calls: list[tuple[object, str]] = []
+        with patch.object(module, "preflight", return_value={"status": "passed"}), \
+             patch.object(module, "prepare"), \
+             patch.object(module, "transfer", side_effect=module.RemoteGuestError("synthetic transfer failure")), \
+             patch.object(module, "mark_failure", side_effect=lambda received_plan, detail: mark_calls.append((received_plan, detail))):
+            with self.assertRaisesRegex(module.RemoteGuestError, "synthetic transfer failure"):
+                module.execute_new(plan, args)
+        self.assertEqual(len(mark_calls), 1)
+        self.assertIs(mark_calls[0][0], plan)
+        self.assertIn("synthetic transfer failure", mark_calls[0][1])
+
     def test_nominal_64_gib_boundary_62_passes_16_fails_with_disk_and_tools_valid(self) -> None:
         # Keep the non-RAM dimensions valid so this fixture isolates the
         # measured MemTotal boundary used by the remote preflight.
