@@ -278,9 +278,83 @@ public struct ControlContactAllocator: Codable, Equatable, Sendable {
     }
 }
 
+/// Four keyboard directions that drive one continuous guest contact.  The
+/// group is a typed trigger rather than four unrelated bindings, so pressing
+/// W+A produces one diagonal contact and releasing A returns that same
+/// contact to W without lifting it.
+public struct ControlDirectionalKeyGroup: Codable, Equatable, Hashable, Sendable {
+    public let up: String
+    public let down: String
+    public let left: String
+    public let right: String
+
+    public init(up: String, down: String, left: String, right: String) {
+        self.up = Self.normalized(up)
+        self.down = Self.normalized(down)
+        self.left = Self.normalized(left)
+        self.right = Self.normalized(right)
+    }
+
+    public static let wasd = ControlDirectionalKeyGroup(
+        up: "W",
+        down: "S",
+        left: "A",
+        right: "D"
+    )
+
+    public var keys: Set<String> {
+        [up, down, left, right]
+    }
+
+    public func validate() throws {
+        let values = [up, down, left, right]
+        guard values.allSatisfy({ !$0.isEmpty }) else {
+            throw ControlValidationError.invalidAction("directional key groups need four non-empty keys")
+        }
+        guard values.count == Set(values).count else {
+            throw ControlValidationError.invalidAction("directional key groups need four distinct keys")
+        }
+        for (index, value) in values.enumerated() {
+            try ControlAction.validateKey(value, field: "direction key \(index + 1)")
+        }
+    }
+
+    /// Returns a normalized vector in the guest screen coordinate system.
+    /// Positive y points down, so the conventional W/A/S/D group maps W to
+    /// (0,-1) and S to (0,1). Opposite keys cancel and diagonals are scaled
+    /// to unit length instead of becoming faster than cardinal movement.
+    public func vector(for activeKeys: Set<String>) -> ControlVector {
+        let active = Set(activeKeys.map(Self.normalized))
+        var x = (active.contains(right) ? 1.0 : 0.0) - (active.contains(left) ? 1.0 : 0.0)
+        var y = (active.contains(down) ? 1.0 : 0.0) - (active.contains(up) ? 1.0 : 0.0)
+        let length = hypot(x, y)
+        if length > 1 {
+            x /= length
+            y /= length
+        }
+        return try! ControlVector(x: x, y: y)
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
 public enum ControlTrigger: Codable, Equatable, Hashable, Sendable {
     case key(String)
     case mouseButton(ControlMouseButton)
+    case directionalKeys(ControlDirectionalKeyGroup)
+
+    public func validate() throws {
+        switch self {
+        case .key(let key):
+            try ControlAction.validateKey(key, field: "trigger key")
+        case .mouseButton:
+            break
+        case .directionalKeys(let group):
+            try group.validate()
+        }
+    }
 }
 
 /// Actions are semantic guest operations. Host Command shortcuts are not a
@@ -293,15 +367,24 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
     case swipe(from: ControlPoint, to: ControlPoint, duration: TimeInterval)
     case dpad(center: ControlPoint, radius: Double, direction: ControlVector)
     case joystick(center: ControlPoint, radius: Double, vector: ControlVector)
+    /// A directional group drives this one contact. The vector is derived
+    /// from the group's currently pressed keys rather than stored per key.
+    case directionalDpad(center: ControlPoint, radius: Double)
+    case directionalJoystick(center: ControlPoint, radius: Double)
     case aim(center: ControlPoint, radius: Double, sensitivity: Double)
     case skill(at: ControlPoint)
+    /// Holds a skill contact from key-down through mouse movement and
+    /// releases/casts it on key-up. Mouse movement updates this contact while
+    /// any other active joystick contacts remain in the same touch frame.
+    case aimedSkill(at: ControlPoint, radius: Double, sensitivity: Double)
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
     case pinch(center: ControlPoint, radius: Double, scale: Double)
     case guestKey(String)
 
     public var requiresMappingContact: Bool {
         switch self {
-        case .tap, .hold, .repeatTap, .swipe, .dpad, .joystick, .aim, .skill:
+        case .tap, .hold, .repeatTap, .swipe, .dpad, .joystick,
+             .directionalDpad, .directionalJoystick, .aim, .skill, .aimedSkill:
             return true
         case .scroll, .pinch, .guestKey:
             return false
@@ -309,8 +392,12 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
     }
 
     public var isPointerDriven: Bool {
-        if case .aim = self { return true }
-        return false
+        switch self {
+        case .aim, .aimedSkill:
+            return true
+        default:
+            return false
+        }
     }
 
     public func validate() throws {
@@ -332,11 +419,20 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
             try direction.validate()
             try Self.validateRadius(radius)
             try Self.validateVector(direction)
+        case .directionalDpad(let center, let radius), .directionalJoystick(let center, let radius):
+            try center.validate()
+            try Self.validateRadius(radius)
         case .aim(let center, let radius, let sensitivity):
             try center.validate()
             try Self.validateRadius(radius)
             guard sensitivity.isFinite, (0.01...8).contains(sensitivity) else {
                 throw ControlValidationError.invalidAction("aim sensitivity must be 0.01…8")
+            }
+        case .aimedSkill(let point, let radius, let sensitivity):
+            try point.validate()
+            try Self.validateRadius(radius)
+            guard sensitivity.isFinite, (0.01...8).contains(sensitivity) else {
+                throw ControlValidationError.invalidAction("aimed skill sensitivity must be 0.01…8")
             }
         case .scroll(let point, let deltaX, let deltaY):
             try point.validate()
@@ -462,6 +558,8 @@ private extension ControlTrigger {
         switch self {
         case .key(let key): return "key \(key)"
         case .mouseButton(let button): return "mouse \(button.rawValue)"
+        case .directionalKeys(let group):
+            return "directional keys \(group.up)/\(group.left)/\(group.down)/\(group.right)"
         }
     }
 }
@@ -507,7 +605,6 @@ public struct ControlProfile: Codable, Equatable, Hashable, Identifiable, Sendab
         var triggers = Set<ControlTrigger>()
         var bindingIDs = Set<UUID>()
         var contactIDs = Set<Int>()
-        var implicitContactCount = 0
         for binding in bindings where binding.isEnabled {
             guard bindingIDs.insert(binding.id).inserted else {
                 throw ControlValidationError.duplicateBindingID(binding.id)
@@ -515,13 +612,21 @@ public struct ControlProfile: Codable, Equatable, Hashable, Identifiable, Sendab
             guard !binding.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ControlValidationError.emptyBindingLabel
             }
-            if case .key(let key) = binding.trigger {
-                try ControlAction.validateKey(key, field: "trigger key")
-            }
+            try binding.trigger.validate()
             guard triggers.insert(binding.trigger).inserted else {
                 throw ControlValidationError.duplicateTrigger(binding.trigger)
             }
             try binding.action.validate()
+            if case .directionalKeys = binding.trigger {
+                switch binding.action {
+                case .dpad, .joystick, .directionalDpad, .directionalJoystick:
+                    break
+                default:
+                    throw ControlValidationError.invalidAction(
+                        "directional key groups must drive a dpad or joystick action"
+                    )
+                }
+            }
             if binding.action.requiresMappingContact {
                 if let id = binding.contactID {
                     guard ControlContactID.mappingRange.contains(id) else {
@@ -530,16 +635,10 @@ public struct ControlProfile: Codable, Equatable, Hashable, Identifiable, Sendab
                     guard contactIDs.insert(id).inserted else {
                         throw ControlValidationError.duplicateContactID(id)
                     }
-                } else {
-                    implicitContactCount += 1
                 }
             } else if let id = binding.contactID {
                 throw ControlValidationError.unsupportedContactID(id)
             }
-        }
-        let total = contactIDs.count + implicitContactCount
-        guard total <= ControlContactID.mappingRange.count else {
-            throw ControlValidationError.tooManyContactBindings(total)
         }
         var copy = self
         copy.name = trimmed

@@ -205,6 +205,197 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertTrue(planner.isIdle)
     }
 
+    func testProfileAllowsManyInactiveBindingsAndBackendBoundsOnlySimultaneousContacts() throws {
+        let sequentialBindings = (0..<40).map { index in
+            binding(
+                id: String(format: "71000000-0000-0000-0000-%012d", index + 1),
+                label: "Tap \(index)",
+                trigger: .key("F\(index)"),
+                action: .tap(at: point(0.1 + Double(index % 10) * 0.08, 0.2 + Double(index / 10) * 0.18))
+            )
+        }
+        let sequentialProfile = try profile(sequentialBindings)
+        XCTAssertEqual(sequentialProfile.bindings.count, 40)
+
+        var sequentialPlanner = try ControlPlanner(profile: sequentialProfile)
+        for index in 0..<40 {
+            let plan = sequentialPlanner.step(.keyDown("f\(index)"), at: Double(index) * 0.01)
+            XCTAssertNil(plan.failure, "sequential binding \(index) unexpectedly failed")
+            XCTAssertTrue(sequentialPlanner.isIdle)
+        }
+
+        let simultaneousBindings = (0..<11).map { index in
+            binding(
+                id: String(format: "72000000-0000-0000-0000-%012d", index + 1),
+                label: "Hold \(index)",
+                trigger: .key("H\(index)"),
+                action: .hold(at: point(0.1 + Double(index) * 0.07, 0.8))
+            )
+        }
+        let simultaneousProfile = try profile(simultaneousBindings)
+        var simultaneousPlanner = try ControlPlanner(profile: simultaneousProfile)
+        for index in 0..<10 {
+            XCTAssertNil(
+                simultaneousPlanner.step(.keyDown("h\(index)"), at: Double(index) * 0.01).failure
+            )
+        }
+        let overCapacity = simultaneousPlanner.step(.keyDown("h10"), at: 0.2)
+        XCTAssertEqual(
+            overCapacity.failure,
+            .contactCapacityExceeded(requested: 11, maximum: 10)
+        )
+        XCTAssertTrue(overCapacity.commands.isEmpty)
+        XCTAssertEqual(simultaneousPlanner.activeContactIDs.count, 10)
+    }
+
+    func testDirectionalKeyGroupUsesOneContactForDiagonalAndOppositeKeys() throws {
+        let bindingID = UUID(uuidString: "73000000-0000-0000-0000-000000000001")!
+        let directional = try profile([
+            binding(
+                id: bindingID.uuidString,
+                label: "Move",
+                trigger: .directionalKeys(.wasd),
+                // The fixed vector is retained for Codable/backwards
+                // compatibility; the typed directional trigger overrides it.
+                action: .joystick(
+                    center: .center,
+                    radius: 0.1,
+                    vector: vector(0, -1)
+                )
+            )
+        ])
+        var planner = try ControlPlanner(profile: directional)
+
+        let up = planner.step(.keyDown("w"), at: 0)
+        XCTAssertEqual(touchFrame(up)?.active.map(\.identifier), [4])
+        guard let upPoint = touchFrame(up)?.active.first?.point else {
+            return XCTFail("W did not activate the directional contact")
+        }
+        XCTAssertEqual(upPoint.x, 0.5, accuracy: 0.000_001)
+        XCTAssertEqual(upPoint.y, 0.4, accuracy: 0.000_001)
+
+        let diagonal = planner.step(.keyDown("a"), at: 0.01)
+        XCTAssertEqual(touchFrame(diagonal)?.active.map(\.identifier), [4])
+        guard let diagonalPoint = touchFrame(diagonal)?.active.first?.point else {
+            return XCTFail("W+A did not update the existing contact")
+        }
+        XCTAssertEqual(diagonalPoint.x, 0.5 - 0.1 / sqrt(2), accuracy: 0.000_001)
+        XCTAssertEqual(diagonalPoint.y, 0.5 - 0.1 / sqrt(2), accuracy: 0.000_001)
+        XCTAssertEqual(touchFrame(diagonal)?.released, [])
+
+        let backToUp = planner.step(.keyUp("a"), at: 0.02)
+        XCTAssertEqual(touchFrame(backToUp)?.active.map(\.identifier), [4])
+        XCTAssertEqual(touchFrame(backToUp)?.active.first?.point, upPoint)
+
+        let opposite = planner.step(.keyDown("s"), at: 0.03)
+        XCTAssertEqual(touchFrame(opposite)?.active.first?.point, .center)
+        XCTAssertEqual(touchFrame(opposite)?.active.map(\.identifier), [4])
+
+        let downOnly = planner.step(.keyUp("w"), at: 0.04)
+        XCTAssertEqual(touchFrame(downOnly)?.active.map(\.identifier), [4])
+        guard let downPoint = touchFrame(downOnly)?.active.first?.point else {
+            return XCTFail("S did not keep the directional contact active")
+        }
+        XCTAssertEqual(downPoint.y, 0.6, accuracy: 0.000_001)
+
+        let ended = planner.step(.keyUp("s"), at: 0.05)
+        XCTAssertEqual(touchFrame(ended)?.active, [])
+        XCTAssertEqual(touchFrame(ended)?.released.map(\.identifier), [4])
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testContinuousJoystickVectorUpdatesActiveContact() throws {
+        let bindingID = UUID(uuidString: "74000000-0000-0000-0000-000000000001")!
+        let profile = try profile([
+            binding(
+                id: bindingID.uuidString,
+                label: "Move",
+                trigger: .key("W"),
+                action: .joystick(
+                    center: .center,
+                    radius: 0.1,
+                    vector: vector(0, -1)
+                )
+            )
+        ])
+        var planner = try ControlPlanner(profile: profile)
+        _ = planner.step(.keyDown("w"), at: 0)
+
+        let analog = planner.step(
+            .joystickVector(bindingID: bindingID, vector: vector(1, 0)),
+            at: 0.01
+        )
+        XCTAssertEqual(touchFrame(analog)?.active.map(\.identifier), [4])
+        XCTAssertEqual(touchFrame(analog)?.active.first?.point, point(0.6, 0.5))
+
+        let diagonal = planner.step(
+            .joystickVector(bindingID: bindingID, vector: vector(0.6, 0.8)),
+            at: 0.02
+        )
+        guard let diagonalPoint = touchFrame(diagonal)?.active.first?.point else {
+            return XCTFail("continuous joystick update did not emit a contact")
+        }
+        XCTAssertEqual(
+            physicalDistance(.center, diagonalPoint, metrics: .normalized),
+            0.1,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(planner.physicalContactID(for: bindingID), 4)
+        XCTAssertNil(planner.step(.keyUp("w"), at: 0.03).failure)
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testAimedSkillKeyHoldMouseAimAndKeyUpPreserveJoystick() throws {
+        let joystickID = UUID(uuidString: "75000000-0000-0000-0000-000000000001")!
+        let skillID = UUID(uuidString: "75000000-0000-0000-0000-000000000002")!
+        let profile = try profile([
+            binding(
+                id: joystickID.uuidString,
+                label: "Move",
+                trigger: .key("W"),
+                action: .joystick(
+                    center: point(0.2, 0.75),
+                    radius: 0.08,
+                    vector: vector(0, -1)
+                )
+            ),
+            binding(
+                id: skillID.uuidString,
+                label: "Aimed skill",
+                trigger: .key("Q"),
+                action: .aimedSkill(at: point(0.8, 0.8), radius: 0.1, sensitivity: 1)
+            )
+        ])
+        var planner = try ControlPlanner(profile: profile)
+        let move = planner.step(.keyDown("w"), at: 0)
+        XCTAssertEqual(touchFrame(move)?.active.map(\.identifier), [4])
+
+        let skillDown = planner.step(.keyDown("q"), at: 0.01)
+        XCTAssertEqual(touchFrame(skillDown)?.active.map(\.identifier), [4, 5])
+        XCTAssertEqual(planner.physicalContactID(for: skillID), 5)
+
+        let aimed = planner.step(.pointerMove(delta: vector(0.05, -0.05)), at: 0.02)
+        XCTAssertEqual(touchFrame(aimed)?.active.map(\.identifier), [4, 5])
+        guard let aimedPoint = touchFrame(aimed)?.active.first(where: { $0.identifier == 5 })?.point else {
+            return XCTFail("aimed skill move did not preserve its contact")
+        }
+        XCTAssertEqual(aimedPoint.x, 0.85, accuracy: 0.000_001)
+        XCTAssertEqual(aimedPoint.y, 0.75, accuracy: 0.000_001)
+        XCTAssertEqual(
+            touchFrame(aimed)?.active.first(where: { $0.identifier == 4 })?.point,
+            touchFrame(skillDown)?.active.first(where: { $0.identifier == 4 })?.point
+        )
+
+        let cast = planner.step(.keyUp("q"), at: 0.03)
+        XCTAssertEqual(touchFrame(cast)?.active.map(\.identifier), [4])
+        XCTAssertEqual(touchFrame(cast)?.released.map(\.identifier), [5])
+        XCTAssertEqual(planner.physicalContactID(for: joystickID), 4)
+
+        let moveRelease = planner.step(.keyUp("w"), at: 0.04)
+        XCTAssertEqual(touchFrame(moveRelease)?.released.map(\.identifier), [4])
+        XCTAssertTrue(planner.isIdle)
+    }
+
     func testDecodedProfilesRejectUnsupportedSchemaAndOutOfRangeNumbers() throws {
         let valid = try profile([
             binding(

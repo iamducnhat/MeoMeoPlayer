@@ -9,6 +9,13 @@ public enum ControlInputEvent: Equatable, Sendable {
     /// coordinates, so the same physical motion has the same meaning in
     /// landscape and portrait.
     case pointerMove(delta: ControlVector)
+    /// Continuous analog input for an already active joystick mapping. The
+    /// vector is in short-edge units and is normalized by the planner before
+    /// it is converted to guest coordinates. This is intentionally separate
+    /// from the four-key directional trigger, so a gamepad or host analog
+    /// source can update one existing contact without creating eight-way
+    /// key events.
+    case joystickVector(bindingID: UUID, vector: ControlVector)
     case pointerUp(button: ControlMouseButton, at: ControlPoint?)
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
     case pinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase)
@@ -72,6 +79,27 @@ public struct ControlPlanner: Sendable {
         var currentPoint: ControlPoint?
         var nextDeadline: TimeInterval?
         var repeatCount: Int
+        var directionKeys: Set<String>
+
+        init(
+            bindingID: UUID,
+            action: ControlAction,
+            contactID: Int?,
+            trigger: ControlTrigger,
+            currentPoint: ControlPoint?,
+            nextDeadline: TimeInterval?,
+            repeatCount: Int,
+            directionKeys: Set<String> = []
+        ) {
+            self.bindingID = bindingID
+            self.action = action
+            self.contactID = contactID
+            self.trigger = trigger
+            self.currentPoint = currentPoint
+            self.nextDeadline = nextDeadline
+            self.repeatCount = repeatCount
+            self.directionKeys = directionKeys
+        }
     }
 
     private let profile: ControlProfile
@@ -167,6 +195,19 @@ public struct ControlPlanner: Sendable {
     private mutating func acquireContact(for binding: ControlBinding) -> Int? {
         guard binding.action.requiresMappingContact else { return nil }
         if let existing = contactIDs[binding.id] { return existing }
+        // A profile may contain more bindings than the guest can hold at one
+        // time. Reject the activation as a negotiated backend-capacity
+        // failure before allocating a physical slot; inactive mappings stay
+        // valid and can be activated sequentially later.
+        if activeContacts.count >= maximumActiveContacts {
+            setFailure(
+                .contactCapacityExceeded(
+                    requested: activeContacts.count + 1,
+                    maximum: maximumActiveContacts
+                )
+            )
+            return nil
+        }
         let owner = ControlContactOwner.mapping(binding.id)
         let preferredRange = preferredContactIDs[binding.id].map { $0...$0 }
             ?? ControlContactID.mappingRange
@@ -222,6 +263,8 @@ public struct ControlPlanner: Sendable {
             plan = handlePointerDown(button, at: point, now: now)
         case .pointerMove(let delta):
             plan = handlePointerMove(delta, now: now)
+        case .joystickVector(let bindingID, let vector):
+            plan = handleJoystickVector(bindingID: bindingID, vector: vector, now: now)
         case .pointerUp(let button, let point):
             plan = handlePointerUp(button, at: point, now: now)
         case .scroll(let point, let deltaX, let deltaY):
@@ -304,10 +347,32 @@ public struct ControlPlanner: Sendable {
         guard !key.isEmpty else { return ControlPlan() }
         var commands: [ControlCommand] = []
         for binding in profile.bindings where binding.isEnabled {
-            guard case .key(let trigger) = binding.trigger,
-                  normalizedKey(trigger) == key,
-                  activeBindings[binding.id] == nil else { continue }
-            commands.append(contentsOf: activate(binding, at: now))
+            switch binding.trigger {
+            case .key(let trigger):
+                guard normalizedKey(trigger) == key,
+                      activeBindings[binding.id] == nil else { continue }
+                commands.append(contentsOf: activate(binding, at: now))
+            case .directionalKeys(let group):
+                guard group.keys.contains(key) else { continue }
+                if let active = activeBindings[binding.id] {
+                    guard !active.directionKeys.contains(key) else { continue }
+                    var keys = active.directionKeys
+                    keys.insert(key)
+                    commands.append(contentsOf: updateDirectionalContact(
+                        binding,
+                        active: active,
+                        directionKeys: keys
+                    ))
+                } else {
+                    commands.append(contentsOf: activate(
+                        binding,
+                        at: now,
+                        directionKeys: [key]
+                    ))
+                }
+            case .mouseButton:
+                continue
+            }
         }
         return ControlPlan(commands: commands, nextDeadline: nextDeadline())
     }
@@ -316,10 +381,29 @@ public struct ControlPlanner: Sendable {
         guard !key.isEmpty else { return ControlPlan() }
         var commands: [ControlCommand] = []
         for binding in profile.bindings where binding.isEnabled {
-            guard case .key(let trigger) = binding.trigger,
-                  normalizedKey(trigger) == key,
-                  let active = activeBindings[binding.id] else { continue }
-            commands.append(contentsOf: deactivate(binding, active: active, now: now))
+            switch binding.trigger {
+            case .key(let trigger):
+                guard normalizedKey(trigger) == key,
+                      let active = activeBindings[binding.id] else { continue }
+                commands.append(contentsOf: deactivate(binding, active: active, now: now))
+            case .directionalKeys(let group):
+                guard group.keys.contains(key),
+                      let active = activeBindings[binding.id],
+                      active.directionKeys.contains(key) else { continue }
+                var keys = active.directionKeys
+                keys.remove(key)
+                if keys.isEmpty {
+                    commands.append(contentsOf: deactivate(binding, active: active, now: now))
+                } else {
+                    commands.append(contentsOf: updateDirectionalContact(
+                        binding,
+                        active: active,
+                        directionKeys: keys
+                    ))
+                }
+            case .mouseButton:
+                continue
+            }
         }
         return ControlPlan(commands: commands, nextDeadline: nextDeadline())
     }
@@ -342,10 +426,24 @@ public struct ControlPlanner: Sendable {
     private mutating func handlePointerMove(_ delta: ControlVector, now: TimeInterval) -> ControlPlan {
         var commands: [ControlCommand] = []
         for binding in profile.bindings where binding.isEnabled {
-            guard case .aim(let center, let radius, let sensitivity) = binding.action,
-                  let active = activeBindings[binding.id],
+            guard let active = activeBindings[binding.id],
                   let id = active.contactID,
                   let current = active.currentPoint else { continue }
+            let center: ControlPoint
+            let radius: Double
+            let sensitivity: Double
+            switch binding.action {
+            case .aim(let configuredCenter, let configuredRadius, let configuredSensitivity):
+                center = configuredCenter
+                radius = configuredRadius
+                sensitivity = configuredSensitivity
+            case .aimedSkill(let configuredCenter, let configuredRadius, let configuredSensitivity):
+                center = configuredCenter
+                radius = configuredRadius
+                sensitivity = configuredSensitivity
+            default:
+                continue
+            }
             let normalizedDelta = normalizedCoordinateDelta(delta)
             let next = clampedPoint(
                 x: current.x + normalizedDelta.x * sensitivity,
@@ -361,6 +459,46 @@ public struct ControlPlanner: Sendable {
             commands.append(.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: []))
         }
         return ControlPlan(commands: commands, nextDeadline: nextDeadline())
+    }
+
+    private mutating func handleJoystickVector(
+        bindingID: UUID,
+        vector: ControlVector,
+        now: TimeInterval
+    ) -> ControlPlan {
+        guard vector.x.isFinite, vector.y.isFinite,
+              abs(vector.x) <= 1, abs(vector.y) <= 1,
+              let binding = profile.bindings.first(where: { $0.id == bindingID && $0.isEnabled }),
+              let active = activeBindings[bindingID],
+              let id = active.contactID else {
+            return ControlPlan()
+        }
+        let center: ControlPoint
+        let radius: Double
+        switch binding.action {
+        case .joystick(let configuredCenter, let configuredRadius, _),
+             .directionalJoystick(let configuredCenter, let configuredRadius):
+            center = configuredCenter
+            radius = configuredRadius
+        default:
+            return ControlPlan()
+        }
+        let point = point(for: vector, center: center, radius: radius)
+        let contact = ControlContact(identifier: id, point: point, pressure: 1)
+        activeContacts[id] = contact
+        var updated = active
+        updated.currentPoint = point
+        activeBindings[bindingID] = updated
+        _ = now // Keep the event signature aligned with other time-aware handlers.
+        return ControlPlan(
+            commands: [
+                .touchFrame(
+                    active: activeContacts.values.sorted { $0.identifier < $1.identifier },
+                    released: []
+                )
+            ],
+            nextDeadline: nextDeadline()
+        )
     }
 
     private mutating func handlePointerUp(_ button: ControlMouseButton, at point: ControlPoint?, now: TimeInterval) -> ControlPlan {
@@ -388,7 +526,55 @@ public struct ControlPlanner: Sendable {
         }
     }
 
-    private mutating func activate(_ binding: ControlBinding, at now: TimeInterval, pointer: ControlPoint? = nil) -> [ControlCommand] {
+    private func directionalVector(
+        for binding: ControlBinding,
+        activeKeys: Set<String>
+    ) -> ControlVector? {
+        guard case .directionalKeys(let group) = binding.trigger else { return nil }
+        return group.vector(for: activeKeys)
+    }
+
+    private mutating func updateDirectionalContact(
+        _ binding: ControlBinding,
+        active: ActiveBinding,
+        directionKeys: Set<String>
+    ) -> [ControlCommand] {
+        guard let id = active.contactID,
+              let direction = directionalVector(for: binding, activeKeys: directionKeys) else {
+            return []
+        }
+        let center: ControlPoint
+        let radius: Double
+        switch binding.action {
+        case .dpad(let configuredCenter, let configuredRadius, _),
+             .joystick(let configuredCenter, let configuredRadius, _),
+             .directionalDpad(let configuredCenter, let configuredRadius),
+             .directionalJoystick(let configuredCenter, let configuredRadius):
+            center = configuredCenter
+            radius = configuredRadius
+        default:
+            return []
+        }
+        let point = point(for: direction, center: center, radius: radius)
+        activeContacts[id] = ControlContact(identifier: id, point: point, pressure: 1)
+        var updated = active
+        updated.currentPoint = point
+        updated.directionKeys = directionKeys
+        activeBindings[binding.id] = updated
+        return [
+            .touchFrame(
+                active: activeContacts.values.sorted { $0.identifier < $1.identifier },
+                released: []
+            )
+        ]
+    }
+
+    private mutating func activate(
+        _ binding: ControlBinding,
+        at now: TimeInterval,
+        pointer: ControlPoint? = nil,
+        directionKeys: Set<String> = []
+    ) -> [ControlCommand] {
         switch binding.action {
         case .tap(let point):
             guard let id = acquireContact(for: binding) else { return [] }
@@ -412,13 +598,26 @@ public struct ControlPlanner: Sendable {
             return activateContact(binding, id: id, point: point)
         case .dpad(let center, let radius, let direction), .joystick(let center, let radius, let direction):
             guard let id = acquireContact(for: binding) else { return [] }
+            let activeDirection = directionalVector(for: binding, activeKeys: directionKeys) ?? direction
+            let offset = normalizedCoordinateOffset(activeDirection, shortEdgeRadius: radius)
+            let point = clampedPoint(x: center.x + offset.x, y: center.y + offset.y, around: center, radius: radius)
+            return activateContact(binding, id: id, point: point, directionKeys: directionKeys)
+        case .directionalDpad(let center, let radius), .directionalJoystick(let center, let radius):
+            guard let id = acquireContact(for: binding),
+                  let direction = directionalVector(for: binding, activeKeys: directionKeys) else {
+                return []
+            }
             let offset = normalizedCoordinateOffset(direction, shortEdgeRadius: radius)
             let point = clampedPoint(x: center.x + offset.x, y: center.y + offset.y, around: center, radius: radius)
-            return activateContact(binding, id: id, point: point)
+            return activateContact(binding, id: id, point: point, directionKeys: directionKeys)
         case .aim(let center, let radius, _):
             guard let id = acquireContact(for: binding) else { return [] }
             let inputPoint = pointer ?? center
             let point = clampedPoint(x: inputPoint.x, y: inputPoint.y, around: center, radius: radius)
+            return activateContact(binding, id: id, point: point)
+        case .aimedSkill(let center, let radius, _):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let point = clampedPoint(x: center.x, y: center.y, around: center, radius: radius)
             return activateContact(binding, id: id, point: point)
         case .scroll(let point, let deltaX, let deltaY):
             return [.scroll(at: point, deltaX: deltaX, deltaY: deltaY)]
@@ -438,10 +637,24 @@ public struct ControlPlanner: Sendable {
         }
     }
 
-    private mutating func activateContact(_ binding: ControlBinding, id: Int, point: ControlPoint) -> [ControlCommand] {
+    private mutating func activateContact(
+        _ binding: ControlBinding,
+        id: Int,
+        point: ControlPoint,
+        directionKeys: Set<String> = []
+    ) -> [ControlCommand] {
         let contact = ControlContact(identifier: id, point: point, pressure: 1)
         activeContacts[id] = contact
-        activeBindings[binding.id] = ActiveBinding(bindingID: binding.id, action: binding.action, contactID: id, trigger: binding.trigger, currentPoint: point, nextDeadline: nil, repeatCount: 0)
+        activeBindings[binding.id] = ActiveBinding(
+            bindingID: binding.id,
+            action: binding.action,
+            contactID: id,
+            trigger: binding.trigger,
+            currentPoint: point,
+            nextDeadline: nil,
+            repeatCount: 0,
+            directionKeys: directionKeys
+        )
         return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])]
     }
 
@@ -513,6 +726,23 @@ public struct ControlPlanner: Sendable {
         (
             direction.x * shortEdgeRadius * displayMetrics.shortEdge / displayMetrics.width,
             direction.y * shortEdgeRadius * displayMetrics.shortEdge / displayMetrics.height
+        )
+    }
+
+    private func point(
+        for vector: ControlVector,
+        center: ControlPoint,
+        radius: Double
+    ) -> ControlPoint {
+        let length = hypot(vector.x, vector.y)
+        let scale = length > 1 ? 1 / length : 1
+        let normalized = try! ControlVector(x: vector.x * scale, y: vector.y * scale)
+        let offset = normalizedCoordinateOffset(normalized, shortEdgeRadius: radius)
+        return clampedPoint(
+            x: center.x + offset.x,
+            y: center.y + offset.y,
+            around: center,
+            radius: radius
         )
     }
 
