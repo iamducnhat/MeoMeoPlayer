@@ -6,12 +6,13 @@ release `aconfig` values instead of copying Pixel-private SystemUI code.
 
 ## Release flags
 
-The pinned `android-16.0.0_r4` source contains the Material Expressive QS and
-modern clock implementations in `frameworks/base/packages/SystemUI`, but the
-`bp4a` release value set does not enable those two flags.  The two
-`releaseflags/bp4a/com.android.systemui/*_flag_values.textproto` files must be
-materialized into the corresponding AOSP directory before `lunch`/Soong
-configuration:
+The pinned `android-16.0.0_r4` source declares the Material Expressive QS and
+clock-modernization flags and contains related SystemUI source units.  The
+upstream `bp4a` value set does not ship product values for these two names, so
+this product owns two
+`releaseflags/bp4a/com.android.systemui/*_flag_values.textproto` files.  They
+must be materialized into the corresponding AOSP directory before
+`lunch`/Soong configuration:
 
 ```text
 build/release/aconfig/bp4a/com.android.systemui/
@@ -28,11 +29,33 @@ files:
 - `frameworks/base/packages/SystemUI/aconfig/systemui.aconfig`
 - `build/release/aconfig/bp4a/com.android.systemui/Android.bp`
 
-`qs_material_expressive_tiles` depends on the existing
-`qs_ui_refactor_compose_fragment` path, which is already enabled by the
-pinned product's release values.  `clock_modernization` selects the existing
-recommended clock architecture.  No proprietary Pixel implementation is
-copied into this tree.
+`qs_material_expressive_tiles` only changes the tile renderer after
+`qs_ui_refactor_compose_fragment` has selected `QSFragmentCompose`; it does not
+select the Compose fragment itself.  The recorded `aflags` dump from the old
+image showed that prerequisite enabled as a default read-only system flag, but
+that is evidence for that image only.  Neither the checked-in product release
+directory nor the upstream r4 `bp4a` directory contains a value file for this
+prerequisite, so the rebuilt image must be checked before the Expressive QS
+renderer is claimed effective.
+
+The r4 `systemui.aconfig` declaration and this product's release value for
+`clock_modernization` do not establish a clock change: the pinned r4 SystemUI
+source has no consumer of `Flags.clockModernization()` (or an equivalent
+`ClockModernization` wrapper).  The standard phone status-bar path still
+inflates the legacy `statusbar.policy.Clock` from `status_bar` and uses
+`status_bar_clock_size`.  A later source integration is required before this
+flag can be described as a clock modernization.  `scene_container` is a
+separate Flexiglass architecture and is not a prerequisite for the QS tile
+renderer.  No proprietary Pixel implementation is copied into this tree.
+
+After boot, verify the two QS flags and then exercise Quick Settings in the
+native player; staging a textproto or changing an ADB runtime value is not
+booted-image or rendered proof:
+
+```sh
+adb shell aflags list | grep -E \
+  'com\\.android\\.systemui\\.(qs_ui_refactor_compose_fragment|qs_material_expressive_tiles)'
+```
 
 ## Resource overlay
 

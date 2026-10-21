@@ -61,11 +61,19 @@ test alone: verify startup after boot without opening the manager first.
 
 ### Current acceptance boundary (22 October 2026)
 
-The complete SystemUI image has built on Linux, downloaded with its full
-SHA-256 verified, and passed managed-package integrity verification. Home
-0.9.2 and Root 0.5.2 add density/font, RTL, IME and lifecycle fixes; their
-platform-signed APK resource checks pass. A subsequent Linux build integrates
-these app revisions into the image itself.
+The current Linux build (`b659fd84-e90a-47a4-b0d0-6c723644055f`) integrates
+Home 0.9.2 and Root 0.5.2 into the complete SystemUI image. The image and
+support inputs have downloaded with their full SHA-256 values verified;
+all 20 emulator-input inventory checks pass. The fresh userdata seed belongs
+to this build. These are export-integrity results, not boot acceptance.
+The platform-signed app resource checks pass for the density/font, RTL, IME
+and lifecycle changes.
+
+The host now rejects a resolution/DPI combination that leaves either logical
+display edge below 225dp, before AVD creation or launch. It preserves supported
+high-DPI layouts and reports the calculated workspace instead of silently
+changing the configuration. Focused validation and runtime-preflight tests
+pass; rendered failure-state verification remains pending.
 
 Runtime acceptance is blocked by a reproduced Host GPU failure in the private
 `new0018r1` candidate. LLDB observed `EXC_BAD_ACCESS` at

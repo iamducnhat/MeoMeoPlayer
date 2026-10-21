@@ -33,8 +33,14 @@ The live flag inventory already enabled the new volume panel, volume redesign,
 notification shade blur, Compose QS fragment, modern status-bar roots/chips,
 icon refresh and bouncer revamp. It did not list Expressive QS tiles or clock
 modernization. The matching pinned AOSP source declares both. Product release
-values now select those source implementations; runtime flag activation must
-be checked again on the rebuilt image.
+values request both names as `READ_ONLY` build values. That makes
+`qs_material_expressive_tiles` eligible for the Compose QS path only when
+`qs_ui_refactor_compose_fragment` is enabled. The old runtime inventory proves
+that prerequisite in the old image, but the rebuilt image still needs an
+`aflags` check and rendered QS interaction. The r4 source has no consumer for
+`clock_modernization`; the phone status-bar clock remains the legacy
+`statusbar.policy.Clock` path until a source integration wires the modern
+clock.
 
 Density changes alter the logical viewport. At 1600 x 900 pixels, 480 DPI is
 about 533 x 300 dp and 640 DPI is 400 x 225 dp. A fixed-height dock, search
@@ -81,6 +87,13 @@ installing a launcher update.
 Implementation is in progress. Local Java/APK builds and source validators do
 not establish visual or functional acceptance. The full Linux AOSP build,
 booted-image checks and screenshot comparison remain required.
+
+The release-value files being present in build staging are build inputs, not
+proof that a flag was effective in a booted image or that a surface rendered.
+For QS, check both flag values with `aflags` and complete a real open/edit/tile
+interaction on the rebuilt image. For the clock, do not report modernization
+until the pinned source contains and exercises a consumer on the phone
+status-bar path.
 
 The first installed launcher build exposed an initialization-order NPE when
 InsetsController was queried before DecorView existed. That startup ordering
