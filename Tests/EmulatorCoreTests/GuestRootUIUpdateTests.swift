@@ -24,6 +24,7 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
     private let blockInstall: Bool
     private let replacementDigest: String?
     private let blockHash: Bool
+    private let consentServiceOutput: String
     private var installStarted = false
     private var installWaiter: CheckedContinuation<Void, Never>?
     private var installRelease: CheckedContinuation<Void, Never>?
@@ -43,7 +44,8 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
         blockInstall: Bool = false,
         installedDigest: String = String(repeating: "0", count: 64),
         replacementDigest: String? = nil,
-        blockHash: Bool = false
+        blockHash: Bool = false,
+        consentServiceOutput: String = "Starting service: Intent { cmp=dev.meomeoplayer.root/.RootConsentService }\n"
     ) {
         self.digest = digest
         self.installedDigest = installedDigest
@@ -52,6 +54,7 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
         self.blockInstall = blockInstall
         self.replacementDigest = replacementDigest
         self.blockHash = blockHash
+        self.consentServiceOutput = consentServiceOutput
     }
 
     func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
@@ -120,6 +123,9 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
                 exitCode: 0,
                 stdout: Data("\(installedDigest)  \(Self.installedAPKPath)\n".utf8)
             )
+        }
+        if command.contains("'am' 'start-foreground-service'") {
+            return ADBProcessResult(exitCode: 0, stdout: Data(consentServiceOutput.utf8))
         }
 
         return ADBProcessResult(exitCode: 0)
@@ -306,6 +312,13 @@ final class GuestRootUIUpdateTests: XCTestCase {
         let settingsPutCount = await runner.settingsPutCallCount()
         XCTAssertEqual(installCount, 0)
         XCTAssertEqual(settingsPutCount, 0)
+        XCTAssertTrue(result.consentServiceActivationIssued)
+        let commands = await runner.recordedCommands()
+        XCTAssertEqual(
+            commands.filter { $0.contains("'am' 'start-foreground-service'") }.count,
+            1,
+            "A matching APK still needs the idempotent consent watcher activation."
+        )
     }
 
     func testRecordedDigestCannotMaskStaleInstalledRootUIAndReinstallsBeforeCommit() async throws {
@@ -407,5 +420,45 @@ final class GuestRootUIUpdateTests: XCTestCase {
         XCTAssertFalse(installCommand.contains("-g"), "Root UI updater must not grant install-time permissions.")
         XCTAssertEqual(settingsPutCount, 1)
         XCTAssertFalse(result.installedPackagePaths.isEmpty)
+        XCTAssertTrue(result.consentServiceActivationIssued)
+        let commands = await runner.recordedCommands()
+        XCTAssertEqual(
+            commands.filter { $0.contains("'am' 'start-foreground-service'") }.count,
+            1
+        )
+    }
+
+    func testConsentServiceFailureIsSurfacedAfterPackageVerification() async throws {
+        let file = try apk()
+        let digest = try expectedDigest(for: file)
+        let runner = RootUIFixtureRunner(
+            digest: digest,
+            packageInstalled: true,
+            installedDigest: digest,
+            consentServiceOutput: "Error: Not allowed to start service Intent { cmp=dev.meomeoplayer.root/.RootConsentService }\n"
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestRootUIUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("A rejected foreground-service activation must fail closed.")
+        } catch let error as GuestRootUIUpdateError {
+            guard case .consentServiceActivationFailed(let detail) = error else {
+                XCTFail("Unexpected updater error: \(error)")
+                return
+            }
+            XCTAssertTrue(detail.localizedCaseInsensitiveContains("not allowed"))
+        }
+        let installCount = await runner.installCallCount()
+        let commands = await runner.recordedCommands()
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(
+            commands.filter { $0.contains("'am' 'start-foreground-service'") }.count,
+            1
+        )
     }
 }

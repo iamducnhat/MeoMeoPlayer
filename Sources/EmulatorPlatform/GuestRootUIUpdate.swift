@@ -3,14 +3,18 @@ import Foundation
 import EmulatorCore
 
 /// Result of updating the in-guest MeoMeoRoot consent UI. This helper only
-/// updates the APK; it never enables root, grants a UID, changes HOME, or
-/// talks to the root broker protocol.
+/// updates the APK and starts its consent watcher; it never enables root,
+/// grants a UID, changes HOME, or talks to the root broker protocol.
 public struct GuestRootUIUpdateResult: Equatable, Sendable {
     public let instanceID: UUID
     public let packageName: String
     public let apkSHA256: String
     public let installedPackagePaths: [String]
     public let installedAPK: Bool
+    /// The host activation command was accepted by ADB/`am`. This is not a
+    /// substitute for a live prompt acceptance; ROOT-001 still must exercise
+    /// an ordinary caller after startup.
+    public let consentServiceActivationIssued: Bool
     public let previousRecordedDigest: String?
 
     public init(
@@ -19,6 +23,7 @@ public struct GuestRootUIUpdateResult: Equatable, Sendable {
         apkSHA256: String,
         installedPackagePaths: [String],
         installedAPK: Bool,
+        consentServiceActivationIssued: Bool,
         previousRecordedDigest: String?
     ) {
         self.instanceID = instanceID
@@ -26,6 +31,7 @@ public struct GuestRootUIUpdateResult: Equatable, Sendable {
         self.apkSHA256 = apkSHA256
         self.installedPackagePaths = installedPackagePaths
         self.installedAPK = installedAPK
+        self.consentServiceActivationIssued = consentServiceActivationIssued
         self.previousRecordedDigest = previousRecordedDigest
     }
 }
@@ -37,6 +43,7 @@ public enum GuestRootUIUpdateError: LocalizedError, Equatable, Sendable {
     case installNotAcknowledged(String)
     case packageVerificationFailed(String)
     case settingsVerificationFailed(key: String, expected: String, actual: String)
+    case consentServiceActivationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -53,6 +60,8 @@ public enum GuestRootUIUpdateError: LocalizedError, Equatable, Sendable {
             return "The installed MeoMeoRoot package could not be verified: \(detail)."
         case .settingsVerificationFailed(let key, let expected, let actual):
             return "Android secure setting \(key) was not recorded (expected \(expected), found \(actual))."
+        case .consentServiceActivationFailed(let detail):
+            return "The MeoMeoRoot consent watcher could not be started: \(detail)."
         }
     }
 }
@@ -60,10 +69,15 @@ public enum GuestRootUIUpdateError: LocalizedError, Equatable, Sendable {
 /// Fenced, idempotent host-side updater for the platform-signed MeoMeoRoot
 /// consent screen. `adb install -r` is intentionally the only APK mutation:
 /// Android's PackageManager enforces the existing platform signer/lineage and
-/// rejects an incompatible replacement. No certificate bypass or root broker
-/// command is performed here.
+/// rejects an incompatible replacement. After package verification, the host
+/// explicitly starts the package's non-exported foreground consent service.
+/// That activation is fenced and does not enable root, grant a UID, or open
+/// the manager activity. The explicit activation is required because Android
+/// may force-stop a replaced system app before delivering its package-replaced
+/// receiver, leaving an otherwise valid consent watcher absent.
 public struct GuestRootUIUpdate: Sendable {
     public static let packageName = "dev.meomeoplayer.root"
+    public static let consentServiceComponent = "\(packageName)/.RootConsentService"
     public static let digestSetting = "meomeoplayer_root_ui_apk_sha256"
     public static let maxAPKBytes = 256 * 1_048_576
 
@@ -155,6 +169,13 @@ public struct GuestRootUIUpdate: Sendable {
             try await verifyFence(fence, client: client)
         }
 
+        // A package replacement force-stops the old process. Android normally
+        // delivers MY_PACKAGE_REPLACED, but that delivery is not a reliable
+        // liveness guarantee for an updated system app. Start the service
+        // explicitly after the package and digest checks on every startup;
+        // start-foreground-service is idempotent when it is already running.
+        try await verifyFence(fence, client: client)
+        try await activateConsentService(on: client)
         try await verifyFence(fence, client: client)
         return GuestRootUIUpdateResult(
             instanceID: instanceID,
@@ -162,8 +183,37 @@ public struct GuestRootUIUpdate: Sendable {
             apkSHA256: digest,
             installedPackagePaths: packagePaths,
             installedAPK: didInstall,
+            consentServiceActivationIssued: true,
             previousRecordedDigest: previousDigest
         )
+    }
+
+    private func activateConsentService(on client: ADBClient) async throws {
+        let output: String
+        do {
+            output = try await client.shell([
+                "am", "start-foreground-service", "--user", "0",
+                "-n", Self.consentServiceComponent
+            ], maxOutputBytes: 64 * 1024)
+        } catch {
+            throw GuestRootUIUpdateError.consentServiceActivationFailed(error.localizedDescription)
+        }
+        let normalized = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failureMarkers = [
+            "error:",
+            "exception",
+            "permission denial",
+            "unable to start",
+            "not found",
+            "does not exist"
+        ]
+        guard !failureMarkers.contains(where: {
+            normalized.localizedCaseInsensitiveContains($0)
+        }) else {
+            throw GuestRootUIUpdateError.consentServiceActivationFailed(
+                normalized.isEmpty ? "Android returned an empty failure" : normalized
+            )
+        }
     }
 
     private func captureFence(
