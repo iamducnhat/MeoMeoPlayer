@@ -83,6 +83,13 @@ between one-time and persistent permission.
 - Android Settings remains largely intact. Shared tokens and specific
   inconsistencies can change; a wholesale reskin is outside the current need.
 
+MeoMeo Root uses an adaptive compact layout when the available window height is
+640dp or less. The status and UID policy surfaces collapse into the App access
+header so the installed-app list remains visible in a medium-height landscape
+window. Compact surfaces use a smaller 22dp radius and a 52dp native SearchView;
+interactive controls keep the 48dp minimum. The regular-height layout keeps the
+larger 28dp panels and its more generous spacing.
+
 True Apple Liquid Glass includes proprietary optical rendering. A translucent
 Android surface must be described by its actual implementation. Do not call a
 solid gradient, foreground blur or static screenshot a real refractive material.

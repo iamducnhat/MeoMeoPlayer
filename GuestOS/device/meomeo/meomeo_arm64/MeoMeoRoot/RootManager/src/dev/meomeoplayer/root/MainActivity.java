@@ -83,6 +83,7 @@ public final class MainActivity extends Activity {
     private TextView state;
     private TextView testOutput;
     private TextView appsSummary;
+    private TextView rootAccessDetail;
     private LinearLayout appsContainer;
     private View statusIndicator;
     private TextView statusEyebrow;
@@ -95,6 +96,7 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private boolean showSystemApps;
     private String appQuery = "";
+    private boolean compactLayout;
     private RootStatus currentStatus;
     private List<InstalledApp> installedApps = Collections.emptyList();
     private String appsSummaryFailure;
@@ -144,13 +146,17 @@ public final class MainActivity extends Activity {
     }
 
     private View buildContent() {
+        compactLayout = isCompactWindow();
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(palette.background);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPaddingRelative(dp(20), dp(16), dp(20), dp(24));
+        root.setPaddingRelative(dp(compactLayout ? 16 : 20),
+                dp(compactLayout ? 10 : 16),
+                dp(compactLayout ? 16 : 20),
+                dp(compactLayout ? 16 : 24));
         scroll.addView(root);
 
         // Android 16 may place an application edge-to-edge when the device
@@ -161,14 +167,20 @@ public final class MainActivity extends Activity {
             int navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
             int imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
             int bottom = Math.max(navigationBottom, imeBottom);
-            root.setPaddingRelative(dp(20), top + dp(16), dp(20), bottom + dp(24));
+            root.setPaddingRelative(dp(compactLayout ? 16 : 20),
+                    top + dp(compactLayout ? 10 : 16),
+                    dp(compactLayout ? 16 : 20),
+                    bottom + dp(compactLayout ? 16 : 24));
             return insets;
         });
 
         root.addView(buildTopBar());
 
         LinearLayout statusCard = surfaceCard();
-        statusCard.setPaddingRelative(dp(16), dp(16), dp(14), dp(14));
+        statusCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
+                dp(compactLayout ? 11 : 16),
+                dp(compactLayout ? 12 : 14),
+                dp(compactLayout ? 11 : 14));
         LinearLayout statusHeader = horizontalRow();
         statusIndicator = new View(this);
         statusIndicator.setBackground(round(palette.neutralIndicator, dp(99)));
@@ -184,30 +196,26 @@ public final class MainActivity extends Activity {
         statusCopy.addView(statusEyebrow);
         state = text("Checking root service…", 17, palette.primaryText);
         state.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        state.setPaddingRelative(0, dp(3), 0, 0);
+        state.setPaddingRelative(0, dp(compactLayout ? 2 : 3), 0, 0);
         statusCopy.addView(state);
-        TextView statusDetail = text(
-                "Choose which apps can use root commands below.",
-                13, palette.secondaryText);
-        statusDetail.setPaddingRelative(0, dp(4), 0, 0);
-        statusCopy.addView(statusDetail);
         statusHeader.addView(statusCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(statusHeader);
 
         LinearLayout switchRow = horizontalRow();
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
-        switchRow.setPaddingRelative(0, dp(14), 0, 0);
+        switchRow.setPaddingRelative(0, dp(compactLayout ? 5 : 14), 0, 0);
         LinearLayout switchCopy = verticalColumn();
         TextView switchTitle = text("Root access for apps", 15, palette.primaryText);
         switchTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         switchCopy.addView(switchTitle);
-        switchCopy.addView(text("Root access is off by default.", 12,
-                palette.secondaryText));
+        rootAccessDetail = text("Root access is off by default.", 12,
+                palette.secondaryText);
+        switchCopy.addView(rootAccessDetail);
         switchRow.addView(switchCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         rootSwitch = new Switch(this);
-        rootSwitch.setContentDescription("Enable root access for apps");
+        rootSwitch.setContentDescription("Root access for apps");
         rootSwitch.setMinWidth(dp(52));
         rootSwitch.setMinHeight(dp(48));
         rootSwitch.setThumbTintList(switchThumbTint());
@@ -219,27 +227,20 @@ public final class MainActivity extends Activity {
         statusCard.addView(switchRow);
         root.addView(statusCard, sectionParams(0));
 
-        LinearLayout policyCard = surfaceCard();
-        policyCard.setPaddingRelative(dp(16), dp(13), dp(16), dp(13));
-        TextView policyTitle = text("Access is granted per Android UID", 14, palette.primaryText);
-        policyTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        policyCard.addView(policyTitle);
-        TextView explanation = text(
-                "Apps sharing a UID receive the same access. Apps that are not listed stay denied.",
-                13, palette.secondaryText);
-        explanation.setPaddingRelative(0, dp(4), 0, 0);
-        policyCard.addView(explanation);
-        root.addView(policyCard, sectionParams(dp(12)));
-
         LinearLayout appHeader = horizontalRow();
         appHeader.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout appHeaderCopy = verticalColumn();
-        TextView appTitle = text("App access", 22, palette.primaryText);
+        TextView appTitle = text("App access", compactLayout ? 20 : 22, palette.primaryText);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         appHeaderCopy.addView(appTitle);
         appsSummary = text("Loading apps…", 13, palette.secondaryText);
-        appsSummary.setPaddingRelative(0, dp(4), 0, 0);
+        appsSummary.setPaddingRelative(0, dp(compactLayout ? 2 : 4), 0, 0);
         appHeaderCopy.addView(appsSummary);
+        TextView uidPolicySummary = text(
+                "Apps that share a UID share its grant. Unlisted UIDs stay denied.",
+                12, palette.tertiaryText);
+        uidPolicySummary.setPaddingRelative(0, dp(compactLayout ? 3 : 5), 0, 0);
+        appHeaderCopy.addView(uidPolicySummary);
         appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         // Keep the overflow action as a labelled native button. A text label
@@ -253,7 +254,7 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         menuParams.gravity = Gravity.CENTER_VERTICAL;
         appHeader.addView(appMenu, menuParams);
-        root.addView(appHeader, sectionParams(dp(24)));
+        root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
 
         appSearch = new SearchView(this);
         appSearch.setIconifiedByDefault(false);
@@ -261,7 +262,8 @@ public final class MainActivity extends Activity {
         appSearch.setSubmitButtonEnabled(false);
         appSearch.setContentDescription("Search installed apps");
         appSearch.setPaddingRelative(dp(4), 0, dp(4), 0);
-        appSearch.setBackground(round(palette.surfaceVariant, dp(28), palette.outlineSubtle));
+        appSearch.setBackground(round(palette.surfaceVariant,
+                dp(compactLayout ? 26 : 28), palette.outlineSubtle));
         styleSearchField();
         appSearch.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
             @Override
@@ -278,16 +280,19 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        LinearLayout.LayoutParams searchParams = sectionParams(dp(12));
-        searchParams.height = dp(56);
+        LinearLayout.LayoutParams searchParams = sectionParams(dp(compactLayout ? 8 : 12));
+        searchParams.height = dp(compactLayout ? 52 : 56);
         root.addView(appSearch, searchParams);
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
-        root.addView(appsContainer, sectionParams(dp(10)));
+        root.addView(appsContainer, sectionParams(dp(compactLayout ? 8 : 10)));
 
         LinearLayout testCard = surfaceCard();
-        testCard.setPaddingRelative(dp(16), dp(13), dp(16), dp(13));
+        testCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
+                dp(compactLayout ? 11 : 13),
+                dp(compactLayout ? 14 : 16),
+                dp(compactLayout ? 11 : 13));
         LinearLayout testHeader = horizontalRow();
         LinearLayout testCopy = verticalColumn();
         TextView testTitle = text("Test root access", 15, palette.primaryText);
@@ -308,7 +313,10 @@ public final class MainActivity extends Activity {
         root.addView(testCard, sectionParams(dp(20)));
 
         LinearLayout notificationCard = surfaceCard();
-        notificationCard.setPaddingRelative(dp(16), dp(14), dp(16), dp(14));
+        notificationCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
+                dp(compactLayout ? 11 : 14),
+                dp(compactLayout ? 14 : 16),
+                dp(compactLayout ? 11 : 14));
         TextView notificationTitle = text("Notifications are off", 15, palette.primaryText);
         notificationTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         notificationCard.addView(notificationTitle);
@@ -392,7 +400,7 @@ public final class MainActivity extends Activity {
     private View buildTopBar() {
         LinearLayout bar = horizontalRow();
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPaddingRelative(0, 0, 0, dp(14));
+        bar.setPaddingRelative(0, 0, 0, dp(compactLayout ? 8 : 14));
         ImageView mark = new ImageView(this);
         mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -402,10 +410,10 @@ public final class MainActivity extends Activity {
         markParams.setMarginEnd(dp(12));
         bar.addView(mark, markParams);
         LinearLayout copy = verticalColumn();
-        TextView title = text("MeoMeo Root", 22, palette.primaryText);
+        TextView title = text("MeoMeo Root", compactLayout ? 20 : 22, palette.primaryText);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         copy.addView(title);
-        copy.addView(text("App permissions", 13, palette.secondaryText));
+        copy.addView(text("App permissions", compactLayout ? 12 : 13, palette.secondaryText));
         bar.addView(copy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         return bar;
@@ -425,9 +433,24 @@ public final class MainActivity extends Activity {
 
     private LinearLayout surfaceCard() {
         LinearLayout card = verticalColumn();
-        card.setBackground(round(palette.surface, dp(28), palette.outlineSubtle));
+        card.setBackground(round(palette.surface, dp(compactLayout ? 22 : 28),
+                palette.outlineSubtle));
         card.setElevation(0f);
         return card;
+    }
+
+    /**
+     * The manager is commonly shown in a wide, medium-height emulator window.
+     * Use the available window height, rather than a device-type check, to
+     * keep the app list in view while retaining the same controls and order.
+     * Android's 48dp interaction target remains unchanged in this mode.
+     */
+    private boolean isCompactWindow() {
+        Configuration configuration = getResources().getConfiguration();
+        if (configuration.screenHeightDp <= 0) {
+            return configuration.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        }
+        return configuration.screenHeightDp <= 640;
     }
 
     private LinearLayout.LayoutParams sectionParams(int topMargin) {
@@ -568,6 +591,11 @@ public final class MainActivity extends Activity {
                 ? (status.rootVisible ? "Root commands are available to granted apps." :
                 "The service is enabled, but apps cannot run root commands.")
                 : "Apps cannot run root commands while the service is off.");
+        if (rootAccessDetail != null) {
+            rootAccessDetail.setText(status.enabled
+                    ? "Requests still require approval."
+                    : "Root access is off by default.");
+        }
         renderCurrentApps();
     }
 
