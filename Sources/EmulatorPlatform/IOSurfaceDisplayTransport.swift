@@ -26,6 +26,29 @@ public struct IOSurfaceDisplayFrameMetadata: Equatable, Sendable {
         sequence = metadata.sequence
         self.requestID = requestID
     }
+
+    /// Test-only metadata construction for a locally-created IOSurface. A
+    /// live transport frame always comes from the authenticated C boundary
+    /// above; this initializer keeps lease-state tests independent of Mach.
+    internal init(
+        width: Int,
+        height: Int,
+        bytesPerRow: Int,
+        pixelFormat: UInt32,
+        slot: UInt32 = 0,
+        generation: UInt64 = 1,
+        sequence: UInt64 = 1,
+        requestID: UInt64 = 1
+    ) {
+        self.width = width
+        self.height = height
+        self.bytesPerRow = bytesPerRow
+        self.pixelFormat = pixelFormat
+        self.slot = slot
+        self.generation = generation
+        self.sequence = sequence
+        self.requestID = requestID
+    }
 }
 
 public enum IOSurfaceDisplayTransportError: LocalizedError, Sendable {
@@ -73,6 +96,13 @@ public enum IOSurfaceDisplayTransportError: LocalizedError, Sendable {
 /// texture slot until the command buffer that sampled it has completed.  The
 /// explicit `complete()` operation is reserved for a lease that was dropped
 /// before submission; normal submitted frames are acknowledged by `deinit`.
+///
+/// A diagnostic reader can acquire a `ReadbackPin` before locking the
+/// IOSurface.  The pin is a second, scoped fence: it prevents an asynchronous
+/// `complete()` from ACKing the producer slot while the reader is copying
+/// pixels, even if the display store or a Metal slot releases its reference at
+/// the same time.  It does not create a pixel buffer or change the production
+/// render path.
 public final class IOSurfaceDisplayFrame: @unchecked Sendable {
     public let surface: IOSurfaceRef
     public let metadata: IOSurfaceDisplayFrameMetadata
@@ -81,10 +111,42 @@ public final class IOSurfaceDisplayFrame: @unchecked Sendable {
     // can stop its request worker while Metal is still sampling the previous
     // surface; a weak reference here would leak the native frame without an
     // ACK when that happens.
-    private let transport: IOSurfaceDisplayTransport
+    private let transport: IOSurfaceDisplayTransport?
     private var rawFrame: mm_surface_frame_t?
     private let lock = NSLock()
     private var completed = false
+    private var leaseAvailable = true
+    private var readbackPinCount = 0
+    private var completionDeferred = false
+
+    /// A scoped read-only lease for a diagnostic IOSurface copy.
+    ///
+    /// The object retains its frame until `release()`/`deinit`, while the
+    /// frame's own lock-count fence keeps an explicit completion request from
+    /// ACKing the producer slot early.  Readback callers should release the
+    /// pin immediately after the bounded IOSurface byte copy; PNG encoding can
+    /// then proceed from the owned `Data` without holding the producer slot.
+    public final class ReadbackPin: @unchecked Sendable {
+        private let lock = NSLock()
+        private var frame: IOSurfaceDisplayFrame?
+
+        fileprivate init(frame: IOSurfaceDisplayFrame) {
+            self.frame = frame
+        }
+
+        public func release() {
+            let frame: IOSurfaceDisplayFrame?
+            lock.lock()
+            frame = self.frame
+            self.frame = nil
+            lock.unlock()
+            frame?.endReadback()
+        }
+
+        deinit {
+            release()
+        }
+    }
 
     fileprivate init(
         rawFrame: mm_surface_frame_t,
@@ -99,6 +161,19 @@ public final class IOSurfaceDisplayFrame: @unchecked Sendable {
         self.transport = transport
     }
 
+    /// Builds a local frame for lease-state tests without opening a Mach
+    /// transport. This does not expose a production construction path: live
+    /// frames remain created only by `IOSurfaceDisplayTransport.request`.
+    internal init(
+        testingSurface: IOSurfaceRef,
+        metadata: IOSurfaceDisplayFrameMetadata
+    ) {
+        self.surface = testingSurface
+        self.metadata = metadata
+        self.rawFrame = nil
+        self.transport = nil
+    }
+
     /// Completes a lease that was never submitted to Metal.  Submitted leases
     /// must stay referenced until the GPU completion path releases them; an
     /// early ACK here would let the producer reuse the IOSurface while Metal
@@ -110,14 +185,46 @@ public final class IOSurfaceDisplayFrame: @unchecked Sendable {
             lock.unlock()
             return
         }
+        guard readbackPinCount == 0 else {
+            completionDeferred = true
+            lock.unlock()
+            return
+        }
         completed = true
         frame = rawFrame
         rawFrame = nil
+        leaseAvailable = false
         let transport = self.transport
         lock.unlock()
 
         guard let frame else { return }
-        transport.enqueueAcknowledgement(frame: frame)
+        transport?.enqueueAcknowledgement(frame: frame)
+    }
+
+    /// Acquires a scoped read-only diagnostic fence.  A completed lease cannot
+    /// be read again; callers must treat `nil` as a stale frame and fall back
+    /// to the bridge's bounded compatibility capture path.
+    public func beginReadback() -> ReadbackPin? {
+        lock.lock()
+        guard !completed, leaseAvailable else {
+            lock.unlock()
+            return nil
+        }
+        readbackPinCount += 1
+        lock.unlock()
+        return ReadbackPin(frame: self)
+    }
+
+    private func endReadback() {
+        var shouldComplete = false
+        lock.lock()
+        if readbackPinCount > 0 { readbackPinCount -= 1 }
+        if readbackPinCount == 0, completionDeferred, !completed {
+            completionDeferred = false
+            shouldComplete = true
+        }
+        lock.unlock()
+        if shouldComplete { complete() }
     }
 
     public var isCompleted: Bool {

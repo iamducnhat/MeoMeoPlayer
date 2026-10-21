@@ -72,4 +72,46 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.setManualContact(ControlContactID.manualPrimary, active: false))
         XCTAssertEqual(coordinator.activeContactCount, 3)
     }
+
+    func testTenActiveMappingsRejectAnotherManualContact() {
+        let coordinator = ControlContactCoordinator()
+        for _ in 0..<10 {
+            XCTAssertNotNil(coordinator.acquireMapping(UUID()))
+        }
+
+        XCTAssertEqual(coordinator.activeContactCount, 10)
+        XCTAssertFalse(coordinator.setManualContact(ControlContactID.manualPrimary, active: true))
+        XCTAssertFalse(coordinator.setManualContact(ControlContactID.manualPrimary, active: true))
+        XCTAssertEqual(coordinator.activeContactCount, 10)
+    }
+
+    func testNineActiveMappingsRejectPinchAtomicallyAndReleaseTogether() {
+        let coordinator = ControlContactCoordinator()
+        var mappingIDs: [UUID] = []
+        for _ in 0..<9 {
+            let id = UUID()
+            mappingIDs.append(id)
+            XCTAssertNotNil(coordinator.acquireMapping(id))
+        }
+
+        XCTAssertEqual(coordinator.activeContactCount, 9)
+        XCTAssertFalse(coordinator.setManualContacts(
+            [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+            active: true
+        ))
+        XCTAssertEqual(coordinator.activeContactCount, 9)
+
+        coordinator.releaseMapping(mappingIDs[0])
+        XCTAssertEqual(coordinator.activeContactCount, 8)
+        XCTAssertTrue(coordinator.setManualContacts(
+            [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+            active: true
+        ))
+        XCTAssertEqual(coordinator.activeContactCount, 10)
+        XCTAssertTrue(coordinator.setManualContacts(
+            [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+            active: false
+        ))
+        XCTAssertEqual(coordinator.activeContactCount, 8)
+    }
 }

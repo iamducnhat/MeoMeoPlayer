@@ -7,11 +7,11 @@ import UniformTypeIdentifiers
 
 /// A bounded, one-shot diagnostic snapshot of a guest IOSurface.
 ///
-/// This type deliberately creates a separate authenticated transport client
-/// for each capture.  The production display client is therefore never
-/// borrowed, retained, or acknowledged by the diagnostic path.  The returned
-/// frame lease remains live until the complete CPU readback and PNG finalize
-/// have finished.
+/// A snapshot is bounded and one-shot.  The preferred live-player path reads
+/// the already-owned display frame from `DisplayFrameStore` under a scoped
+/// readback pin; this does not create a second Mach client and does not compete
+/// with the production frame worker.  The separate authenticated transport
+/// overload remains for diagnostics that do not have a cached frame.
 public enum IOSurfaceSnapshot {
     public static let rgbaPixelFormat: UInt32 = 0x5247_4241 // 'RGBA'
     public static let bgraPixelFormat: UInt32 = 0x4247_5241 // 'BGRA'
@@ -164,9 +164,10 @@ public enum IOSurfaceSnapshot {
             throw Error.invalidTimeout
         }
 
-        // This is intentionally a new client.  Retaining a production frame
-        // is unsafe because its GPU completion may already have ACKed the
-        // producer slot while a CPU reader is still running.
+        // This path is used only when the player has no cached production
+        // frame. It creates a separate authenticated client whose own lease
+        // is completed after readback; it never borrows or replaces the
+        // production Metal lease.
         let transport = try IOSurfaceDisplayTransport(
             serviceName: serviceName,
             expectedServerPID: expectedServerPID
@@ -205,6 +206,66 @@ public enum IOSurfaceSnapshot {
         return Result(
             serviceName: serviceName,
             expectedServerPID: expectedServerPID,
+            outputURL: output,
+            width: layout.width,
+            height: layout.height,
+            bytesPerRow: layout.bytesPerRow,
+            pixelFormat: layout.pixelFormat,
+            sequence: metadata.sequence,
+            generation: metadata.generation,
+            rgbaBytes: rgba.count,
+            pngBytes: pngBytes
+        )
+    }
+
+    /// Captures a cached production frame without opening a second transport
+    /// client.  The frame's readback pin holds the producer lease through the
+    /// IOSurfaceLock and byte copy.  The pin is released before Core Graphics
+    /// and ImageIO work so the producer slot is not held by PNG encoding.
+    ///
+    /// This is intentionally a diagnostic/editor operation.  It never enters
+    /// the native Metal render loop and never requests a compatibility stream.
+    public static func capture(
+        frame: IOSurfaceDisplayFrame,
+        outputURL: URL,
+        limits: Limits = .default
+    ) throws -> Result {
+        let output = try validateOutputURL(outputURL)
+        try validateLimits(limits)
+        guard let pin = frame.beginReadback() else {
+            throw Error.noFrame
+        }
+
+        let metadata = frame.metadata
+        let layout: SurfaceLayout
+        let rgba: Data
+        do {
+            layout = try validateSurface(
+                frame.surface,
+                metadata: metadata,
+                limits: limits
+            )
+            rgba = try copyRGBABytes(
+                from: frame.surface,
+                layout: layout,
+                limits: limits
+            )
+        } catch {
+            pin.release()
+            throw error
+        }
+        // The producer lease is no longer needed once the owned bytes exist.
+        pin.release()
+
+        let image = try makeImage(width: layout.width, height: layout.height, rgba: rgba)
+        let pngBytes = try writePNGCreateOnly(
+            image,
+            to: output,
+            maxBytes: limits.maxPNGBytes
+        )
+        return Result(
+            serviceName: "retained-display-frame",
+            expectedServerPID: 0,
             outputURL: output,
             width: layout.width,
             height: layout.height,

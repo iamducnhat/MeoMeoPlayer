@@ -375,6 +375,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             }
         }
         if !pinchActive {
+            guard contactCoordinator?.setManualContacts(
+                [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                active: true
+            ) ?? true else {
+                reportManualContactAdmissionFailure(requestedAdditional: 2)
+                return
+            }
             pinchActive = true
             pinchRadius = max(48, min(240, min(bounds.width, bounds.height) * 0.08))
         }
@@ -667,7 +674,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 for contact in released where !activeIDs.contains(contact.identifier) {
                     points.append(touchPoint(for: contact))
                 }
-                bridge.touch(points)
+                var uniquePoints: [Int: TouchPoint] = [:]
+                for point in points where uniquePoints[point.identifier] == nil {
+                    uniquePoints[point.identifier] = point
+                }
+                if uniquePoints.count > ControlContactAllocator.defaultMaximumActiveContacts {
+                    reportManualContactAdmissionFailure(requestedAdditional: 1)
+                } else {
+                    bridge.touch(uniquePoints.values.sorted { $0.identifier < $1.identifier })
+                }
             case .keyDown(let key):
                 sendGuestKey(key, type: .keydown)
             case .keyUp(let key):
@@ -745,9 +760,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
     }
 
-    private func sendTouch(id: Int, x: Int, y: Int, pressure: Int) {
+    @discardableResult
+    private func sendTouch(id: Int, x: Int, y: Int, pressure: Int) -> Bool {
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
-        _ = contactCoordinator?.setManualContact(id, active: pressure > 0)
+        let isManualContact = (ControlContactID.manualPrimary...ControlContactID.pinchSecond).contains(id)
+        if isManualContact {
+            let admitted = contactCoordinator?.setManualContact(id, active: pressure > 0) ?? true
+            guard admitted else {
+                if pressure > 0 { reportManualContactAdmissionFailure(requestedAdditional: 1) }
+                return false
+            }
+        }
         if pressure > 0 {
             activeTouches[id] = point
         } else {
@@ -763,7 +786,35 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if pressure == 0 {
             points.append(point)
         }
-        bridge.touch(points)
+        var uniquePoints: [Int: TouchPoint] = [:]
+        for point in points where uniquePoints[point.identifier] == nil {
+            uniquePoints[point.identifier] = point
+        }
+        guard uniquePoints.count <= ControlContactAllocator.defaultMaximumActiveContacts else {
+            if pressure > 0 {
+                activeTouches.removeValue(forKey: id)
+                if isManualContact {
+                    _ = contactCoordinator?.setManualContact(id, active: false)
+                }
+                reportManualContactAdmissionFailure(requestedAdditional: 1)
+            }
+            return false
+        }
+        bridge.touch(uniquePoints.values.sorted { $0.identifier < $1.identifier })
+        return true
+    }
+
+    private func reportManualContactAdmissionFailure(requestedAdditional: Int) {
+        let current = contactCoordinator?.activeContactCount ?? ControlContactAllocator.defaultMaximumActiveContacts
+        onPlanFailure(.contactCapacityExceeded(
+            requested: min(ControlContactAllocator.defaultMaximumActiveContacts + 1, current + max(1, requestedAdditional)),
+            maximum: ControlContactAllocator.defaultMaximumActiveContacts
+        ))
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastPlanFailureAt > 0.25 {
+            lastPlanFailureAt = now
+            NSSound.beep()
+        }
     }
 
     private func cancelAllInput() {

@@ -56,6 +56,73 @@ final class IOSurfaceSnapshotTests: XCTestCase {
         XCTAssertNoThrow(try IOSurfaceSnapshot.makeImage(width: 1, height: 1, rgba: result))
     }
 
+    func testReadbackPinDefersExplicitCompletionUntilReleased() throws {
+        let surface = try makeSurface(
+            width: 1,
+            height: 1,
+            bytesPerRow: 4,
+            pixelFormat: IOSurfaceSnapshot.rgbaPixelFormat
+        )
+        let metadata = IOSurfaceDisplayFrameMetadata(
+            width: 1,
+            height: 1,
+            bytesPerRow: 4,
+            pixelFormat: IOSurfaceSnapshot.rgbaPixelFormat
+        )
+        let frame = IOSurfaceDisplayFrame(testingSurface: surface, metadata: metadata)
+        let pin = try XCTUnwrap(frame.beginReadback())
+
+        // A store/Metal teardown can request completion while the diagnostic
+        // task still owns the frame. The scoped pin must keep the lease live.
+        frame.complete()
+        XCTAssertFalse(frame.isCompleted)
+
+        pin.release()
+        XCTAssertTrue(frame.isCompleted)
+        XCTAssertNil(frame.beginReadback(), "A completed lease must not be read again")
+    }
+
+    func testRetainedFrameCaptureReadsCachedSurfaceWithoutSecondTransport() throws {
+        let surface = try makeSurface(
+            width: 2,
+            height: 1,
+            bytesPerRow: 8,
+            pixelFormat: IOSurfaceSnapshot.rgbaPixelFormat
+        )
+        try writeRows(
+            to: surface,
+            rows: [[12, 34, 56, 0, 78, 90, 123, 0]],
+            bytesPerRow: 8
+        )
+        let metadata = IOSurfaceDisplayFrameMetadata(
+            width: 2,
+            height: 1,
+            bytesPerRow: 8,
+            pixelFormat: IOSurfaceSnapshot.rgbaPixelFormat,
+            generation: 7,
+            sequence: 42
+        )
+        let frame = IOSurfaceDisplayFrame(testingSurface: surface, metadata: metadata)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeo-retained-frame-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let output = directory.appendingPathComponent("cached.png")
+
+        let result = try IOSurfaceSnapshot.capture(frame: frame, outputURL: output)
+        XCTAssertEqual(result.serviceName, "retained-display-frame")
+        XCTAssertEqual(result.expectedServerPID, 0)
+        XCTAssertEqual(result.sequence, 42)
+        XCTAssertEqual(result.generation, 7)
+        XCTAssertGreaterThan(result.pngBytes, 8)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+
+        // The capture releases its pin immediately after the byte copy, so a
+        // later normal teardown can complete the cached frame exactly once.
+        frame.complete()
+        XCTAssertTrue(frame.isCompleted)
+    }
+
     func testBudgetAndFormatValidationHappenBeforeReadback() throws {
         let bounded = IOSurfaceSnapshot.Limits(
             maxWidth: 100,

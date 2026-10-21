@@ -93,22 +93,45 @@ public final class ControlContactCoordinator {
     /// contact without moving those IDs into the macro allocator.
     @discardableResult
     func setManualContact(_ identifier: Int, active: Bool) -> Bool {
-        let owner: ControlContactOwner?
-        switch identifier {
-        case ControlContactID.manualPrimary: owner = .manualPrimary
-        case ControlContactID.manualSecondary: owner = .manualSecondary
-        case ControlContactID.pinchFirst: owner = .pinchFirst
-        case ControlContactID.pinchSecond: owner = .pinchSecond
-        default: owner = nil
-        }
-        guard let owner else { return false }
+        setManualContacts([identifier], active: active)
+    }
+
+    /// Atomically admits or releases a group of AppKit-owned contacts. This
+    /// is used by pinch, whose two fingers must either both enter the guest
+    /// touch set or neither one may enter it. Reserving the first finger and
+    /// then discovering that the second would exceed the backend limit would
+    /// leave Android with a half-formed gesture.
+    @discardableResult
+    func setManualContacts(_ identifiers: [Int], active: Bool) -> Bool {
+        guard !identifiers.isEmpty else { return true }
+        let uniqueIdentifiers = Set(identifiers)
+        guard uniqueIdentifiers.count == identifiers.count else { return false }
+        let owners = identifiers.compactMap(manualOwner(for:))
+        guard owners.count == identifiers.count else { return false }
+
         if active {
-            guard activeOwners.contains(owner) || activeContactCount < maximumActiveContacts else { return false }
-            activeOwners.insert(owner)
+            let newOwners = owners.filter { !activeOwners.contains($0) }
+            let currentIDs = activeContactIDs
+            let additionalIDs = Set(newOwners.compactMap { allocator.id(for: $0) })
+                .subtracting(currentIDs)
+            guard activeContactCount + additionalIDs.count <= maximumActiveContacts else {
+                return false
+            }
+            activeOwners.formUnion(newOwners)
         } else {
-            activeOwners.remove(owner)
+            activeOwners.subtract(owners)
         }
         return true
+    }
+
+    private func manualOwner(for identifier: Int) -> ControlContactOwner? {
+        switch identifier {
+        case ControlContactID.manualPrimary: return .manualPrimary
+        case ControlContactID.manualSecondary: return .manualSecondary
+        case ControlContactID.pinchFirst: return .pinchFirst
+        case ControlContactID.pinchSecond: return .pinchSecond
+        default: return nil
+        }
     }
 
     func reset() {
@@ -121,7 +144,11 @@ public final class ControlContactCoordinator {
     var allocations: [ControlContactOwner: Int] { allocator.owners }
 
     var activeContactCount: Int {
-        let owned = Set(activeOwners.compactMap { allocator.id(for: $0) })
-        return owned.union(externalActiveIDs).count
+        activeContactIDs.count
+    }
+
+    private var activeContactIDs: Set<Int> {
+        Set(activeOwners.compactMap { allocator.id(for: $0) })
+            .union(externalActiveIDs)
     }
 }

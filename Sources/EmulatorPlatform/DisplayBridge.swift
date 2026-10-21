@@ -1350,9 +1350,11 @@ public final class DisplayFrameStore: ObservableObject {
 /// `sendKey`, and `setClipboard` commands through the same authenticated
 /// RuntimeBridge process. The bridge owns a session generation so frames from
 /// a stopped/replaced emulator cannot be applied to a new player window.
-/// One bounded, one-shot preview captured through the authenticated
-/// IOSurface diagnostic transport. The production Metal surface is never
-/// read back and the render loop does not retain a compatibility demand.
+/// One bounded, one-shot preview captured from the current display lease. The
+/// production Metal surface is read only under an IOSurfaceDisplayFrame
+/// readback pin, then the pin is released before PNG encoding. If no cached
+/// lease exists, the older authenticated diagnostic transport is used as a
+/// bounded fallback; neither path retains a compatibility demand.
 public struct DisplayDiagnosticSnapshot: Sendable {
     public let pngData: Data
     public let sequence: UInt64
@@ -1538,16 +1540,19 @@ public final class DisplayBridge: ObservableObject {
     }
 
     /// Captures one authenticated IOSurface frame for a diagnostic/editor
-    /// preview. This deliberately creates a separate transport client and
-    /// performs the bounded CPU readback off the MainActor. The production
-    /// Metal lease and its render loop are untouched; callers should invoke
-    /// this only on open or on an explicit Refresh action.
+    /// preview. The current production lease is preferred, which avoids a
+    /// second transport client competing with the display worker on a static
+    /// frame. The bounded CPU readback runs off the MainActor and its scoped
+    /// pin is released before PNG encoding. Callers should invoke this only on
+    /// open or on an explicit Refresh action.
     public func captureDiagnosticSnapshot(
         timeoutMilliseconds: UInt32 = 1_000
     ) async throws -> DisplayDiagnosticSnapshot {
-        guard let serviceName = surfaceServiceName,
-              let serverPID = surfaceServerPID,
-              serverPID > 0 else {
+        let retainedFrame = frameStore.surfaceFrame
+        let fallbackService = surfaceServiceName
+        let fallbackPID = surfaceServerPID
+        guard retainedFrame != nil
+                || (fallbackService != nil && (fallbackPID ?? 0) > 0) else {
             throw DisplayDiagnosticSnapshotError.surfaceUnavailable
         }
         let runGeneration = generation
@@ -1557,12 +1562,39 @@ public final class DisplayBridge: ObservableObject {
 
         let snapshot = try await Task.detached(priority: .utility) {
             defer { try? FileManager.default.removeItem(at: outputURL) }
-            let result = try IOSurfaceSnapshot.capture(
-                serviceName: serviceName,
-                expectedServerPID: serverPID,
-                outputURL: outputURL,
-                timeoutMilliseconds: timeoutMilliseconds
-            )
+            let result: IOSurfaceSnapshot.Result
+            if let retainedFrame {
+                do {
+                    result = try IOSurfaceSnapshot.capture(
+                        frame: retainedFrame,
+                        outputURL: outputURL
+                    )
+                } catch let error as IOSurfaceSnapshot.Error where error == .noFrame {
+                    guard let fallbackService,
+                          let fallbackPID,
+                          fallbackPID > 0 else {
+                        throw error
+                    }
+                    result = try IOSurfaceSnapshot.capture(
+                        serviceName: fallbackService,
+                        expectedServerPID: fallbackPID,
+                        outputURL: outputURL,
+                        timeoutMilliseconds: timeoutMilliseconds
+                    )
+                }
+            } else {
+                guard let fallbackService,
+                      let fallbackPID,
+                      fallbackPID > 0 else {
+                    throw IOSurfaceSnapshot.Error.noFrame
+                }
+                result = try IOSurfaceSnapshot.capture(
+                    serviceName: fallbackService,
+                    expectedServerPID: fallbackPID,
+                    outputURL: outputURL,
+                    timeoutMilliseconds: timeoutMilliseconds
+                )
+            }
             let pngData = try Data(contentsOf: result.outputURL, options: [.mappedIfSafe])
             return DisplayDiagnosticSnapshot(
                 pngData: pngData,
