@@ -47,6 +47,26 @@ final class ManagedAndroidSystemTests: XCTestCase {
         )
     }
 
+    func testExternalPromotionReceiptMustBeValidBeforeLoaderCanExposeTransport() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        let receipt = fixture.parent.appendingPathComponent("invalid-promotion.json")
+        try Data("{}\n".utf8).write(to: receipt, options: .atomic)
+
+        XCTAssertThrowsError(
+            try ManagedAndroidSystem.load(
+                from: fixture.root,
+                acceptedPromotionReceipt: receipt
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.runtimeProof(let reason) = error else {
+                return XCTFail("Expected the external promotion receipt gate, got (error)")
+            }
+            XCTAssertTrue(reason.contains("not a valid managed-host review"))
+        }
+        XCTAssertFalse(try ManagedAndroidSystem.load(from: fixture.root).nativeIOSurfaceTransportVerified)
+    }
+
     func testRejectsAcceptedIOSurfaceTransportWhenBackendBindingIsTampered() throws {
         let fixture = try ManagedSystemFixture()
         defer { fixture.remove() }

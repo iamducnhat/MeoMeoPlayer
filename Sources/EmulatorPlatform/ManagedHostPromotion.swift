@@ -367,6 +367,121 @@ public enum ManagedHostPromotion {
         )
     }
 
+    /// Load an external acceptance receipt and bind it to one exact composed
+    /// package.  This is the explicit boundary used by a later production
+    /// adoption path; ordinary `ManagedAndroidSystem.load(from:)` never reads
+    /// an acceptance receipt and therefore remains fail-closed for candidates.
+    ///
+    /// The receipt is deliberately required to live outside the package.  A
+    /// candidate cannot make itself production-ready by adding a JSON marker
+    /// to its own inventory.  The receipt's native lifecycle proof is read and
+    /// revalidated here, so a receipt whose proof was replaced after review is
+    /// rejected before the loader can expose the native IOSurface capability.
+    public static func loadAcceptedReview(
+        at url: URL,
+        for candidate: PackageSnapshot
+    ) throws -> Review {
+        let receiptURL = url.standardizedFileURL
+        let resolvedReceiptURL = receiptURL.resolvingSymlinksInPath().standardizedFileURL
+        guard !isWithin(resolvedReceiptURL, root: candidate.root) else {
+            throw Error.runtimeProof("acceptance receipt must live outside the managed package")
+        }
+        guard !isSymbolicLink(receiptURL), isRegularFile(receiptURL) else {
+            throw Error.runtimeProof("acceptance receipt must be a regular non-symlink file")
+        }
+
+        let data: Data
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: receiptURL.path)
+            let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+            guard size <= 16 * 1024 * 1024 else {
+                throw Error.runtimeProof("acceptance receipt exceeds the 16 MiB bound")
+            }
+            data = try Data(contentsOf: receiptURL, options: [.mappedIfSafe])
+        } catch let error as Error {
+            throw error
+        } catch {
+            throw Error.runtimeProof("acceptance receipt could not be read: (error.localizedDescription)")
+        }
+
+        let review: Review
+        do {
+            review = try JSONDecoder().decode(Review.self, from: data)
+        } catch {
+            throw Error.runtimeProof("acceptance receipt is not a valid managed-host review: (error.localizedDescription)")
+        }
+        guard review.schema == schema else {
+            throw Error.runtimeProof("acceptance receipt has an unsupported schema")
+        }
+        guard review.eligible, let runtime = review.runtime else {
+            throw Error.runtimeProof("acceptance receipt is not eligible")
+        }
+        guard review.composedCandidateManifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame else {
+            throw Error.identityMismatch(
+                field: "composed_candidate_manifest_sha256",
+                expected: candidate.manifestSHA256,
+                actual: review.composedCandidateManifestSHA256
+            )
+        }
+        guard runtime.manifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame else {
+            throw Error.identityMismatch(
+                field: "runtime.manifest_sha256",
+                expected: candidate.manifestSHA256,
+                actual: runtime.manifestSHA256
+            )
+        }
+
+        let host = try candidate.jsonObject(at: candidate.manifest.hostSourceProvenance.path)
+        let hasAngle0020Layer = host["derived_angle_0020_layer"] != nil
+        let expectedEdges = hasAngle0020Layer
+            ? [
+                "new0016_to_new0018r1",
+                "new0018r1_to_new0019",
+                "new0019_to_new0020",
+                "new0020_to_guest_composed",
+            ]
+            : [
+                "new0016_to_new0018r1",
+                "new0018r1_to_new0019",
+                "new0019_to_guest_composed",
+            ]
+        guard review.edgeReviews.map(\.name) == expectedEdges else {
+            throw Error.runtimeProof("acceptance receipt does not contain the required ordered host/guest chain")
+        }
+        if hasAngle0020Layer {
+            guard review.angle0020CandidateManifestSHA256 != nil else {
+                throw Error.runtimeProof("0020 candidate layer is present but the acceptance receipt has no 0020 manifest binding")
+            }
+        } else if review.angle0020CandidateManifestSHA256 != nil {
+            throw Error.runtimeProof("acceptance receipt contains a 0020 edge for a package without the 0020 layer")
+        }
+
+        var previousManifest = review.baseManifestSHA256
+        for edge in review.edgeReviews {
+            guard edge.baseManifestSHA256.caseInsensitiveCompare(previousManifest) == .orderedSame else {
+                throw Error.runtimeProof("acceptance receipt edge order is not manifest-bound")
+            }
+            previousManifest = edge.candidateManifestSHA256
+        }
+        guard previousManifest.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame else {
+            throw Error.runtimeProof("acceptance receipt final edge is not bound to the composed candidate")
+        }
+        guard runtime.requestedSeconds >= 900,
+              runtime.workloadSeconds >= 900,
+              runtime.displayTransport == "iosurface" else {
+            throw Error.runtimeProof("acceptance receipt does not describe the required native 900-second IOSurface run")
+        }
+
+        let proof = try reviewNativeLifecycleProof(
+            at: URL(fileURLWithPath: runtime.proofPath),
+            candidate: candidate
+        )
+        guard proof == runtime else {
+            throw Error.runtimeProof("native lifecycle proof no longer matches the acceptance receipt")
+        }
+        return review
+    }
+
     /// Write a create-only proof outside the managed package.  This helper
     /// never sets an existing production marker or rewrites `system.json`.
     public static func writePromotionReceipt(_ review: Review, to url: URL) throws {
@@ -1003,6 +1118,17 @@ public enum ManagedHostPromotion {
         let rootPath = root.standardizedFileURL.path.hasSuffix("/") ? root.standardizedFileURL.path : root.standardizedFileURL.path + "/"
         let candidate = url.standardizedFileURL.path
         return candidate == root.standardizedFileURL.path || candidate.hasPrefix(rootPath)
+    }
+
+    private static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        guard let type = try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType else {
+            return false
+        }
+        return type == .typeRegular
     }
 
     private static func object(_ root: [String: Any], key: String, path: String) throws -> [String: Any] {

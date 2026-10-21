@@ -49,6 +49,24 @@ public enum ManagedAndroidSystem {
     public static func load(from root: URL) throws -> VerifiedManagedAndroidSystem {
         try ManagedAndroidSystemLoader.load(from: root)
     }
+
+    /// Load a managed package with an explicit external promotion receipt.
+    ///
+    /// Normal package loading remains fail-closed for staged candidates.  The
+    /// receipt path is an explicit, create-only output of
+    /// `ManagedHostPromotion`; the loader revalidates the bound native proof
+    /// and the package's IOSurface evidence before exposing the capability to
+    /// the runtime.  This method never edits the package or changes the
+    /// canonical installation.
+    public static func load(
+        from root: URL,
+        acceptedPromotionReceipt: URL
+    ) throws -> VerifiedManagedAndroidSystem {
+        try ManagedAndroidSystemLoader.load(
+            from: root,
+            acceptedPromotionReceipt: acceptedPromotionReceipt
+        )
+    }
 }
 
 /// A path/hash pair for one source provenance file inside the managed
@@ -329,7 +347,10 @@ private enum ManagedAndroidSystemLoader {
     private static let optionalUnlistedFiles: Set<String> = ["validation.json"]
     private static let maximumInventoryEntries = 100_000
 
-    static func load(from inputRoot: URL) throws -> VerifiedManagedAndroidSystem {
+    static func load(
+        from inputRoot: URL,
+        acceptedPromotionReceipt: URL? = nil
+    ) throws -> VerifiedManagedAndroidSystem {
         let fileManager = FileManager.default
         let lexicalRoot = inputRoot.standardizedFileURL
         var isDirectory: ObjCBool = false
@@ -391,7 +412,8 @@ private enum ManagedAndroidSystemLoader {
             hostProvenanceSHA256: hostProvenance.sha256,
             releaseID: manifest.releaseID,
             inventory: inventory,
-            root: root
+            root: root,
+            allowUnacceptedMarker: false
         )
 
         let imageDirectoryRelativePath = "system-images/android-36/meomeo/arm64-v8a"
@@ -433,15 +455,51 @@ private enum ManagedAndroidSystemLoader {
             abi: ManagedAndroidSystem.abi,
             directory: imageDirectory
         )
-        return VerifiedManagedAndroidSystem(
+        let manifestSHA256 = digest(manifestData)
+        let unpromoted = VerifiedManagedAndroidSystem(
             releaseID: manifest.releaseID,
             sdk: sdk,
             image: image,
             root: root,
             engineSHA256: engineEntry.sha256.lowercased(),
-            manifestSHA256: digest(manifestData),
+            manifestSHA256: manifestSHA256,
             manifest: manifest,
             nativeIOSurfaceTransportVerified: nativeIOSurfaceTransportVerified
+        )
+
+        guard let acceptedPromotionReceipt else {
+            return unpromoted
+        }
+
+        let candidate = ManagedHostPromotion.PackageSnapshot(verified: unpromoted)
+        _ = try ManagedHostPromotion.loadAcceptedReview(
+            at: acceptedPromotionReceipt,
+            for: candidate
+        )
+        let promotedCapability = try validateNativeIOSurfaceTransportCapability(
+            hostProvenanceObject,
+            hostProvenancePath: hostProvenance.path,
+            hostProvenanceSHA256: hostProvenance.sha256,
+            releaseID: manifest.releaseID,
+            inventory: inventory,
+            root: root,
+            allowUnacceptedMarker: true
+        )
+        guard promotedCapability else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: hostProvenance.path,
+                reason: "an accepted promotion receipt requires a complete native IOSurface host layer"
+            )
+        }
+        return VerifiedManagedAndroidSystem(
+            releaseID: unpromoted.releaseID,
+            sdk: unpromoted.sdk,
+            image: unpromoted.image,
+            root: unpromoted.root,
+            engineSHA256: unpromoted.engineSHA256,
+            manifestSHA256: unpromoted.manifestSHA256,
+            manifest: unpromoted.manifest,
+            nativeIOSurfaceTransportVerified: true
         )
     }
 
@@ -736,7 +794,8 @@ private enum ManagedAndroidSystemLoader {
         hostProvenanceSHA256: String,
         releaseID: String,
         inventory: [String: ManagedAndroidSystemFile],
-        root: URL
+        root: URL,
+        allowUnacceptedMarker: Bool
     ) throws -> Bool {
         guard let rawLayer = host["derived_iosurface_transport_layer"] else {
             return false
@@ -763,7 +822,7 @@ private enum ManagedAndroidSystemLoader {
                 reason: "derived_iosurface_transport_layer.production_rollout_accepted must be a boolean"
             )
         }
-        guard accepted else { return false }
+        guard accepted || allowUnacceptedMarker else { return false }
 
         let hostURL = root.appendingPathComponent(hostProvenancePath, isDirectory: false)
         try requireProvenanceString(

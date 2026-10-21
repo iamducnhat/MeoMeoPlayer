@@ -209,6 +209,90 @@ final class ManagedHostPromotionTests: XCTestCase {
         XCTAssertEqual(review.runtime?.displayTransport, "iosurface")
     }
 
+    func testLoadsExternalAcceptanceReceiptOnlyAfterRevalidatingNativeProof() throws {
+        let fixture = try ManagedHostPromotionFixture()
+        defer { fixture.remove() }
+
+        let proof = try fixture.writeNativeLifecycleProof()
+        let review = try ManagedHostPromotion.review(
+            base: fixture.base,
+            iosurfaceCandidate: fixture.iosurfaceCandidate,
+            angleCandidate: fixture.angleCandidate,
+            composedCandidate: fixture.composedCandidate,
+            runtimeProof: proof
+        )
+        let receipt = fixture.parent.appendingPathComponent("accepted-promotion.json")
+        try ManagedHostPromotion.writePromotionReceipt(review, to: receipt)
+
+        let loaded = try ManagedHostPromotion.loadAcceptedReview(
+            at: receipt,
+            for: fixture.composedCandidate
+        )
+        XCTAssertEqual(loaded, review)
+    }
+
+    func testRejectsAcceptanceReceiptWhenItsProofChangesAfterReview() throws {
+        let fixture = try ManagedHostPromotionFixture()
+        defer { fixture.remove() }
+
+        let proof = try fixture.writeNativeLifecycleProof()
+        let review = try ManagedHostPromotion.review(
+            base: fixture.base,
+            iosurfaceCandidate: fixture.iosurfaceCandidate,
+            angleCandidate: fixture.angleCandidate,
+            composedCandidate: fixture.composedCandidate,
+            runtimeProof: proof
+        )
+        let receipt = fixture.parent.appendingPathComponent("accepted-promotion.json")
+        try ManagedHostPromotion.writePromotionReceipt(review, to: receipt)
+
+        var changed = fixture.nativeLifecycleProofObject()
+        changed["elapsed_seconds"] = 901.0
+        try JSONSerialization.data(withJSONObject: changed, options: [.sortedKeys])
+            .write(to: proof, options: [.atomic])
+
+        XCTAssertThrowsError(
+            try ManagedHostPromotion.loadAcceptedReview(
+                at: receipt,
+                for: fixture.composedCandidate
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.runtimeProof(let reason) = error else {
+                return XCTFail("Expected changed-proof rejection, got (error)")
+            }
+            XCTAssertTrue(reason.contains("no longer matches"))
+        }
+    }
+
+    func testRejectsAcceptanceReceiptInsideManagedPackage() throws {
+        let fixture = try ManagedHostPromotionFixture()
+        defer { fixture.remove() }
+
+        let proof = try fixture.writeNativeLifecycleProof()
+        let review = try ManagedHostPromotion.review(
+            base: fixture.base,
+            iosurfaceCandidate: fixture.iosurfaceCandidate,
+            angleCandidate: fixture.angleCandidate,
+            composedCandidate: fixture.composedCandidate,
+            runtimeProof: proof
+        )
+        let receipt = fixture.composedRoot.appendingPathComponent("accepted-promotion.json")
+        try ManagedHostPromotion.writePromotionReceipt(review, to: fixture.parent.appendingPathComponent("external-receipt.json"))
+        try ManagedHostPromotion.writePromotionReceipt(review, to: receipt)
+
+        XCTAssertThrowsError(
+            try ManagedHostPromotion.loadAcceptedReview(
+                at: receipt,
+                for: fixture.composedCandidate
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.runtimeProof(let reason) = error else {
+                return XCTFail("Expected package-contained receipt rejection, got (error)")
+            }
+            XCTAssertTrue(reason.contains("outside the managed package"))
+        }
+    }
+
     func testRejectsAcceptanceCriticalNativeProofMutations() throws {
         let mutations: [(String, (inout [String: Any]) -> Void, String)] = [
             ("short-duration", { proof in
