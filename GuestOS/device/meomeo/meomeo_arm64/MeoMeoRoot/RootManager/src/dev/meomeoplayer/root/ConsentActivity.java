@@ -5,9 +5,11 @@ package dev.meomeoplayer.root;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -18,6 +20,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.graphics.Color;
@@ -49,6 +52,15 @@ public final class ConsentActivity extends Activity {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    /**
+     * The daemon bounds a pending request at 45 seconds.  The service sends
+     * an immediate same-package signal when it observes that slot disappear;
+     * this bounded reconciliation is a fail-closed fallback for a missed
+     * broadcast or a service restart.  It is one poll per request window,
+     * rather than a tight su-fork loop.
+     */
+    private static final long STALE_CHECK_DELAY_MS = 50_000L;
+    private static final long STALE_CHECK_RETRY_MS = 5_000L;
     private AlertDialog dialog;
     /**
      * The decision controls live in the same scroll container as the caller
@@ -62,12 +74,53 @@ public final class ConsentActivity extends Activity {
     private ConsentScrollView consentScroll;
     private boolean decisionSubmitted;
     private boolean destroyed;
+    private boolean receiverRegistered;
+    private boolean reconciliationInFlight;
+    private long displayedRequestId;
+
+    private final BroadcastReceiver consentSlotReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (destroyed || displayedRequestId == 0L || intent == null) return;
+            if (!RootConsentService.ACTION_CONSENT_SLOT_CLEARED.equals(intent.getAction())) {
+                return;
+            }
+            long clearedRequestId = intent.getLongExtra(
+                    RootConsentService.EXTRA_CLEARED_REQUEST_ID, 0L);
+            if (clearedRequestId == displayedRequestId) {
+                reconcileDisplayedRequest(displayedRequestId);
+            }
+        }
+    };
+
+    private final Runnable staleRequestCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || displayedRequestId == 0L) return;
+            reconcileDisplayedRequest(displayedRequestId);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         RootConsentService.cancelRequestNotification(this);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        registerConsentSlotReceiver();
+        // A notification tap or a missed same-package broadcast can resume
+        // this activity after the slot has already been cleared. Re-query the
+        // authenticated daemon record before showing or retaining a dialog.
         requestCurrentConsent();
+    }
+
+    @Override
+    protected void onStop() {
+        unregisterConsentSlotReceiver();
+        super.onStop();
     }
 
     @Override
@@ -82,6 +135,8 @@ public final class ConsentActivity extends Activity {
             dialog.dismiss();
             dialog = null;
         }
+        cancelStaleRequestCheck();
+        displayedRequestId = 0L;
         decisionSubmitted = false;
         requestCurrentConsent();
     }
@@ -89,6 +144,8 @@ public final class ConsentActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        cancelStaleRequestCheck();
+        unregisterConsentSlotReceiver();
         executor.shutdownNow();
         if (dialog != null && dialog.isShowing()) dialog.dismiss();
         super.onDestroy();
@@ -168,6 +225,8 @@ public final class ConsentActivity extends Activity {
     private void showDialog(RootConsentProtocol.Pending pending, Caller caller) {
         if (dialog != null && dialog.isShowing()) return;
         decisionSubmitted = false;
+        displayedRequestId = pending.requestId;
+        scheduleStaleRequestCheck(pending.requestId, STALE_CHECK_DELAY_MS);
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("Root access request")
                 .setView(buildConsentContent(pending, caller))
@@ -535,6 +594,8 @@ public final class ConsentActivity extends Activity {
     private void submitDecision(RootConsentProtocol.Pending pending, String action) {
         if (decisionSubmitted) return;
         decisionSubmitted = true;
+        cancelStaleRequestCheck();
+        displayedRequestId = 0L;
         setDecisionButtonsEnabled(false);
         if (dialog != null) {
             if (dialog.getButton(DialogInterface.BUTTON_NEGATIVE) != null) {
@@ -567,6 +628,82 @@ public final class ConsentActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void scheduleStaleRequestCheck(long requestId, long delayMs) {
+        if (requestId == 0L || destroyed) return;
+        mainHandler.removeCallbacks(staleRequestCheck);
+        mainHandler.postDelayed(staleRequestCheck, Math.max(0L, delayMs));
+    }
+
+    private void cancelStaleRequestCheck() {
+        mainHandler.removeCallbacks(staleRequestCheck);
+    }
+
+    /**
+     * Reconciles the visible dialog with the daemon-owned pending slot. The
+     * caller UID, request ID, and decision remain authenticated by the daemon;
+     * this method only removes UI that no longer has a live request behind it.
+     */
+    private void reconcileDisplayedRequest(long expectedRequestId) {
+        if (destroyed || expectedRequestId == 0L
+                || displayedRequestId != expectedRequestId || reconciliationInFlight) return;
+        reconciliationInFlight = true;
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                RootConsentProtocol.Pending current = RootConsentProtocol.poll(
+                        ConsentActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        reconciliationInFlight = false;
+                        if (destroyed || displayedRequestId != expectedRequestId) return;
+                        if (current == null || current.requestId != expectedRequestId) {
+                            dismissStaleDialog();
+                        } else {
+                            scheduleStaleRequestCheck(expectedRequestId, STALE_CHECK_RETRY_MS);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void dismissStaleDialog() {
+        if (destroyed) return;
+        decisionSubmitted = true;
+        cancelStaleRequestCheck();
+        displayedRequestId = 0L;
+        setDecisionButtonsEnabled(false);
+        if (dialog != null) {
+            dialog.dismiss();
+            dialog = null;
+        }
+        finish();
+    }
+
+    private void registerConsentSlotReceiver() {
+        if (receiverRegistered) return;
+        IntentFilter filter = new IntentFilter(
+                RootConsentService.ACTION_CONSENT_SLOT_CLEARED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(consentSlotReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(consentSlotReceiver, filter);
+        }
+        receiverRegistered = true;
+    }
+
+    private void unregisterConsentSlotReceiver() {
+        if (!receiverRegistered) return;
+        try {
+            unregisterReceiver(consentSlotReceiver);
+        } catch (IllegalArgumentException ignored) {
+            // The activity may be torn down while Android is unregistering a
+            // dynamic receiver. There is no external state to repair.
+        }
+        receiverRegistered = false;
     }
 
     /** A native ScrollView with an explicit viewport cap for short displays. */

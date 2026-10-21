@@ -37,6 +37,17 @@ import java.util.concurrent.Executors;
  * started after boot and does not depend on the user opening the manager.
  */
 public final class RootConsentService extends Service {
+    /**
+     * Internal same-package signal for the consent activity.  The activity
+     * must close a dialog when the authenticated daemon slot disappears (for
+     * example because the caller disconnects or the 45-second wait expires).
+     * This is intentionally an explicit-package broadcast; no other app can
+     * spoof the lifecycle signal or receive the pending UID.
+     */
+    static final String ACTION_CONSENT_SLOT_CLEARED =
+            "dev.meomeoplayer.root.action.CONSENT_SLOT_CLEARED";
+    static final String EXTRA_CLEARED_REQUEST_ID =
+            "dev.meomeoplayer.root.extra.CLEARED_REQUEST_ID";
     private static final long WAIT_RETRY_DELAY_MS = 2_000L;
     private static final long WAIT_REOPEN_DELAY_MS = 100L;
     private static final String SERVICE_CHANNEL_ID = "meomeo_root_service";
@@ -130,7 +141,11 @@ public final class RootConsentService extends Service {
                         }
                         RootConsentProtocol.Pending pending = result.pending;
                         if (pending == null) {
-                            announcedRequestId = 0L;
+                            if (announcedRequestId != 0L) {
+                                long clearedRequestId = announcedRequestId;
+                                announcedRequestId = 0L;
+                                notifyConsentSlotCleared(clearedRequestId);
+                            }
                         } else if (pending.requestId != announcedRequestId) {
                             announcedRequestId = pending.requestId;
                             showConsentActivity(pending);
@@ -140,6 +155,13 @@ public final class RootConsentService extends Service {
                 });
             }
         });
+    }
+
+    private void notifyConsentSlotCleared(long requestId) {
+        Intent intent = new Intent(ACTION_CONSENT_SLOT_CLEARED)
+                .setPackage(getPackageName())
+                .putExtra(EXTRA_CLEARED_REQUEST_ID, requestId);
+        sendBroadcast(intent);
     }
 
     private void showConsentActivity(RootConsentProtocol.Pending pending) {
