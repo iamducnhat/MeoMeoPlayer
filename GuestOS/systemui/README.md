@@ -49,6 +49,29 @@ tokens remain owned by the AOSP Android 16 SystemUI implementation.  This
 keeps the overlay compatible with density/font-scale changes and avoids a
 static mock or a hard-coded Pixel-only palette.
 
+## Phosphor system glyph layer
+
+Static SystemUI controls and the separate media, ringer and system volume
+states use the official Phosphor Bold outline vectors.  The source repository,
+pinned commit, MIT license, resource mapping and generated-file digests are
+recorded in `phosphor/provenance.json`; the native VectorDrawable files live
+in the product overlay.  Regeneration is deterministic and does not run as a
+network-dependent Android build step:
+
+```sh
+python3 GuestOS/systemui/phosphor/generate-vectors.py \
+  --output GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/drawable
+python3 GuestOS/systemui/phosphor/validate-phosphor.py
+```
+
+The layer is intentionally bounded.  Battery/charging, Wi-Fi and mobile
+signal strength, notification small icons, privacy indicators and animated QS
+drawables remain AOSP-owned because their runtime state, animation or app
+identity must remain intact.  The validator rejects those resource names and
+checks the exact AOSP r4 drawable contract when `--aosp-root` is supplied.  It
+does not claim that an image was compiled or that a booted surface passed
+visual QA.
+
 ## High-density status-bar accessibility contract
 
 The core overlay sets `status_bar_height_default` to `24sp`.  This is the

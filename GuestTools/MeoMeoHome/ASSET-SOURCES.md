@@ -1,10 +1,19 @@
 # MeoMeoHome icon and layout sources
 
-MeoMeoHome does not download an icon pack at runtime. Play Store, Settings,
-Files, MeoMeo Root, and every third-party/user app icon come from the installed
-package's `ApplicationInfo` through `PackageManager`. Adaptive package icons
-are passed through to Android's own mask and safe zone. Legacy package icons
-receive one neutral dynamic-color container owned by the launcher.
+MeoMeoHome does not download an icon pack at runtime. Play Store and every
+third-party/user app icon come from the installed package's `ApplicationInfo`
+through `PackageManager`. Adaptive package icons are passed through to
+Android's own mask and safe zone. Legacy package icons receive one neutral
+dynamic-color container owned by the launcher.
+
+Launcher-owned utility glyphs are the deliberate exception: Settings, Files,
+and MeoMeo Root use the official Phosphor Bold vectors listed below, while
+Search and Close/Clear use the same family for visual continuity. They remain
+Android-native vector drawables and are tinted at runtime from the resolved
+dynamic palette. Product shortcuts use small stable identity containers
+(Settings blue, Files amber, MeoMeo Root violet) with white glyphs; launcher
+actions remain dynamic monochrome controls. The launcher never replaces Play
+Store or a third-party app's package icon with one of these glyphs.
 
 The Arcticons files below remain in the source tree because the managed guest
 packaging contract keeps the original resource payload available to older
@@ -32,6 +41,31 @@ The source SVGs are retained unchanged. They were rasterized once at 256x256
 with `rsvg-convert -w 256 -h 256`; no path was redrawn and no stroke weight
 was changed. They are not selected by the modern launcher path. PackageManager
 rendering is now the source of truth for all visible app entries.
+
+## Current Phosphor system utility vectors
+
+The current launcher-owned vectors are converted from the official Phosphor
+Core SVG assets. The source repository is pinned to commit
+[`2b75f3ad12b420c9504ef05df8d2564a28f8500e`](https://github.com/phosphor-icons/core/tree/2b75f3ad12b420c9504ef05df8d2564a28f8500e)
+and is distributed under the MIT license. The pinned license is retained at
+`assets/phosphor/LICENSE`. Each Android vector keeps the upstream 256x256
+viewBox and path geometry; only the fill is expressed as a tintable Android
+vector color so light/dark dynamic palettes can choose the appropriate
+foreground at runtime.
+
+| Home role | Phosphor Bold asset | Android vector | Source SHA-256 |
+| --- | --- | --- | --- |
+| Settings | [`gear-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg) | `@drawable/phosphor_gear_bold` | `b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2` |
+| Files | [`folder-simple-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/folder-simple-bold.svg) | `@drawable/phosphor_folder_simple_bold` | `afaabcb4adf34642f0208c8d6c38aa9e214c7dbc31988d2ee1eab48298f04396` |
+| MeoMeo Root | [`shield-check-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/shield-check-bold.svg) | `@drawable/phosphor_shield_check_bold` | `da3d313e3cec48b0cf45865d791f4838b5841df2ef564467d02b15ff20f507f3` |
+| Search | [`magnifying-glass-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/magnifying-glass-bold.svg) | `@drawable/phosphor_magnifying_glass_bold` | `b73e393b20bff0aaee96b9e325d0276fe1ab5fc81b5080633a95827bd14ebae6` |
+| Close/Clear | [`x-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg) | `@drawable/phosphor_x_bold` | `d540487912a267d83c495954b24ca07981002fda05ee2ea0b492d8fc188d1c3e` |
+
+The path conversion is source-controlled and auditable from the upstream raw
+URLs and hashes above; the APK does not fetch SVGs or depend on a network at
+runtime. The Home renderer applies Android's framework adaptive mask to the
+utility container where available, so the icon corner geometry remains owned
+by the device overlay and matches installed adaptive icons.
 
 ## Rendering guidance used
 

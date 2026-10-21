@@ -1,12 +1,46 @@
 # MeoMeo Root app icon
 
-The adaptive app icon uses Google Material Icons Round `admin_panel_settings`, under Apache-2.0. The vector path is mechanically converted from the upstream SVG; the group transform positions it inside Android adaptive icon safe bounds. Background follows the Android dynamic accent palette.
+The adaptive app icon uses the official Phosphor Icons Bold
+`shield-check` vector, matching the Root glyph shown by MeoMeoHome. The
+foreground keeps the original 256x256 path geometry and scales it into the
+adaptive foreground safe zone; Android still applies the product's framework
+`config_icon_mask`. The background is the stable MeoMeo Root violet
+`#6949AA`, while the foreground remains white in light and dark mode.
 
-- Upstream commit: `49d4db35df873165d6bd6ba09b063c7dafbac2f4`
-- Source: https://raw.githubusercontent.com/google/material-design-icons/49d4db35df873165d6bd6ba09b063c7dafbac2f4/src/action/admin_panel_settings/materialiconsround/24px.svg
-- Source SHA-256: `4396b533312594cfc31e2b7ad71173a8aedba1fb7eacdf99f61bef7d831bccc2`
-- License: `assets-source/LICENSE-Material-Icons.txt`
-- Local original: `assets-source/admin_panel_settings.svg`
-- Conversion: preserve original paths, 2.5x scale and 24/108 translation, platform white foreground.
+- Upstream repository: <https://github.com/phosphor-icons/core>
+- Upstream commit: `2b75f3ad12b420c9504ef05df8d2564a28f8500e`
+- Source: <https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/shield-check-bold.svg>
+- Source SHA-256: `da3d313e3cec48b0cf45865d791f4838b5841df2ef564467d02b15ff20f507f3`
+- License: `assets-source/LICENSE-Phosphor.txt` (MIT)
+- Local original: `assets-source/shield-check-bold.svg` (POSIX newline retained; local SHA-256 `e0a0d1b3931eeaeecd6cb3c2135cd1c9e06bb5144e4c9bf40c1f61f2e8f4bd94`)
+- Android foreground: `res/drawable/ic_root_foreground.xml`
+- Conversion: preserve the 256x256 path, set the Android vector viewport to
+  108x108, and use a 0.20 scale with 28.4/108 translation. The source
+  artwork's bounds are thereby centered around (54,54) at approximately
+  40x41 viewport units inside the adaptive foreground safe zone; a 1080px
+  librsvg render measures the non-transparent bounds at approximately
+  `x=34..74`, `y=35.6..77.2` (40x41.6 viewport units). The framework then
+  masks the completed adaptive icon.
+
+The previous Material Icons source remains in the repository only as a
+license/audit record for the older product revision; it is no longer selected
+by the RootManager manifest.
 
 No Pixel proprietary app artwork is included.
+
+## RootManager SearchView utility vectors
+
+RootManager keeps Android's native `SearchView` for query entry, focus,
+clear, IME, and accessibility behavior. Its two framework child images are
+replaced at runtime with exact copies of the launcher-owned Phosphor Bold
+vectors above so the Root and Home surfaces use the same optical glyphs.
+The copies are intentionally byte-identical to the Home resources; RootManager
+does not redraw or fetch them at runtime.
+
+| RootManager role | Phosphor Bold asset | Android vector | Copied local SHA-256 |
+| --- | --- | --- | --- |
+| Search | [`magnifying-glass-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/magnifying-glass-bold.svg) | `@drawable/phosphor_magnifying_glass_bold` | `e3a0e04a382593151944bf238229f4818b0df929f3bdd2604982e8f497cff0d3` |
+| Clear | [`x-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg) | `@drawable/phosphor_x_bold` | `9ed3a23b3d73b421769413b4c68a09985df1f8e68036591683c9577cdec79e79` |
+
+The upstream SVG source hashes are recorded in the MeoMeoHome table above;
+the pinned MIT notice is `assets-source/LICENSE-Phosphor.txt`.

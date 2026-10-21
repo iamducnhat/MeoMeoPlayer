@@ -28,7 +28,6 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -85,7 +84,7 @@ public final class MainActivity extends Activity {
     private View statusIndicator;
     private TextView statusEyebrow;
     private SearchView appSearch;
-    private ImageButton appMenu;
+    private Button appMenu;
     private Palette palette;
     private boolean updating;
     private boolean busy;
@@ -97,10 +96,6 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        setTheme(mode == Configuration.UI_MODE_NIGHT_YES
-                ? android.R.style.Theme_Material_NoActionBar
-                : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
         palette = Palette.from(this);
         configureSystemBars();
@@ -223,25 +218,27 @@ public final class MainActivity extends Activity {
         appHeaderCopy.addView(appsSummary);
         appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        appMenu = new ImageButton(this);
-        appMenu.setImageResource(android.R.drawable.ic_menu_more);
-        appMenu.setColorFilter(palette.secondaryText);
+        // Keep the overflow action as a labelled native button. A text label
+        // remains legible at large font scales and avoids a legacy platform
+        // glyph whose optical weight does not match the guest's icon family.
+        appMenu = actionButton("More", true);
         appMenu.setContentDescription("App list options");
-        appMenu.setBackgroundResource(android.R.drawable.btn_default);
-        appMenu.setPadding(dp(8), dp(8), dp(8), dp(8));
+        appMenu.setMinWidth(dp(72));
         appMenu.setOnClickListener(view -> showAppMenu());
-        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
         menuParams.gravity = Gravity.CENTER_VERTICAL;
         appHeader.addView(appMenu, menuParams);
         root.addView(appHeader, sectionParams(dp(24)));
 
         appSearch = new SearchView(this);
         appSearch.setIconifiedByDefault(false);
-        appSearch.setQueryHint("Search apps or package names");
+        appSearch.setQueryHint("Search apps, packages, or UIDs");
         appSearch.setSubmitButtonEnabled(false);
         appSearch.setContentDescription("Search installed apps");
         appSearch.setPadding(dp(4), 0, dp(4), 0);
-        appSearch.setBackground(round(palette.surfaceVariant, dp(20), palette.outlineSubtle));
+        appSearch.setBackground(round(palette.surfaceVariant, dp(28), palette.outlineSubtle));
+        styleSearchField();
         appSearch.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
             @Override
             public boolean onQueryTextSubmit(String query) {
@@ -289,6 +286,47 @@ public final class MainActivity extends Activity {
         return scroll;
     }
 
+    private void styleSearchField() {
+        // SearchView is still the platform control, but its private child
+        // otherwise receives the old underline drawable from Theme.Material.
+        // Resolve the framework id at runtime so this remains compatible with
+        // the pinned platform without importing hidden Android APIs.
+        int searchTextId = getResources().getIdentifier(
+                "search_src_text", "id", "android");
+        if (searchTextId != 0) {
+            View candidate = appSearch.findViewById(searchTextId);
+            if (candidate instanceof TextView) {
+                TextView searchText = (TextView) candidate;
+                searchText.setTextSize(16);
+                searchText.setTextColor(palette.primaryText);
+                searchText.setHintTextColor(palette.secondaryText);
+                searchText.setSingleLine(true);
+                searchText.setBackgroundColor(Color.TRANSPARENT);
+                searchText.setPadding(0, 0, 0, 0);
+            }
+        }
+        styleSearchIcon("search_mag_icon", "phosphor_magnifying_glass_bold");
+        styleSearchIcon("search_close_btn", "phosphor_x_bold");
+    }
+
+    /**
+     * Keep SearchView's query, clear, focus, and accessibility behavior while
+     * replacing only the framework's legacy glyphs with the shared Phosphor
+     * Bold vectors used by MeoMeoHome.
+     */
+    private void styleSearchIcon(String frameworkIdName, String drawableName) {
+        int frameworkId = getResources().getIdentifier(
+                frameworkIdName, "id", "android");
+        int drawableId = getResources().getIdentifier(
+                drawableName, "drawable", getPackageName());
+        if (frameworkId == 0 || drawableId == 0) return;
+        View candidate = appSearch.findViewById(frameworkId);
+        if (!(candidate instanceof ImageView)) return;
+        Drawable icon = getResources().getDrawable(drawableId, getTheme()).mutate();
+        icon.setTintList(ColorStateList.valueOf(palette.secondaryText));
+        ((ImageView) candidate).setImageDrawable(icon);
+    }
+
     private void configureSystemBars() {
         getWindow().setDecorFitsSystemWindows(true);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -312,13 +350,15 @@ public final class MainActivity extends Activity {
         LinearLayout bar = horizontalRow();
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, 0, 0, dp(14));
-        TextView mark = text("M", 18, palette.onPrimary);
-        mark.setGravity(Gravity.CENTER);
-        mark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        mark.setBackground(round(palette.primary, dp(13)));
-        bar.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        ImageView mark = new ImageView(this);
+        mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        mark.setContentDescription("MeoMeo Root");
+        mark.setFocusable(false);
+        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        markParams.rightMargin = dp(12);
+        bar.addView(mark, markParams);
         LinearLayout copy = verticalColumn();
-        copy.setPadding(dp(12), 0, 0, 0);
         TextView title = text("MeoMeo Root", 22, palette.primaryText);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         copy.addView(title);
@@ -342,7 +382,7 @@ public final class MainActivity extends Activity {
 
     private LinearLayout surfaceCard() {
         LinearLayout card = verticalColumn();
-        card.setBackground(round(palette.surface, dp(22), palette.outlineSubtle));
+        card.setBackground(round(palette.surface, dp(28), palette.outlineSubtle));
         card.setElevation(0f);
         return card;
     }
@@ -626,12 +666,14 @@ public final class MainActivity extends Activity {
         row.setPadding(dp(10), dp(9), dp(8), dp(9));
         row.setBackground(round(palette.warningContainer, dp(18)));
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(android.R.drawable.ic_dialog_alert);
-        icon.setColorFilter(palette.warningText);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-        iconParams.rightMargin = dp(10);
-        row.addView(icon, iconParams);
+        View warningIndicator = new View(this);
+        warningIndicator.setBackground(round(palette.warningText, dp(99)));
+        warningIndicator.setContentDescription("Warning");
+        LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(dp(12), dp(12));
+        indicatorParams.gravity = Gravity.TOP;
+        indicatorParams.topMargin = dp(5);
+        indicatorParams.rightMargin = dp(14);
+        row.addView(warningIndicator, indicatorParams);
 
         LinearLayout details = verticalColumn();
         details.setLayoutParams(new LinearLayout.LayoutParams(0,

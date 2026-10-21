@@ -648,6 +648,7 @@ refresh_staged_source_timestamps "$STAGED_DEVICE_DIR"
 # source mismatch must fail before lunch rather than silently ignore an overlay.
 log "validating product SystemUI resources and staging Expressive release values"
 python3 "${REPO_ROOT}/GuestOS/systemui/validate-overlay.py" --aosp-root "$AOSP_ROOT"
+python3 "${REPO_ROOT}/GuestOS/systemui/phosphor/validate-phosphor.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/rectangular-profile/validate-rectangular-profile.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/statusbar/validate-statusbar-accessibility.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/stage-releaseflags.py" --aosp-root "$AOSP_ROOT"

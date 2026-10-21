@@ -277,23 +277,51 @@ def validate_app_resource_proof(
     contracts = {
         "home": {
             "package": "dev.meomeoplayer.home",
-            "version_code": 2026102101,
-            "version_name": "0.9.0",
+            "version_code": 2026102102,
+            "version_name": "0.9.1",
             "activity": "dev.meomeoplayer.home.MainActivity",
             "resources": {
                 "drawable/meomeo_root",
                 "drawable/meomeo_settings",
                 "drawable/meomeo_folder",
+                "drawable/phosphor_folder_simple_bold",
+                "drawable/phosphor_gear_bold",
+                "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_shield_check_bold",
+                "drawable/phosphor_x_bold",
                 "anim/meomeo_home_enter",
                 "anim/meomeo_home_exit",
+            },
+            "payload_suffixes": {
+                "drawable/meomeo_root": ".png",
+                "drawable/meomeo_settings": ".png",
+                "drawable/meomeo_folder": ".png",
+                "drawable/phosphor_folder_simple_bold": ".xml",
+                "drawable/phosphor_gear_bold": ".xml",
+                "drawable/phosphor_magnifying_glass_bold": ".xml",
+                "drawable/phosphor_shield_check_bold": ".xml",
+                "drawable/phosphor_x_bold": ".xml",
+                "anim/meomeo_home_enter": ".xml",
+                "anim/meomeo_home_exit": ".xml",
             },
         },
         "root": {
             "package": "dev.meomeoplayer.root",
-            "version_code": 2026102101,
-            "version_name": "0.5.0",
+            "version_code": 2026102102,
+            "version_name": "0.5.1",
             "activity": "dev.meomeoplayer.root.MainActivity",
-            "resources": set(),
+            "resources": {
+                "drawable/ic_root_foreground",
+                "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_x_bold",
+                "mipmap/ic_launcher",
+            },
+            "payload_suffixes": {
+                "drawable/ic_root_foreground": ".xml",
+                "drawable/phosphor_magnifying_glass_bold": ".xml",
+                "drawable/phosphor_x_bold": ".xml",
+                "mipmap/ic_launcher": ".xml",
+            },
         },
     }
     for role, contract in contracts.items():
@@ -324,7 +352,9 @@ def validate_app_resource_proof(
             fail(f"{label} {role} has no compiled payload entry map")
         for resource in contract["resources"]:
             resource_type, resource_name = resource.split("/", 1)
-            expected_suffix = ".png" if resource_type == "drawable" else ".xml"
+            expected_suffix = contract["payload_suffixes"].get(resource)
+            if expected_suffix not in {".png", ".xml"}:
+                fail(f"{label} {role} has no payload suffix contract for {resource}")
             entry = payloads.get(resource)
             if not isinstance(entry, str) or not entry.startswith(f"res/{resource_type}") or Path(entry).name != resource_name + expected_suffix:
                 fail(f"{label} {role} is missing payload for {resource}")

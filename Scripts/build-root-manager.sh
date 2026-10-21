@@ -15,8 +15,8 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
-root_version_code="${MEOMEO_ROOT_VERSION_CODE:-2026102101}"
-root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-0.5.0}"
+root_version_code="${MEOMEO_ROOT_VERSION_CODE:-2026102102}"
+root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-0.5.1}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

@@ -46,8 +46,9 @@ test alone: verify startup after boot without opening the manager first.
 ## UI-002: Android 16 system modernization
 
 - Status: In implementation; full OS build and rendered acceptance pending.
-- Target: Pixel Android 16 QPR1 / Material 3 Expressive visual language on the
-  existing pinned Android 16 r4 platform.
+- Target: coherent guest design informed by Pixel Android 16, iOS 26/27 and
+  current Huawei research, using Phosphor system glyphs. See
+  `GuestVisualDesign.md`; the pinned Android 16 r4 platform remains in use.
 - Scope: SystemUI, launcher, root app, shared overlays, supplied default
   wallpaper, and the revised Player icon. Settings stays largely intact.
 - Acceptance includes density/font-scale, light/dark, orientation, IME,

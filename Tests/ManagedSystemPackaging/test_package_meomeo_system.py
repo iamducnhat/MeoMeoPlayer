@@ -216,8 +216,8 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                             "apk_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/product/app/MeoMeoHome/MeoMeoHome.apk",
                             "apk_sha256": "1" * 64,
                             "package": "dev.meomeoplayer.home",
-                            "version_code": 2026102101,
-                            "version_name": "0.9.0",
+                            "version_code": 2026102102,
+                            "version_name": "0.9.1",
                             "launchable_activity": "dev.meomeoplayer.home.MainActivity",
                             "signer_cert_sha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
                             "v3_verified": True,
@@ -227,6 +227,11 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                                 "drawable/meomeo_folder",
                                 "drawable/meomeo_root",
                                 "drawable/meomeo_settings",
+                                "drawable/phosphor_folder_simple_bold",
+                                "drawable/phosphor_gear_bold",
+                                "drawable/phosphor_magnifying_glass_bold",
+                                "drawable/phosphor_shield_check_bold",
+                                "drawable/phosphor_x_bold",
                             ],
                             "payload_entries": {
                                 "anim/meomeo_home_enter": "res/anim/meomeo_home_enter.xml",
@@ -234,6 +239,11 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                                 "drawable/meomeo_folder": "res/drawable-nodpi-v4/meomeo_folder.png",
                                 "drawable/meomeo_root": "res/drawable-nodpi-v4/meomeo_root.png",
                                 "drawable/meomeo_settings": "res/drawable-nodpi-v4/meomeo_settings.png",
+                                "drawable/phosphor_folder_simple_bold": "res/drawable/phosphor_folder_simple_bold.xml",
+                                "drawable/phosphor_gear_bold": "res/drawable/phosphor_gear_bold.xml",
+                                "drawable/phosphor_magnifying_glass_bold": "res/drawable/phosphor_magnifying_glass_bold.xml",
+                                "drawable/phosphor_shield_check_bold": "res/drawable/phosphor_shield_check_bold.xml",
+                                "drawable/phosphor_x_bold": "res/drawable/phosphor_x_bold.xml",
                             },
                         },
                         "root": {
@@ -241,13 +251,23 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                             "apk_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/product/priv-app/MeoMeoRoot/MeoMeoRoot.apk",
                             "apk_sha256": "2" * 64,
                             "package": "dev.meomeoplayer.root",
-                            "version_code": 2026102101,
-                            "version_name": "0.5.0",
+                            "version_code": 2026102102,
+                            "version_name": "0.5.1",
                             "launchable_activity": "dev.meomeoplayer.root.MainActivity",
                             "signer_cert_sha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
                             "v3_verified": True,
-                            "compiled_resources": [],
-                            "payload_entries": {},
+                            "compiled_resources": [
+                                "drawable/ic_root_foreground",
+                                "drawable/phosphor_magnifying_glass_bold",
+                                "drawable/phosphor_x_bold",
+                                "mipmap/ic_launcher",
+                            ],
+                            "payload_entries": {
+                                "drawable/ic_root_foreground": "res/drawable/ic_root_foreground.xml",
+                                "drawable/phosphor_magnifying_glass_bold": "res/drawable/phosphor_magnifying_glass_bold.xml",
+                                "drawable/phosphor_x_bold": "res/drawable/phosphor_x_bold.xml",
+                                "mipmap/ic_launcher": "res/mipmap-anydpi-v26/ic_launcher.xml",
+                            },
                         },
                     },
                     "contract": {
@@ -255,11 +275,22 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                             "drawable/meomeo_root",
                             "drawable/meomeo_settings",
                             "drawable/meomeo_folder",
+                            "drawable/phosphor_folder_simple_bold",
+                            "drawable/phosphor_gear_bold",
+                            "drawable/phosphor_magnifying_glass_bold",
+                            "drawable/phosphor_shield_check_bold",
+                            "drawable/phosphor_x_bold",
                             "anim/meomeo_home_enter",
                             "anim/meomeo_home_exit",
                         ],
-                        "home_version_code": 2026102101,
-                        "root_version_code": 2026102101,
+                        "root_resources": [
+                            "drawable/ic_root_foreground",
+                            "drawable/phosphor_magnifying_glass_bold",
+                            "drawable/phosphor_x_bold",
+                            "mipmap/ic_launcher",
+                        ],
+                        "home_version_code": 2026102102,
+                        "root_version_code": 2026102102,
                     },
                     "tools": {"aapt2": "/srv/meomeoplayer/aosp-android-16/out/host/linux-x86/bin/aapt2", "apksigner": "/srv/meomeoplayer/aosp-android-16/out/host/linux-x86/bin/apksigner"},
                 },
@@ -327,6 +358,21 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         if include_google:
             command.extend(["--google-bundle", str(self.google_bundle)])
         return subprocess.run(command, text=True, capture_output=True, check=False)
+
+    def update_app_resource_proof(self, mutate) -> None:
+        """Rewrite the synthetic proof and keep its provenance hash in sync."""
+        value = json.loads(self.app_resources.read_text(encoding="utf-8"))
+        mutate(value)
+        self.app_resources.write_text(
+            json.dumps(value, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        lines = []
+        for line in self.guest_provenance.read_text(encoding="utf-8").splitlines():
+            if line.startswith("app_resources_sha256="):
+                line = f"app_resources_sha256={digest(self.app_resources)}"
+            lines.append(line)
+        self.guest_provenance.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def relocate_guest_inputs(self) -> tuple[Path, bytes, str]:
         """Move the five local inventories while leaving Linux paths in raw provenance."""
@@ -689,6 +735,28 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         result = self.run_packager(output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("guest APK resource proof", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_guest_export_with_missing_root_adaptive_resource(self) -> None:
+        def remove_root_adaptive_icon(value) -> None:
+            value["apps"]["root"]["compiled_resources"].remove("mipmap/ic_launcher")
+
+        self.update_app_resource_proof(remove_root_adaptive_icon)
+        output = self.root / "missing-root-adaptive-resource"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("root compiled resource IDs are incomplete", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_guest_export_with_missing_root_adaptive_payload(self) -> None:
+        def remove_root_adaptive_payload(value) -> None:
+            del value["apps"]["root"]["payload_entries"]["mipmap/ic_launcher"]
+
+        self.update_app_resource_proof(remove_root_adaptive_payload)
+        output = self.root / "missing-root-adaptive-payload"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("root is missing payload for mipmap/ic_launcher", result.stderr)
         self.assertFalse(output.exists())
 
     def test_rejects_safety_center_receipt_when_resource_hash_is_tampered(self) -> None:

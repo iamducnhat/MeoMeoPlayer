@@ -63,10 +63,19 @@ conversion details, per-file hashes, and the complete MIT text are recorded in
 Keep the copyright and permission notice with any redistribution of the
 included icon assets.
 
+The Android guest also uses the official Bold assets from this same pinned
+commit, converted to native VectorDrawable resources. Home's source hashes
+and conversion record are in `GuestTools/MeoMeoHome/ASSET-SOURCES.md`; SystemUI's
+per-resource provenance is in `GuestOS/systemui/phosphor/provenance.json`.
+Each subtree retains the MIT license. These icons replace product-controlled
+system glyphs, while installed third-party application artwork remains owned
+by its respective publisher.
+
 ## Arcticons artwork
 
-The three small MeoMeoHome utility glyphs are derived from the Arcticons icon
-pack. The unmodified SVG sources and their attribution are retained at
+The retained legacy MeoMeoHome utility glyphs are derived from the Arcticons
+icon pack. The current launcher uses Phosphor instead. The unmodified legacy
+SVG sources and their attribution are retained at
 `GuestTools/MeoMeoHome/assets/arcticons/`.
 
 - Project: <https://github.com/Arcticons-Team/Arcticons>

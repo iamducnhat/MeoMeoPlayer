@@ -37,24 +37,43 @@ import sys
 apk = pathlib.Path(sys.argv[-1])
 name = apk.name
 if 'badging' in sys.argv:
-    if name.startswith('root'):
-        print("package: name='dev.meomeoplayer.root' versionCode='2026102101' versionName='0.5.0'")
+    if name.startswith('root') or name.startswith('missing-root'):
+        print("package: name='dev.meomeoplayer.root' versionCode='2026102102' versionName='0.5.1'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('old'):
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
     else:
-        print("package: name='dev.meomeoplayer.home' versionCode='2026102101' versionName='0.9.0'")
+        print("package: name='dev.meomeoplayer.home' versionCode='2026102102' versionName='0.9.1'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
-elif 'resources' in sys.argv and not name.startswith('root'):
-    print('  type anim id=01 entryCount=2')
-    print('    resource 0x7f010000 anim/meomeo_home_enter')
-    print('    resource 0x7f010001 anim/meomeo_home_exit')
-    print('  type drawable id=02 entryCount=3')
-    if not name.startswith('missing'):
-        print('    resource 0x7f020000 drawable/meomeo_folder')
-        print('    resource 0x7f020001 drawable/meomeo_root')
-        print('    resource 0x7f020002 drawable/meomeo_settings')
+elif 'resources' in sys.argv:
+    if name.startswith('root') or name.startswith('missing-root'):
+        print('  type drawable id=02 entryCount=3')
+        if not name.startswith('missing-root-drawable'):
+            print('    resource 0x7f020000 drawable/ic_root_foreground')
+            print('    resource 0x7f020001 drawable/phosphor_magnifying_glass_bold')
+            print('    resource 0x7f020002 drawable/phosphor_x_bold')
+        print('  type mipmap id=03 entryCount=1')
+        if not name.startswith('missing-root-adaptive'):
+            print('    resource 0x7f030000 mipmap/ic_launcher')
+    else:
+        print('  type anim id=01 entryCount=2')
+        print('    resource 0x7f010000 anim/meomeo_home_enter')
+        print('    resource 0x7f010001 anim/meomeo_home_exit')
+        print('  type drawable id=02 entryCount=8')
+        if name == 'missing-home.apk':
+            print('    resource 0x7f020000 drawable/meomeo_folder')
+            print('    resource 0x7f020001 drawable/meomeo_root')
+        else:
+            print('    resource 0x7f020000 drawable/meomeo_folder')
+            print('    resource 0x7f020001 drawable/meomeo_root')
+            print('    resource 0x7f020002 drawable/meomeo_settings')
+        if not name.startswith('missing-home-phosphor-id'):
+            print('    resource 0x7f020010 drawable/phosphor_folder_simple_bold')
+            print('    resource 0x7f020011 drawable/phosphor_gear_bold')
+            print('    resource 0x7f020012 drawable/phosphor_magnifying_glass_bold')
+            print('    resource 0x7f020013 drawable/phosphor_shield_check_bold')
+            print('    resource 0x7f020014 drawable/phosphor_x_bold')
 """,
             encoding="utf-8",
         )
@@ -90,13 +109,39 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
             archive.writestr("AndroidManifest.xml", b"compiled manifest")
             archive.writestr("resources.arsc", b"compiled resource table")
             if include_payloads:
-                for entry in (
-                    "res/anim/meomeo_home_enter.xml",
-                    "res/anim/meomeo_home_exit.xml",
-                    "res/drawable-nodpi-v4/meomeo_folder.png",
-                    "res/drawable-nodpi-v4/meomeo_root.png",
-                    "res/drawable-nodpi-v4/meomeo_settings.png",
-                ):
+                if name.startswith("root") or name.startswith("missing-root"):
+                    entries = (
+                        "res/drawable/ic_root_foreground.xml",
+                        "res/drawable/phosphor_magnifying_glass_bold.xml",
+                        "res/drawable/phosphor_x_bold.xml",
+                        "res/mipmap-anydpi-v26/ic_launcher.xml",
+                    )
+                else:
+                    entries = (
+                        "res/anim/meomeo_home_enter.xml",
+                        "res/anim/meomeo_home_exit.xml",
+                        "res/drawable-nodpi-v4/meomeo_folder.png",
+                        "res/drawable-nodpi-v4/meomeo_root.png",
+                        "res/drawable-nodpi-v4/meomeo_settings.png",
+                        "res/drawable/phosphor_folder_simple_bold.xml",
+                        "res/drawable/phosphor_gear_bold.xml",
+                        "res/drawable/phosphor_magnifying_glass_bold.xml",
+                        "res/drawable/phosphor_shield_check_bold.xml",
+                        "res/drawable/phosphor_x_bold.xml",
+                    )
+                if name == "missing-home-phosphor-payload.apk":
+                    entries = tuple(
+                        entry
+                        for entry in entries
+                        if entry != "res/drawable/phosphor_shield_check_bold.xml"
+                    )
+                if name == "missing-root-adaptive-payload.apk":
+                    entries = tuple(
+                        entry
+                        for entry in entries
+                        if entry != "res/mipmap-anydpi-v26/ic_launcher.xml"
+                    )
+                for entry in entries:
                     archive.writestr(entry, b"" if entry == empty_payload else b"payload")
         return path
 
@@ -110,7 +155,7 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
         )
 
     def test_validates_compiled_table_payloads_versions_and_shared_platform_signer(self) -> None:
-        result = self.validate(self.apk("home.apk"), self.apk("root.apk", include_payloads=False))
+        result = self.validate(self.apk("home.apk"), self.apk("root.apk"))
         self.assertEqual(result["status"], "PASSED")
         self.assertEqual(result["platform_cert_sha256"], PLATFORM_CERT)
         self.assertEqual(
@@ -121,20 +166,62 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 "drawable/meomeo_folder",
                 "drawable/meomeo_root",
                 "drawable/meomeo_settings",
+                "drawable/phosphor_folder_simple_bold",
+                "drawable/phosphor_gear_bold",
+                "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_shield_check_bold",
+                "drawable/phosphor_x_bold",
+            ],
+        )
+        self.assertEqual(
+            result["apps"]["root"]["compiled_resources"],
+            [
+                "drawable/ic_root_foreground",
+                "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_x_bold",
+                "mipmap/ic_launcher",
             ],
         )
 
     def test_rejects_home_apk_without_compiled_drawable_resource(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "missing compiled resource IDs"):
-            self.validate(self.apk("missing-home.apk"), self.apk("root.apk", include_payloads=False))
+            self.validate(self.apk("missing-home.apk"), self.apk("root.apk"))
+
+    def test_rejects_home_apk_without_compiled_phosphor_resource_id(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "phosphor_shield_check_bold"):
+            self.validate(
+                self.apk("missing-home-phosphor-id.apk"),
+                self.apk("root.apk"),
+            )
+
+    def test_rejects_home_apk_without_phosphor_payload_even_when_id_is_compiled(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "phosphor_shield_check_bold"):
+            self.validate(
+                self.apk("missing-home-phosphor-payload.apk"),
+                self.apk("root.apk"),
+            )
+
+    def test_rejects_root_apk_without_compiled_adaptive_icon_resource_id(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "mipmap/ic_launcher"):
+            self.validate(
+                self.apk("home.apk"),
+                self.apk("missing-root-adaptive-id.apk"),
+            )
+
+    def test_rejects_root_apk_without_adaptive_icon_payload_even_when_id_is_compiled(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "mipmap/ic_launcher"):
+            self.validate(
+                self.apk("home.apk"),
+                self.apk("missing-root-adaptive-payload.apk"),
+            )
 
     def test_rejects_stale_home_version_even_when_resources_are_present(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version"):
-            self.validate(self.apk("old-home.apk"), self.apk("root.apk", include_payloads=False))
+            self.validate(self.apk("old-home.apk"), self.apk("root.apk"))
 
     def test_rejects_different_platform_signer(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "different certificates"):
-            self.validate(self.apk("mismatch-home.apk"), self.apk("root.apk", include_payloads=False))
+            self.validate(self.apk("mismatch-home.apk"), self.apk("root.apk"))
 
     def test_rejects_empty_compiled_payload(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "empty compiled payload"):
@@ -143,7 +230,7 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                     "empty-home.apk",
                     empty_payload="res/drawable-nodpi-v4/meomeo_settings.png",
                 ),
-                self.apk("root.apk", include_payloads=False),
+                self.apk("root.apk"),
             )
 
 

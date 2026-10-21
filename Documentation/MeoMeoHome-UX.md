@@ -87,14 +87,42 @@ small black scrim/shadow for contrast. The app drawer remains a tonal surface
 and uses the resolved light/dark neutral text roles instead of inheriting the
 wallpaper label treatment.
 
+Home-owned system glyphs use the official Phosphor Bold family: a gear for
+Settings, a simple folder for Files, a checked shield for MeoMeo Root, and the
+matching magnifier/X pair for launcher search and dismissal. They are packaged
+as Android vector drawables. Search and Close/Clear receive the active dynamic
+foreground tint at runtime. Settings, Files, and MeoMeo Root use restrained
+stable identity containers (blue, amber, and violet respectively) with white
+glyphs; Search and Close/Clear remain dynamic monochrome controls. Installed PackageManager
+artwork remains unchanged for Play Store and third-party apps. This keeps one
+intentional glyph weight across the launcher without replacing application
+branding with a generic icon pack. Provenance,
+license, pinned revision, and source hashes are recorded in
+`GuestTools/MeoMeoHome/ASSET-SOURCES.md`.
+
+The Home search pill and favorites dock use translucent tonal surfaces over the
+wallpaper. When the guest has a hardware accelerated canvas, the launcher
+records the matching wallpaper rectangle once in an Android `RenderNode` and
+applies a bounded `RenderEffect` blur behind those two fixed controls. The
+recording follows the actual FrameLayout bounds and is rebuilt only when the
+window, insets, or wallpaper source changes; it never copies a frame through
+CPU memory, blurs the app drawer, or claims Apple's optical refraction. A
+software canvas, Android's `disable_window_blurs` setting, power-save mode, or
+high-contrast text mode uses an opaque dynamic tonal fallback. The drawer stays
+an opaque readable dynamic surface. Native ripples and the existing three
+system animation-scale checks remain the interaction feedback; there is no
+custom left-slide transition.
+
 Installed package icons are the source of truth. Adaptive icons go directly to
 `ImageView`, retaining Android's own adaptive mask and safe zone. A legacy
 icon gets one dynamic neutral container and a small inset, clipped through the
 same `AdaptiveIconDrawable.getIconMask()` path supplied by the framework
-overlay. The launcher no longer replaces Settings, Files, Root, Play Store, or user apps with arbitrary
-colored Arcticons tiles. The old Arcticons raster resources remain only because
-the managed guest packaging/resource-audit contract still carries them for
-older images; they are not selected by the current render path. See
+overlay. The launcher no longer uses arbitrary colored Arcticons tiles.
+Settings, Files, and MeoMeo Root use the explicitly selected Phosphor Bold
+product glyphs; Play Store and user apps keep their installed package artwork.
+The old Arcticons raster resources remain only because the managed guest
+packaging/resource-audit contract still carries them for older images; they are
+not selected by the current render path. See
 `GuestTools/MeoMeoHome/ASSET-SOURCES.md` for provenance.
 
 The source-bounded launch animation uses `ActivityOptions.makeScaleUpAnimation`

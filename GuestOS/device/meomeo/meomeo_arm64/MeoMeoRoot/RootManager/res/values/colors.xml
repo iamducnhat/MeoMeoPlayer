@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stable MeoMeo Root identity color; the glyph itself stays white so
+         the adaptive icon has one readable identity in light and dark mode. -->
+    <color name="meomeo_root_icon_background">#6949AA</color>
+</resources>

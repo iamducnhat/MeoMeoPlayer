@@ -9,11 +9,30 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowMetrics;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -30,16 +49,20 @@ public final class ConsentActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private AlertDialog dialog;
+    /**
+     * The decision controls live in the same scroll container as the caller
+     * details. A platform AlertDialog button bar is outside that container and
+     * can clip the caller or its actions when a landscape window is only a few
+     * hundred logical dp tall at large font scale.
+     */
+    private Button denyButton;
+    private Button allowOnceButton;
+    private Button alwaysAllowButton;
     private boolean decisionSubmitted;
     private boolean destroyed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        int nightMode = getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK;
-        setTheme(nightMode == Configuration.UI_MODE_NIGHT_YES
-                ? android.R.style.Theme_Material_Dialog_Alert
-                : android.R.style.Theme_Material_Light_Dialog_Alert);
         super.onCreate(savedInstanceState);
         RootConsentService.cancelRequestNotification(this);
         requestCurrentConsent();
@@ -144,53 +167,358 @@ public final class ConsentActivity extends Activity {
         if (dialog != null && dialog.isShowing()) return;
         decisionSubmitted = false;
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("Allow root access?")
-                .setMessage(caller.label + " is requesting root access on this device.\n\n"
-                        + caller.packageNames + "\nUID " + pending.uid)
-                .setNegativeButton("Deny", null)
-                .setNeutralButton("Allow once", null)
-                .setPositiveButton("Always allow", null)
+                .setTitle("Root access request")
+                .setView(buildConsentContent(pending, caller))
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
                     @Override
                     public void onCancel(DialogInterface dialogInterface) {
                         submitDecision(pending, "deny");
                     }
                 });
-        if (caller.icon != null) builder.setIcon(caller.icon);
         dialog = builder.create();
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
             public void onShow(DialogInterface ignored) {
-                dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
-                        .setOnClickListener(new android.view.View.OnClickListener() {
-                            @Override
-                            public void onClick(android.view.View view) {
-                                submitDecision(pending, "deny");
-                            }
-                        });
-                dialog.getButton(DialogInterface.BUTTON_NEUTRAL)
-                        .setOnClickListener(new android.view.View.OnClickListener() {
-                            @Override
-                            public void onClick(android.view.View view) {
-                                submitDecision(pending, "allow-once");
-                            }
-                        });
-                dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-                        .setOnClickListener(new android.view.View.OnClickListener() {
-                            @Override
-                            public void onClick(android.view.View view) {
-                                submitDecision(pending, "allow-always");
-                            }
-                        });
+                configureDialogWindow();
             }
         });
         dialog.show();
     }
 
+    /**
+     * AlertDialog supplies the native title/window semantics. The decision
+     * controls are native Buttons in the custom ScrollView (see
+     * buildConsentContent), rather than the framework button bar. The latter
+     * is a sibling of the content panel, so it can become unreachable when a
+     * landscape window is shorter than the title, caller identity, and three
+     * 48dp targets combined. The measured short-window bound makes the whole
+     * caller/security/action surface scrollable without reducing text size or
+     * forcing a viewport taller than the available display area.
+     */
+    private void configureDialogWindow() {
+        if (dialog == null) return;
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        int backgroundId = getResources().getIdentifier(
+                "meomeo_root_dialog_background", "drawable", getPackageName());
+        if (backgroundId != 0) window.setBackgroundDrawableResource(backgroundId);
+        window.setDimAmount(0.32f);
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+
+        WindowManager manager = getSystemService(WindowManager.class);
+        if (manager != null) {
+            WindowMetrics metrics = manager.getCurrentWindowMetrics();
+            Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int availableWidth = metrics.getBounds().width() - insets.left - insets.right;
+            int sideMargin = dp(24);
+            int maxWidth = dp(520);
+            int width = Math.min(maxWidth, availableWidth - sideMargin * 2);
+            int availableHeight = metrics.getBounds().height() - insets.top - insets.bottom;
+            boolean shortWindow = availableHeight < dp(560);
+            if (width > 0) {
+                if (shortWindow) {
+                    // Keep a small edge margin while respecting a genuinely
+                    // short logical viewport (for example 400x225dp at
+                    // landscape DPI 640/font scale 2).
+                    int height = availableHeight - dp(16);
+                    if (height > 0) {
+                        window.setLayout(width, height);
+                    } else {
+                        window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+                    }
+                } else {
+                    window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+                }
+            }
+        }
+        window.setGravity(Gravity.CENTER);
+        window.setElevation(dp(8));
+        // Some platform themes still inflate an empty button panel even when
+        // no builder actions were supplied. Keep it out of the measured
+        // content so it cannot consume the short-window action viewport.
+        int buttonPanelId = getResources().getIdentifier("buttonPanel", "id", "android");
+        View panel = buttonPanelId == 0 ? null : dialog.findViewById(buttonPanelId);
+        if (panel != null) panel.setVisibility(View.GONE);
+        window.getDecorView().requestLayout();
+    }
+
+    private boolean shouldStackButtons() {
+        float fontScale = getResources().getConfiguration().fontScale;
+        WindowManager manager = getSystemService(WindowManager.class);
+        if (manager == null) return fontScale >= 1.7f;
+        WindowMetrics metrics = manager.getCurrentWindowMetrics();
+        int width = metrics.getBounds().width();
+        Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        width -= insets.left + insets.right;
+        float density = getResources().getDisplayMetrics().density;
+        float widthDp = density <= 0f ? width : width / density;
+        return fontScale >= 1.7f || widthDp < 420f;
+    }
+
+    /**
+     * Builds the decision details as ordinary Android views so the caller
+     * identity remains readable with large text, keyboard focus, and RTL.
+     * The daemon still owns the decision; this view only presents its pending
+     * request and never trusts activity extras for identity.
+     */
+    private View buildConsentContent(RootConsentProtocol.Pending pending, Caller caller) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setFocusable(true);
+        scroll.setFocusableInTouchMode(true);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), 0, dp(24), dp(8));
+        scroll.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout identity = new LinearLayout(this);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        identity.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        if (caller.icon != null) {
+            ImageView icon = new ImageView(this);
+            icon.setImageDrawable(caller.icon);
+            icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            icon.setContentDescription("Icon for " + caller.label);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+            iconParams.rightMargin = dp(16);
+            identity.addView(icon, iconParams);
+        }
+
+        LinearLayout callerCopy = new LinearLayout(this);
+        callerCopy.setOrientation(LinearLayout.VERTICAL);
+        callerCopy.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView callerName = text(caller.label, 20, color(android.R.attr.textColorPrimary,
+                Color.WHITE));
+        callerName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        callerName.setMaxLines(4);
+        callerCopy.addView(callerName);
+        TextView request = text("is requesting elevated access", 15,
+                color(android.R.attr.textColorSecondary, Color.GRAY));
+        request.setPadding(0, dp(4), 0, 0);
+        callerCopy.addView(request);
+        identity.addView(callerCopy);
+        content.addView(identity);
+
+        TextView packages = text(caller.packageNames, 13,
+                color(android.R.attr.textColorSecondary, Color.GRAY));
+        packages.setPadding(0, dp(14), 0, 0);
+        packages.setMaxLines(5);
+        packages.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        packages.setContentDescription("Requesting packages: " + caller.packageNames);
+        content.addView(packages);
+
+        TextView uid = text("Android UID " + pending.uid, 13,
+                color(android.R.attr.textColorSecondary, Color.GRAY));
+        uid.setPadding(0, dp(4), 0, 0);
+        content.addView(uid);
+
+        TextView explanation = text(
+                "Allow once approves only this waiting command. Always allow stores a grant for this UID until you revoke it.",
+                14, color(android.R.attr.textColorPrimary, Color.WHITE));
+        explanation.setPadding(0, dp(18), 0, 0);
+        explanation.setLineSpacing(0f, 1.12f);
+        content.addView(explanation);
+
+        // Keep caller identity, the security explanation, and all decisions
+        // in one native scroll surface. At font scale 2 and a short
+        // landscape viewport, the actions remain reachable after scrolling
+        // instead of being clipped by AlertDialog's sibling button panel.
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(shouldStackButtons()
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(0, dp(20), 0, dp(8));
+        content.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        denyButton = decisionButton("Deny", 0, pending, "deny");
+        allowOnceButton = decisionButton("Allow once", 1, pending, "allow-once");
+        alwaysAllowButton = decisionButton("Always allow", 2, pending, "allow-always");
+        if (actions.getOrientation() == LinearLayout.VERTICAL) {
+            addStackedAction(actions, denyButton);
+            addStackedAction(actions, allowOnceButton);
+            addStackedAction(actions, alwaysAllowButton);
+        } else {
+            addInlineAction(actions, denyButton);
+            addInlineAction(actions, allowOnceButton);
+            addInlineAction(actions, alwaysAllowButton);
+        }
+        return scroll;
+    }
+
+    private Button decisionButton(String label, int role,
+            RootConsentProtocol.Pending pending, String action) {
+        Button button = new Button(this);
+        button.setText(label);
+        styleDecisionButton(button, role);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                submitDecision(pending, action);
+            }
+        });
+        return button;
+    }
+
+    private void addStackedAction(LinearLayout actions, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(4);
+        actions.addView(button, params);
+    }
+
+    private void addInlineAction(LinearLayout actions, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.leftMargin = dp(2);
+        params.rightMargin = dp(2);
+        actions.addView(button, params);
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private int color(int attribute, int fallback) {
+        android.util.TypedValue value = new android.util.TypedValue();
+        if (!getTheme().resolveAttribute(attribute, value, true)) return fallback;
+        if (value.resourceId != 0) {
+            try {
+                return getResources().getColorStateList(value.resourceId, getTheme())
+                        .getDefaultColor();
+            } catch (RuntimeException ignored) {
+                // Fall through to the literal value when a platform theme
+                // does not expose the resolved color resource.
+            }
+        }
+        return value.type >= android.util.TypedValue.TYPE_FIRST_COLOR_INT
+                && value.type <= android.util.TypedValue.TYPE_LAST_COLOR_INT
+                ? value.data : fallback;
+    }
+
+    private void styleDecisionButton(Button button, int role) {
+        if (button == null) return;
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setMinHeight(dp(48));
+        button.setMinWidth(dp(48));
+        button.setPadding(dp(12), dp(6), dp(12), dp(6));
+        button.setGravity(Gravity.CENTER);
+        button.setMaxLines(2);
+        button.setHorizontallyScrolling(false);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        int primary = systemColor(isDark() ? "system_accent1_200" : "system_accent1_600",
+                isDark() ? Color.rgb(213, 196, 255) : Color.rgb(82, 61, 140));
+        int primaryPressed = systemColor(isDark() ? "system_accent1_300" : "system_accent1_700",
+                isDark() ? Color.rgb(187, 169, 233) : Color.rgb(67, 48, 119));
+        int primaryFocused = systemColor(isDark() ? "system_accent1_100" : "system_accent1_500",
+                isDark() ? Color.rgb(232, 222, 255) : Color.rgb(105, 82, 164));
+        int onPrimary = systemColor(isDark() ? "system_accent1_900" : "system_accent1_0",
+                isDark() ? Color.rgb(45, 35, 69) : Color.WHITE);
+        int primaryContainer = systemColor(isDark() ? "system_accent1_700" : "system_accent1_100",
+                isDark() ? Color.rgb(70, 60, 106) : Color.rgb(234, 222, 255));
+        int primaryContainerPressed = systemColor(isDark() ? "system_accent1_600" : "system_accent1_200",
+                isDark() ? Color.rgb(88, 76, 126) : Color.rgb(219, 204, 246));
+        int primaryContainerFocused = systemColor(isDark() ? "system_accent1_800" : "system_accent1_50",
+                isDark() ? Color.rgb(96, 84, 138) : Color.rgb(244, 236, 255));
+        int onPrimaryContainer = systemColor(isDark() ? "system_accent1_100" : "system_accent1_900",
+                isDark() ? Color.rgb(232, 222, 255) : Color.rgb(42, 32, 67));
+        int outline = systemColor(isDark() ? "system_neutral2_500" : "system_neutral2_300",
+                isDark() ? Color.rgb(124, 120, 135) : Color.rgb(190, 184, 199));
+        int surface = systemColor(isDark() ? "system_neutral1_800" : "system_neutral1_0",
+                isDark() ? Color.rgb(30, 30, 36) : Color.WHITE);
+        if (role == 0) {
+            button.setTextColor(buttonTextColors(onPrimaryContainer, outline));
+            button.setBackground(outlineButtonBackground(surface, primary, outline));
+        } else if (role == 1) {
+            button.setTextColor(buttonTextColors(onPrimaryContainer, outline));
+            button.setBackground(tonalButtonBackground(primaryContainer,
+                    primaryContainerPressed, primaryContainerFocused, primary));
+        } else {
+            button.setTextColor(buttonTextColors(onPrimary, primary));
+            button.setBackground(tonalButtonBackground(primary, primaryPressed,
+                    primaryFocused, primary));
+        }
+    }
+
+    private ColorStateList buttonTextColors(int enabled, int disabled) {
+        return new ColorStateList(new int[][] {
+                new int[] {-android.R.attr.state_enabled}, new int[] {}
+        }, new int[] {disabled, enabled});
+    }
+
+    private Drawable outlineButtonBackground(int surface, int pressed, int outline) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_pressed},
+                rounded(pressed, dp(14), pressed));
+        states.addState(new int[] {android.R.attr.state_focused},
+                rounded(surface, dp(14), pressed));
+        states.addState(new int[] {}, rounded(Color.TRANSPARENT, dp(14), outline));
+        return new RippleDrawable(ColorStateList.valueOf(ripple(pressed)), states,
+                rounded(Color.TRANSPARENT, dp(14), outline));
+    }
+
+    private Drawable tonalButtonBackground(int normal, int pressed, int focused, int stroke) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {-android.R.attr.state_enabled},
+                rounded(systemColor(isDark() ? "system_neutral1_700" : "system_neutral1_100",
+                        isDark() ? Color.rgb(57, 56, 63) : Color.rgb(232, 229, 235)),
+                        dp(14), Color.TRANSPARENT));
+        states.addState(new int[] {android.R.attr.state_pressed},
+                rounded(pressed, dp(14), stroke));
+        states.addState(new int[] {android.R.attr.state_focused},
+                rounded(focused, dp(14), stroke));
+        states.addState(new int[] {}, rounded(normal, dp(14), Color.TRANSPARENT));
+        return new RippleDrawable(ColorStateList.valueOf(ripple(stroke)), states,
+                rounded(Color.TRANSPARENT, dp(14), stroke));
+    }
+
+    private GradientDrawable rounded(int fill, int radius, int stroke) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(radius);
+        if (stroke != Color.TRANSPARENT) drawable.setStroke(dp(1), stroke);
+        return drawable;
+    }
+
+    private int ripple(int source) {
+        return Color.argb(42, Color.red(source), Color.green(source), Color.blue(source));
+    }
+
+    private int systemColor(String name, int fallback) {
+        int id = getResources().getIdentifier(name, "color", "android");
+        if (id == 0) return fallback;
+        try {
+            return getResources().getColorStateList(id, getTheme()).getDefaultColor();
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
+    private boolean isDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
     private void submitDecision(RootConsentProtocol.Pending pending, String action) {
         if (decisionSubmitted) return;
         decisionSubmitted = true;
+        setDecisionButtonsEnabled(false);
         if (dialog != null) {
             if (dialog.getButton(DialogInterface.BUTTON_NEGATIVE) != null) {
                 dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
@@ -234,5 +562,11 @@ public final class ConsentActivity extends Activity {
             this.packageNames = packageNames;
             this.icon = icon;
         }
+    }
+
+    private void setDecisionButtonsEnabled(boolean enabled) {
+        if (denyButton != null) denyButton.setEnabled(enabled);
+        if (allowOnceButton != null) allowOnceButton.setEnabled(enabled);
+        if (alwaysAllowButton != null) alwaysAllowButton.setEnabled(enabled);
     }
 }

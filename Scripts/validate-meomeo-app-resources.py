@@ -13,6 +13,7 @@ signing tools used by the guest build.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -129,7 +130,13 @@ def resource_names(output: str, label: str, *, allow_empty: bool = False) -> set
 def zip_entries(apk: Path, label: str) -> set[str]:
     try:
         with zipfile.ZipFile(apk) as archive:
-            names = set(archive.namelist())
+            raw_names = archive.namelist()
+            duplicate_names = sorted(
+                name for name, count in Counter(raw_names).items() if count > 1
+            )
+            if duplicate_names:
+                fail(f"{label} contains duplicate ZIP entries: {duplicate_names[0]!r}")
+            names = set(raw_names)
             bad = [name for name in names if name.startswith("/") or ".." in Path(name).parts]
             if bad:
                 fail(f"{label} contains unsafe ZIP paths: {bad[0]!r}")
@@ -159,13 +166,18 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
         "package": "dev.meomeoplayer.home",
-        "version_code": "2026102101",
-        "version_name": "0.9.0",
+        "version_code": "2026102102",
+        "version_name": "0.9.1",
         "activity": "dev.meomeoplayer.home.MainActivity",
         "resources": (
             "drawable/meomeo_root",
             "drawable/meomeo_settings",
             "drawable/meomeo_folder",
+            "drawable/phosphor_folder_simple_bold",
+            "drawable/phosphor_gear_bold",
+            "drawable/phosphor_magnifying_glass_bold",
+            "drawable/phosphor_shield_check_bold",
+            "drawable/phosphor_x_bold",
             "anim/meomeo_home_enter",
             "anim/meomeo_home_exit",
         ),
@@ -173,6 +185,11 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
             ("drawable", "meomeo_root", ".png"),
             ("drawable", "meomeo_settings", ".png"),
             ("drawable", "meomeo_folder", ".png"),
+            ("drawable", "phosphor_folder_simple_bold", ".xml"),
+            ("drawable", "phosphor_gear_bold", ".xml"),
+            ("drawable", "phosphor_magnifying_glass_bold", ".xml"),
+            ("drawable", "phosphor_shield_check_bold", ".xml"),
+            ("drawable", "phosphor_x_bold", ".xml"),
             ("anim", "meomeo_home_enter", ".xml"),
             ("anim", "meomeo_home_exit", ".xml"),
         ),
@@ -180,10 +197,25 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "root": {
         "apk_name": "MeoMeoRoot.apk",
         "package": "dev.meomeoplayer.root",
-        "version_code": "2026102101",
-        "version_name": "0.5.0",
-        "resources": (),
-        "payloads": (),
+        "version_code": "2026102102",
+        "version_name": "0.5.1",
+        # The launcher icon is an adaptive Phosphor shield-check asset.  The
+        # dialog backgrounds and styles also compile into the resource table,
+        # but they intentionally do not form part of this ZIP-payload contract:
+        # drawable-night and day variants are allowed to produce more than one
+        # compiled entry for the same logical resource.
+        "resources": (
+            "drawable/ic_root_foreground",
+            "drawable/phosphor_magnifying_glass_bold",
+            "drawable/phosphor_x_bold",
+            "mipmap/ic_launcher",
+        ),
+        "payloads": (
+            ("drawable", "ic_root_foreground", ".xml"),
+            ("drawable", "phosphor_magnifying_glass_bold", ".xml"),
+            ("drawable", "phosphor_x_bold", ".xml"),
+            ("mipmap", "ic_launcher", ".xml"),
+        ),
         "activity": "dev.meomeoplayer.root.MainActivity",
     },
 }
@@ -302,6 +334,7 @@ def validate(
         "apps": apps,
         "contract": {
             "home_resources": list(APP_CONTRACTS["home"]["resources"]),
+            "root_resources": list(APP_CONTRACTS["root"]["resources"]),
             "home_version_code": int(APP_CONTRACTS["home"]["version_code"]),
             "root_version_code": int(APP_CONTRACTS["root"]["version_code"]),
         },

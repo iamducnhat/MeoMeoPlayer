@@ -2,7 +2,10 @@
 
 ## Visual and platform contract
 
-Pixel Android 16 QPR1 with Material 3 Expressive is the visual reference. The
+The original Pixel Android 16 QPR1 / Material 3 Expressive brief has been
+expanded by the user's 21 October direction to include iOS 26/27 and current
+Huawei design research, with Phosphor system icons. The cohesive guest design
+contract is now [GuestVisualDesign.md](GuestVisualDesign.md). The
 product remains on its pinned `android-16.0.0_r4` platform (BP4A.251205.006,
 QPR2). A visual target does not require downgrading the platform or copying a
 Pixel-private APK into a different framework build.
@@ -48,7 +51,7 @@ Reducing DPI is not an accessibility repair.
 | Density | Use logical available window bounds and insets | Low/default/high DPI and portrait/landscape |
 | Home | Five columns where they fit, bounded scroll viewport above Home-only controls | No icon/label painting under Search or dock |
 | Search | Functional app drawer with real PackageManager results, keyboard focus and empty state | Search, clear, no-match, keyboard, IME |
-| Icons | Actual package icons, Pixel-style circular framework mask, legacy safe area | Store, Root, Settings, Files and an installed third-party app |
+| Icons | Phosphor product system glyphs, one rounded-rectangle framework mask, installed third-party artwork | Store, Root, Settings, Files and an installed third-party app |
 | Motion | Platform transitions; respect animator, transition and window animation scales | All three scales set to zero; no forced drawer animation |
 | Navigation | macOS host owns physical Back/Home/Recent; Home alone owns favorites | No guest navigation bar or taskbar over applications |
 | Root | Authenticated daemon consent and native dialog, not a launcher preference | Boot without opening Root; allow once, always, deny, timeout, disconnect |

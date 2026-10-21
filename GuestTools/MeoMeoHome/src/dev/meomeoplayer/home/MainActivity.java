@@ -21,8 +21,12 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RecordingCanvas;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
+import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -31,6 +35,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.content.res.Configuration;
 import android.provider.Settings;
 import android.text.Editable;
@@ -45,6 +50,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.util.TypedValue;
@@ -128,11 +134,13 @@ public final class MainActivity extends Activity {
     private FrameLayout.LayoutParams appsGridLayout;
     private LinearLayout favoriteDock;
     private FrameLayout.LayoutParams favoriteDockLayout;
+    private WallpaperFrostedChromeView frostedFavoriteDock;
     private EditText searchField;
     private FrameLayout searchOverlay;
     private FrameLayout.LayoutParams searchOverlayLayout;
     private View searchPill;
     private FrameLayout.LayoutParams searchPillLayout;
+    private WallpaperFrostedChromeView frostedSearchPill;
     private ImageButton clearSearchButton;
     private TextView emptyState;
     private FrameLayout drawerPanel;
@@ -140,6 +148,7 @@ public final class MainActivity extends Activity {
     private TextView drawerEmptyState;
     private TextView drawerTitle;
     private LinearLayout drawerHeader;
+    private View drawerSearchRow;
     private ImageButton drawerHeaderClose;
     private ImageButton drawerCompactClose;
     private View drawerScrim;
@@ -163,6 +172,7 @@ public final class MainActivity extends Activity {
     private int surfaceContainerHighColor;
     private int accentColor;
     private int onAccentColor;
+    private boolean opaqueSurfaces;
     private GestureDetector homeGestureDetector;
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
@@ -212,6 +222,7 @@ public final class MainActivity extends Activity {
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         showAllApps = preferences.getBoolean(PREF_SHOW_ALL_APPS, false);
         resolvePalette();
+        opaqueSurfaces = highContrastTextEnabled();
         configureWindow();
         configureActivityTransitions();
         setContentView(buildContent());
@@ -241,6 +252,16 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (packageManager != null && appsGrid != null) {
             hideSystemBars();
+            boolean highContrast = highContrastTextEnabled();
+            if (highContrast != opaqueSurfaces) {
+                opaqueSurfaces = highContrast;
+                refreshSurfaceAppearance();
+            }
+            // Re-evaluate the bounded wallpaper frosting on resume. Power
+            // saver, the platform blur switch, and accessibility settings can
+            // change while HOME is backgrounded; the view falls back to an
+            // opaque tonal surface without rebuilding the launcher.
+            refreshFrostedChrome();
             refreshApps();
         }
     }
@@ -259,6 +280,7 @@ public final class MainActivity extends Activity {
         int homeFirstTop = homeFirstChild == null ? 0 : homeFirstChild.getTop();
         super.onConfigurationChanged(newConfig);
         resolvePalette();
+        opaqueSurfaces = highContrastTextEnabled();
         configureWindow();
         configureActivityTransitions();
         setContentView(buildContent());
@@ -489,6 +511,150 @@ public final class MainActivity extends Activity {
         return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }
 
+    /**
+     * High-contrast text mode gets a stable opaque navigation surface. The
+     * normal Home/drawer surfaces remain lightweight alpha materials over the
+     * wallpaper; this fallback avoids relying on a translucent backdrop to
+     * carry text contrast when the user asks for it.
+     */
+    private int surfaceAlpha(int normalAlpha) {
+        return opaqueSurfaces ? 255 : normalAlpha;
+    }
+
+    private boolean highContrastTextEnabled() {
+        try {
+            AccessibilityManager manager = (AccessibilityManager) getSystemService(
+                    Context.ACCESSIBILITY_SERVICE);
+            return manager != null && manager.isHighContrastTextEnabled();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void refreshSurfaceAppearance() {
+        if (searchPill != null) {
+            searchPill.setBackground(interactiveBackground(
+                    withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
+                    withAlpha(accentColor, darkTheme ? 190 : 42),
+                    withAlpha(accentColor, 110), dp(25)));
+        }
+        if (drawerPanel != null) {
+            drawerPanel.setBackground(roundRect(
+                    withAlpha(surfaceColor, surfaceAlpha(246)), dp(28)));
+        }
+        if (drawerSearchRow != null) {
+            drawerSearchRow.setBackground(interactiveBackground(
+                    withAlpha(surfaceContainerColor, surfaceAlpha(246)),
+                    withAlpha(surfaceContainerHighColor, surfaceAlpha(246)),
+                    withAlpha(accentColor, 100), dp(24)));
+        }
+        if (favoriteDock != null) {
+            favoriteDock.setBackground(roundRect(
+                    withAlpha(surfaceContainerColor, surfaceAlpha(168)), dp(28)));
+        }
+        refreshFrostedChrome();
+        if (appsAdapter != null) {
+            appsAdapter.notifyDataSetChanged();
+        }
+    }
+
+    /**
+     * Refreshes the two small HOME materials that may use a GPU-only
+     * wallpaper backdrop. The effect is deliberately bounded to the fixed
+     * search/dock surfaces; the app drawer remains a readable tonal panel.
+     */
+    private void refreshFrostedChrome() {
+        if (frostedFavoriteDock != null) {
+            frostedFavoriteDock.setColors(
+                    darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242),
+                    withAlpha(surfaceContainerColor, 72),
+                    withAlpha(Color.WHITE, darkTheme ? 76 : 112));
+            frostedFavoriteDock.refreshEffectMode(opaqueSurfaces);
+        }
+        if (frostedSearchPill != null) {
+            frostedSearchPill.setColors(
+                    darkTheme ? Color.rgb(65, 61, 72) : Color.rgb(226, 220, 231),
+                    withAlpha(surfaceContainerHighColor, 68),
+                    withAlpha(Color.WHITE, darkTheme ? 76 : 112));
+            frostedSearchPill.refreshEffectMode(opaqueSurfaces);
+        }
+    }
+
+    private WallpaperFrostedChromeView buildFrostedChrome(
+            Drawable wallpaper, int fallbackColor, int overlayColor,
+            int edgeColor, int radius) {
+        WallpaperFrostedChromeView view = new WallpaperFrostedChromeView(
+                wallpaper, fallbackColor, overlayColor, edgeColor, radius);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        view.setClickable(false);
+        view.setFocusable(false);
+        return view;
+    }
+
+    private FrameLayout.LayoutParams frostedPlaceholderLayout() {
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                1, 1, Gravity.TOP | Gravity.LEFT);
+        params.leftMargin = 0;
+        params.topMargin = 0;
+        return params;
+    }
+
+    /**
+     * A custom View with no intrinsic size is measured as the available
+     * FrameLayout width when given WRAP_CONTENT. Bind the non-interactive
+     * frosting layer to the already-laid-out control instead of cloning the
+     * control's WRAP_CONTENT params. The control keeps its own gravity and
+     * layout contract; only the frosting layer receives absolute physical
+     * bounds in the same parent coordinate space.
+     */
+    private void bindFrostedToControl(View control,
+            WallpaperFrostedChromeView frostedView) {
+        if (control == null || frostedView == null) {
+            return;
+        }
+        frostedView.setVisibility(View.INVISIBLE);
+        control.addOnLayoutChangeListener((view, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) ->
+                syncFrostedBounds(view, frostedView));
+        control.post(() -> syncFrostedBounds(control, frostedView));
+    }
+
+    private void syncFrostedBounds(View control,
+            WallpaperFrostedChromeView frostedView) {
+        if (control == null || frostedView == null
+                || control.getWidth() <= 0 || control.getHeight() <= 0) {
+            return;
+        }
+        ViewGroup.LayoutParams rawParams = frostedView.getLayoutParams();
+        FrameLayout.LayoutParams params = rawParams instanceof FrameLayout.LayoutParams
+                ? (FrameLayout.LayoutParams) rawParams
+                : frostedPlaceholderLayout();
+        int left = control.getLeft();
+        int top = control.getTop();
+        boolean changed = params.width != control.getWidth()
+                || params.height != control.getHeight()
+                || params.gravity != (Gravity.TOP | Gravity.LEFT)
+                || params.leftMargin != left
+                || params.topMargin != top
+                || params.rightMargin != 0
+                || params.bottomMargin != 0;
+        params.width = control.getWidth();
+        params.height = control.getHeight();
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.leftMargin = left;
+        params.topMargin = top;
+        params.rightMargin = 0;
+        params.bottomMargin = 0;
+        if (Build.VERSION.SDK_INT >= 17) {
+            params.setMarginStart(left);
+            params.setMarginEnd(0);
+        }
+        if (changed) {
+            frostedView.setLayoutParams(params);
+        }
+        frostedView.setVisibility(control.getVisibility());
+    }
+
     private View buildContent() {
         // The view tree is rebuilt for orientation, density, font-scale and
         // night-mode changes. Force the first layout pass to recompute the
@@ -590,20 +756,37 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(dockHeightDp()),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         favoriteDockLayout.bottomMargin = dp(16);
+        frostedFavoriteDock = buildFrostedChrome(
+                wallpaper,
+                darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242),
+                withAlpha(surfaceContainerColor, 72),
+                withAlpha(Color.WHITE, darkTheme ? 76 : 112),
+                dp(28));
+        root.addView(frostedFavoriteDock, frostedPlaceholderLayout());
         root.addView(favoriteDock, favoriteDockLayout);
+        bindFrostedToControl(favoriteDock, frostedFavoriteDock);
 
         searchPill = buildSearchPill();
         searchPillLayout = new FrameLayout.LayoutParams(
                 dp(172), dp(50), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         searchPillLayout.bottomMargin = dp(106);
+        frostedSearchPill = buildFrostedChrome(
+                wallpaper,
+                darkTheme ? Color.rgb(65, 61, 72) : Color.rgb(226, 220, 231),
+                withAlpha(surfaceContainerHighColor, 68),
+                withAlpha(Color.WHITE, darkTheme ? 76 : 112),
+                dp(25));
+        root.addView(frostedSearchPill, frostedPlaceholderLayout());
         if (searchInDock()) {
             // At short landscape heights the first tile row cannot coexist
             // with a separate 50dp Search pill and still show its label. The
             // dock receives a native Search action instead of shrinking either
             // control below the 48dp touch target.
             searchPill.setVisibility(View.GONE);
+            frostedSearchPill.setVisibility(View.GONE);
         }
         root.addView(searchPill, searchPillLayout);
+        bindFrostedToControl(searchPill, frostedSearchPill);
 
         searchOverlayLayout = searchOverlayParams();
         root.addView(buildSearchOverlay(), searchOverlayLayout);
@@ -668,6 +851,7 @@ public final class MainActivity extends Activity {
             refreshDrawerChrome();
             refreshGridProtection(root);
         });
+        refreshFrostedChrome();
         return root;
     }
 
@@ -858,7 +1042,7 @@ public final class MainActivity extends Activity {
         pill.setGravity(Gravity.CENTER);
         pill.setPaddingRelative(dp(16), 0, dp(18), 0);
         pill.setBackground(interactiveBackground(
-                withAlpha(surfaceContainerHighColor, 234),
+                withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
                 withAlpha(accentColor, darkTheme ? 190 : 42),
                 withAlpha(accentColor, 110), dp(25)));
         pill.setElevation(dp(4));
@@ -867,11 +1051,10 @@ public final class MainActivity extends Activity {
         pill.setContentDescription("Search apps");
 
         ImageView icon = new ImageView(this);
-        Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
-        if (searchIcon != null) {
-            searchIcon = searchIcon.mutate();
-            searchIcon.setTint(accentColor);
-        }
+        // Launcher-owned glyphs use the pinned Phosphor Bold vector set. The
+        // Android framework supplies the tint; this keeps the same weight and
+        // optical bounds in the HOME pill, drawer, and compact dock.
+        Drawable searchIcon = phosphorBoldIcon("magnifying_glass", accentColor);
         icon.setImageDrawable(searchIcon);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         pill.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
@@ -896,7 +1079,7 @@ public final class MainActivity extends Activity {
         searchOverlay.setContentDescription("App drawer");
 
         drawerPanel = new FrameLayout(this);
-        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, 246), dp(32)));
+        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, surfaceAlpha(246)), dp(28)));
         drawerPanel.setElevation(dp(8));
         drawerPanel.setPadding(dp(16), dp(14), dp(16), dp(12));
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
@@ -929,15 +1112,12 @@ public final class MainActivity extends Activity {
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPaddingRelative(dp(14), 0, dp(6), 0);
         searchRow.setBackground(interactiveBackground(
-                withAlpha(surfaceContainerColor, 246),
-                withAlpha(surfaceContainerHighColor, 246),
+                withAlpha(surfaceContainerColor, surfaceAlpha(246)),
+                withAlpha(surfaceContainerHighColor, surfaceAlpha(246)),
                 withAlpha(accentColor, 100), dp(24)));
+        drawerSearchRow = searchRow;
         ImageView icon = new ImageView(this);
-        Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
-        if (searchIcon != null) {
-            searchIcon = searchIcon.mutate();
-            searchIcon.setTint(onSurfaceVariantColor);
-        }
+        Drawable searchIcon = phosphorBoldIcon("magnifying_glass", onSurfaceVariantColor);
         icon.setImageDrawable(searchIcon);
         searchRow.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
@@ -963,11 +1143,7 @@ public final class MainActivity extends Activity {
         searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(50), 1f));
 
         clearSearchButton = new ImageButton(this);
-        Drawable clearIcon = getDrawableSafe(android.R.drawable.ic_menu_close_clear_cancel);
-        if (clearIcon != null) {
-            clearIcon = clearIcon.mutate();
-            clearIcon.setTint(onSurfaceVariantColor);
-        }
+        Drawable clearIcon = phosphorBoldIcon("x", onSurfaceVariantColor);
         clearSearchButton.setImageDrawable(clearIcon);
         clearSearchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         clearSearchButton.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -1050,11 +1226,7 @@ public final class MainActivity extends Activity {
 
     private ImageButton buildDrawerCloseButton() {
         ImageButton closeButton = new ImageButton(this);
-        Drawable closeIcon = getDrawableSafe(android.R.drawable.ic_menu_close_clear_cancel);
-        if (closeIcon != null) {
-            closeIcon = closeIcon.mutate();
-            closeIcon.setTint(onSurfaceVariantColor);
-        }
+        Drawable closeIcon = phosphorBoldIcon("x", onSurfaceVariantColor);
         closeButton.setImageDrawable(closeIcon);
         closeButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         closeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -1145,7 +1317,10 @@ public final class MainActivity extends Activity {
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setGravity(Gravity.CENTER);
         dock.setPadding(dp(6), dp(5), dp(6), dp(5));
-        dock.setBackground(roundRect(withAlpha(surfaceContainerColor, 226), dp(28)));
+        // Leave enough translucency for the bounded RenderNode wallpaper
+        // frosting behind the dock. The frosted layer itself owns the opaque
+        // fallback used when hardware effects are unavailable.
+        dock.setBackground(roundRect(withAlpha(surfaceContainerColor, surfaceAlpha(168)), dp(28)));
         dock.setElevation(dp(5));
         dock.setContentDescription("Favorite apps");
         return dock;
@@ -1226,11 +1401,7 @@ public final class MainActivity extends Activity {
         }
         if (searchInDock()) {
             ImageButton searchButton = new ImageButton(this);
-            Drawable searchIcon = getDrawableSafe(android.R.drawable.ic_menu_search);
-            if (searchIcon != null) {
-                searchIcon = searchIcon.mutate();
-                searchIcon.setTint(accentColor);
-            }
+            Drawable searchIcon = phosphorBoldIcon("magnifying_glass", accentColor);
             searchButton.setImageDrawable(searchIcon);
             searchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             searchButton.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -1247,8 +1418,19 @@ public final class MainActivity extends Activity {
             searchParams.rightMargin = dp(3);
             favoriteDock.addView(searchButton, searchParams);
         }
-        favoriteDock.setVisibility(favorites.isEmpty() && !searchInDock()
-                ? View.GONE : View.VISIBLE);
+        int visibility = favorites.isEmpty() && !searchInDock()
+                ? View.GONE : View.VISIBLE;
+        favoriteDock.setVisibility(visibility);
+        if (frostedFavoriteDock != null) {
+            // Keep the placeholder invisible until the control has real
+            // bounds. Once laid out, syncFrostedBounds also mirrors GONE or
+            // VISIBLE without exposing a one-pixel frosting artifact.
+            if (favoriteDock.getWidth() > 0 && favoriteDock.getHeight() > 0) {
+                syncFrostedBounds(favoriteDock, frostedFavoriteDock);
+            } else {
+                frostedFavoriteDock.setVisibility(View.INVISIBLE);
+            }
+        }
     }
 
     private FrameLayout.LayoutParams searchOverlayParams() {
@@ -1265,8 +1447,14 @@ public final class MainActivity extends Activity {
         if (searchPill != null) {
             searchPill.setVisibility(View.GONE);
         }
+        if (frostedSearchPill != null) {
+            frostedSearchPill.setVisibility(View.GONE);
+        }
         if (favoriteDock != null) {
             favoriteDock.setVisibility(View.GONE);
+        }
+        if (frostedFavoriteDock != null) {
+            frostedFavoriteDock.setVisibility(View.GONE);
         }
         searchOverlay.setVisibility(View.VISIBLE);
         // The Home empty state is a sibling of the drawer in the root frame.
@@ -1296,6 +1484,9 @@ public final class MainActivity extends Activity {
         searchOverlay.setVisibility(View.GONE);
         if (searchPill != null) {
             searchPill.setVisibility(searchInDock() ? View.GONE : View.VISIBLE);
+        }
+        if (frostedSearchPill != null) {
+            frostedSearchPill.setVisibility(searchInDock() ? View.GONE : View.VISIBLE);
         }
         updateFavoritesDock();
         // The query change above was observed while the drawer was still
@@ -1559,14 +1750,98 @@ public final class MainActivity extends Activity {
     }
 
     private Drawable appIcon(AppEntry app) {
-        // Keep Android's installed package artwork as the source of truth.
-        // Adaptive icons retain their platform mask and safe zone; legacy
-        // artwork receives one neutral launcher container below.
+        // Product-owned utility entries use one official Phosphor Bold glyph
+        // set. PackageManager remains the source of truth for Play Store and
+        // every third-party/user app, so their branding is never substituted.
+        Drawable productIcon = productIcon(app);
+        if (productIcon != null) {
+            return productIcon;
+        }
+
+        // Installed adaptive icons retain their platform mask and safe zone;
+        // legacy artwork receives one neutral launcher container below.
         Drawable icon = loadIconForPackage(app.packageName, android.R.drawable.sym_def_app_icon);
         if (icon instanceof AdaptiveIconDrawable) {
             return icon;
         }
-        return new IconTileDrawable(icon, withAlpha(surfaceContainerHighColor, 242), 0.12f);
+        return new IconTileDrawable(icon, withAlpha(surfaceContainerHighColor, surfaceAlpha(242)), 0.12f);
+    }
+
+    /**
+     * Returns a native vector for an icon owned by MeoMeoHome itself.
+     *
+     * The resource names deliberately avoid a generated R reference: the
+     * lightweight build compiles Java before aapt2 links resources. A missing
+     * vector therefore degrades to the installed package icon instead of
+     * making the launcher fail to start.
+     */
+    private Drawable productIcon(AppEntry app) {
+        if (app == null) {
+            return null;
+        }
+        String iconName;
+        switch (app.productIconKind) {
+            case ICON_SETTINGS:
+                iconName = "gear";
+                break;
+            case ICON_FILES:
+                iconName = "folder_simple";
+                break;
+            case ICON_ROOT:
+                iconName = "shield_check";
+                break;
+            default:
+                return null;
+        }
+        // Product shortcuts retain a small, stable identity palette while
+        // launcher actions remain dynamic monochrome controls. The white
+        // glyph is kept at a conservative inset so the framework mask and
+        // the icon's own optical safe zone never collide.
+        Drawable glyph = phosphorBoldIcon(iconName, Color.WHITE);
+        if (glyph == null) {
+            return null;
+        }
+        return new IconTileDrawable(
+                glyph,
+                withAlpha(productIconBackground(app.productIconKind), surfaceAlpha(242)),
+                0.18f);
+    }
+
+    private int productIconBackground(int productIconKind) {
+        switch (productIconKind) {
+            case ICON_SETTINGS:
+                return Color.rgb(61, 109, 210);
+            case ICON_FILES:
+                return Color.rgb(169, 104, 17);
+            case ICON_ROOT:
+                return Color.rgb(105, 73, 170);
+            default:
+                return surfaceContainerHighColor;
+        }
+    }
+
+    /**
+     * Loads one of the official Phosphor Bold vectors shipped in this APK.
+     * The source attribution, pinned upstream revision, and hashes live in
+     * ASSET-SOURCES.md; runtime tinting keeps the glyph in the active dynamic
+     * palette without baking a product-specific color into the asset.
+     */
+    private Drawable phosphorBoldIcon(String name, int tint) {
+        if (name == null || name.length() == 0) {
+            return null;
+        }
+        int resourceId = getResources().getIdentifier(
+                "phosphor_" + name + "_bold", "drawable", getPackageName());
+        if (resourceId == 0) {
+            return null;
+        }
+        Drawable icon = getDrawableSafe(resourceId);
+        if (icon == null) {
+            return null;
+        }
+        icon = icon.mutate();
+        icon.setTint(tint);
+        return icon;
     }
 
     private Drawable loadIconForPackage(String packageName, int fallbackResource) {
@@ -1883,7 +2158,7 @@ public final class MainActivity extends Activity {
                     drawerSurface ? Color.TRANSPARENT : Color.BLACK);
             holder.text.setText(app.label);
             tile.setContentDescription("Open " + app.label);
-            tile.setOnClickListener(view -> launch(app.launchIntent, view));
+            tile.setOnClickListener(view -> launch(app.launchIntent, holder.image));
             if (app.productIconKind == ICON_SETTINGS) {
                 tile.setOnLongClickListener(view -> {
                     openHomeSettingsPopup();
@@ -1903,6 +2178,296 @@ public final class MainActivity extends Activity {
         AppTileHolder(ImageView image, TextView text) {
             this.image = image;
             this.text = text;
+        }
+    }
+
+    /**
+     * A small, cached GPU material for fixed HOME chrome.
+     *
+     * Android's RenderNode records the existing WallpaperManager drawable into
+     * a hardware display list, then applies an in-window RenderEffect blur when
+     * the platform allows it. This is deliberately limited to the search pill
+     * and favorites dock: it does not read pixels back to the CPU, allocate a
+     * per-frame bitmap, blur the app drawer, or pretend to implement Apple's
+     * optical refraction. A software canvas, power-save mode, the global
+     * disable_window_blurs switch, or high-contrast text mode uses an opaque
+     * tonal fallback and keeps all controls readable.
+     */
+    private final class WallpaperFrostedChromeView extends View {
+        private static final long MAX_FROSTED_NODE_PIXELS = 2_000_000L;
+        private final WallpaperBackdropDrawable wallpaperBackdrop;
+        private final RenderNode wallpaperNode;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clipPath = new Path();
+        private final RectF bounds = new RectF();
+        private final RectF edgeBounds = new RectF();
+        private final float cornerRadiusPx;
+        private final float blurRadiusPx;
+        private final int blurPaddingPx;
+        private int fallbackColor;
+        private int overlayColor;
+        private int edgeColor;
+        private boolean effectEnabled;
+        private boolean opaqueFallback;
+        private boolean recordingDirty = true;
+        private boolean recordingFailed;
+        private int recordedRootWidth = -1;
+        private int recordedRootHeight = -1;
+        private int recordedLeft = Integer.MIN_VALUE;
+        private int recordedTop = Integer.MIN_VALUE;
+
+        WallpaperFrostedChromeView(Drawable wallpaper, int fallbackColor,
+                int overlayColor, int edgeColor, int radiusPx) {
+            super(MainActivity.this);
+            this.fallbackColor = fallbackColor;
+            this.overlayColor = overlayColor;
+            this.edgeColor = edgeColor;
+            cornerRadiusPx = Math.max(0, radiusPx);
+            blurRadiusPx = Math.max(dp(12), dp(18));
+            // Three blur radii leave enough source pixels around the visible
+            // edge that CLAMP does not turn the rounded material border into a
+            // visibly repeated strip of wallpaper.
+            long padding = (long) Math.ceil((double) blurRadiusPx * 3.0d);
+            blurPaddingPx = (int) Math.min(Integer.MAX_VALUE,
+                    Math.max(1L, padding));
+            Drawable sourceCopy = wallpaper;
+            if (wallpaper != null && wallpaper.getConstantState() != null) {
+                try {
+                    sourceCopy = wallpaper.getConstantState().newDrawable(getResources());
+                } catch (RuntimeException ignored) {
+                    // The original Drawable is still safe for a one-off
+                    // display-list record when no ConstantState is exposed.
+                }
+            }
+            wallpaperBackdrop = new WallpaperBackdropDrawable(sourceCopy,
+                    fallbackColor);
+            wallpaperNode = Build.VERSION.SDK_INT >= 29
+                    ? new RenderNode("MeoMeoHome.wallpaperFrost") : null;
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            refreshEffectMode(opaqueSurfaces);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            // A display list can retain a GPU reference to the wallpaper
+            // Drawable after the launcher leaves the window. Drop it before
+            // the view becomes unreachable so a configuration/task switch
+            // does not retain the guest wallpaper until a later GC cycle.
+            if (Build.VERSION.SDK_INT >= 31 && wallpaperNode != null) {
+                wallpaperNode.setRenderEffect(null);
+            }
+            if (wallpaperNode != null) {
+                wallpaperNode.discardDisplayList();
+            }
+            effectEnabled = false;
+            recordingDirty = true;
+            recordingFailed = false;
+            recordedRootWidth = -1;
+            recordedRootHeight = -1;
+            recordedLeft = Integer.MIN_VALUE;
+            recordedTop = Integer.MIN_VALUE;
+            super.onDetachedFromWindow();
+        }
+
+        void setColors(int fallbackColor, int overlayColor, int edgeColor) {
+            boolean changed = this.fallbackColor != fallbackColor
+                    || this.overlayColor != overlayColor
+                    || this.edgeColor != edgeColor;
+            this.fallbackColor = fallbackColor;
+            this.overlayColor = overlayColor;
+            this.edgeColor = edgeColor;
+            if (changed) {
+                invalidate();
+            }
+        }
+
+        void refreshEffectMode(boolean highContrast) {
+            boolean newOpaqueFallback = highContrast;
+            boolean newEffectEnabled = !newOpaqueFallback && canUseWallpaperEffect();
+            boolean changed = opaqueFallback != newOpaqueFallback
+                    || effectEnabled != newEffectEnabled;
+            opaqueFallback = newOpaqueFallback;
+            effectEnabled = newEffectEnabled;
+            if (Build.VERSION.SDK_INT >= 31 && wallpaperNode != null && !effectEnabled) {
+                wallpaperNode.setRenderEffect(null);
+            }
+            if (changed) {
+                markRecordingDirty();
+            } else {
+                invalidate();
+            }
+        }
+
+        private boolean canUseWallpaperEffect() {
+            if (Build.VERSION.SDK_INT < 31) {
+                return false;
+            }
+            try {
+                PowerManager power = (PowerManager) getSystemService(
+                        Context.POWER_SERVICE);
+                if (power != null && power.isPowerSaveMode()) {
+                    return false;
+                }
+            } catch (RuntimeException ignored) {
+                // Continue with the platform capability checks below.
+            }
+            // This global is the Android user/developer switch used by the
+            // platform to disable expensive blur effects. It is intentionally
+            // read-only here; HOME never changes a device-wide preference.
+            try {
+                if (Settings.Global.getInt(getContentResolver(),
+                        "disable_window_blurs", 0) != 0) {
+                    return false;
+                }
+            } catch (RuntimeException ignored) {
+                // Missing/blocked settings are treated as enabled; the
+                // hardware canvas and RenderEffect call below remain guarded.
+            }
+            return wallpaperNode != null;
+        }
+
+        private void markRecordingDirty() {
+            recordingDirty = true;
+            recordingFailed = false;
+            recordedRootWidth = -1;
+            recordedRootHeight = -1;
+            recordedLeft = Integer.MIN_VALUE;
+            recordedTop = Integer.MIN_VALUE;
+            if (wallpaperNode != null) {
+                wallpaperNode.discardDisplayList();
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            super.onSizeChanged(width, height, oldWidth, oldHeight);
+            bounds.set(0, 0, width, height);
+            clipPath.reset();
+            clipPath.addRoundRect(bounds, cornerRadiusPx, cornerRadiusPx,
+                    Path.Direction.CW);
+            markRecordingDirty();
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top,
+                int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            if (changed) {
+                markRecordingDirty();
+            }
+        }
+
+        private boolean recordWallpaperBackdrop() {
+            if (!effectEnabled || wallpaperNode == null || recordingFailed
+                    || getWidth() <= 0 || getHeight() <= 0) {
+                return false;
+            }
+            View parent = getParent() instanceof View ? (View) getParent() : null;
+            int rootWidth = parent == null ? 0 : parent.getWidth();
+            int rootHeight = parent == null ? 0 : parent.getHeight();
+            if (rootWidth <= 0 || rootHeight <= 0) {
+                return false;
+            }
+            int left = getLeft();
+            int top = getTop();
+            long nodeWidthLong = (long) getWidth() + 2L * blurPaddingPx;
+            long nodeHeightLong = (long) getHeight() + 2L * blurPaddingPx;
+            // Keep the GPU display list bounded even when a future device
+            // reports an unusually large density or a wide dock. A large
+            // padded node falls back to the opaque tonal material instead of
+            // allocating an unbounded intermediate surface.
+            if (nodeWidthLong <= 0 || nodeHeightLong <= 0
+                    || nodeWidthLong > Integer.MAX_VALUE
+                    || nodeHeightLong > Integer.MAX_VALUE
+                    || nodeWidthLong > MAX_FROSTED_NODE_PIXELS
+                    || nodeHeightLong > MAX_FROSTED_NODE_PIXELS
+                    || nodeWidthLong * nodeHeightLong > MAX_FROSTED_NODE_PIXELS) {
+                recordingFailed = true;
+                return false;
+            }
+            int nodeWidth = (int) nodeWidthLong;
+            int nodeHeight = (int) nodeHeightLong;
+            if (!recordingDirty && wallpaperNode.hasDisplayList()
+                    && rootWidth == recordedRootWidth && rootHeight == recordedRootHeight
+                    && left == recordedLeft && top == recordedTop) {
+                return true;
+            }
+
+            boolean recordingEnded = false;
+            try {
+                // The node is larger than the view and is positioned just
+                // outside it. onDraw clips the padded result back to the
+                // rounded control bounds after the blur is applied.
+                wallpaperNode.setPosition(-blurPaddingPx, -blurPaddingPx,
+                        getWidth() + blurPaddingPx, getHeight() + blurPaddingPx);
+                RecordingCanvas recording = wallpaperNode.beginRecording(
+                        nodeWidth, nodeHeight);
+                recording.save();
+                // The backdrop uses the same center-crop math as the root
+                // WallpaperBackdropDrawable. Translating by this view's
+                // actual FrameLayout position samples a padded rectangle
+                // around the control; no screenshot or CPU copy is made.
+                recording.translate(blurPaddingPx - left, blurPaddingPx - top);
+                wallpaperBackdrop.setBounds(0, 0, rootWidth, rootHeight);
+                wallpaperBackdrop.draw(recording);
+                recording.restore();
+                wallpaperNode.endRecording();
+                recordingEnded = true;
+                wallpaperNode.setRenderEffect(RenderEffect.createBlurEffect(
+                        blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP));
+                recordedRootWidth = rootWidth;
+                recordedRootHeight = rootHeight;
+                recordedLeft = left;
+                recordedTop = top;
+                recordingDirty = false;
+                return true;
+            } catch (RuntimeException ignored) {
+                if (!recordingEnded) {
+                    try {
+                        wallpaperNode.endRecording();
+                    } catch (RuntimeException ignoredEnd) {
+                        // The display list is discarded below.
+                    }
+                }
+                wallpaperNode.discardDisplayList();
+                recordingFailed = true;
+                return false;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            boolean drewWallpaper = canvas.isHardwareAccelerated()
+                    && !opaqueFallback && recordWallpaperBackdrop();
+            canvas.save();
+            canvas.clipPath(clipPath);
+            if (drewWallpaper) {
+                canvas.drawRenderNode(wallpaperNode);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(overlayColor);
+                canvas.drawRoundRect(bounds, cornerRadiusPx, cornerRadiusPx, paint);
+            } else {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(fallbackColor);
+                canvas.drawRoundRect(bounds, cornerRadiusPx, cornerRadiusPx, paint);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
+            paint.setColor(edgeColor);
+            float inset = paint.getStrokeWidth() / 2f;
+            edgeBounds.set(bounds.left + inset, bounds.top + inset,
+                    bounds.right - inset, bounds.bottom - inset);
+            canvas.drawRoundRect(edgeBounds, Math.max(0, cornerRadiusPx - inset),
+                    Math.max(0, cornerRadiusPx - inset), paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.restore();
         }
     }
 

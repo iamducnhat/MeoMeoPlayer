@@ -11,9 +11,10 @@
      boots that otherwise force a software bar.
 -->
 <resources>
-    <!-- Pixel is the primary visual reference. Let AdaptiveIconDrawable own
-         one circular mask for package icons and the launcher's legacy wrapper. -->
-    <string name="config_icon_mask" translatable="false">M50,0 A50,50 0 1,1 50,100 A50,50 0 1,1 50,0 Z</string>
+    <!-- Product icon shape: a 22%-radius rounded rectangle. The framework
+         owns this mask for adaptive icons and Home's legacy wrapper alike.
+         This is a MeoMeo design token, not an Apple proprietary icon path. -->
+    <string name="config_icon_mask" translatable="false">M22,0 H78 C90.1503,0 100,9.8497 100,22 V78 C100,90.1503 90.1503,100 78,100 H22 C9.8497,100 0,90.1503 0,78 V22 C0,9.8497 9.8497,0 22,0 Z</string>
 
     <bool name="config_showNavigationBar">false</bool>
 
