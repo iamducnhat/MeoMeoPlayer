@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Build the reviewed gfxstream IOSurface fence-poll candidate off-tree.
+"""Build a reviewed gfxstream IOSurface candidate off-tree.
 
 The normal Android Engine build deliberately does not apply this patch.  This
-helper verifies the exact composed-v3 source preimage, copies only the changed
-translation unit into an external candidate overlay, applies new0017 there,
+helper verifies an explicit, hash-pinned patch stack, copies only the changed
+translation unit into an external candidate overlay, applies the stack there,
 and reuses the existing Ninja compile/link command lines without touching the
-shared source or build trees.
+shared source or build trees.  A single --patch/--provenance pair retains the
+original new0017 behavior; repeated pairs build an ordered follow-up such as
+new0017 -> new0018.
 """
 
 from __future__ import annotations
@@ -201,36 +203,37 @@ def atomic_json(path: Path, record: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def validate_patch(
+def validate_patch_step(
     patch: Path,
     provenance: Path,
     source_root: Path,
     project: str,
-) -> tuple[dict[str, Any], str, str, str, str]:
-    regular(patch, "new0017 patch")
-    regular(provenance, "new0017 provenance")
+    check_shared_preimage: bool = True,
+) -> dict[str, Any]:
+    regular(patch, "candidate patch")
+    regular(provenance, "candidate provenance")
     metadata = json.loads(provenance.read_text(encoding="utf-8"))
     if metadata.get("scope_status") != "prepared_not_applied":
         raise RuntimeError(
-            "new0017 provenance must remain prepared_not_applied before candidate build; "
+            "candidate provenance must remain prepared_not_applied before candidate build; "
             f"got {metadata.get('scope_status')!r}"
         )
     patch_sha = digest(patch)
     expected_patch_sha = metadata.get("patch_sha256")
     if patch_sha != expected_patch_sha:
         raise RuntimeError(
-            f"new0017 patch SHA-256 mismatch: expected {expected_patch_sha}, got {patch_sha}"
+            f"candidate patch SHA-256 mismatch: expected {expected_patch_sha}, got {patch_sha}"
         )
     target = metadata.get("target")
     expected_target = f"{project}/host/meomeo_iosurface_capture.cpp"
     if target != expected_target:
-        raise RuntimeError(f"new0017 target mismatch: expected {expected_target}, got {target!r}")
+        raise RuntimeError(f"candidate target mismatch: expected {expected_target}, got {target!r}")
     preimage = metadata.get("preimage_sha256")
     postimage = metadata.get("postimage_sha256")
     if not isinstance(preimage, str) or len(preimage) != 64:
-        raise RuntimeError("new0017 provenance has no valid preimage SHA-256")
+        raise RuntimeError("candidate provenance has no valid preimage SHA-256")
     if not isinstance(postimage, str) or len(postimage) != 64:
-        raise RuntimeError("new0017 provenance has no valid postimage SHA-256")
+        raise RuntimeError("candidate provenance has no valid postimage SHA-256")
     project_root = source_root / project
     patch_paths: set[str] = set()
     patch_lines = patch.read_text(encoding="utf-8").splitlines()
@@ -242,21 +245,22 @@ def validate_patch(
         old_path = line.split()[1][2:]
         new_path = patch_lines[index + 1].split()[1][2:]
         if old_path != new_path:
-            raise RuntimeError("new0017 changes a path; the candidate contract permits one in-place TU")
+            raise RuntimeError("candidate patch changes a path; the candidate contract permits one in-place TU")
         patch_paths.add(old_path)
     relative_target = "host/meomeo_iosurface_capture.cpp"
     if patch_paths != {relative_target}:
         raise RuntimeError(
-            "new0017 touched paths do not match the bounded candidate target: "
+            "candidate patch touched paths do not match the bounded candidate target: "
             f"{sorted(patch_paths)}"
         )
-    regular(project_root / relative_target, "new0017 source preimage")
-    actual_source_hash = digest(project_root / relative_target)
-    if actual_source_hash != preimage:
-        raise RuntimeError(
-            "shared gfxstream source is not the exact new0017 preimage; "
-            f"expected {preimage}, got {actual_source_hash}"
-        )
+    if check_shared_preimage:
+        regular(project_root / relative_target, "candidate source preimage")
+        actual_source_hash = digest(project_root / relative_target)
+        if actual_source_hash != preimage:
+            raise RuntimeError(
+                "shared gfxstream source is not the exact candidate preimage; "
+                f"expected {preimage}, got {actual_source_hash}"
+            )
     expected_commit = (
         metadata.get("source_checkout", {}).get("baseline_commit")
         or BASELINE_GFXSTREAM_COMMIT
@@ -267,15 +271,72 @@ def validate_patch(
             "gfxstream checkout commit is outside the reviewed baseline: "
             f"expected {expected_commit}, got {actual_commit}"
         )
-    return metadata, patch_sha, preimage, postimage, actual_commit
+    return {
+        "patch": patch,
+        "provenance": provenance,
+        "metadata": metadata,
+        "patch_sha": patch_sha,
+        "preimage_sha": preimage,
+        "postimage_sha": postimage,
+        "actual_commit": actual_commit,
+        "name": patch.name,
+    }
+
+
+def validate_patch_stack(
+    patches: list[Path],
+    provenances: list[Path],
+    source_root: Path,
+    project: str,
+) -> list[dict[str, Any]]:
+    if not patches or len(patches) != len(provenances):
+        raise RuntimeError("candidate patch/provenance arguments must be a non-empty paired stack")
+    steps: list[dict[str, Any]] = []
+    expected_preimage: str | None = None
+    expected_commit: str | None = None
+    project_root = source_root / project
+    # The repository's macOS toolchain invokes /usr/bin/python3 (currently
+    # Python 3.9), where zip(strict=...) is unavailable.  Length equality was
+    # checked above, so ordinary zip is equivalent for this paired stack.
+    for index, (patch, provenance) in enumerate(zip(patches, provenances), start=1):
+        # Only the first stack step consumes the shared checkout.  Follow-up
+        # steps consume the preceding step's postimage in the external
+        # overlay, while the canonical source remains at the original
+        # preimage by design.
+        step = validate_patch_step(
+            patch,
+            provenance,
+            source_root,
+            project,
+            check_shared_preimage=index == 1,
+        )
+        if expected_preimage is not None and step["preimage_sha"] != expected_preimage:
+            raise RuntimeError(
+                f"candidate patch stack step {index} does not consume the previous postimage: "
+                f"expected {expected_preimage}, got {step['preimage_sha']}"
+            )
+        if expected_commit is None:
+            expected_commit = step["actual_commit"]
+        elif step["actual_commit"] != expected_commit:
+            raise RuntimeError(
+                "candidate patch stack steps use different gfxstream checkout commits: "
+                f"{expected_commit} and {step['actual_commit']}"
+            )
+        expected_preimage = step["postimage_sha"]
+        steps.append(step)
+    if digest(project_root / "host/meomeo_iosurface_capture.cpp") != steps[0]["preimage_sha"]:
+        raise RuntimeError("shared gfxstream source changed while validating the candidate patch stack")
+    return steps
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--build-root", type=Path, required=True)
-    parser.add_argument("--patch", type=Path, required=True)
-    parser.add_argument("--provenance", type=Path, required=True)
+    parser.add_argument("--patch", type=Path, action="append", required=True,
+                        help="ordered candidate patch; repeat with --provenance for a stack")
+    parser.add_argument("--provenance", type=Path, action="append", required=True,
+                        help="ordered provenance file paired with --patch")
     parser.add_argument("--candidate-root", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=2)
@@ -283,8 +344,8 @@ def main() -> int:
 
     source_root = args.source_root.resolve()
     build_root = args.build_root.resolve()
-    patch = args.patch.resolve()
-    provenance = args.provenance.resolve()
+    patches = [path.resolve() for path in args.patch]
+    provenances = [path.resolve() for path in args.provenance]
     candidate_root = args.candidate_root
     if candidate_root.is_symlink():
         raise RuntimeError(f"candidate root may not be a symlink: {candidate_root}")
@@ -300,9 +361,25 @@ def main() -> int:
         raise RuntimeError("--jobs must be between 1 and 4")
 
     project = "hardware/google/gfxstream"
-    metadata, patch_sha, preimage_sha, postimage_sha, actual_commit = validate_patch(
-        patch, provenance, source_root, project
-    )
+    patch_steps = validate_patch_stack(patches, provenances, source_root, project)
+    patch_sha = patch_steps[-1]["patch_sha"]
+    preimage_sha = patch_steps[0]["preimage_sha"]
+    postimage_sha = patch_steps[-1]["postimage_sha"]
+    actual_commit = patch_steps[0]["actual_commit"]
+    stack_label = " -> ".join(step["name"] for step in patch_steps)
+    stack_identity = [
+        {
+            "name": step["name"],
+            "path": str(step["patch"]),
+            "sha256": step["patch_sha"],
+            "provenance_path": str(step["provenance"]),
+            "provenance_sha256": digest(step["provenance"]),
+            "target": step["metadata"]["target"],
+            "preimage_sha256": step["preimage_sha"],
+            "postimage_sha256": step["postimage_sha"],
+        }
+        for step in patch_steps
+    ]
     source_project = source_root / project
     source_target = source_project / "host/meomeo_iosurface_capture.cpp"
     baseline_archive = build_root / STATIC_ARCHIVE_RELATIVE
@@ -317,14 +394,25 @@ def main() -> int:
             )
         try:
             existing = json.loads(existing_receipt.read_text(encoding="utf-8"))
+            existing_stack = existing.get("patch_stack")
+            if existing_stack is None and isinstance(existing.get("patch"), dict):
+                legacy = existing["patch"]
+                existing_stack = [{
+                    "name": Path(str(legacy.get("path", ""))).name,
+                    "path": legacy.get("path"),
+                    "sha256": legacy.get("sha256"),
+                    "provenance_path": legacy.get("provenance_path"),
+                    "provenance_sha256": legacy.get("provenance_sha256"),
+                    "target": legacy.get("target"),
+                    "preimage_sha256": legacy.get("preimage_sha256"),
+                    "postimage_sha256": legacy.get("postimage_sha256"),
+                }]
             if (
                 existing.get("status") != "built_candidate_external_incremental"
                 or existing.get("scope_status") != "candidate_only_not_installed"
-                or existing.get("patch", {}).get("sha256") != patch_sha
-                or existing.get("patch", {}).get("preimage_sha256") != preimage_sha
-                or existing.get("patch", {}).get("postimage_sha256") != postimage_sha
+                or existing_stack != stack_identity
             ):
-                raise RuntimeError("candidate receipt identity does not match new0017")
+                raise RuntimeError("candidate receipt identity does not match the requested patch stack")
             artifact_records = [
                 existing["candidate_source"]["target"],
                 existing["build"]["object"]["path"],
@@ -355,10 +443,10 @@ def main() -> int:
     temporary_root = Path(tempfile.mkdtemp(prefix=f".{candidate_root.name}.", dir=parent))
     log_path = temporary_root / "build.log"
     log_path.write_text(
-        "MeoMeoPlayer external new0017 candidate build\n"
+        f"MeoMeoPlayer external candidate patch stack: {stack_label}\n"
         f"shared source: {source_root}\n"
         f"shared build: {build_root}\n"
-        f"patch: {patch}\n",
+        "patches:\n" + "".join(f"  - {step['patch']}\n" for step in patch_steps),
         encoding="utf-8",
     )
     try:
@@ -371,14 +459,37 @@ def main() -> int:
             raise RuntimeError(
                 f"candidate copy changed before patch: expected {preimage_sha}, got {candidate_preimage_sha}"
             )
-        run(
-            ["/usr/bin/git", "-C", str(candidate_project), "apply", "--check", "--whitespace=error", "-p1", str(patch)],
-            output=log_path,
-        )
-        run(
-            ["/usr/bin/git", "-C", str(candidate_project), "apply", "-p1", str(patch)],
-            output=log_path,
-        )
+        for step in patch_steps:
+            run(
+                [
+                    "/usr/bin/git",
+                    "-C",
+                    str(candidate_project),
+                    "apply",
+                    "--check",
+                    "--whitespace=error",
+                    "-p1",
+                    str(step["patch"]),
+                ],
+                output=log_path,
+            )
+            run(
+                [
+                    "/usr/bin/git",
+                    "-C",
+                    str(candidate_project),
+                    "apply",
+                    "-p1",
+                    str(step["patch"]),
+                ],
+                output=log_path,
+            )
+            current_postimage_sha = digest(candidate_target)
+            if current_postimage_sha != step["postimage_sha"]:
+                raise RuntimeError(
+                    f"candidate patch step {step['name']} postimage mismatch: "
+                    f"expected {step['postimage_sha']}, got {current_postimage_sha}"
+                )
         candidate_postimage_sha = digest(candidate_target)
         if candidate_postimage_sha != postimage_sha:
             raise RuntimeError(
@@ -397,12 +508,12 @@ def main() -> int:
         candidate_object.parent.mkdir(parents=True, exist_ok=True)
         compile_tokens = list(compile_tokens)
         compile_tokens[compile_tokens.index(str(source_target))] = str(candidate_target)
-        replace_option(compile_tokens, "-o", str(candidate_object), "new0017 compile")
-        replace_option(compile_tokens, "-MF", str(candidate_depfile), "new0017 compile")
+        replace_option(compile_tokens, "-o", str(candidate_object), f"{stack_label} compile")
+        replace_option(compile_tokens, "-MF", str(candidate_depfile), f"{stack_label} compile")
         if "-MT" in compile_tokens:
-            replace_option(compile_tokens, "-MT", str(candidate_object), "new0017 compile")
+            replace_option(compile_tokens, "-MT", str(candidate_object), f"{stack_label} compile")
         run(compile_tokens, cwd=build_root, output=log_path)
-        regular(candidate_object, "new0017 candidate object")
+        regular(candidate_object, f"{stack_label} candidate object")
         object_arches = architecture(candidate_object)
 
         candidate_archive = temporary_root / "artifacts" / STATIC_ARCHIVE_RELATIVE
@@ -420,7 +531,7 @@ def main() -> int:
         run([ar_path, "-d", str(candidate_archive), TARGET_MEMBER], output=log_path)
         run([ar_path, "q", str(candidate_archive), str(candidate_object)], output=log_path)
         run([ranlib_path, str(candidate_archive)], output=log_path)
-        regular(candidate_archive, "new0017 candidate static archive")
+        regular(candidate_archive, f"{stack_label} candidate static archive")
 
         link_commands = command_output(
             [str(ninja), "-C", str(build_root), "-t", "commands", str(DYLIB_RELATIVE)]
@@ -429,15 +540,15 @@ def main() -> int:
         link_tokens = list(link_tokens)
         candidate_dylib = temporary_root / "artifacts" / DYLIB_RELATIVE
         candidate_dylib.parent.mkdir(parents=True, exist_ok=True)
-        replace_option(link_tokens, "-o", str(candidate_dylib), "new0017 link")
+        replace_option(link_tokens, "-o", str(candidate_dylib), f"{stack_label} link")
         static_token = str(STATIC_ARCHIVE_RELATIVE)
         if static_token not in link_tokens:
             raise RuntimeError(
-                f"new0017 link command has no {static_token} input"
+                f"{stack_label} link command has no {static_token} input"
             )
         link_tokens[link_tokens.index(static_token)] = str(candidate_archive)
         run(link_tokens, cwd=build_root, output=log_path)
-        regular(candidate_dylib, "new0017 candidate gfxstream dylib")
+        regular(candidate_dylib, f"{stack_label} candidate gfxstream dylib")
         dylib_arches = architecture(candidate_dylib)
         dylib_file_description = file_description(candidate_dylib)
 
@@ -451,19 +562,15 @@ def main() -> int:
             return str(final_root / path.relative_to(temporary_root))
 
         record: dict[str, Any] = {
-            "schema": "meomeoplayer.android-engine.iosurface-new0017-candidate-build.v1",
+            "schema": (
+                "meomeoplayer.android-engine.iosurface-new0017-candidate-build.v1"
+                if len(patch_steps) == 1
+                else "meomeoplayer.android-engine.iosurface-patch-stack-candidate-build.v1"
+            ),
             "status": "built_candidate_external_incremental",
             "scope_status": "candidate_only_not_installed",
             "generated_at": recorded_at,
-            "patch": {
-                "path": str(patch),
-                "sha256": patch_sha,
-                "provenance_path": str(provenance),
-                "provenance_sha256": digest(provenance),
-                "target": f"{project}/host/meomeo_iosurface_capture.cpp",
-                "preimage_sha256": preimage_sha,
-                "postimage_sha256": postimage_sha,
-            },
+            "patch_stack": stack_identity,
             "source_checkout": {
                 "root": str(source_root),
                 "project": project,
@@ -521,12 +628,15 @@ def main() -> int:
             },
             "candidate_root": str(final_root),
             "limitations": [
-                "This is a bounded external incremental gfxstream candidate, not a production install.",
+                f"This is a bounded external incremental gfxstream candidate ({stack_label}), not a production install.",
                 "The shared source and existing build output were not modified.",
                 "The full darwin_aarch64 release graph and runtime/long-soak GPU test remain pending.",
                 "No software or CPU rendering fallback was enabled.",
             ],
         }
+        if len(patch_steps) == 1:
+            # Preserve the original receipt shape for existing new0017 callers.
+            record["patch"] = stack_identity[0]
         os.replace(temporary_root, candidate_root)
         atomic_json(candidate_root / "candidate-receipt.json", record)
         atomic_json(args.receipt, record)

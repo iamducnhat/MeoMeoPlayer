@@ -1,0 +1,17 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -859,7 +859,13 @@
+     }
+ 
+     bool attachSlotStorageLocked(Slot& slot, SlotStorage& storage, bool bumpGeneration) {
+-        if (storage.surface == nullptr || storage.pbuffer == EGL_NO_SURFACE ||
++        // Recheck the process-level fatal gate while the caller still holds
++        // m_mutex.  createSlotStorage() can race a worker quarantine between
++        // its preallocation check and this attachment point; an unsubmitted
++        // replacement must be rejected and destroyed by the caller outside
++        // the capture lock rather than becoming reachable from the slot ring.
++        if (sTransportQuarantined.load(std::memory_order_acquire) ||
++            storage.surface == nullptr || storage.pbuffer == EGL_NO_SURFACE ||
+             storage.allocatedBytes == 0 ||
+             m_residentBytes > kMaxResidentBytes - storage.allocatedBytes) {
+             return false;

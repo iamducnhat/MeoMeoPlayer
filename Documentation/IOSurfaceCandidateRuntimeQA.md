@@ -1,89 +1,163 @@
-# IOSurface `new0017` candidate runtime QA
+# IOSurface `new0018r1` candidate runtime QA
 
-This document describes the isolated QA path for the private `new0017`
-gfxstream candidate prepared on 21 October 2026. It is an execution
-procedure, not a production rollout approval.
+This document is the bounded QA procedure for the external Host-GPU
+IOSurface candidate stack. It records what has been built, what still needs a
+fresh guest run, and the evidence required before any managed system is
+installed. It is not a production rollout approval.
 
-## Candidate identity
+## Current status
 
-The staged package is:
+The candidate stack is applied in a private copy of the gfxstream source while
+the shared checkout, canonical package, VM instances, and normal rendering
+path remain unchanged:
 
-```text
-~/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261021/iosurface-transport/private-iosurface-fence-poll-lock-scope-new0017.meomeosystem
-```
-
-Its release ID is
-`meomeo-android-iosurface-new0017-candidate-20261021`. The package binds:
-
-| Item | SHA-256 |
+| Item | Verified state |
 | --- | --- |
-| candidate `system.json` | `1861dfa0edf5a1acbe1fe24e761c85a3c236c7c8c3c1ca9a8b116f396217601c` |
-| candidate `emulator/lib64/libgfxstream_backend.dylib` | `c1383347a9ef33d987b7e5544d35d94332151d061e654fb9285b1ec89d294c60` |
-| candidate host provenance | `63b6cb230edb16bf0f66866d677202543c105f2b57bd6008ec74170c6f8f04f5` |
-| candidate delta receipt | `87d2da01a576fc27ad440582ad5d04acb000037093d511a58aa4cd568b97bb65` |
+| Patch stack | `new0017` fence-poll lock scope → `new0018` producer lifetime → `new0018r1` quarantine attach gate |
+| Build receipt status | `built_candidate_external_incremental` |
+| Scope status | `candidate_only_not_installed` |
+| Architecture | arm64 |
+| Full release graph | `false` |
+| Install | `false` |
+| Runtime launch | `false` |
+| Software or CPU rendering fallback | `false` |
+| Runtime/long-soak QA | **Pending** |
 
-The candidate backend is an arm64 Mach-O dylib with a valid existing ad-hoc
-linker signature. The packager does not resign it because resigning would
-change the bound candidate digest.
+These values come from the [new0018r1 build receipt](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate-build-receipt-v2.json).
+The receipt is the authoritative status for this candidate; the receipt's
+candidate output directory is intentionally not reproduced in this document.
 
-The canonical installed package remains separate:
+The candidate translation unit compiled for arm64 and the external backend
+linked and passed strict code-signature verification. The final candidate
+backend digest is recorded in the receipt as
+`37b22e3e5770e60faa1b98d8ba8d49e23e0d527d9472afb1a68de646367acd3c`.
+The applied candidate source post-image is
+`d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1`.
+Those facts establish a build artifact, not a booted Android runtime or a
+stable visible frame stream.
 
-```text
-~/Library/Application Support/MeoMeoPlayer/Systems/MeoMeoAndroid.meomeosystem
-```
+The reviewed patch identities bound into the receipt are:
 
-The canonical verification values observed while staging the candidate were:
+| Patch | SHA-256 |
+| --- | --- |
+| `new0017-iosurface-fence-poll-lock-scope.patch` | `f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909` |
+| `new0018-iosurface-producer-lifetime.patch` | `befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82` |
+| `new0018r1-iosurface-quarantine-attach-gate.patch` | `1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf` |
 
-```text
-system.json                                  284b6958ebfc9ef1b9701cfec641395b0865026626e79d2645c6def4a52a5cec
-emulator/lib64/libgfxstream_backend.dylib    5b330f0b17bdcc0b1043f3d5ada5ad3975fd13198603be212d7f1927acb8a8bc
-provenance/host/managed-host-provenance.json 65ad870242b12aa6f82cec5dc51737923d4af65933d29bc603feffd231ddded3
-```
+The patch and its review record are [new0018r1 provenance](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.provenance.json).
+The stack is intentionally candidate-only: the provenance records
+`prepared_not_applied`, `installed=false`, `runtime_launched=false`, and no
+VM modification.
 
-Do not replace, install, or edit that package for candidate QA.
+## What `new0018r1` changes
 
-## Required safety state
+The final delta protects the attach point after the producer-lifetime changes
+in `new0018`. Under the transport mutex it rechecks the process quarantine
+gate immediately before newly allocated IOSurface/pbuffer storage is
+published to a slot. If the gate is set, the replacement remains caller-owned
+and is destroyed only after leaving the mutex. Existing slot storage,
+quarantined storage, and fences whose GPU lifetime is unproven are left alone.
 
-The D53 instance must be stopped before the clone run. The validator checks
-this by scanning the process list and fails closed if a process refers to the
-source instance. The current instance must be allowed to shut down normally;
-do not kill it just to start this procedure. The source instance directory is:
+`new0018` supplies the underlying producer ownership rule: a slot remains
+producer-owned throughout submit; resize, ABANDON, expiry, peer death, new
+requests, and teardown cannot recycle it while that operation is in flight.
+An unverified EGL result is fail-closed: the fence and matching storage are
+quarantined, new requests and allocations are rejected, and unsafe context or
+surface destruction is skipped until process cleanup. The display path stays
+GPU-resident and does not add CPU pixel readback or a software renderer. See
+the [new0018 provenance](../NativeRuntime/AndroidEngine/patches/new0018-iosurface-producer-lifetime.provenance.json)
+for the ownership and failure-path record.
 
-```text
-~/Library/Application Support/MeoMeoPlayer/Runtime/instances/D53B5E9D-2953-4C9F-AAB0-2B74824B9E73
-```
+The stack remains bounded by the existing three-slot producer ring. A
+quarantined slot is retained rather than recycled, and the process-level gate
+prevents repeated reinitialisation from allocating an unbounded retired pool.
+This is a fail-stop safety boundary; it is not a recovery claim.
 
-The run output must be a new, empty path outside `Documents`, for example:
+The known shutdown limitation remains deliberate: an `EGL_FOREVER` wait, or a
+driver call that never returns, can still block transport teardown. The
+candidate does not replace that wait with a timeout, destroy an unverified
+fence, or switch to software rendering. A runtime test must record this as a
+bounded failure if it occurs.
+
+## Build the external candidate
+
+Run this from the repository root after the Android Engine checkout and its
+pinned toolchain have been prepared:
 
 ```sh
-RUN_ROOT="$HOME/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261021/iosurface-transport/qa-new0017-$(date +%Y%m%d-%H%M%S)"
+./Scripts/build-android-engine.sh \
+  --iosurface-quarantine-candidate \
+  --jobs 2
 ```
 
-For `--preflight-only`, `--output` is a report file rather than a run
-directory; use a separate path such as
-`PREFLIGHT_REPORT=.../preflight-new0017-<timestamp>.json`. Never reuse a failed
-run directory or a preflight report path. The validator intentionally requires
-create-only output paths.
+The [build helper](../Scripts/build-android-engine.sh) accepts this action and
+passes the three reviewed patch/provenance pairs to
+`build-iosurface-candidate.py`. It performs an external incremental build and
+does not install, launch, mutate the shared source/build tree, or enable a
+software fallback. The helper's `--jobs` range is 1–4; `2` is the reproducible
+bounded setting used by the checked receipt.
 
-## Candidate launch command
+Before using a newly generated receipt for packaging, check that its status is
+`built_candidate_external_incremental`, its scope is
+`candidate_only_not_installed`, and its build fields still report
+`full_release_build=false`, `install=false`, `runtime_launch=false`, and
+`software_rendering_fallback=false`.
 
-Before a booting run, prepare these operator-owned inputs:
+## Derive a patch-stack managed-system package
+
+Packaging is a separate create-only step. The derivation helper accepts the
+actual receipt, staged backend, and protected base package; it does not accept
+an arbitrary patch-list flag and it never installs or starts a VM. Set each
+path to an operator-owned absolute path outside the repository's tracked
+source tree:
 
 ```sh
-BASE_SYSTEM="$HOME/Library/Application Support/MeoMeoPlayer/Systems/MeoMeoAndroid.meomeosystem"
-CANDIDATE_SYSTEM="$HOME/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261021/iosurface-transport/private-iosurface-fence-poll-lock-scope-new0017.meomeosystem"
-D53_INSTANCE="$HOME/Library/Application Support/MeoMeoPlayer/Runtime/instances/D53B5E9D-2953-4C9F-AAB0-2B74824B9E73"
+BASE_SYSTEM="${BASE_SYSTEM:?set the protected base .meomeosystem path}"
+STAGED_BACKEND="${STAGED_BACKEND:?set the final staged arm64 libgfxstream_backend.dylib path}"
+CANDIDATE_RECEIPT="${CANDIDATE_RECEIPT:?set the new0018r1 build receipt path}"
+PATCH_STACK_OUTPUT="${PATCH_STACK_OUTPUT:?set a new absolute output path outside Documents}"
+CANDIDATE_BACKEND_SHA256="${CANDIDATE_BACKEND_SHA256:?set the 64-hex staged backend digest}"
+
+python3 Scripts/derive-iosurface-candidate-system.py \
+  --base-system "$BASE_SYSTEM" \
+  --staged-backend "$STAGED_BACKEND" \
+  --candidate-receipt "$CANDIDATE_RECEIPT" \
+  --output "$PATCH_STACK_OUTPUT" \
+  --release-id "meomeo-android-iosurface-new0018r1-patch-stack-candidate" \
+  --candidate-prefix "new0018r1-iosurface-quarantine-attach-gate-candidate" \
+  --candidate-package-schema \
+    meomeoplayer.android-engine.iosurface-patch-stack-candidate-package.v1 \
+  --expected-backend-sha256 "$CANDIDATE_BACKEND_SHA256"
+```
+
+The helper verifies the approved three-patch stack, the source post-image, the
+receipt schema, and the staged backend digest. Its output is a new candidate
+package only. Keep the base package and every canonical instance untouched.
+
+## Fresh runtime QA inputs
+
+The runtime validator must operate on a stopped disposable clone. It must not
+be pointed at an active or canonical instance. Use placeholders below rather
+than copying private package, VM, certificate, or Google-bundle paths into
+this document:
+
+```sh
+BASE_SYSTEM="/absolute/path/to/protected/base-system.meomeosystem"
+CANDIDATE_SYSTEM="/absolute/path/to/new0018r1-candidate.meomeosystem"
+D53_INSTANCE="/absolute/path/to/stopped-source-instance"
 GMS_BUNDLE="/absolute/path/to/validated-gms-bundle"
-FRESH_BOOT_PROOF="/absolute/path/to/passed-candidate-native-lifecycle-proof.json"
-BASELINE_RUNTIME="/absolute/path/to/d53-runtime-app-baseline.json"
+FRESH_BOOT_PROOF="/absolute/path/to/independent-fresh-boot-proof.json"
+BASELINE_RUNTIME="/absolute/path/to/live-runtime-baseline.json"
 APKSIGNER="/absolute/path/to/apksigner"
 PLATFORM_CERT_SHA256="<64-lowercase-hex-platform-certificate-digest>"
-RUN_ROOT="$HOME/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261021/iosurface-transport/qa-new0017-$(date +%Y%m%d-%H%M%S)"
-PREFLIGHT_REPORT="$HOME/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261021/iosurface-transport/preflight-new0017-$(date +%Y%m%d-%H%M%S).json"
+RUN_ROOT="/absolute/path/to/new-empty-output/qa-new0018r1-<timestamp>"
+PREFLIGHT_REPORT="/absolute/path/to/new-output/preflight-new0018r1-<timestamp>.json"
 ```
 
-Run the validator with the candidate package in both `--candidate-system` and
-`--host-system`:
+The candidate package is supplied as both candidate and host system so the
+cloned managed runtime loads the candidate Host-GPU backend. The source
+instance must be stopped normally before the validator is invoked. Use fresh,
+unused ports owned by the run:
 
 ```sh
 MEOMEOPLAYER_IOSURFACE=1 \
@@ -105,55 +179,17 @@ python3 Scripts/validate-managed-guest-upgrade-clone.py \
   --adb-server-port 5064
 ```
 
-The two package arguments have different roles. `--candidate-system` is the
-exact artifact whose guest tree is staged and whose manifest is bound into the
-fresh-boot proof. `--host-system` is the protected package cloned as the host
-runtime. Supplying the candidate for both is the validator's explicit combined
-host+guest path; it is what makes the cloned QEMU load the candidate
-`libgfxstream_backend.dylib`. Supplying the canonical package as
-`--host-system` would run the old backend and would not test `new0017`.
+`MEOMEOPLAYER_IOSURFACE=1` is the explicit candidate QA override. The
+graphics argument remains `-gpu host`; there is no software-rendering
+fallback. The validator creates an APFS clone, stages candidate guest files,
+uses run-owned ports, and removes run-owned processes before writing its
+report. It does not authorize promotion.
 
-The helper performs an APFS copy-on-write clone of the candidate package and
-the stopped D53 instance. It stages candidate guest files into the package
-clone, deliberately skips candidate `userdata.img`, rebases only clone-owned
-qcow2 headers when necessary, and launches the clone with `-gpu host`. It never
-writes the canonical package or the source instance. It uses private console,
-gRPC, and ADB-server ports and removes the run-owned processes before writing
-`validation-report.json`.
-
-`MEOMEOPLAYER_IOSURFACE=1` is intentionally explicit for this candidate. The
-candidate host provenance changes the inherited production IOSurface layer to
-`production_rollout_accepted=false`; the normal app path therefore remains
-fail-closed. The validator copies its parent environment into the QEMU child,
-and the managed runtime turns this override into a fresh per-launch
-`MEOMEOPLAYER_IOSURFACE_SERVICE` namespace. The graphics argument remains
-`-gpu host`; there is no software-rendering fallback in this path.
-
-## Fresh-boot prerequisite
-
-`--fresh-boot-proof` must be an independently captured, passed candidate
-runtime proof. Do not create a JSON file by hand. It must bind the exact
-candidate package path and manifest digest, show the Host GPU/ANGLE/Metal
-renderer, nonzero frame progress, root and Play Store continuity, clean exit,
-and canonical immutability. A native lifecycle proof must cover at least the
-validator's 900-second workload. A short boot screenshot, a package file hash,
-or the candidate build receipt is not a fresh-boot proof.
-
-The runtime baseline must be captured from live D53 before shutdown and must
-contain the exact active APK paths, version codes, hashes, platform
-certificates, and v3 verification for Play Store, GMS, and GSF. The candidate
-package's prebaked GMS digest is checked separately. The GMS bundle and
-platform certificate digest are operator inputs and must come from their
-existing validated receipts.
-
-The existing QEMU-focused `Scripts/full-guest-shutdown-regression.py` receipt
-must not be relabeled as proof for this backend: that helper owns a separate
-QEMU derivation path. The fresh proof for this package must name this exact
-candidate and run with the explicit IOSurface override, or be produced by the
-native lifecycle harness after it is given this candidate package as its
-managed-system input.
-
-If a required proof is not available, run only the non-boot preflight first:
+If the independent fresh-boot proof is not ready, run only the offline
+preflight. The preflight checks package family, source identity, image
+digests, root protocol, Google-services continuity, candidate binding, and
+source paths; it does not boot Android, prove root, prove Play Store, or prove
+GPU frames:
 
 ```sh
 python3 Scripts/validate-managed-guest-upgrade-clone.py \
@@ -167,45 +203,68 @@ python3 Scripts/validate-managed-guest-upgrade-clone.py \
   --platform-cert-sha256 "$PLATFORM_CERT_SHA256"
 ```
 
-The preflight validates package family, source identity, image digests, root
-protocol, GMS continuity, candidate host/guest binding, and source paths. It
-does not boot Android, test Play Store, prove root at runtime, or prove GPU
-frames.
+## Evidence gates
 
-## Acceptance boundary
+Do not mark the candidate accepted until a new runtime report binds the exact
+candidate package and shows all of the following:
 
-This candidate is deliberately `candidate_only_not_installed`:
+1. Android boots from a fresh disposable clone with `-gpu host` and the
+   ANGLE/Metal Host-GPU renderer selected.
+2. The native IOSurface transport publishes progressing frames without CPU
+   pixel readback, software fallback, fence-lifetime failures, or an unsafe
+   slot recycle.
+3. The guest remains functional through Home, navigation, notifications,
+   Quick Settings, application launch, root consent, Play Store, GMS/GSF, and
+   Liên Quân package continuity where those checks are part of the run.
+4. Resize, visibility changes, reconnect, ABANDON/ACK, and clean shutdown do
+   not reuse a producer-owned surface or destroy an unverified fence.
+5. The run exits cleanly, can be started again, and leaves the protected base
+   package and source instance unchanged.
+6. A bounded foreground/visibility-aware soak records frame arrival,
+   presentation, fence, lease, and memory counters separately. A draw-entry
+   rate, callback rate, or synthetic workload rate must not be reported as
+   game FPS, panel refresh, physical scanout, or a 240 FPS guarantee.
 
-* `new0017` is an external incremental gfxstream build that recompiles and
-  links the changed translation unit against the existing native graph.
-* The receipt records `full_release_build=false`, `runtime_launch=false`, and
-  `install=false`; it also records no software or CPU fallback.
-* The candidate package is not production-accepted and must not be adopted by
-  the normal instance launcher merely because `system-verify` succeeds.
+The [display-performance record](DisplayPerformance.md) defines the visibility
+and presentation measurement boundary. In particular, a callback or receive
+counter is not proof that a frame reached a visible drawable, and diagnostic
+readback must remain outside native transport timing.
 
-Before a production swap, the same source revision must have a reproducible
-full Darwin arm64 release graph, a fresh candidate lifecycle/Host GPU proof,
-pixel and frame-progress evidence, root/Play continuity, clean shutdown and
-restart evidence, and a longer soak. Only then may the existing stopped-instance
-backup and guarded managed-system adoption path be used. This document does
-not authorize that swap.
+## Predecessor `new0017` soak evidence
 
-## Reproducibility gaps carried by the previous engine receipt
+The bounded predecessor run supplied for this QA sequence covered **620.47 s
+(about ten minutes)**, issued **207 ADB commands**, recorded **0 ADB command
+timeouts**, and recorded **0 CPU-readback fence failures**. Visibility was
+variable during that run. Therefore it is useful as a stability predecessor,
+but it is not a controlled continuously visible-window measurement and does
+not establish 240 FPS, 240 Hz scanout, or game FPS.
 
-The `new0016` receipt is useful provenance, but it does not establish a
-reproducible full engine release. Its recorded build was `clean=false` and an
-incremental Ninja invocation for only `gfxstream_backend_static` and
-`lib64/libgfxstream_backend.dylib`, with ten candidate translation units. The
-receipt also records `installed_or_launched=false`, `runtime_launch=false`, and
-`install=false`. The source freeze and the 27-file composed freeze identify
-inputs; they do not replace a complete dependency graph, toolchain lock, and
-all-output release receipt.
+Those numbers describe the predecessor run only; they are not a runtime result
+for `new0018` or `new0018r1`. The repository's
+[display-performance record](DisplayPerformance.md) documents the required
+visibility/presentation distinctions and the limits on interpreting earlier
+soaks. The raw private run artifact is not duplicated here.
 
-The receipt names Xcode 26.6 with the macOS 26.5 SDK, while this repository's
-host product targets macOS 27.0. There is no evidence in that receipt of a
-clean rebuild under the macOS 27 SDK, a complete `darwin-aarch64` emulator
-release graph, re-signed/verified transitive host outputs, or a package-level
-reproduction from source. It also has no runtime pixel gate, long Host GPU
-soak, root/Play continuity proof, or clean restart evidence for the new
-backend. `new0017` deliberately preserves these limitations and is therefore
-staged as a candidate only.
+## Acceptance boundary and known limits
+
+The new0018r1 receipt is the current stopping point:
+
+* the arm64 external candidate was built and linked;
+* the three patch identities and source post-image are bound by the receipt
+  and [new0018r1 provenance](../NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.provenance.json);
+* the shared source/build/install trees were not modified;
+* the candidate has not been installed, launched, or proven in a VM;
+* the full Darwin arm64 release graph, fresh boot, frame/pixel gate, root/Play
+  continuity, reconnect/resize, clean restart, and long Host-GPU soak remain
+  pending.
+
+The attach gate is defensive and bounded. If the producer cannot prove fence
+completion or slot identity, it stops the transport and retains the affected
+fence/storage rather than risking reuse. Up to the existing three-slot ring
+may remain quarantined until process cleanup. The `EGL_FOREVER` shutdown wait
+limitation remains; a driver hang can still prevent teardown. Neither case is
+resolved by switching to software rendering.
+
+Promotion requires a separate reviewed acceptance receipt and an explicit
+managed-system adoption step. A successful preflight, package hash, source
+compile, or candidate dylib signature alone is insufficient.

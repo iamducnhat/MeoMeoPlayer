@@ -354,6 +354,8 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
 
         var instance = fixture.instance
         instance.configuration.displayDPI = 72
+        instance.configuration.displayWidth = 320
+        instance.configuration.displayHeight = 240
         try await fixture.runtime.prepare(
             instance: instance,
             sdk: fixture.sdk,
@@ -366,6 +368,9 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         let config = try String(contentsOf: configURL, encoding: .utf8)
         XCTAssertTrue(config.contains("hw.lcd.density=72\n"),
                       "The runtime must not silently replace the supported 72 DPI setting with 120 DPI.")
+        XCTAssertTrue(config.contains("hw.lcd.width=320\n"))
+        XCTAssertTrue(config.contains("hw.lcd.height=240\n"),
+                      "A validated 240px display height must not silently become 320px in the AVD.")
         XCTAssertTrue(config.contains("hw.mainKeys=yes\n"),
                       "The managed guest uses the player's physical Back/Home/Recent controls.")
         XCTAssertTrue(config.contains("hw.device.name=meomeo_rectangular\n"),

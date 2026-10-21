@@ -36,7 +36,9 @@ from typing import Any, NoReturn
 SYSTEM_SCHEMA = "meomeoplayer.managed-android-system.v1"
 HOST_SCHEMA = "meomeoplayer.managed-android-host-provenance.v1"
 CANDIDATE_RECEIPT_SCHEMA = "meomeoplayer.android-engine.iosurface-new0017-candidate-build.v1"
+PATCH_STACK_RECEIPT_SCHEMA = "meomeoplayer.android-engine.iosurface-patch-stack-candidate-build.v1"
 CANDIDATE_PACKAGE_SCHEMA = "meomeoplayer.android-engine.iosurface-new0017-candidate-package.v1"
+PATCH_STACK_PACKAGE_SCHEMA = "meomeoplayer.android-engine.iosurface-patch-stack-candidate-package.v1"
 CANDIDATE_HOST_SCHEMA = "meomeoplayer.managed-android-host-iosurface-candidate.v1"
 BACKEND_RELATIVE = "emulator/lib64/libgfxstream_backend.dylib"
 HOST_RELATIVE = "provenance/host/managed-host-provenance.json"
@@ -44,7 +46,50 @@ CANDIDATE_RECEIPT_RELATIVE = "provenance/host/new0017-iosurface-candidate-receip
 CANDIDATE_DELTA_RELATIVE = "provenance/host/new0017-iosurface-candidate-delta.json"
 HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 RELEASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,255}$")
+PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")
 MAX_INVENTORY = 100_000
+
+# The packager is intentionally stricter than the build helper.  It accepts
+# only the reviewed patch stacks below when every patch identity and source
+# hash matches.  This keeps a caller from turning an arbitrary external dylib
+# receipt into a package merely by choosing the patch-stack schema.
+APPROVED_PATCH_STACKS = (
+  (
+    {
+        "name": "new0017-iosurface-fence-poll-lock-scope.patch",
+        "sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909",
+        "preimage_sha256": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c",
+        "postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+    },
+    {
+        "name": "new0018-iosurface-producer-lifetime.patch",
+        "sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82",
+        "preimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+        "postimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+    },
+  ),
+  (
+    {
+        "name": "new0017-iosurface-fence-poll-lock-scope.patch",
+        "sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909",
+        "preimage_sha256": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c",
+        "postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+    },
+    {
+        "name": "new0018-iosurface-producer-lifetime.patch",
+        "sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82",
+        "preimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+        "postimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+    },
+    {
+        "name": "new0018r1-iosurface-quarantine-attach-gate.patch",
+        "sha256": "1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf",
+        "preimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+        "postimage_sha256": "d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1",
+    },
+  ),
+)
+APPROVED_PATCH_STACK = APPROVED_PATCH_STACKS[0]
 
 
 class CandidateError(RuntimeError):
@@ -254,10 +299,19 @@ def run_codesign(path: Path, label: str) -> dict[str, str]:
     }
 
 
-def validate_receipt(receipt_path: Path, staged_backend: Path, base_backend_sha: str, expected_backend_sha: str) -> tuple[dict[str, Any], dict[str, str]]:
-    receipt = read_json(receipt_path, "new0017 candidate receipt")
-    if receipt.get("schema") != CANDIDATE_RECEIPT_SCHEMA:
-        fail(f"candidate receipt schema is not {CANDIDATE_RECEIPT_SCHEMA}")
+def validate_receipt(
+    receipt_path: Path,
+    staged_backend: Path,
+    base_backend_sha: str,
+    expected_backend_sha: str,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    receipt = read_json(receipt_path, "IOSurface candidate receipt")
+    receipt_schema = receipt.get("schema")
+    if receipt_schema not in {CANDIDATE_RECEIPT_SCHEMA, PATCH_STACK_RECEIPT_SCHEMA}:
+        fail(
+            "candidate receipt schema is not an approved candidate build schema: "
+            f"{receipt_schema!r}"
+        )
     if receipt.get("status") != "built_candidate_external_incremental":
         fail("candidate receipt status is not an external incremental build")
     if receipt.get("scope_status") != "candidate_only_not_installed":
@@ -286,12 +340,58 @@ def validate_receipt(receipt_path: Path, staged_backend: Path, base_backend_sha:
     candidate_source = receipt.get("candidate_source")
     if not isinstance(candidate_source, dict):
         fail("candidate receipt has no candidate_source record")
-    require_hash(candidate_source.get("target_sha256"), "candidate source target_sha256")
-    require_hash(candidate_source.get("target_sha256_before_apply"), "candidate source target_sha256_before_apply")
-    patch = receipt.get("patch")
-    if not isinstance(patch, dict):
-        fail("candidate receipt has no patch record")
-    require_hash(patch.get("sha256"), "candidate patch sha256")
+    candidate_source_hash = require_hash(
+        candidate_source.get("target_sha256"), "candidate source target_sha256"
+    )
+    require_hash(
+        candidate_source.get("target_sha256_before_apply"),
+        "candidate source target_sha256_before_apply",
+    )
+    if receipt_schema == CANDIDATE_RECEIPT_SCHEMA:
+        patch = receipt.get("patch")
+        if not isinstance(patch, dict):
+            fail("candidate receipt has no patch record")
+        require_hash(patch.get("sha256"), "candidate patch sha256")
+    else:
+        patch_stack = receipt.get("patch_stack")
+        approved_stack = None
+        if isinstance(patch_stack, list):
+            for candidate_stack in APPROVED_PATCH_STACKS:
+                if len(patch_stack) == len(candidate_stack):
+                    approved_stack = candidate_stack
+                    break
+        if approved_stack is None:
+            fail("candidate receipt patch_stack is not an approved reviewed stack")
+        previous_postimage: str | None = None
+        # The macOS build contract invokes /usr/bin/python3 (Python 3.9),
+        # which does not provide zip(strict=...).  Stack length was checked
+        # above, so ordinary zip is equivalent for the selected stack.
+        for index, (actual, expected) in enumerate(
+            zip(patch_stack, approved_stack), start=1
+        ):
+            if not isinstance(actual, dict):
+                fail(f"candidate receipt patch_stack step {index} is not an object")
+            actual_name = Path(str(actual.get("path", actual.get("name", "")))).name
+            if actual_name != expected["name"]:
+                fail(
+                    f"candidate receipt patch_stack step {index} has unexpected patch: "
+                    f"{actual_name!r}"
+                )
+            actual_hashes = {
+                key: require_hash(actual.get(key), f"candidate patch_stack step {index} {key}")
+                for key in ("sha256", "preimage_sha256", "postimage_sha256")
+            }
+            for key, actual_hash in actual_hashes.items():
+                if actual_hash != expected[key]:
+                    fail(
+                        f"candidate receipt patch_stack step {index} {key} is not the reviewed value: "
+                        f"{actual_hash} != {expected[key]}"
+                    )
+            if previous_postimage is not None and actual_hashes["preimage_sha256"] != previous_postimage:
+                fail(f"candidate receipt patch_stack step {index} breaks the source hash chain")
+            previous_postimage = actual_hashes["postimage_sha256"]
+        if candidate_source_hash != approved_stack[-1]["postimage_sha256"]:
+            fail("candidate source does not match the reviewed patch-stack postimage")
     signature = run_codesign(staged_backend, "candidate gfxstream backend")
     return receipt, signature
 
@@ -306,11 +406,16 @@ def apfs_clone(base: Path, staging: Path) -> None:
     directory(staging, "APFS clone")
 
 
-def verify_changed_paths(base_entries: list[dict[str, Any]], candidate_entries: list[dict[str, Any]]) -> None:
+def verify_changed_paths(
+    base_entries: list[dict[str, Any]],
+    candidate_entries: list[dict[str, Any]],
+    candidate_receipt_relative: str,
+    candidate_delta_relative: str,
+) -> None:
     base_map = entry_map(base_entries)
     candidate_map = entry_map(candidate_entries)
     allowed_changed = {BACKEND_RELATIVE, HOST_RELATIVE}
-    allowed_added = {CANDIDATE_RECEIPT_RELATIVE, CANDIDATE_DELTA_RELATIVE}
+    allowed_added = {candidate_receipt_relative, candidate_delta_relative}
     missing = sorted(set(base_map) - set(candidate_map))
     if missing:
         fail(f"candidate lost baseline inventory entries: {missing[:5]}")
@@ -329,6 +434,11 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
     staged_backend = absolute(args.staged_backend, "staged backend")
     receipt_path = absolute(args.candidate_receipt, "candidate receipt")
     output = absolute(args.output, "candidate output")
+    if not PREFIX_RE.fullmatch(args.candidate_prefix):
+        fail(f"candidate prefix contains unsafe characters: {args.candidate_prefix!r}")
+    candidate_receipt_relative = f"provenance/host/{args.candidate_prefix}-receipt.json"
+    candidate_delta_relative = f"provenance/host/{args.candidate_prefix}-delta.json"
+    candidate_package_schema = args.candidate_package_schema
     if not RELEASE_RE.fullmatch(args.release_id):
         fail(f"release ID contains unsafe characters: {args.release_id!r}")
     directory(base, "base managed system")
@@ -353,7 +463,34 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
     if base_backend_sha != require_hash(base_entry.get("sha256"), "base backend inventory"):
         fail("base backend hash does not match system.json")
     expected_backend_sha = require_hash(args.expected_backend_sha256, "expected candidate backend hash")
-    receipt, signature = validate_receipt(receipt_path, staged_backend, base_backend_sha, expected_backend_sha)
+    receipt, signature = validate_receipt(
+        receipt_path, staged_backend, base_backend_sha, expected_backend_sha
+    )
+    receipt_patch_stack = receipt.get("patch_stack")
+    if isinstance(receipt_patch_stack, list):
+        if not receipt_patch_stack or not isinstance(receipt_patch_stack[-1], dict):
+            fail("candidate receipt patch_stack has no final patch record")
+        receipt_patch_sha = require_hash(
+            receipt_patch_stack[-1].get("sha256"), "final candidate patch sha256"
+        )
+    else:
+        receipt_patch = receipt.get("patch")
+        if not isinstance(receipt_patch, dict):
+            fail("candidate receipt has no patch record")
+        receipt_patch_sha = require_hash(
+            receipt_patch.get("sha256"), "candidate patch sha256"
+        )
+    if receipt.get("schema") == PATCH_STACK_RECEIPT_SCHEMA:
+        if candidate_package_schema != PATCH_STACK_PACKAGE_SCHEMA:
+            fail(
+                "patch-stack receipt requires the patch-stack candidate package schema: "
+                f"{PATCH_STACK_PACKAGE_SCHEMA}"
+            )
+    elif candidate_package_schema != CANDIDATE_PACKAGE_SCHEMA:
+        fail(
+            "new0017 receipt requires the legacy candidate package schema: "
+            f"{CANDIDATE_PACKAGE_SCHEMA}"
+        )
 
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = output.parent / f".{output.name}.{uuid.uuid4().hex}.staging"
@@ -370,7 +507,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             fail("candidate backend copy does not match the requested digest")
         copied_signature = run_codesign(cloned_backend, "cloned candidate gfxstream backend")
 
-        candidate_receipt = staging / CANDIDATE_RECEIPT_RELATIVE
+        candidate_receipt = staging / candidate_receipt_relative
         candidate_receipt.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         shutil.copy2(receipt_path, candidate_receipt)
         os.chmod(candidate_receipt, 0o600)
@@ -387,7 +524,10 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         # promotion on this candidate and preserve its old values as lineage;
         # the explicit candidate layer below binds the replacement instead.
         old_layer["production_rollout_accepted"] = False
-        old_layer["candidate_only_reason"] = "new0017 external incremental candidate; full release graph and runtime gates pending"
+        old_layer["candidate_only_reason"] = (
+            f"{args.candidate_prefix} external incremental candidate; "
+            "full release graph and runtime gates pending"
+        )
         host["derived_iosurface_transport_layer"] = old_layer
         candidate_layer = {
             "schema": CANDIDATE_HOST_SCHEMA,
@@ -399,9 +539,9 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             "base_backend_sha256": base_backend_sha,
             "candidate_backend_path": BACKEND_RELATIVE,
             "candidate_backend_sha256": expected_backend_sha,
-            "candidate_receipt_path": CANDIDATE_RECEIPT_RELATIVE,
+            "candidate_receipt_path": candidate_receipt_relative,
             "candidate_receipt_sha256": candidate_receipt_sha,
-            "candidate_delta_path": CANDIDATE_DELTA_RELATIVE,
+            "candidate_delta_path": candidate_delta_relative,
             "production_rollout_accepted": False,
             "host_gpu_required": True,
             "software_rendering_fallback": False,
@@ -413,9 +553,9 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         write_json(host_path, host)
         candidate_host_sha = sha256_file(host_path)
 
-        delta_path = staging / CANDIDATE_DELTA_RELATIVE
+        delta_path = staging / candidate_delta_relative
         delta = {
-            "schema": CANDIDATE_PACKAGE_SCHEMA,
+            "schema": candidate_package_schema,
             "status": "candidate_only_not_installed",
             "release_id": args.release_id,
             "base_release_id": base_manifest["release_id"],
@@ -433,12 +573,13 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
                 "codesign": copied_signature,
             },
             "candidate_receipt": {
-                "path": CANDIDATE_RECEIPT_RELATIVE,
+                "path": candidate_receipt_relative,
                 "sha256": candidate_receipt_sha,
                 "schema": receipt["schema"],
                 "external_receipt_path": str(receipt_path),
                 "candidate_root": receipt.get("candidate_root"),
-                "patch_sha256": require_hash(receipt["patch"].get("sha256"), "candidate patch sha256"),
+                "patch_stack": receipt.get("patch_stack"),
+                "patch_sha256": receipt_patch_sha,
                 "source_postimage_sha256": require_hash(receipt["candidate_source"].get("target_sha256"), "candidate source target sha256"),
             },
             "clone": {
@@ -451,8 +592,8 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             "changed_paths": [
                 BACKEND_RELATIVE,
                 HOST_RELATIVE,
-                CANDIDATE_RECEIPT_RELATIVE,
-                CANDIDATE_DELTA_RELATIVE,
+                candidate_receipt_relative,
+                candidate_delta_relative,
                 "system.json",
             ],
             "candidate_host_provenance": {
@@ -474,7 +615,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
                 "user_data_changed": False,
             },
             "limitations": [
-                "new0017 is an external incremental gfxstream candidate, not a full darwin_aarch64 release build",
+                f"{args.candidate_prefix} is an external incremental gfxstream candidate, not a full darwin_aarch64 release build",
                 "the shared source/build checkout and canonical package were not modified",
                 "the normal app path will not enable native IOSurface transport from this candidate metadata",
                 "QA requires MEOMEOPLAYER_IOSURFACE=1 and a separate stopped-instance clone",
@@ -484,7 +625,12 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         delta_sha = sha256_file(delta_path)
 
         candidate_entries = inventory(staging)
-        verify_changed_paths(base_entries, candidate_entries)
+        verify_changed_paths(
+            base_entries,
+            candidate_entries,
+            candidate_receipt_relative,
+            candidate_delta_relative,
+        )
         candidate_map = entry_map(candidate_entries)
         if candidate_map[BACKEND_RELATIVE]["sha256"] != expected_backend_sha:
             fail("candidate inventory does not bind the requested backend hash")
@@ -507,7 +653,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             fail("candidate manifest host provenance binding is wrong")
         if sha256_file(staging / HOST_RELATIVE) != candidate_host_sha:
             fail("candidate host provenance changed after manifest write")
-        if sha256_file(staging / CANDIDATE_DELTA_RELATIVE) != delta_sha:
+        if sha256_file(staging / candidate_delta_relative) != delta_sha:
             fail("candidate delta changed after manifest write")
         if lexists(output):
             fail(f"candidate output appeared while staging: {output}")
@@ -523,9 +669,9 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             "backend_path": BACKEND_RELATIVE,
             "base_backend_sha256": base_backend_sha,
             "candidate_backend_sha256": expected_backend_sha,
-            "candidate_receipt": str(output / CANDIDATE_RECEIPT_RELATIVE),
+            "candidate_receipt": str(output / candidate_receipt_relative),
             "candidate_receipt_sha256": candidate_receipt_sha,
-            "candidate_delta": str(output / CANDIDATE_DELTA_RELATIVE),
+            "candidate_delta": str(output / candidate_delta_relative),
             "candidate_delta_sha256": delta_sha,
             "host_provenance": str(output / HOST_RELATIVE),
             "host_provenance_sha256": candidate_host_sha,
@@ -548,6 +694,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--candidate-receipt", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--release-id", required=True)
+    parser.add_argument(
+        "--candidate-prefix",
+        default="new0017-iosurface-candidate",
+        help="safe basename prefix for the staged receipt and delta files",
+    )
+    parser.add_argument(
+        "--candidate-package-schema",
+        default=CANDIDATE_PACKAGE_SCHEMA,
+        choices=(CANDIDATE_PACKAGE_SCHEMA, PATCH_STACK_PACKAGE_SCHEMA),
+        help="candidate delta schema; patch-stack receipts require the patch-stack value",
+    )
     parser.add_argument("--expected-backend-sha256", default="c1383347a9ef33d987b7e5544d35d94332151d061e654fb9285b1ec89d294c60")
     return parser.parse_args(argv)
 

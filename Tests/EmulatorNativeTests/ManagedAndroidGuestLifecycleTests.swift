@@ -2,6 +2,7 @@ import XCTest
 import Foundation
 import CryptoKit
 import Combine
+import IOSurface
 @testable import EmulatorCore
 @testable import EmulatorPlatform
 
@@ -26,6 +27,27 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             throw LifecycleError.message("MEOMEOPLAYER_MANAGED_SYSTEM must be an absolute package path.")
         }
         let duration = try Self.longDuration(from: environment)
+        let transport = try Self.lifecycleTransport(from: environment)
+        if transport == .iosurface {
+            guard environment["MEOMEOPLAYER_IOSURFACE"] == "1" else {
+                throw LifecycleError.message(
+                    "IOSurface lifecycle mode requires MEOMEOPLAYER_IOSURFACE=1; the production/default lifecycle remains MMAP."
+                )
+            }
+            guard duration >= Self.minimumNativeIOSurfaceDuration else {
+                throw LifecycleError.message(
+                    "IOSurface lifecycle mode requires at least \(Int(Self.minimumNativeIOSurfaceDuration)) seconds for a fresh candidate proof."
+                )
+            }
+        }
+        let runtimeBridgeScript = try Self.optionalAbsoluteURL(
+            environment["ORBIT_RUNTIME_BRIDGE"],
+            variable: "ORBIT_RUNTIME_BRIDGE"
+        )
+        let runtimePython = try Self.optionalAbsoluteURL(
+            environment["ORBIT_RUNTIME_PYTHON"],
+            variable: "ORBIT_RUNTIME_PYTHON"
+        )
 
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -87,10 +109,12 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             "instance_id": instanceID.uuidString,
             "duration_requested_seconds": duration,
             "duration_bound_seconds": Self.maximumDuration,
+            "transport_requested": transport.rawValue,
             "workload": [
                 "online_games": false,
                 "contexts": ["home", "settings"],
                 "context_interval_seconds": Self.contextInterval,
+                "transport": transport.workloadName,
             ],
             "configuration": [
                 "cpu_count": configuration.cpuCount,
@@ -100,6 +124,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 "graphics": configuration.graphics,
                 "root_enabled": configuration.rootEnabled,
                 "quick_boot": configuration.quickBoot,
+                "transport": transport.rawValue,
             ],
             "claims": [
                 "managed_package_verified": false,
@@ -107,6 +132,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 "boot_fence_verified": false,
                 "root_uid_zero": false,
                 "display_mmap_verified": false,
+                "display_iosurface_verified": false,
                 "frame_sequence_progressed": false,
                 "angle_metal_hardware_verified": false,
                 "no_software_renderer_observed": false,
@@ -217,6 +243,9 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 "grpc_port": started.grpcPort,
                 "adb_server_port": started.adbServerPort,
                 "adb_serial": started.adbSerial,
+                "surface_service_name": started.surfaceServiceName ?? "",
+                "surface_service_name_present": started.surfaceServiceName?.isEmpty == false,
+                "surface_server_pid": started.processID,
             ]
             try Self.writeReport(report, to: reportURL)
 
@@ -225,14 +254,24 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 serial: started.adbSerial,
                 serverPort: started.adbServerPort
             )
-            try await bridge.start(
-                grpcPort: started.grpcPort,
-                tokenFile: nil,
-                discoveryDirectory: runtime.discoveryDirectory(session: started),
-                preferMMap: true,
-                maxFPS: configuration.maxFPS
-            )
-
+            if transport == .iosurface {
+                guard let serviceName = started.surfaceServiceName, !serviceName.isEmpty else {
+                    throw LifecycleError.message(
+                        "IOSurface lifecycle mode was requested, but the managed runtime did not publish a surface service name."
+                    )
+                }
+                guard started.processID > 0 else {
+                    throw LifecycleError.message(
+                        "IOSurface lifecycle mode was requested, but the managed runtime PID is invalid."
+                    )
+                }
+            }
+            // Match the production startup order: the display client must not
+            // race a fresh guest's boot and service namespace setup. In
+            // particular, the IOSurface client resolves the per-launch Mach
+            // service through the process bootstrap port; connecting before
+            // boot identity/fence verification made a cold-start lookup race
+            // indistinguishable from a real transport failure.
             report["stage"] = "booting"
             try Self.writeReport(report, to: reportURL)
             try await Self.waitForBoot(client: client, runtime: runtime, session: started, timeout: 600)
@@ -257,6 +296,36 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             )
             try Self.writeReport(report, to: reportURL)
 
+            report["stage"] = "connecting_display"
+            if transport == .iosurface {
+                report["iosurface_diagnostics"] = Self.iosurfaceDiagnostics(
+                    serviceName: started.surfaceServiceName,
+                    serverPID: started.processID,
+                    bridge: bridge,
+                    runtimeLogURL: runtimeLogURL
+                )
+            }
+            try Self.writeReport(report, to: reportURL)
+            try await bridge.start(
+                grpcPort: started.grpcPort,
+                tokenFile: nil,
+                discoveryDirectory: runtime.discoveryDirectory(session: started),
+                preferMMap: transport == .mmap,
+                maxFPS: configuration.maxFPS,
+                runtimeBridgeScript: runtimeBridgeScript,
+                runtimePython: runtimePython,
+                surfaceServiceName: transport == .iosurface ? started.surfaceServiceName : nil,
+                surfaceServerPID: transport == .iosurface ? started.processID : nil
+            )
+            if transport == .iosurface {
+                report["iosurface_diagnostics"] = Self.iosurfaceDiagnostics(
+                    serviceName: started.surfaceServiceName,
+                    serverPID: started.processID,
+                    bridge: bridge,
+                    runtimeLogURL: runtimeLogURL
+                )
+            }
+
             report["stage"] = "root_verifying"
             try Self.writeReport(report, to: reportURL)
             let root = try await client.root()
@@ -271,20 +340,28 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             )
             try Self.writeReport(report, to: reportURL)
 
+            report["stage"] = "play_store_verifying"
+            try Self.writeReport(report, to: reportURL)
+            let playStore = try await Self.playStoreEvidence(client: client)
+            report["play_store"] = playStore
+            try Self.writeReport(report, to: reportURL)
+
             report["stage"] = "display_verifying"
             try Self.writeReport(report, to: reportURL)
             try await Self.waitForDisplay(
                 bridge: bridge,
                 runtime: runtime,
                 session: started,
+                transport: transport,
                 expectedWidth: configuration.displayWidth,
                 expectedHeight: configuration.displayHeight,
                 timeout: 120
             )
             try await Self.assertFence(client: client, runtime: runtime, session: started, bootID: currentBootID)
             report["display"] = [
-                "transport": "mmap",
-                "uses_shared_memory": bridge.usesSharedMemory,
+                "transport": transport.rawValue,
+                "uses_shared_memory": transport == .mmap && bridge.usesSharedMemory,
+                "uses_iosurface": transport == .iosurface && bridge.frameStore.surfaceFrame != nil,
                 "width": Int(bridge.frameSize.width),
                 "height": Int(bridge.frameSize.height),
                 "frame_sequence": Int(bridge.frameSequence),
@@ -293,7 +370,9 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             ]
             report["claims"] = Self.updatedClaims(
                 report["claims"],
-                values: ["display_mmap_verified": true]
+                values: transport == .mmap
+                    ? ["display_mmap_verified": true]
+                    : ["display_iosurface_verified": true]
             )
             try Self.writeReport(report, to: reportURL)
 
@@ -322,6 +401,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 session: started,
                 bootID: currentBootID,
                 bridge: bridge,
+                transport: transport,
                 duration: duration,
                 expectedWidth: configuration.displayWidth,
                 expectedHeight: configuration.displayHeight,
@@ -342,6 +422,20 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             report["status"] = "failed"
             report["stage"] = "failed"
             report["error"] = failure ?? "Managed Android long lifecycle failed."
+            if transport == .iosurface {
+                // Keep the private, exact per-launch service token and the
+                // bounded lookup context in the external report. This makes a
+                // bootstrap lookup failure distinguishable from renderer or
+                // software-fallback evidence without putting runtime-private
+                // identifiers in source control or weakening the IOSurface
+                // acceptance gate.
+                report["iosurface_diagnostics"] = Self.iosurfaceDiagnostics(
+                    serviceName: session?.surfaceServiceName,
+                    serverPID: session?.processID,
+                    bridge: bridge,
+                    runtimeLogURL: runtimeLogURL
+                )
+            }
             try? Self.writeReport(report, to: reportURL)
         }
 
@@ -538,8 +632,22 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
 private extension ManagedAndroidGuestLifecycleTests {
     static let maximumDuration: TimeInterval = 7_200
     static let minimumDuration: TimeInterval = 30
+    static let minimumNativeIOSurfaceDuration: TimeInterval = 900
     static let contextInterval: TimeInterval = 10
     static let frameStallLimit: TimeInterval = 10
+    static let nativePixelProbeLimit = 3
+
+    enum LifecycleTransport: String {
+        case mmap
+        case iosurface
+
+        var workloadName: String {
+            switch self {
+            case .mmap: return "native DisplayBridge MMAP"
+            case .iosurface: return "native DisplayBridge IOSurface"
+            }
+        }
+    }
 
     enum LifecycleError: Error, LocalizedError {
         case message(String)
@@ -677,7 +785,7 @@ private extension ManagedAndroidGuestLifecycleTests {
                 return sorted[index]
             }
             return [
-                "measurement": "DisplayFrameStore.$image presentation callbacks",
+                "measurement": "DisplayFrameStore presentation callbacks plus transport polling",
                 "published_frame_count": publishedFrameCount,
                 "sequence_start": Int(firstSequence),
                 "sequence_end": Int(lastSequence),
@@ -705,6 +813,27 @@ private extension ManagedAndroidGuestLifecycleTests {
             )
         }
         return value
+    }
+
+    static func lifecycleTransport(from environment: [String: String]) throws -> LifecycleTransport {
+        let raw = environment["MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_TRANSPORT"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            ?? LifecycleTransport.mmap.rawValue
+        guard let transport = LifecycleTransport(rawValue: raw) else {
+            throw LifecycleError.message(
+                "MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_TRANSPORT must be mmap or iosurface."
+            )
+        }
+        return transport
+    }
+
+    static func optionalAbsoluteURL(_ value: String?, variable: String) throws -> URL? {
+        guard let value, !value.isEmpty else { return nil }
+        guard value.hasPrefix("/") else {
+            throw LifecycleError.message("\(variable) must be an absolute resource path when provided.")
+        }
+        return URL(fileURLWithPath: value).standardizedFileURL
     }
 
     static func writeReport(_ report: [String: Any], to url: URL) throws {
@@ -786,37 +915,123 @@ private extension ManagedAndroidGuestLifecycleTests {
         }
     }
 
+    /// Record only bounded, runtime-private IOSurface lookup evidence in the
+    /// external lifecycle report. The transport API deliberately keeps the
+    /// numeric bootstrap port opaque, so the report states that limitation
+    /// instead of pretending that a service-name match proves namespace
+    /// identity. The report is written to the caller-selected private path;
+    /// no service token is embedded in source or package metadata.
+    @MainActor
+    static func iosurfaceDiagnostics(
+        serviceName: String?,
+        serverPID: Int32?,
+        bridge: DisplayBridge,
+        runtimeLogURL: URL?
+    ) -> [String: Any] {
+        var evidence: [String: Any] = [
+            "transport": "iosurface",
+            "service_name": serviceName ?? "",
+            "service_name_present": serviceName?.isEmpty == false,
+            "server_pid": serverPID.map { Int($0) } ?? NSNull(),
+            "server_pid_present": serverPID.map { $0 > 0 } ?? false,
+            "bridge_status": bridge.status,
+            "bridge_last_error": bridge.lastError ?? NSNull(),
+            "mmap_fallback_diagnostic": bridge.mmapFallbackDiagnostic ?? NSNull(),
+            "fallback_policy": "IOSurface-only; no MMAP or software-rendering fallback",
+            "bootstrap_scope": [
+                "server_registration": "bootstrap_register(process bootstrap_port, exact service name)",
+                "client_lookup": "bootstrap_look_up(process bootstrap_port, exact service name)",
+                "numeric_bootstrap_port": NSNull(),
+                "numeric_port_reason": "The current native transport API does not expose the process bootstrap-port identity to Swift diagnostics.",
+                "namespace_match_verified": false,
+                "namespace_match_reason": "Requires matching server/client bootstrap-port evidence; service-name presence alone is insufficient.",
+            ],
+        ]
+        if let runtimeLogURL {
+            evidence["runtime_log_path"] = runtimeLogURL.path
+            let lines = readBoundedTail(at: runtimeLogURL, maximumBytes: 128 * 1024)
+                .split(whereSeparator: \.isNewline)
+                .map(String.init)
+                .filter { line in
+                    let lower = line.lowercased()
+                    return lower.contains("iosurface")
+                        || lower.contains("bootstrap")
+                        || lower.contains("surface service")
+                        || lower.contains("surface transport")
+                }
+            evidence["runtime_log_evidence"] = Array(lines.suffix(64))
+        } else {
+            evidence["runtime_log_evidence"] = []
+        }
+        return evidence
+    }
+
+    @MainActor
+    static func playStoreEvidence(client: ADBClient) async throws -> [String: Any] {
+        let paths = try await client.shell(
+            ["pm", "path", "com.android.vending"],
+            maxOutputBytes: 64 * 1024
+        )
+        let packagePaths = paths
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .filter { $0.hasPrefix("package:/") }
+        guard !packagePaths.isEmpty else {
+            throw LifecycleError.message("The managed Android guest did not expose com.android.vending through ADB.")
+        }
+        return [
+            "package": "com.android.vending",
+            "paths": packagePaths,
+            "evidence": "pm path com.android.vending",
+        ]
+    }
+
     @MainActor
     static func waitForDisplay(
         bridge: DisplayBridge,
         runtime: AndroidRuntime,
         session: RuntimeSession,
+        transport: LifecycleTransport,
         expectedWidth: Int,
         expectedHeight: Int,
         timeout: TimeInterval
     ) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while ProcessInfo.processInfo.systemUptime < deadline {
-            if bridge.usesSharedMemory,
-               let image = bridge.image,
-               image.width == expectedWidth,
-               image.height == expectedHeight {
-                guard bridge.mmapFallbackDiagnostic == nil,
-                      bridge.lastError == nil else {
-                    throw LifecycleError.message(
-                        "The display bridge reported MMAP fallback/error: \(bridge.mmapFallbackDiagnostic ?? bridge.lastError ?? "unknown")"
-                    )
+            switch transport {
+            case .mmap:
+                if bridge.usesSharedMemory,
+                   let image = bridge.image,
+                   image.width == expectedWidth,
+                   image.height == expectedHeight {
+                    guard bridge.mmapFallbackDiagnostic == nil,
+                          bridge.lastError == nil else {
+                        throw LifecycleError.message(
+                            "The display bridge reported MMAP fallback/error: \(bridge.mmapFallbackDiagnostic ?? bridge.lastError ?? "unknown")"
+                        )
+                    }
+                    return
                 }
-                return
+            case .iosurface:
+                if let frame = bridge.frameStore.surfaceFrame,
+                   frame.metadata.width == expectedWidth,
+                   frame.metadata.height == expectedHeight {
+                    guard bridge.lastError == nil else {
+                        throw LifecycleError.message(
+                            "The IOSurface display bridge reported an error: \(bridge.lastError ?? "unknown")"
+                        )
+                    }
+                    return
+                }
             }
             guard runtime.activeSessions[session.deviceID]?.epoch == session.epoch,
                   runtime.isRunning(session: session) else {
-                throw LifecycleError.message("The managed Android process exited while waiting for MMAP display.")
+                throw LifecycleError.message("The managed Android process exited while waiting for \(transport.rawValue) display.")
             }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw LifecycleError.message(
-            "The native display did not produce a \(expectedWidth)x\(expectedHeight) MMAP frame within \(Int(timeout)) seconds (bridge \(bridge.status), diagnostic \(bridge.mmapFallbackDiagnostic ?? bridge.lastError ?? "none"))."
+            "The native display did not produce a \(expectedWidth)x\(expectedHeight) \(transport.rawValue) frame within \(Int(timeout)) seconds (bridge \(bridge.status), diagnostic \(bridge.mmapFallbackDiagnostic ?? bridge.lastError ?? "none"))."
         )
     }
 
@@ -879,6 +1094,7 @@ private extension ManagedAndroidGuestLifecycleTests {
         session: RuntimeSession,
         bootID: String,
         bridge: DisplayBridge,
+        transport: LifecycleTransport,
         duration: TimeInterval,
         expectedWidth: Int,
         expectedHeight: Int,
@@ -905,6 +1121,8 @@ private extension ManagedAndroidGuestLifecycleTests {
         var maximumPollGap: TimeInterval = 0
         var nextContext = startedAt + min(2, max(1, duration / 4))
         var nextProgress = startedAt + 30
+        var lastPixelProbeSequence = UInt64(0)
+        var pixelProbeSamples = [[String: Any]]()
 
         func visit(_ name: String) async throws {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
@@ -933,19 +1151,46 @@ private extension ManagedAndroidGuestLifecycleTests {
 
         while ProcessInfo.processInfo.systemUptime < deadline {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
-            guard bridge.usesSharedMemory,
-                  let image = bridge.image,
-                  image.width == expectedWidth,
-                  image.height == expectedHeight,
-                  bridge.mmapFallbackDiagnostic == nil,
-                  bridge.lastError == nil else {
-                throw LifecycleError.message("MMAP display transport was lost during the Home/Settings workload.")
+            switch transport {
+            case .mmap:
+                guard bridge.usesSharedMemory,
+                      let image = bridge.image,
+                      image.width == expectedWidth,
+                      image.height == expectedHeight,
+                      bridge.mmapFallbackDiagnostic == nil,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message("MMAP display transport was lost during the Home/Settings workload.")
+                }
+            case .iosurface:
+                guard let frame = bridge.frameStore.surfaceFrame,
+                      frame.metadata.width == expectedWidth,
+                      frame.metadata.height == expectedHeight,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message("IOSurface display transport was lost during the Home/Settings workload.")
+                }
             }
             let now = ProcessInfo.processInfo.systemUptime
             pollSamples += 1
             maximumPollGap = max(maximumPollGap, now - lastPollUptime)
             lastPollUptime = now
             let sequence = bridge.frameSequence
+            // The IOSurface path intentionally has no CGImage publisher. Keep
+            // the same arrival report by sampling the bridge's published
+            // sequence/timestamp at the bounded polling cadence. This records
+            // real transport progress and never synthesizes a frame.
+            recorder.record(
+                sequence: sequence,
+                arrivalUptime: bridge.lastFrameArrivalUptime
+            )
+            if transport == .iosurface,
+               pixelProbeSamples.count < Self.nativePixelProbeLimit,
+               let frame = bridge.frameStore.surfaceFrame,
+               frame.metadata.sequence > lastPixelProbeSequence {
+                if let sample = Self.sampleIOSurfacePixels(frame: frame) {
+                    pixelProbeSamples.append(sample)
+                }
+                lastPixelProbeSequence = frame.metadata.sequence
+            }
             if sequence > lastObservedSequence {
                 lastObservedSequence = sequence
             } else if now - max(bridge.lastFrameArrivalUptime, startedAt) > frameStallLimit {
@@ -956,7 +1201,7 @@ private extension ManagedAndroidGuestLifecycleTests {
                 nextContext += contextInterval
             }
             if now >= nextProgress {
-                onProgress([
+                var progress: [String: Any] = [
                     "status": "running",
                     "elapsed_seconds": now - startedAt,
                     "requested_duration_seconds": duration,
@@ -968,7 +1213,12 @@ private extension ManagedAndroidGuestLifecycleTests {
                     ],
                     "contexts": contexts,
                     "online_games": false,
-                ])
+                    "transport": transport.workloadName,
+                ]
+                if transport == .iosurface {
+                    progress["pixel_probe"] = Self.pixelProbeDictionary(samples: pixelProbeSamples)
+                }
+                onProgress(progress)
                 repeat { nextProgress += 30 } while nextProgress <= now
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -981,12 +1231,22 @@ private extension ManagedAndroidGuestLifecycleTests {
         guard recorder.publishedFrameCount > 0, bridge.frameSequence > frameSequenceStart else {
             throw LifecycleError.message("The display frame sequence did not progress during the workload.")
         }
+        if transport == .iosurface {
+            let nonzeroSamples = pixelProbeSamples.filter {
+                ($0["nonzero_bytes"] as? Int ?? 0) > 0
+            }.count
+            guard pixelProbeSamples.count > 0, nonzeroSamples > 0 else {
+                throw LifecycleError.message(
+                    "The IOSurface frame sequence progressed, but the bounded pixel probe observed no nonzero samples."
+                )
+            }
+        }
         guard contexts.contains(where: { $0["name"] as? String == "home" }),
               contexts.contains(where: { $0["name"] as? String == "settings" }) else {
             throw LifecycleError.message("The Home/Settings context workload did not visit both surfaces.")
         }
 
-        return [
+        var result: [String: Any] = [
             "duration_seconds": elapsed,
             "requested_duration_seconds": duration,
             "frame_arrival": recorder.dictionary,
@@ -998,7 +1258,75 @@ private extension ManagedAndroidGuestLifecycleTests {
             ],
             "contexts": contexts,
             "online_games": false,
-            "transport": "native DisplayBridge MMAP",
+            "transport": transport.workloadName,
+        ]
+        if transport == .iosurface {
+            result["pixel_probe"] = Self.pixelProbeDictionary(samples: pixelProbeSamples)
+        }
+        return result
+    }
+
+    /// Read only a few bounded bytes from a leased IOSurface as a diagnostic
+    /// liveness check. The production display path remains zero-copy: this
+    /// helper is used by the opt-in lifecycle proof only and never constructs
+    /// a CGImage or copies a complete frame to the CPU.
+    static func sampleIOSurfacePixels(frame: IOSurfaceDisplayFrame) -> [String: Any]? {
+        let surface = frame.surface
+        let width = IOSurfaceGetWidth(surface)
+        let height = IOSurfaceGetHeight(surface)
+        let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
+        guard width > 0, height > 0, bytesPerRow >= width * 4 else {
+            return nil
+        }
+        guard IOSurfaceLock(surface, .readOnly, nil) == kIOReturnSuccess else {
+            return nil
+        }
+        defer { _ = IOSurfaceUnlock(surface, .readOnly, nil) }
+        let baseAddress = IOSurfaceGetBaseAddress(surface)
+
+        // Sample three small, aligned windows rather than reading the entire
+        // 1600x900 surface. Keep offsets within the first pixel of each row
+        // even when a producer uses padding between rows.
+        let rowOffsets = [0, height / 2, max(0, height - 1)]
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(rowOffsets.count * 32)
+        for row in rowOffsets {
+            let rowOffset = row * bytesPerRow
+            guard rowOffset >= 0, rowOffset < bytesPerRow * height else { continue }
+            let sampleLength = min(32, bytesPerRow - rowOffset % bytesPerRow)
+            let rowPointer = baseAddress.advanced(by: rowOffset)
+            bytes.append(contentsOf: UnsafeBufferPointer(
+                start: rowPointer.assumingMemoryBound(to: UInt8.self),
+                count: sampleLength
+            ))
+        }
+        guard !bytes.isEmpty else { return nil }
+        let nonzero = bytes.reduce(into: 0) { count, byte in
+            if byte != 0 { count += 1 }
+        }
+        let digest = SHA256.hash(data: Data(bytes))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return [
+            "sequence": Int(frame.metadata.sequence),
+            "generation": Int(frame.metadata.generation),
+            "width": width,
+            "height": height,
+            "sampled_bytes": bytes.count,
+            "nonzero_bytes": nonzero,
+            "sample_sha256": digest,
+        ]
+    }
+
+    static func pixelProbeDictionary(samples: [[String: Any]]) -> [String: Any] {
+        let nonzero = samples.filter { ($0["nonzero_bytes"] as? Int ?? 0) > 0 }.count
+        return [
+            "mode": "bounded IOSurface diagnostic readback",
+            "sample_limit": nativePixelProbeLimit,
+            "sample_count": samples.count,
+            "nonzero_sample_count": nonzero,
+            "samples": samples,
+            "production_path": "no CPU frame copy; no CGImage conversion",
         ]
     }
 

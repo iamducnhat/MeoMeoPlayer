@@ -79,6 +79,16 @@ GFXSTREAM_IOSURFACE_FENCE_PROVENANCE="$PATCH_ROOT/new0017-iosurface-fence-poll-l
 GFXSTREAM_IOSURFACE_FENCE_PATCH_SHA256="f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909"
 GFXSTREAM_IOSURFACE_CANDIDATE_ROOT="$ENGINE_ROOT/candidates/new0017-iosurface-fence-poll-lock-scope-f681ba48"
 GFXSTREAM_IOSURFACE_CANDIDATE_RECEIPT="$PATCH_ROOT/new0017-iosurface-fence-poll-lock-scope-build-receipt.json"
+GFXSTREAM_IOSURFACE_PRODUCER_PATCH="$PATCH_ROOT/new0018-iosurface-producer-lifetime.patch"
+GFXSTREAM_IOSURFACE_PRODUCER_PROVENANCE="$PATCH_ROOT/new0018-iosurface-producer-lifetime.provenance.json"
+GFXSTREAM_IOSURFACE_PRODUCER_PATCH_SHA256="befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82"
+GFXSTREAM_IOSURFACE_PRODUCER_CANDIDATE_ROOT="$ENGINE_ROOT/candidates/new0018-iosurface-producer-lifetime-befffe42"
+GFXSTREAM_IOSURFACE_PRODUCER_CANDIDATE_RECEIPT="$PATCH_ROOT/new0018-iosurface-producer-lifetime-build-receipt.json"
+GFXSTREAM_IOSURFACE_QUARANTINE_PATCH="$PATCH_ROOT/new0018r1-iosurface-quarantine-attach-gate.patch"
+GFXSTREAM_IOSURFACE_QUARANTINE_PROVENANCE="$PATCH_ROOT/new0018r1-iosurface-quarantine-attach-gate.provenance.json"
+GFXSTREAM_IOSURFACE_QUARANTINE_PATCH_SHA256="1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf"
+GFXSTREAM_IOSURFACE_QUARANTINE_CANDIDATE_ROOT="$ENGINE_ROOT/candidates/new0018r1-iosurface-quarantine-attach-gate-1de6e805-v2"
+GFXSTREAM_IOSURFACE_QUARANTINE_CANDIDATE_RECEIPT="$PATCH_ROOT/new0018r1-iosurface-quarantine-attach-gate-build-receipt-v2.json"
 
 MIN_FREE_GIB=60
 JOBS=2
@@ -110,6 +120,13 @@ Actions:
   --iosurface-candidate
                     Build an external incremental gfxstream candidate for the
                     reviewed new0017 fence-poll patch; never installs or launches it.
+  --iosurface-producer-lifetime-candidate
+                    Build the reviewed new0017 -> new0018 IOSurface candidate
+                    stack; never installs or launches it.
+  --iosurface-quarantine-candidate
+                    Build the reviewed new0017 -> new0018 -> new0018r1
+                    quarantine attach-gate candidate stack; never installs
+                    or launches it.
   --all             Preflight, sync, and build (the default).
 
 Options:
@@ -125,6 +142,8 @@ while (( $# > 0 )); do
     --build-only) ACTION="build"; shift ;;
     --self-test) ACTION="self-test"; shift ;;
     --iosurface-candidate) ACTION="iosurface-candidate"; shift ;;
+    --iosurface-producer-lifetime-candidate) ACTION="iosurface-producer-lifetime-candidate"; shift ;;
+    --iosurface-quarantine-candidate) ACTION="iosurface-quarantine-candidate"; shift ;;
     --all) ACTION="all"; shift ;;
     --jobs)
       (( $# >= 2 )) || die "--jobs requires an integer from 1 to 4"
@@ -1337,6 +1356,10 @@ for patch in sorted(patch_root_path.glob("*.patch")):
         reason = "noncanonical duplicate of 0003-optional-upstream-unit-targets.patch; never auto-applied"
     elif patch.name == "new0017-iosurface-fence-poll-lock-scope.patch":
         reason = "reviewed candidate-only gfxstream patch; use --iosurface-candidate; never auto-applied"
+    elif patch.name == "new0018-iosurface-producer-lifetime.patch":
+        reason = "reviewed follow-up candidate-only gfxstream patch; use --iosurface-producer-lifetime-candidate; never auto-applied"
+    elif patch.name == "new0018r1-iosurface-quarantine-attach-gate.patch":
+        reason = "reviewed quarantine attach-gate follow-up; use --iosurface-quarantine-candidate; never auto-applied"
     unmanaged.append({"name": patch.name, "sha256": digest(str(patch)), "reason": reason})
 record["unmanaged_host_patches"] = unmanaged
 record["callback_fix"] = {
@@ -1409,6 +1432,34 @@ record["gfxstream_integration"] = {
             "policy": "never auto-applied to the shared checkout; use --iosurface-candidate",
             "status": "candidate-only",
         },
+        {
+            "name": "new0018-iosurface-producer-lifetime.patch",
+            "sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82",
+            "provenance": "NativeRuntime/AndroidEngine/patches/new0018-iosurface-producer-lifetime.provenance.json",
+            "provenance_sha256": digest(os.path.join(
+                patches_root,
+                "new0018-iosurface-producer-lifetime.provenance.json",
+            )),
+            "target": "host/meomeo_iosurface_capture.cpp",
+            "policy": "never auto-applied to the shared checkout; use --iosurface-producer-lifetime-candidate",
+            "status": "candidate-only-follow-up",
+            "applies_after": "new0017-iosurface-fence-poll-lock-scope.patch",
+            "base_postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+        },
+        {
+            "name": "new0018r1-iosurface-quarantine-attach-gate.patch",
+            "sha256": "1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf",
+            "provenance": "NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.provenance.json",
+            "provenance_sha256": digest(os.path.join(
+                patches_root,
+                "new0018r1-iosurface-quarantine-attach-gate.provenance.json",
+            )),
+            "target": "host/meomeo_iosurface_capture.cpp",
+            "policy": "never auto-applied to the shared checkout; use --iosurface-quarantine-candidate",
+            "status": "candidate-only-follow-up",
+            "applies_after": "new0018-iosurface-producer-lifetime.patch",
+            "base_postimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+        },
     ],
 }
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1439,6 +1490,12 @@ report_unmanaged_patch_files() {
         ;;
       new0017-iosurface-fence-poll-lock-scope.patch)
         print -- "Skipping candidate-only patch (use --iosurface-candidate; never auto-applied): $name"
+        ;;
+      new0018-iosurface-producer-lifetime.patch)
+        print -- "Skipping follow-up candidate-only patch (use --iosurface-producer-lifetime-candidate; never auto-applied): $name"
+        ;;
+      new0018r1-iosurface-quarantine-attach-gate.patch)
+        print -- "Skipping quarantine attach-gate follow-up (use --iosurface-quarantine-candidate; never auto-applied): $name"
         ;;
       *)
         print -- "Skipping unmanaged patch (never auto-applied): $name"
@@ -1710,6 +1767,48 @@ if [[ "$ACTION" == "iosurface-candidate" ]]; then
     --receipt "$GFXSTREAM_IOSURFACE_CANDIDATE_RECEIPT" \
     --jobs "$JOBS"
   write_status "candidate-built" "external new0017 gfxstream candidate built; not installed or launched"
+  exit 0
+fi
+
+if [[ "$ACTION" == "iosurface-producer-lifetime-candidate" ]]; then
+  [[ -x "$SOURCE_ROOT/prebuilts/ninja/darwin-x86/ninja" ]] || die "pinned Ninja is missing; sync the Android Engine checkout first"
+  [[ "$(sha256_file "$GFXSTREAM_IOSURFACE_PRODUCER_PATCH")" == "$GFXSTREAM_IOSURFACE_PRODUCER_PATCH_SHA256" ]] || \
+    die "new0018 producer-lifetime patch digest does not match the reviewed candidate contract"
+  write_status "running" "building the reviewed new0017 -> new0018 gfxstream candidate outside the shared engine"
+  print -- "Building external new0017 -> new0018 candidate; the shared source/build/install trees remain untouched"
+  /usr/bin/python3 "$REPO_ROOT/Scripts/build-iosurface-candidate.py" \
+    --source-root "$SOURCE_ROOT" \
+    --build-root "$BUILD_ROOT/objs" \
+    --patch "$GFXSTREAM_IOSURFACE_FENCE_PATCH" \
+    --provenance "$GFXSTREAM_IOSURFACE_FENCE_PROVENANCE" \
+    --patch "$GFXSTREAM_IOSURFACE_PRODUCER_PATCH" \
+    --provenance "$GFXSTREAM_IOSURFACE_PRODUCER_PROVENANCE" \
+    --candidate-root "$GFXSTREAM_IOSURFACE_PRODUCER_CANDIDATE_ROOT" \
+    --receipt "$GFXSTREAM_IOSURFACE_PRODUCER_CANDIDATE_RECEIPT" \
+    --jobs "$JOBS"
+  write_status "candidate-built" "external new0017 -> new0018 gfxstream candidate built; not installed or launched"
+  exit 0
+fi
+
+if [[ "$ACTION" == "iosurface-quarantine-candidate" ]]; then
+  [[ -x "$SOURCE_ROOT/prebuilts/ninja/darwin-x86/ninja" ]] || die "pinned Ninja is missing; sync the Android Engine checkout first"
+  [[ "$(sha256_file "$GFXSTREAM_IOSURFACE_QUARANTINE_PATCH")" == "$GFXSTREAM_IOSURFACE_QUARANTINE_PATCH_SHA256" ]] || \
+    die "new0018r1 quarantine attach-gate patch digest does not match the reviewed candidate contract"
+  write_status "running" "building the reviewed new0017 -> new0018 -> new0018r1 gfxstream candidate outside the shared engine"
+  print -- "Building external new0017 -> new0018 -> new0018r1 candidate; the shared source/build/install trees remain untouched"
+  /usr/bin/python3 "$REPO_ROOT/Scripts/build-iosurface-candidate.py" \
+    --source-root "$SOURCE_ROOT" \
+    --build-root "$BUILD_ROOT/objs" \
+    --patch "$GFXSTREAM_IOSURFACE_FENCE_PATCH" \
+    --provenance "$GFXSTREAM_IOSURFACE_FENCE_PROVENANCE" \
+    --patch "$GFXSTREAM_IOSURFACE_PRODUCER_PATCH" \
+    --provenance "$GFXSTREAM_IOSURFACE_PRODUCER_PROVENANCE" \
+    --patch "$GFXSTREAM_IOSURFACE_QUARANTINE_PATCH" \
+    --provenance "$GFXSTREAM_IOSURFACE_QUARANTINE_PROVENANCE" \
+    --candidate-root "$GFXSTREAM_IOSURFACE_QUARANTINE_CANDIDATE_ROOT" \
+    --receipt "$GFXSTREAM_IOSURFACE_QUARANTINE_CANDIDATE_RECEIPT" \
+    --jobs "$JOBS"
+  write_status "candidate-built" "external new0017 -> new0018 -> new0018r1 gfxstream candidate built; not installed or launched"
   exit 0
 fi
 

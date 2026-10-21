@@ -170,6 +170,15 @@ public struct GuestHomeUpdate: Sendable {
                     "HOME resolution did not return \(Self.activityName): \(resolved.trimmingCharacters(in: .whitespacesAndNewlines))"
                 )
             }
+            // PackageManager resolution selects the preferred HOME component,
+            // but it does not necessarily leave the current activity on that
+            // component. Send one physical HOME event so the first launch
+            // leaves the resolver/chooser on the selected MeoMeoHome surface.
+            // Keep the initialization receipt unset until the event succeeds.
+            try await verifyFence(fence, client: client)
+            _ = try await client.shell([
+                "input", "keyevent", "3"
+            ], maxOutputBytes: 64 * 1024)
             try await verifyFence(fence, client: client)
             _ = try await client.shell([
                 "settings", "put", "secure", Self.initializedSetting, "1"

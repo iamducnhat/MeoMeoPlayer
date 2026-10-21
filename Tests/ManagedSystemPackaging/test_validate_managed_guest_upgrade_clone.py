@@ -761,6 +761,37 @@ Verified using v3.1 scheme (APK Signature Scheme v3.1): false
         self.assertEqual(result["managed_package"]["canonical_unchanged"], True)
         self.assertEqual(result["cleanup"]["runtime_exit_status"], 0)
 
+    def test_native_lifecycle_iosurface_final_receipt_is_accepted(self) -> None:
+        _, candidate, _, _ = self.validate_packages()
+        document = self.make_native_lifecycle_proof(candidate)
+        document["claims"].pop("display_mmap_verified")
+        document["claims"]["display_iosurface_verified"] = True
+        document["configuration"]["transport"] = "iosurface"
+        document["display"].update({
+            "transport": "iosurface",
+            "uses_shared_memory": False,
+            "uses_iosurface": True,
+        })
+        document["workload"].update({
+            "transport": "native DisplayBridge IOSurface",
+            "pixel_probe": {
+                "mode": "bounded IOSurface diagnostic readback",
+                "sample_limit": 3,
+                "sample_count": 3,
+                "nonzero_sample_count": 3,
+                "samples": [
+                    {"sequence": 2001, "nonzero_bytes": 12},
+                    {"sequence": 2002, "nonzero_bytes": 18},
+                    {"sequence": 2003, "nonzero_bytes": 16},
+                ],
+            },
+        })
+        proof = self.root / "native-lifecycle-iosurface.json"
+        proof.write_text(json.dumps(document) + "\n")
+        result = self.helper.validate_fresh_boot_proof(proof, candidate)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["shape"], self.helper.NATIVE_LIFECYCLE_PROOF_SHAPE)
+
     def test_native_lifecycle_progress_report_is_rejected_until_final_complete(self) -> None:
         _, candidate, _, _ = self.validate_packages()
         proof = self.root / "native-progress.json"

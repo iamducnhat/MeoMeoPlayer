@@ -912,7 +912,6 @@ def validate_native_lifecycle_proof(proof_input: Path, candidate: Mapping[str, A
         "canonical_package_unchanged",
         "boot_fence_verified",
         "root_uid_zero",
-        "display_mmap_verified",
         "frame_sequence_progressed",
         "angle_metal_hardware_verified",
         "no_software_renderer_observed",
@@ -939,8 +938,22 @@ def validate_native_lifecycle_proof(proof_input: Path, candidate: Mapping[str, A
     display = proof.get("display")
     if not isinstance(display, Mapping):
         fail("native lifecycle proof has no display receipt")
-    if display.get("transport") != "mmap" or display.get("uses_shared_memory") is not True:
-        fail("native lifecycle proof does not confirm DisplayBridge MMAP/shared-memory transport")
+    display_transport = display.get("transport")
+    if display_transport == "mmap":
+        if display.get("uses_shared_memory") is not True:
+            fail("native lifecycle proof does not confirm DisplayBridge MMAP/shared-memory transport")
+        if claims.get("display_mmap_verified") is not True:
+            fail("native lifecycle proof claim display_mmap_verified is not true")
+    elif display_transport == "iosurface":
+        if display.get("uses_iosurface") is not True:
+            fail("native lifecycle proof does not confirm the native IOSurface transport")
+        if claims.get("display_iosurface_verified") is not True:
+            fail("native lifecycle proof claim display_iosurface_verified is not true")
+    else:
+        fail(
+            f"native lifecycle proof has unsupported display transport: {display_transport!r}; "
+            "expected MMAP/shared-memory or native IOSurface"
+        )
     if display.get("width") != width or display.get("height") != height:
         fail("native lifecycle proof display dimensions disagree with its configuration")
     _native_integer(display.get("frame_sequence"), "display.frame_sequence", minimum=1)
@@ -983,8 +996,12 @@ def validate_native_lifecycle_proof(proof_input: Path, candidate: Mapping[str, A
         fail(f"native lifecycle proof actual workload must be at least {MIN_NATIVE_WORKLOAD_SECONDS:.0f} seconds")
     if workload_elapsed < workload_requested or workload_requested < requested:
         fail("native lifecycle proof workload duration is shorter than its requested duration")
-    if workload.get("transport") != "native DisplayBridge MMAP" or workload.get("online_games") is not False:
-        fail("native lifecycle proof workload does not confirm the native MMAP Home/Settings path")
+    expected_workload_transport = {
+        "mmap": "native DisplayBridge MMAP",
+        "iosurface": "native DisplayBridge IOSurface",
+    }[display_transport]
+    if workload.get("transport") != expected_workload_transport or workload.get("online_games") is not False:
+        fail(f"native lifecycle proof workload does not confirm the native {display_transport} Home/Settings path")
     contexts = workload.get("contexts")
     if not isinstance(contexts, list) or not {item.get("name") for item in contexts if isinstance(item, Mapping)}.issuperset({"home", "settings"}):
         fail("native lifecycle proof workload did not visit both Home and Settings")
@@ -992,6 +1009,18 @@ def validate_native_lifecycle_proof(proof_input: Path, candidate: Mapping[str, A
     if not isinstance(workload_frames, Mapping):
         fail("native lifecycle proof workload has no frame-arrival receipt")
     normalized_workload_frames = _native_require_frame_progress(workload_frames, "workload.frame_arrival")
+    if display_transport == "iosurface":
+        pixel_probe = workload.get("pixel_probe")
+        if not isinstance(pixel_probe, Mapping):
+            fail("native lifecycle proof IOSurface workload has no bounded pixel probe")
+        sample_count = _native_integer(pixel_probe.get("sample_count"), "workload.pixel_probe.sample_count", minimum=1)
+        nonzero_count = _native_integer(
+            pixel_probe.get("nonzero_sample_count"),
+            "workload.pixel_probe.nonzero_sample_count",
+            minimum=1,
+        )
+        if nonzero_count > sample_count:
+            fail("native lifecycle proof IOSurface pixel probe counts are inconsistent")
 
     progress = proof.get("progress")
     if not isinstance(progress, Mapping):

@@ -11,13 +11,17 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
     private let packagePath: String
     private let replacementDigest: String
     private let blockHash: Bool
+    private let failHomeDispatch: Bool
 
     private var recordedDigest: String?
     private var installedDigest: String
     private var packageInstalled: Bool
+    private var initializedHome: Bool
     private var installCount = 0
     private var hashCount = 0
     private var settingsPutCount = 0
+    private var initializedPutCount = 0
+    private var homeDispatchCount = 0
     private var hashStarted = false
     private var hashWaiter: CheckedContinuation<Void, Never>?
     private var hashRelease: CheckedContinuation<Void, Never>?
@@ -29,7 +33,9 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         installedDigest: String,
         replacementDigest: String,
         packageInstalled: Bool = true,
-        blockHash: Bool = false
+        blockHash: Bool = false,
+        initializedHome: Bool = true,
+        failHomeDispatch: Bool = false
     ) {
         self.packagePath = packagePath
         self.recordedDigest = recordedDigest
@@ -37,6 +43,8 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         self.replacementDigest = replacementDigest
         self.packageInstalled = packageInstalled
         self.blockHash = blockHash
+        self.initializedHome = initializedHome
+        self.failHomeDispatch = failHomeDispatch
     }
 
     func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
@@ -60,16 +68,43 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
             )
         }
         if command.contains("'settings' 'get' 'secure' '\(GuestHomeUpdate.initializedSetting)'") {
-            return ADBProcessResult(exitCode: 0, stdout: Data("1\n".utf8))
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data((initializedHome ? "1\n" : "null\n").utf8)
+            )
         }
         if command.contains("'settings' 'put' 'secure' '\(GuestHomeUpdate.digestSetting)'") {
             recordedDigest = replacementDigest
             settingsPutCount += 1
             return ADBProcessResult(exitCode: 0, stdout: Data("OK\n".utf8))
         }
+        if command.contains("'settings' 'put' 'secure' '\(GuestHomeUpdate.initializedSetting)'") {
+            initializedHome = true
+            initializedPutCount += 1
+            return ADBProcessResult(exitCode: 0, stdout: Data("OK\n".utf8))
+        }
         if command.contains("'pm' 'path' '\(GuestHomeUpdate.packageName)'") {
             let output = packageInstalled ? "package:\(packagePath)\n" : "package not found\n"
             return ADBProcessResult(exitCode: 0, stdout: Data(output.utf8))
+        }
+        if command.contains("'cmd' 'package' 'set-home-activity'") {
+            return ADBProcessResult(exitCode: 0, stdout: Data("Success\n".utf8))
+        }
+        if command.contains("'cmd' 'package' 'resolve-activity'") {
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data("\(GuestHomeUpdate.activityName)\n".utf8)
+            )
+        }
+        if command.contains("'input' 'keyevent' '3'") {
+            homeDispatchCount += 1
+            if failHomeDispatch {
+                return ADBProcessResult(
+                    exitCode: 1,
+                    stderr: Data("input HOME dispatch failed\n".utf8)
+                )
+            }
+            return ADBProcessResult(exitCode: 0, stdout: Data("OK\n".utf8))
         }
         if command.contains("'/system/bin/sha256sum'") {
             hashCount += 1
@@ -104,6 +139,8 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
     func installCallCount() -> Int { installCount }
     func hashCallCount() -> Int { hashCount }
     func settingsPutCallCount() -> Int { settingsPutCount }
+    func initializedPutCallCount() -> Int { initializedPutCount }
+    func homeDispatchCallCount() -> Int { homeDispatchCount }
     func recordedDigestValue() -> String? { recordedDigest }
     func recordedCommands() -> [String] { commands }
 }
@@ -217,6 +254,81 @@ final class GuestHomeUpdateTests: XCTestCase {
         XCTAssertEqual(installCount, 0)
         XCTAssertEqual(settingsPutCount, 0)
         XCTAssertEqual(recordedDigest, expected)
+    }
+
+    func testInitialHomeDispatchPrecedesInitializationCommit() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: expected,
+            installedDigest: expected,
+            replacementDigest: expected,
+            initializedHome: false
+        )
+        let client = await client(runner: runner)
+
+        let result = try await GuestHomeUpdate().updateIfNeeded(
+            from: file,
+            to: client,
+            instanceID: instanceID
+        )
+
+        XCTAssertTrue(result.initializedHome)
+        let dispatchCount = await runner.homeDispatchCallCount()
+        let initializedPutCount = await runner.initializedPutCallCount()
+        XCTAssertEqual(dispatchCount, 1)
+        XCTAssertEqual(initializedPutCount, 1)
+        let commands = await runner.recordedCommands()
+        guard let dispatchIndex = commands.firstIndex(where: {
+            $0.contains("'input' 'keyevent' '3'")
+        }) else {
+            XCTFail("The first HOME initialization must dispatch KEYCODE_HOME.")
+            return
+        }
+        guard let commitIndex = commands.firstIndex(where: {
+            $0.contains("'settings' 'put' 'secure' '\(GuestHomeUpdate.initializedSetting)'")
+        }) else {
+            XCTFail("The initialization receipt must be written after the HOME dispatch.")
+            return
+        }
+        XCTAssertLessThan(dispatchIndex, commitIndex)
+    }
+
+    func testFailedHomeDispatchDoesNotCommitInitialization() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: expected,
+            installedDigest: expected,
+            replacementDigest: expected,
+            initializedHome: false,
+            failHomeDispatch: true
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("A failed HOME dispatch must prevent the initialization receipt.")
+        } catch let error as ADBClientError {
+            guard case .commandFailed(_, 1, let stderr) = error else {
+                XCTFail("Unexpected ADB error: \(error)")
+                return
+            }
+            XCTAssertTrue(stderr.contains("input HOME dispatch failed"))
+        }
+
+        let dispatchCount = await runner.homeDispatchCallCount()
+        let initializedPutCount = await runner.initializedPutCallCount()
+        XCTAssertEqual(dispatchCount, 1)
+        XCTAssertEqual(initializedPutCount, 0)
+        let commands = await runner.recordedCommands()
+        XCTAssertFalse(commands.contains {
+            $0.contains("'settings' 'put' 'secure' '\(GuestHomeUpdate.initializedSetting)'")
+        })
     }
 
     func testPackageManagerPathOutsideAllowlistIsRejectedBeforeHashing() async throws {

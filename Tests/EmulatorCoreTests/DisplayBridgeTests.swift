@@ -758,6 +758,138 @@ final class DisplayBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testInputWriterBackpressureCloseIsBounded() async throws {
+        let directory = FileManager.default
+            .temporaryDirectory
+            .appendingPathComponent("orbit-input-backpressure-fixture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = directory.appendingPathComponent("fixture.py")
+        let marker = directory.appendingPathComponent("ready.txt")
+        try #"""
+        import os, time
+        marker = os.environ["ORBIT_INPUT_BACKPRESSURE_MARKER"]
+        with open(marker, "w", encoding="utf-8") as output:
+            output.write("ready\n")
+            output.flush()
+        # Keep stdin open without reading it. The host writer must use bounded
+        # nonblocking backpressure and close promptly during teardown.
+        time.sleep(5.0)
+        """#.write(to: script, atomically: true, encoding: .utf8)
+
+        let previousMarker = ProcessInfo.processInfo.environment["ORBIT_INPUT_BACKPRESSURE_MARKER"]
+        setenv("ORBIT_INPUT_BACKPRESSURE_MARKER", marker.path, 1)
+        defer {
+            if let previousMarker {
+                setenv("ORBIT_INPUT_BACKPRESSURE_MARKER", previousMarker, 1)
+            } else {
+                unsetenv("ORBIT_INPUT_BACKPRESSURE_MARKER")
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let bridge = DisplayBridge()
+        try await bridge.start(
+            grpcPort: 12345,
+            tokenFile: nil,
+            discoveryDirectory: nil,
+            preferMMap: false,
+            runtimeBridgeScript: script,
+            runtimePython: try materializedFixturePython()
+        )
+        let markerDeadline = Date().addingTimeInterval(3)
+        while !FileManager.default.fileExists(atPath: marker.path), Date() < markerDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+
+        // A child that does not consume stdin must fill the OS pipe and the
+        // bounded writer queue. Teardown must not wait for the child's sleep
+        // or leave a writer blocked in a FileHandle call.
+        for code in 0..<1_024 {
+            bridge.key(code: code, type: .keypress, codeType: .evdev)
+        }
+        let started = Date()
+        await bridge.stopAndDrain(grace: 0.25)
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 2.0, "Backpressured input close exceeded the bounded teardown window")
+        XCTAssertEqual(bridge.status, "stopped")
+    }
+
+    @MainActor
+    func testInputWriterFlushesQueuedRecordsBeforeClose() async throws {
+        let directory = FileManager.default
+            .temporaryDirectory
+            .appendingPathComponent("orbit-input-flush-fixture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = directory.appendingPathComponent("fixture.py")
+        let marker = directory.appendingPathComponent("ready.txt")
+        let log = directory.appendingPathComponent("input.jsonl")
+        try #"""
+        import os
+        marker = os.environ["ORBIT_INPUT_FLUSH_MARKER"]
+        log = os.environ["ORBIT_INPUT_FLUSH_LOG"]
+        with open(marker, "w", encoding="utf-8") as output:
+            output.write("ready\n")
+            output.flush()
+        # Continue reading after stop so the priority stop record cannot make
+        # already queued records disappear before the writer's flush window.
+        with open(log, "a", encoding="utf-8") as output:
+            for line in os.fdopen(0, "r", encoding="utf-8", closefd=False):
+                output.write(line)
+                output.flush()
+        """#.write(to: script, atomically: true, encoding: .utf8)
+
+        let previousMarker = ProcessInfo.processInfo.environment["ORBIT_INPUT_FLUSH_MARKER"]
+        let previousLog = ProcessInfo.processInfo.environment["ORBIT_INPUT_FLUSH_LOG"]
+        setenv("ORBIT_INPUT_FLUSH_MARKER", marker.path, 1)
+        setenv("ORBIT_INPUT_FLUSH_LOG", log.path, 1)
+        defer {
+            if let previousMarker {
+                setenv("ORBIT_INPUT_FLUSH_MARKER", previousMarker, 1)
+            } else {
+                unsetenv("ORBIT_INPUT_FLUSH_MARKER")
+            }
+            if let previousLog {
+                setenv("ORBIT_INPUT_FLUSH_LOG", previousLog, 1)
+            } else {
+                unsetenv("ORBIT_INPUT_FLUSH_LOG")
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let bridge = DisplayBridge()
+        try await bridge.start(
+            grpcPort: 12345,
+            tokenFile: nil,
+            discoveryDirectory: nil,
+            preferMMap: false,
+            runtimeBridgeScript: script,
+            runtimePython: try materializedFixturePython()
+        )
+        let markerDeadline = Date().addingTimeInterval(3)
+        while !FileManager.default.fileExists(atPath: marker.path), Date() < markerDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+
+        for code in 0..<32 {
+            bridge.key(code: code, type: .keypress, codeType: .evdev)
+        }
+        await bridge.stopAndDrain(grace: 1.0)
+
+        let lines = try String(contentsOf: log, encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        let commands = lines.compactMap { line -> [String: Any]? in
+            guard let data = line.data(using: .utf8) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        XCTAssertEqual(commands.filter { $0["type"] as? String == "key" }.count, 32)
+        XCTAssertTrue(commands.contains { $0["type"] as? String == "stop" })
+        XCTAssertEqual(bridge.status, "stopped")
+    }
+
+    @MainActor
     func testNativeConsumerPreservesMMapFallbackReasonAfterPipeStarts() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-mmap-diagnostic-fixture-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -256,7 +256,15 @@ private final class BridgeInputWriter: @unchecked Sendable {
     }
 
     private let condition = NSCondition()
-    private var handle: FileHandle?
+    /// The writer owns a duplicated descriptor. The Pipe/FileHandle supplied
+    /// by Process remains owned by the process setup, so invalidation cannot
+    /// close an object that another lifecycle path or Foundation may still be
+    /// using.
+    private var fileDescriptor: Int32
+    /// POSIX writes and descriptor close share this lock. The descriptor is
+    /// nonblocking, so a close waits only for the current syscall/poll window
+    /// and never races FileHandle's Objective-C exception path.
+    private let ioLock = NSLock()
     private let sessionID: String
     private var queue: [Pending] = []
     private var priorityQueue: [Pending] = []
@@ -282,22 +290,29 @@ private final class BridgeInputWriter: @unchecked Sendable {
     private var didReportOverflow = false
     private let diagnostic: ((String) -> Void)?
     private var worker: Thread?
+    private var isWriting = false
 
     init(handle: FileHandle, sessionID: String, diagnostic: ((String) -> Void)? = nil) {
-        self.handle = handle
+        self.fileDescriptor = Darwin.dup(handle.fileDescriptor)
         self.sessionID = sessionID
         self.diagnostic = diagnostic
         // A FileHandle write to a child stdin pipe raises SIGPIPE before it
-        // can throw when the child exits. Configure this descriptor itself so
-        // a stale runtime bridge becomes an ordinary, recoverable write
-        // error. If the per-FD option cannot be installed, reject the writer
-        // rather than running with process-fatal pipe semantics.
-        if Darwin.fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) == -1 {
-            self.handle = nil
+        // can throw when the child exits. Configure the owned descriptor so a
+        // stale runtime bridge becomes an ordinary, recoverable write error.
+        // Nonblocking mode is paired with a short poll in writePending(), so
+        // invalidate(flush:) has a bounded way to stop a full pipe.
+        let descriptor = self.fileDescriptor
+        let flags = descriptor == -1 ? -1 : Darwin.fcntl(descriptor, F_GETFL)
+        let configured = descriptor != -1
+            && Darwin.fcntl(descriptor, F_SETNOSIGPIPE, 1) != -1
+            && flags != -1
+            && Darwin.fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) != -1
+        if !configured {
             self.invalidated = true
             self.worker = nil
             let errorCode = errno
-            try? handle.close()
+            self.fileDescriptor = -1
+            if descriptor != -1 { _ = Darwin.close(descriptor) }
             diagnostic?("Could not configure SIGPIPE-safe RuntimeBridge input pipe (errno \(errorCode)); input disabled")
             return
         }
@@ -318,7 +333,7 @@ private final class BridgeInputWriter: @unchecked Sendable {
         data.append(0x0A)
         condition.lock()
         defer { condition.unlock() }
-        guard handle != nil, !invalidated else { return false }
+        guard fileDescriptor != -1, !invalidated else { return false }
         let kind = classify(command)
 
         if kind == .priority {
@@ -391,18 +406,21 @@ private final class BridgeInputWriter: @unchecked Sendable {
 
     func invalidate(flush: Bool = false) {
         condition.lock()
-        if flush, (!queue.isEmpty || !priorityQueue.isEmpty), !invalidated {
+        if flush, (!queue.isEmpty || !priorityQueue.isEmpty || isWriting), !invalidated {
             let deadline = Date().addingTimeInterval(0.5)
-            while (!queue.isEmpty || !priorityQueue.isEmpty), Date() < deadline {
+            while (!queue.isEmpty || !priorityQueue.isEmpty || isWriting), Date() < deadline {
                 condition.wait(until: min(deadline, Date().addingTimeInterval(0.02)))
             }
         }
         invalidated = true
-        let handle = self.handle
-        self.handle = nil
+        let descriptor = fileDescriptor
+        fileDescriptor = -1
+        queue.removeAll(keepingCapacity: false)
+        priorityQueue.removeAll(keepingCapacity: false)
+        recoveryPending = 0
         condition.broadcast()
         condition.unlock()
-        try? handle?.close()
+        closeDescriptor(descriptor)
         worker?.cancel()
         worker = nil
     }
@@ -416,36 +434,22 @@ private final class BridgeInputWriter: @unchecked Sendable {
                 return
             }
             let next = priorityQueue.isEmpty ? queue.removeFirst() : priorityQueue.removeFirst()
+            isWriting = true
             condition.signal()
-            let handle = self.handle
             condition.unlock()
-            guard let handle else { return }
-            let writeError: Error? = autoreleasepool {
-                do {
-                    try handle.write(contentsOf: next.data)
-                    return nil
-                } catch {
-                    return error
-                }
-            }
-            if let error = writeError {
-                let nsError = error as NSError
-                let diagnostic: String
-                if nsError.domain == NSPOSIXErrorDomain, nsError.code == EPIPE {
-                    diagnostic = "RuntimeBridge input pipe closed (EPIPE); queued input was discarded safely"
-                } else {
-                    diagnostic = "RuntimeBridge input pipe write failed; queued input was discarded safely: \(error.localizedDescription)"
-                }
-                condition.lock()
-                invalidated = true
-                self.handle = nil
-                queue.removeAll(keepingCapacity: false)
-                priorityQueue.removeAll(keepingCapacity: false)
-                condition.broadcast()
-                condition.unlock()
-                try? handle.close()
-                self.diagnostic?(diagnostic)
+            let result = writePending(next.data)
+            condition.lock()
+            isWriting = false
+            condition.signal()
+            condition.unlock()
+            switch result {
+            case .cancelled:
                 return
+            case .failure(let errorCode):
+                invalidateAfterWriteFailure(errorCode)
+                return
+            case .success:
+                break
             }
             if next.isRecovery {
                 condition.lock()
@@ -458,6 +462,111 @@ private final class BridgeInputWriter: @unchecked Sendable {
                 condition.unlock()
             }
         }
+    }
+
+    private enum WriteResult {
+        case success
+        case cancelled
+        case failure(Int32)
+    }
+
+    /// Writes one queued record without touching Foundation's FileHandle
+    /// object. Partial writes are completed in order; a full pipe is waited
+    /// on in bounded poll intervals so lifecycle invalidation remains prompt.
+    private func writePending(_ data: Data) -> WriteResult {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+
+        condition.lock()
+        guard !invalidated, fileDescriptor != -1 else {
+            condition.unlock()
+            return .cancelled
+        }
+        let descriptor = fileDescriptor
+        condition.unlock()
+
+        var offset = 0
+        while offset < data.count {
+            if isInvalidated() { return .cancelled }
+            let written = data.withUnsafeBytes { bytes -> Int in
+                guard let baseAddress = bytes.baseAddress else { return 0 }
+                return Darwin.write(
+                    descriptor,
+                    baseAddress.advanced(by: offset),
+                    data.count - offset
+                )
+            }
+            if written > 0 {
+                offset += written
+                continue
+            }
+            if written == 0 {
+                return .failure(EPIPE)
+            }
+            let errorCode = errno
+            if errorCode == EINTR { continue }
+            if errorCode == EAGAIN || errorCode == EWOULDBLOCK {
+                var descriptorEvents = pollfd(
+                    fd: descriptor,
+                    events: Int16(POLLOUT),
+                    revents: 0
+                )
+                let pollResult = Darwin.poll(&descriptorEvents, 1, 20)
+                if pollResult < 0 {
+                    if errno == EINTR { continue }
+                    return .failure(errno)
+                }
+                if pollResult > 0 {
+                    let errorEvents = Int16(POLLERR | POLLHUP | POLLNVAL)
+                    if descriptorEvents.revents & errorEvents != 0 {
+                        return .failure(EPIPE)
+                    }
+                }
+                continue
+            }
+            return .failure(errorCode)
+        }
+        return .success
+    }
+
+    private func isInvalidated() -> Bool {
+        condition.lock()
+        let value = invalidated || fileDescriptor == -1
+        condition.unlock()
+        return value
+    }
+
+    private func closeDescriptor(_ descriptor: Int32) {
+        guard descriptor != -1 else { return }
+        ioLock.lock()
+        _ = Darwin.close(descriptor)
+        ioLock.unlock()
+    }
+
+    private func invalidateAfterWriteFailure(_ errorCode: Int32) {
+        condition.lock()
+        guard !invalidated else {
+            condition.unlock()
+            return
+        }
+        invalidated = true
+        let descriptor = fileDescriptor
+        fileDescriptor = -1
+        queue.removeAll(keepingCapacity: false)
+        priorityQueue.removeAll(keepingCapacity: false)
+        recoveryPending = 0
+        condition.broadcast()
+        condition.unlock()
+        closeDescriptor(descriptor)
+
+        let message: String
+        if errorCode == EPIPE {
+            message = "RuntimeBridge input pipe closed (EPIPE); queued input was discarded safely"
+        } else {
+            let detail = String(cString: strerror(errorCode))
+            message = "RuntimeBridge input pipe write failed; queued input was discarded safely: \(detail)"
+        }
+        diagnostic?(message)
     }
 
     private func classify(_ command: [String: Any]) -> Pending.Kind {

@@ -4135,7 +4135,7 @@ public final class AndroidRuntime: ObservableObject {
             "hw.initialOrientation=\(configuration.displayWidth >= configuration.displayHeight ? "landscape" : "portrait")",
             "hw.keyboard=yes",
             "hw.lcd.density=\(max(72, min(640, configuration.displayDPI)))",
-            "hw.lcd.height=\(max(320, configuration.displayHeight))",
+            "hw.lcd.height=\(max(240, configuration.displayHeight))",
             "hw.lcd.width=\(max(320, configuration.displayWidth))",
             // The managed engine reads this AVD field through its native
             // vsync configuration path. Keep it equal to the normalized
