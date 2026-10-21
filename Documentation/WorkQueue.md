@@ -53,6 +53,17 @@ watcher were present in the same boot. Store account/download behavior and
 device attestation are outside that package/process observation. The primary
 instance remains protected until the complete image and GPU gates pass.
 
+The complete 44b7 image was then tested in a fresh disposable boot with the
+same Root 0.5.3. Actual captures show the native Play Store sign-in screen
+before and after an ordinary application's Allow once request. That app
+received UID 0 and read its own 32-byte memory canary. The boot identity stayed
+unchanged throughout. No account login, Store download or Play Integrity
+verdict was tested. Root Manager was also captured with matching search,
+no matches, clear-search recovery, keyboard focus, and light/dark appearance.
+The cleanup restored the foreground consent watcher and returned to Home
+with no persistent grants. This restoration does not establish Android-only
+clean-boot activation. Compact layout and accessibility review continue.
+
 ### Acceptance criteria for implementation
 
 - Identify the requesting application in the dialog and bind the decision to
@@ -178,7 +189,13 @@ retained as build/integrity evidence, not final wallpaper acceptance. The
 subsequent 44b7 build completed with exit 0 and its image/support inventory
 downloaded and verified. It includes Root 0.5.3 and the compiled wallpaper
 references. The composed ANGLE0020 package passed file-integrity validation;
-fresh-boot default wallpaper and runtime overlay verification remain pending.
+fresh-boot default wallpaper was subsequently verified in the running guest.
+The active framework overlay resolves `default_wallpaper` to the supplied
+JPEG, its raw bytes match the source photograph, and BitmapFactory decodes
+the original 3648×5472 dimensions. Actual Home captures show that photograph.
+The temporary resource-probe package was removed after the check. These
+observations satisfy the wallpaper-specific gate, while SystemUI rendering
+and the complete UI matrix remain pending.
 
 The primary instance remains stopped and protected. Do not mark ROOT-001 or
 UI-002 complete, adopt the candidate, claim a passed 900-second run, or use
@@ -214,6 +231,16 @@ portrait geometry. This is source/package validation. Real Android event
 observations, editor screenshots and focus/session cleanup checks remain
 required before this item is complete.
 
+Further source review found two boundary cases: a static-frame editor preview
+could compete with the display transport, and planner contacts admitted after
+a mouse or pinch contact could exceed the backend's ten-contact capacity.
+The cached IOSurface path and atomic manual admission have focused passing
+tests, but independent review still found a pin-acquisition race and planner
+state committed before combined capacity validation. Those remaining cases
+are being repaired before host006 packaging. Macro playback now invalidates
+its generation before cancellation, so queued events from the previous run
+cannot reacquire contacts; live input verification is still required.
+
 ## WINDOW-004 — Resize the player to its Android canvas
 
 - Status: **In implementation; requested 22 October 2026**.
@@ -235,3 +262,12 @@ canvas/chrome geometry. Eight geometry tests pass, including portrait minimum
 sizes and available-screen bounds. The actual window/content-layout relation,
 resize behavior and fullscreen transitions still require runtime screenshots
 and measurements; these tests alone do not establish an edge-to-edge result.
+
+Actual host005 captures did expose about 94 pixels of black gutter on each
+side of the normal landscape window. The restored-frame reconciliation kept
+the raw content width even when the Android canvas had been fit to its
+height. Commit `01f4902` instead fits both canvas dimensions before rebuilding
+the window frame around measured chrome. An isolated geometry calculation
+and the static policy check pass. Actual after-patch resize, native zoom,
+fullscreen, error-state and keyboard checks await host006; the earlier
+runtime gutter is not accepted as the requested result.
