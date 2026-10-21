@@ -1,0 +1,79 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0021-gpu-compose-blit-diagnostics.patch",
+  "artifact_sha256": "ea952333cb05e4c2ea8e55a3cda212f18133f08ca8df2bea195638eb8c540e0f",
+  "build_and_runtime": {
+    "canonical_engine_modified": false,
+    "external_receipts_available": false,
+    "installation_performed": false,
+    "native_build_verified": false,
+    "quick_settings_pixel_gate": false,
+    "runtime_launch_verified": false,
+    "soak_900_seconds": false,
+    "vm_modified": false
+  },
+  "changed_host_artifacts": [
+    "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "emulator/lib64/libgfxstream_backend.dylib"
+  ],
+  "delta_path": "provenance/host/new0021-gpu-compose-blit-diagnostics-delta.json",
+  "diagnostics_header": "NativeRuntime/AndroidEngine/patches/new0021-gpu-compose-blit-diagnostics.h",
+  "diagnostics_header_sha256": "ffd5463e4a428bc996f1e40a3393cba56eabe805fe3b733effe64450bc037764",
+  "limitations": [
+    "The pre-candidate 0x506 observation does not by itself identify the failing ownership boundary.",
+    "The candidate records counters and metadata; it does not repair Quick Settings composition.",
+    "No production promotion or renderer fallback is permitted from this receipt."
+  ],
+  "opt_in_environment": {
+    "MEOMEOPLAYER_GPU_DIAGNOSTICS": "1"
+  },
+  "parent_candidate": {
+    "guest_preserved": true,
+    "layer": "derived_angle_0020_layer",
+    "required_production_rollout_accepted": false
+  },
+  "receipt_paths": [
+    "provenance/host/new0021-angle-diagnostics-receipt.json",
+    "provenance/host/new0021-gfxstream-diagnostics-receipt.json"
+  ],
+  "runtime_observation_before_candidate": {
+    "adb_capture_showed_expected_qs_pixels": false,
+    "causal_fix_proven": false,
+    "fp16_target_selected": false,
+    "native_capture_showed_expected_qs_pixels": false,
+    "observed_iosurface_blit_error": "0x506",
+    "render_surface_format": "RGBA8888",
+    "render_surface_format_enum": 1,
+    "render_surface_size": [
+      1600,
+      900
+    ],
+    "surfaceflinger_post_qs_client_composition": true
+  },
+  "schema": "meomeoplayer.android-engine.gpu-compose-blit-diagnostics-0021.v1",
+  "source_scope": {
+    "angle": [
+      "external/angle/src/libANGLE/renderer/metal/FrameBufferMtl.mm"
+    ],
+    "canonical_source_modified": false,
+    "cpu_readback_added": false,
+    "gfxstream": [
+      "hardware/google/gfxstream/host/gl/compositor_gl.cpp",
+      "hardware/google/gfxstream/host/gl/texture_draw.cpp",
+      "hardware/google/gfxstream/host/gl/color_buffer_gl.cpp",
+      "hardware/google/gfxstream/host/gl/meomeo_gpu_diagnostics.h"
+    ],
+    "gl_state_mutation_added": false,
+    "gpu_wait_added": false,
+    "production_rollout_accepted": false,
+    "software_rendering_fallback": false
+  },
+  "status": "prepared_candidate_only",
+  "verification": {
+    "angle_translation_unit_compile": "pass; exact 0020 arm64/macOS 27 Ninja graph",
+    "focused_packaging_tests": "pass; 5 tests",
+    "gfxstream_translation_units_compile": "pass; compositor_gl.cpp, texture_draw.cpp, color_buffer_gl.cpp",
+    "patch_dry_run": "pass",
+    "python_compile": "pass",
+    "visual_runtime_validation": "pending external 0021 build and native GPU run"
+  }
+}
