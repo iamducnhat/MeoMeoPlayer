@@ -115,6 +115,15 @@ final class MacroScriptTests: XCTestCase {
         XCTAssertEqual(up, "mac:13")
     }
 
+    func testMacroTouchUsesWideLogicalNamespace() throws {
+        let script = try MacroScript.parse("touch 1024 at 0.5, 0.5 pressure 1")
+        guard case .touch(let id, _, _) = script.commands.first else {
+            return XCTFail("expected a touch command")
+        }
+        XCTAssertEqual(id, 1_024)
+        XCTAssertThrowsError(try MacroScript.parse("touch 1025 at 0.5, 0.5 pressure 1"))
+    }
+
     func testPlaybackPreservesOrderAndUsesSessionFence() async throws {
         let sink = RecordingSink()
         let clock = RecordingClock()

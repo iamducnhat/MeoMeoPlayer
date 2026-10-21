@@ -4,6 +4,17 @@ import XCTest
 
 @MainActor
 final class MacroControllerPersistenceTests: XCTestCase {
+    func testPlaybackFenceRejectsQueuedGenerationAfterInvalidation() {
+        let fence = MacroPlaybackGenerationFence()
+        let token = fence.generation
+        XCTAssertTrue(fence.accepts(token))
+
+        fence.invalidate()
+
+        XCTAssertFalse(fence.accepts(token), "queued playback must not reacquire contacts after Stop")
+        XCTAssertGreaterThan(fence.generation, token)
+    }
+
     func testSaveFailureKeepsDraftAndLibraryState() throws {
         let root = try makeTemporaryStore()
         defer { try? FileManager.default.removeItem(at: root) }

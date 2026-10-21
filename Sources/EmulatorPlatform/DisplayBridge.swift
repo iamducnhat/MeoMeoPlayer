@@ -1350,6 +1350,45 @@ public final class DisplayFrameStore: ObservableObject {
 /// `sendKey`, and `setClipboard` commands through the same authenticated
 /// RuntimeBridge process. The bridge owns a session generation so frames from
 /// a stopped/replaced emulator cannot be applied to a new player window.
+/// One bounded, one-shot preview captured through the authenticated
+/// IOSurface diagnostic transport. The production Metal surface is never
+/// read back and the render loop does not retain a compatibility demand.
+public struct DisplayDiagnosticSnapshot: Sendable {
+    public let pngData: Data
+    public let sequence: UInt64
+    public let generation: UInt64
+    public let capturedAtUptime: TimeInterval
+
+    public init(
+        pngData: Data,
+        sequence: UInt64,
+        generation: UInt64,
+        capturedAtUptime: TimeInterval
+    ) {
+        self.pngData = pngData
+        self.sequence = sequence
+        self.generation = generation
+        self.capturedAtUptime = capturedAtUptime
+    }
+}
+
+public enum DisplayDiagnosticSnapshotError: LocalizedError, Equatable, Sendable {
+    case surfaceUnavailable
+    case sessionChanged
+    case invalidImage
+
+    public var errorDescription: String? {
+        switch self {
+        case .surfaceUnavailable:
+            return "The native Android display snapshot is unavailable for this session."
+        case .sessionChanged:
+            return "The Android session changed while the preview was being captured."
+        case .invalidImage:
+            return "The native Android display returned an invalid preview image."
+        }
+    }
+}
+
 @MainActor
 public final class DisplayBridge: ObservableObject {
     enum StaleRecoveryDecision: Equatable {
@@ -1496,6 +1535,47 @@ public final class DisplayBridge: ObservableObject {
         frameStore.compatibilityDemandChanged = { [weak self] enabled in
             self?.updateSurfaceCompatibilityDemand(enabled: enabled)
         }
+    }
+
+    /// Captures one authenticated IOSurface frame for a diagnostic/editor
+    /// preview. This deliberately creates a separate transport client and
+    /// performs the bounded CPU readback off the MainActor. The production
+    /// Metal lease and its render loop are untouched; callers should invoke
+    /// this only on open or on an explicit Refresh action.
+    public func captureDiagnosticSnapshot(
+        timeoutMilliseconds: UInt32 = 1_000
+    ) async throws -> DisplayDiagnosticSnapshot {
+        guard let serviceName = surfaceServiceName,
+              let serverPID = surfaceServerPID,
+              serverPID > 0 else {
+            throw DisplayDiagnosticSnapshotError.surfaceUnavailable
+        }
+        let runGeneration = generation
+        let runSessionID = sessionID
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-preview-\(UUID().uuidString).png")
+
+        let snapshot = try await Task.detached(priority: .utility) {
+            defer { try? FileManager.default.removeItem(at: outputURL) }
+            let result = try IOSurfaceSnapshot.capture(
+                serviceName: serviceName,
+                expectedServerPID: serverPID,
+                outputURL: outputURL,
+                timeoutMilliseconds: timeoutMilliseconds
+            )
+            let pngData = try Data(contentsOf: result.outputURL, options: [.mappedIfSafe])
+            return DisplayDiagnosticSnapshot(
+                pngData: pngData,
+                sequence: result.sequence,
+                generation: result.generation,
+                capturedAtUptime: ProcessInfo.processInfo.systemUptime
+            )
+        }.value
+
+        guard generation == runGeneration, sessionID == runSessionID else {
+            throw DisplayDiagnosticSnapshotError.sessionChanged
+        }
+        return snapshot
     }
 
     /// Start a bridge using either a raw token file or an emulator discovery

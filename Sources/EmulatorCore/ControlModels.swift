@@ -95,6 +95,11 @@ public enum ControlContactID {
     /// logical ID namespace, but those IDs must be mapped into this bounded
     /// host range before a frame is sent to Android.
     public static let physicalRange = 0...15
+    /// Macro scripts intentionally keep a wider logical namespace than the
+    /// Android transport.  The coordinator maps this range to a free
+    /// physical slot before a touch is sent; the script value is never sent
+    /// to Android as an identifier.
+    public static let macroLogicalRange = 0...1_024
     public static let manualPrimary = 0
     public static let manualSecondary = 1
     public static let pinchFirst = 2
@@ -214,11 +219,13 @@ public struct ControlContactAllocator: Codable, Equatable, Sendable {
     }
 
     /// Acquires a stable slot. Mapping owners normally use 4…13. Macro
-    /// owners prefer 14…15 and then use another free non-reserved slot when
-    /// both preferred slots are occupied.
+    /// owners prefer 14…15 and then use another free mapping slot. Manual
+    /// and pinch IDs are deliberately excluded because those contacts are
+    /// owned by AppKit and must never be reused by a macro.
     public mutating func acquire(
         owner: ControlContactOwner,
-        preferredRange: ClosedRange<Int>? = nil
+        preferredRange: ClosedRange<Int>? = nil,
+        excluding excludedIDs: Set<Int> = []
     ) -> Int? {
         if let existing = allocations[owner] { return existing }
 
@@ -232,13 +239,14 @@ public struct ControlContactAllocator: Codable, Equatable, Sendable {
             case .macro:
                 preferred = Array(ControlContactID.macroRange)
                     + Array(ControlContactID.mappingRange)
-                    + [ControlContactID.manualSecondary, ControlContactID.manualPrimary]
             default:
                 preferred = Array(ControlContactID.physicalRange)
             }
         }
 
-        guard let candidate = preferred.first(where: { !allocatedIDs.contains($0) }) else {
+        guard let candidate = preferred.first(where: {
+            !allocatedIDs.contains($0) && !excludedIDs.contains($0)
+        }) else {
             return nil
         }
         allocations[owner] = candidate

@@ -1,18 +1,20 @@
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
 import EmulatorCore
 import EmulatorPlatform
 
-/// Native profile editor for game controls. The preview annotates the latest
-/// bounded compatibility image supplied by the display bridge while keeping
-/// marker positions in the normalized coordinate space consumed by input.
-/// It does not create a second renderer or poll ADB.
+/// Native profile editor for game controls. The preview annotates one
+/// authenticated IOSurface snapshot captured on open or by an explicit
+/// refresh, while keeping marker positions in the normalized coordinate space
+/// consumed by input. It does not create a second renderer or poll ADB.
 struct GameControlsEditorView: View {
     let deviceID: UUID
     let deviceName: String
     @ObservedObject var store: ControlProfilesStore
     @ObservedObject private var frameStore: DisplayFrameStore
+    private let bridge: DisplayBridge?
     let frameSize: CGSize
     var onApply: (HostControlProfile) -> Void
 
@@ -23,7 +25,14 @@ struct GameControlsEditorView: View {
     @State private var exportDocument = ControlProfileDocument()
     @State private var status = ""
     @State private var isReady = false
-    @State private var previewDemand: DisplayFrameStore.FullRateImageDemand?
+    @State private var previewImage: CGImage?
+    @State private var previewCapturedAt: Date?
+    @State private var previewCapturedAtUptime: TimeInterval?
+    @State private var previewSequence: UInt64?
+    @State private var previewGeneration: UInt64?
+    @State private var previewError: String?
+    @State private var previewIsCapturing = false
+    @State private var previewTask: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -32,12 +41,14 @@ struct GameControlsEditorView: View {
         store: ControlProfilesStore,
         frameSize: CGSize = CGSize(width: 1600, height: 900),
         frameStore: DisplayFrameStore? = nil,
+        bridge: DisplayBridge? = nil,
         onApply: @escaping (HostControlProfile) -> Void = { _ in }
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
         self.store = store
         _frameStore = ObservedObject(wrappedValue: frameStore ?? DisplayFrameStore())
+        self.bridge = bridge
         self.frameSize = frameSize
         self.onApply = onApply
     }
@@ -83,15 +94,11 @@ struct GameControlsEditorView: View {
         .frame(minWidth: 940, idealWidth: 1_180, minHeight: 640, idealHeight: 760)
         .onAppear {
             reloadDraft()
-            // The editor is the explicit, low-rate compatibility consumer.
-            // The player itself remains on the IOSurface/Metal path; retaining
-            // this token only asks the bridge for a bounded image preview while
-            // the editor is visible.
-            previewDemand = frameStore.retainFullRateImageDemand()
+            capturePreview()
         }
         .onDisappear {
-            previewDemand?.release()
-            previewDemand = nil
+            previewTask?.cancel()
+            previewTask = nil
         }
         .onChange(of: store.selectedID) { _, _ in
             guard isReady else { return }
@@ -176,6 +183,16 @@ struct GameControlsEditorView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button {
+                    capturePreview()
+                } label: {
+                    HStack(spacing: 6) {
+                        MeoIcon("arrow-clockwise", size: 14)
+                        Text(previewIsCapturing ? "Capturing…" : "Refresh frame")
+                    }
+                }
+                .disabled(previewIsCapturing || bridge == nil)
+                .help("Capture one current Android frame")
                 Button("Add marker") { addBinding() }
                     .help("Add a control marker")
             }
@@ -183,7 +200,16 @@ struct GameControlsEditorView: View {
                 profile: $draft,
                 selectedBindingID: $selectedBindingID,
                 frameSize: frameSize,
-                guestImage: frameStore.image
+                guestImage: previewImage ?? frameStore.image,
+                previewCapturedAt: previewCapturedAt,
+                previewCapturedAtUptime: previewCapturedAtUptime,
+                previewSequence: previewSequence,
+                previewGeneration: previewGeneration,
+                previewError: previewError,
+                previewIsCapturing: previewIsCapturing,
+                lastFrameArrivalUptime: bridge?.lastFrameArrivalUptime ?? 0,
+                hasReceivedFrame: bridge?.hasReceivedFrame == true,
+                onRefresh: capturePreview
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 8) {
@@ -414,6 +440,45 @@ struct GameControlsEditorView: View {
         draft.bindings.contains(where: { !$0.isValid }) || draft.coreValidationMessage != nil
     }
 
+    private func capturePreview() {
+        previewTask?.cancel()
+        guard let bridge else {
+            previewImage = nil
+            previewCapturedAt = nil
+            previewCapturedAtUptime = nil
+            previewSequence = nil
+            previewGeneration = nil
+            previewError = DisplayDiagnosticSnapshotError.surfaceUnavailable.localizedDescription
+            previewIsCapturing = false
+            return
+        }
+
+        previewIsCapturing = true
+        previewError = nil
+        let task = Task { @MainActor in
+            do {
+                let snapshot = try await bridge.captureDiagnosticSnapshot()
+                guard !Task.isCancelled else { return }
+                guard let source = CGImageSourceCreateWithData(snapshot.pngData as CFData, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    throw DisplayDiagnosticSnapshotError.invalidImage
+                }
+                previewImage = image
+                previewCapturedAt = Date()
+                previewCapturedAtUptime = snapshot.capturedAtUptime
+                previewSequence = snapshot.sequence
+                previewGeneration = snapshot.generation
+                previewError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                previewError = error.localizedDescription
+            }
+            previewIsCapturing = false
+        }
+        previewTask = task
+    }
+
     private func reloadDraft() {
         draft = store.selected ?? HostControlProfile()
         selectedBindingID = draft.bindings.first?.id
@@ -488,6 +553,15 @@ private struct ControlAnnotationCanvas: View {
     @Binding var selectedBindingID: UUID?
     let frameSize: CGSize
     let guestImage: CGImage?
+    let previewCapturedAt: Date?
+    let previewCapturedAtUptime: TimeInterval?
+    let previewSequence: UInt64?
+    let previewGeneration: UInt64?
+    let previewError: String?
+    let previewIsCapturing: Bool
+    let lastFrameArrivalUptime: TimeInterval
+    let hasReceivedFrame: Bool
+    let onRefresh: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -520,20 +594,43 @@ private struct ControlAnnotationCanvas: View {
                             }
                         }
                         .overlay(alignment: .topLeading) {
-                            Text("Latest Android frame")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.78))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(.black.opacity(0.46), in: Capsule())
-                                .padding(10)
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                previewBadge(now: context.date)
+                                    .padding(10)
+                            }
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            if let previewError, !previewError.isEmpty {
+                                Text("Snapshot: \(previewError)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .lineLimit(2)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .padding(10)
+                            }
                         }
                 } else {
-                    Text("Android display\nStart the device to preview its frame")
-                        .multilineTextAlignment(.center)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.55))
-                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    VStack(spacing: 10) {
+                        Text(previewIsCapturing ? "Capturing Android frame…" : "Android display\nStart the device to preview its frame")
+                            .multilineTextAlignment(.center)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.64))
+                        if !previewIsCapturing {
+                            Button("Capture frame", action: onRefresh)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                        if let previewError, !previewError.isEmpty {
+                            Text(previewError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange.opacity(0.9))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 260)
+                        }
+                    }
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                 }
 
                 ForEach($profile.bindings) { $binding in
@@ -563,6 +660,56 @@ private struct ControlAnnotationCanvas: View {
         let ratio = max(0.2, frameSize.width / max(frameSize.height, 1))
         let width = min(size.width, size.height * ratio)
         return CGSize(width: max(160, width), height: max(90, width / ratio))
+    }
+
+    @ViewBuilder
+    private func previewBadge(now: Date) -> some View {
+        let metadata = previewMetadata(now: now)
+        HStack(spacing: 5) {
+            MeoIcon(metadata.isStale ? "warning" : "check-circle", size: 12)
+            Text(metadata.text)
+                .font(.caption2.weight(.medium))
+                .lineLimit(2)
+        }
+        .foregroundStyle(metadata.isStale ? .orange : .white.opacity(0.84))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.black.opacity(0.46), in: Capsule())
+    }
+
+    private func previewMetadata(now: Date) -> (text: String, isStale: Bool) {
+        if let previewCapturedAt {
+            let age: TimeInterval
+            if let previewCapturedAtUptime,
+               previewCapturedAtUptime.isFinite,
+               previewCapturedAtUptime > 0 {
+                age = max(0, ProcessInfo.processInfo.systemUptime - previewCapturedAtUptime)
+            } else {
+                age = max(0, now.timeIntervalSince(previewCapturedAt))
+            }
+            let ageText = Self.durationText(age)
+            let timestamp = previewCapturedAt.formatted(date: .omitted, time: .standard)
+            var text = "Captured \(timestamp) · \(ageText)"
+            if let previewSequence {
+                text += " · frame \(previewSequence)"
+            }
+            if let previewGeneration {
+                text += " · gen \(previewGeneration)"
+            }
+            return (text, age >= 5)
+        }
+
+        if hasReceivedFrame, lastFrameArrivalUptime > 0 {
+            let age = max(0, ProcessInfo.processInfo.systemUptime - lastFrameArrivalUptime)
+            return ("Last received frame · \(Self.durationText(age))", age >= 5)
+        }
+        return (previewIsCapturing ? "Capturing Android frame…" : "No current frame", false)
+    }
+
+    private static func durationText(_ duration: TimeInterval) -> String {
+        if duration < 1 { return "just now" }
+        if duration < 60 { return "\(Int(duration.rounded()))s ago" }
+        return "\(Int((duration / 60).rounded()))m ago"
     }
 }
 

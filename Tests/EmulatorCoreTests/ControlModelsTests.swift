@@ -2,6 +2,19 @@ import XCTest
 @testable import EmulatorCore
 
 final class ControlModelsTests: XCTestCase {
+    func testControlPlanFailuresProvideStableUserMessages() {
+        XCTAssertTrue(
+            ControlPlanFailure.contactCapacityExceeded(requested: 11, maximum: 10)
+                .userMessage
+                .contains("11 simultaneous contacts")
+        )
+        XCTAssertTrue(
+            ControlPlanFailure.contactSlotUnavailable(.macro(1_024))
+                .userMessage
+                .contains("macro 1024")
+        )
+    }
+
     private func point(_ x: Double, _ y: Double) -> ControlPoint {
         try! ControlPoint(x: x, y: y)
     }

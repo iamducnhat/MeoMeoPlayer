@@ -25,6 +25,7 @@ public struct AndroidDisplayView: View {
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
     private var keyboardCapture: Bool
+    @State private var planFailure: ControlPlanFailure?
 
     public init(
         bridge: DisplayBridge,
@@ -68,9 +69,20 @@ public struct AndroidDisplayView: View {
                 clipboardEnabled: clipboardEnabled,
                 scrollSensitivity: scrollSensitivity,
                 invertScroll: invertScroll,
-                keyboardCapture: keyboardCapture
+                keyboardCapture: keyboardCapture,
+                onPlanFailure: { failure in
+                    planFailure = failure
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let planFailure {
+                ErrorBanner(message: planFailure.userMessage, dismiss: { self.planFailure = nil })
+                    .padding(12)
+                    .frame(maxWidth: 520, alignment: .leading)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .zIndex(2)
+            }
 
         }
         .onChange(of: bridge.guestClipboard) { _, value in
@@ -99,6 +111,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
     let scrollSensitivity: CGFloat
     let invertScroll: Bool
     let keyboardCapture: Bool
+    let onPlanFailure: (ControlPlanFailure) -> Void
 
     func makeNSView(context: Context) -> AndroidInputView {
         AndroidInputView(
@@ -110,7 +123,8 @@ private struct AndroidInputSurface: NSViewRepresentable {
             clipboardEnabled: clipboardEnabled,
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
-            keyboardCapture: keyboardCapture
+            keyboardCapture: keyboardCapture,
+            onPlanFailure: onPlanFailure
         )
     }
 
@@ -124,7 +138,8 @@ private struct AndroidInputSurface: NSViewRepresentable {
             clipboardEnabled: clipboardEnabled,
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
-            keyboardCapture: keyboardCapture
+            keyboardCapture: keyboardCapture,
+            onPlanFailure: onPlanFailure
         )
     }
 }
@@ -140,6 +155,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
     private var keyboardCapture: Bool
+    private var onPlanFailure: (ControlPlanFailure) -> Void
     private var windowObserver: NSObjectProtocol?
     private var resizeObserver: NSObjectProtocol?
     private var marked = NSAttributedString(string: "")
@@ -167,7 +183,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         clipboardEnabled: Bool,
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
-        keyboardCapture: Bool
+        keyboardCapture: Bool,
+        onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
         self.bridge = bridge
         self.mappings = mappings
@@ -180,6 +197,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.onPlanFailure = onPlanFailure
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -200,7 +218,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         clipboardEnabled: Bool,
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
-        keyboardCapture: Bool
+        keyboardCapture: Bool,
+        onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
         let frameSizeChanged = self.bridge.frameSize != bridge.frameSize
         if frameSizeChanged {
@@ -233,6 +252,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.onPlanFailure = onPlanFailure
         if !wasKeyboardCapture, keyboardCapture {
             window?.makeFirstResponder(self)
         }
@@ -627,6 +647,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     private func execute(_ plan: ControlPlan) {
         if let failure = plan.failure {
+            onPlanFailure(failure)
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastPlanFailureAt > 0.25 {
                 lastPlanFailureAt = now
@@ -638,6 +659,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             switch command {
             case .touchFrame(let active, let released):
                 plannerContacts = Dictionary(uniqueKeysWithValues: active.map { ($0.identifier, $0) })
+                contactCoordinator?.updatePlannerActiveContacts(Set(plannerContacts.keys))
                 let manual = Array(activeTouches.values)
                 let plannerPoints = plannerContacts.values.map(touchPoint(for:))
                 var points = (manual + plannerPoints).sorted { $0.identifier < $1.identifier }
@@ -725,6 +747,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     private func sendTouch(id: Int, x: Int, y: Int, pressure: Int) {
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
+        _ = contactCoordinator?.setManualContact(id, active: pressure > 0)
         if pressure > 0 {
             activeTouches[id] = point
         } else {
@@ -751,6 +774,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             self.planner = planner
             execute(plan)
             plannerContacts.removeAll()
+            contactCoordinator?.updatePlannerActiveContacts([])
         }
         for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
         for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }

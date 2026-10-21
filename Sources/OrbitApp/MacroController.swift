@@ -22,6 +22,24 @@ struct MacroDocument: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// Main-actor fence owned by one macro playback session. Stop invalidates it
+/// synchronously before releasing any guest inputs; queued actor work then
+/// fails its next sink check instead of acquiring a new contact after Stop.
+@MainActor
+final class MacroPlaybackGenerationFence {
+    private(set) var generation: UInt64 = 0
+    private(set) var invalidated = false
+
+    func invalidate() {
+        generation &+= 1
+        invalidated = true
+    }
+
+    func accepts(_ token: UInt64) -> Bool {
+        !invalidated && token == generation
+    }
+}
+
 /// Main-actor orchestration for the macro editor. Runtime input is sent only
 /// through the current DisplayBridge/ADBClient pair captured at `run()` time;
 /// a replaced epoch or bridge invalidates every subsequent command.
@@ -226,13 +244,15 @@ final class MacroController: ObservableObject {
         }
 
         let fence = MacroSessionFence(id: session.epoch)
+        let playbackGenerationFence = MacroPlaybackGenerationFence()
         let sink = MacroExecutionSinkAdapter(
             model: model,
             deviceID: deviceID,
             expectedEpoch: session.epoch,
             bridge: bridge,
             client: client,
-            contactCoordinator: model.inputCoordinator(deviceID)
+            contactCoordinator: model.inputCoordinator(deviceID),
+            playbackGenerationFence: playbackGenerationFence
         )
         let clock = MacroSessionAwareClock(sink: sink, fence: fence)
         let playback = MacroPlaybackController(sink: sink, clock: clock)
@@ -255,6 +275,7 @@ final class MacroController: ObservableObject {
                     self?.status = "Running · \(iteration + 2) of \(iterations)…"
                 }
                 guard let self else { return }
+                sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
                 self.isPlaying = false
                 self.playback = nil
@@ -263,6 +284,7 @@ final class MacroController: ObservableObject {
                 self.status = "Completed."
             } catch {
                 guard let self else { return }
+                sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
                 self.isPlaying = false
                 self.playback = nil
@@ -277,12 +299,17 @@ final class MacroController: ObservableObject {
     func stop() {
         guard isPlaying || playback != nil else { return }
         let currentPlayback = playback
+        // This is deliberately synchronous on MainActor. The actor cancel
+        // message below may be queued behind a command that is already
+        // awaiting the sink, so the sink fence must close first.
+        let sink = playbackSink
+        sink?.invalidateBeforeRelease()
         playbackTask?.cancel()
         playbackTask = nil
         isPlaying = false
         playback = nil
         status = "Stopped."
-        playbackSink?.releaseActiveInputsIfSessionValid()
+        sink?.releaseActiveInputsIfSessionValid()
         playbackSink = nil
         Task { await currentPlayback?.cancel() }
     }
@@ -608,8 +635,11 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     weak var bridge: DisplayBridge?
     let client: ADBClient
     let contactCoordinator: ControlContactCoordinator
+    private let playbackGenerationFence: MacroPlaybackGenerationFence
+    private let playbackGeneration: UInt64
     private var activeTouches: [Int: (physicalID: Int, point: MacroPoint)] = [:]
     private var activeKeys: Set<String> = []
+    private var nextEphemeralLogicalID = ControlContactID.macroLogicalRange.upperBound
 
     init(
         model: AppModel,
@@ -617,7 +647,8 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         expectedEpoch: UUID,
         bridge: DisplayBridge,
         client: ADBClient,
-        contactCoordinator: ControlContactCoordinator
+        contactCoordinator: ControlContactCoordinator,
+        playbackGenerationFence: MacroPlaybackGenerationFence
     ) {
         self.model = model
         self.deviceID = deviceID
@@ -625,10 +656,13 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         self.bridge = bridge
         self.client = client
         self.contactCoordinator = contactCoordinator
+        self.playbackGenerationFence = playbackGenerationFence
+        self.playbackGeneration = playbackGenerationFence.generation
     }
 
     func isSessionValid(_ fence: MacroSessionFence) async -> Bool {
         guard fence.id == expectedEpoch,
+              playbackGenerationFence.accepts(playbackGeneration),
               let model,
               model.phase(deviceID) == .running,
               let current = model.sessions[deviceID],
@@ -644,9 +678,9 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
-        let physicalID = try acquireTouch(logicalID: 0, point: point)
+        let (logicalID, physicalID) = try acquireEphemeralTouch(point: point)
         bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)])
-        releaseTouch(logicalID: 0)
+        releaseTouch(logicalID: logicalID)
         bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
     }
 
@@ -655,22 +689,22 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         guard let bridge else { throw MacroScriptError.staleSession }
         let start = pixelPoint(from)
         let finish = pixelPoint(to)
-        let physicalID = try acquireTouch(logicalID: 0, point: from)
-        activeTouches[0] = (physicalID, from)
+        let (logicalID, physicalID) = try acquireEphemeralTouch(point: from)
+        activeTouches[logicalID] = (physicalID, from)
         bridge.touch([TouchPoint(identifier: physicalID, x: start.x, y: start.y, pressure: 1)])
         do {
             if duration > 0 { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
             try ensureSession()
             bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 1)])
             bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
-            activeTouches[0] = nil
-            contactCoordinator.releaseMacro(logicalID: 0)
+            activeTouches[logicalID] = nil
+            contactCoordinator.releaseMacro(logicalID: logicalID)
         } catch {
             if sessionIsValidNow() {
                 bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
             }
-            activeTouches[0] = nil
-            contactCoordinator.releaseMacro(logicalID: 0)
+            activeTouches[logicalID] = nil
+            contactCoordinator.releaseMacro(logicalID: logicalID)
             throw error
         }
     }
@@ -679,12 +713,12 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
-        guard ControlContactID.physicalRange.contains(id) else {
+        guard ControlContactID.macroLogicalRange.contains(id) else {
             throw MacroScriptError.invalidValue(
                 line: nil,
                 column: nil,
                 field: "touch id",
-                message: "must be a logical contact ID from 0 through 15"
+                message: "must be a logical contact ID from 0 through 1024"
             )
         }
         if pressure > 0 {
@@ -758,7 +792,7 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     }
 
     func releaseActiveInputsIfSessionValid() {
-        guard sessionIsValidNow(), let bridge else {
+        guard runtimeSessionIsValidNow(), let bridge else {
             for id in activeTouches.keys { contactCoordinator.releaseMacro(logicalID: id) }
             activeTouches.removeAll()
             activeKeys.removeAll()
@@ -779,12 +813,12 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     }
 
     private func acquireTouch(logicalID: Int, point: MacroPoint) throws -> Int {
-        guard ControlContactID.physicalRange.contains(logicalID) else {
+        guard ControlContactID.macroLogicalRange.contains(logicalID) else {
             throw MacroScriptError.invalidValue(
                 line: nil,
                 column: nil,
                 field: "touch id",
-                message: "must be a logical contact ID from 0 through 15"
+                message: "must be a logical contact ID from 0 through 1024"
             )
         }
         guard let physicalID = contactCoordinator.acquireMacro(logicalID: logicalID) else {
@@ -798,6 +832,28 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         return physicalID
     }
 
+    /// Tap and swipe commands do not expose a logical ID. Allocate a free
+    /// logical value instead of borrowing ID 0, so an explicit `touch 0`
+    /// held by the same script cannot be released accidentally.
+    private func acquireEphemeralTouch(point: MacroPoint) throws -> (logicalID: Int, physicalID: Int) {
+        let range = ControlContactID.macroLogicalRange
+        for offset in 0..<range.count {
+            let candidate = range.upperBound - ((nextEphemeralLogicalID - range.lowerBound + offset) % range.count)
+            guard activeTouches[candidate] == nil else { continue }
+            if let physicalID = contactCoordinator.acquireMacro(logicalID: candidate) {
+                nextEphemeralLogicalID = candidate == range.lowerBound ? range.upperBound : candidate - 1
+                return (candidate, physicalID)
+            }
+            break
+        }
+        throw MacroScriptError.invalidValue(
+            line: nil,
+            column: nil,
+            field: "touch",
+            message: "no physical Android contact slot is available"
+        )
+    }
+
     private func releaseTouch(logicalID: Int) {
         activeTouches.removeValue(forKey: logicalID)
         contactCoordinator.releaseMacro(logicalID: logicalID)
@@ -807,11 +863,24 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         sessionIsValidNow()
     }
 
+    /// Closes this playback generation before the controller actor is
+    /// cancelled. The release path deliberately uses the runtime session
+    /// check, so final key/touch-up events can still be sent after this fence
+    /// has been invalidated.
+    func invalidateBeforeRelease() {
+        playbackGenerationFence.invalidate()
+    }
+
     private func ensureSession() throws {
         guard sessionIsValidNow() else { throw MacroScriptError.staleSession }
     }
 
     private func sessionIsValidNow() -> Bool {
+        guard playbackGenerationFence.accepts(playbackGeneration) else { return false }
+        return runtimeSessionIsValidNow()
+    }
+
+    private func runtimeSessionIsValidNow() -> Bool {
         guard let model,
               model.phase(deviceID) == .running,
               let current = model.sessions[deviceID],

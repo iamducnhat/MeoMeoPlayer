@@ -46,6 +46,18 @@ public enum ControlCommand: Equatable, Sendable {
 public enum ControlPlanFailure: Equatable, Sendable {
     case contactCapacityExceeded(requested: Int, maximum: Int)
     case contactSlotUnavailable(ControlContactOwner)
+
+    /// Short, user-facing text for the native host controls surface. Keep
+    /// this here with the typed failure so every UI can present the same
+    /// negotiated-capacity explanation instead of stringifying an enum.
+    public var userMessage: String {
+        switch self {
+        case .contactCapacityExceeded(let requested, let maximum):
+            return "This control needs \(requested) simultaneous contacts, but Android accepts at most \(maximum). Release another control or simplify the profile."
+        case .contactSlotUnavailable(let owner):
+            return "MeoMeoPlayer could not reserve a touch slot for \(owner.displayName). Release another control and try again."
+        }
+    }
 }
 
 public struct ControlPlan: Equatable, Sendable {

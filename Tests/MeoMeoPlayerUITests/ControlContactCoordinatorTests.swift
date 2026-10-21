@@ -38,4 +38,38 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.allocations[.mapping(mappingID)])
         XCTAssertEqual(coordinator.allocations[.macro(0)], ControlContactID.macroRange.lowerBound)
     }
+
+    func testWideMacroLogicalIDsMapToPhysicalSlotsAndRespectActiveLimit() {
+        let coordinator = ControlContactCoordinator()
+
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 1_024), ControlContactID.macroRange.lowerBound)
+        XCTAssertEqual(coordinator.acquireMacro(logicalID: 0), ControlContactID.macroRange.upperBound)
+        XCTAssertNil(coordinator.acquireMacro(logicalID: 1_025))
+        XCTAssertEqual(coordinator.activeContactCount, 2)
+
+        for logicalID in 1...8 {
+            XCTAssertNotNil(coordinator.acquireMacro(logicalID: logicalID))
+        }
+        XCTAssertEqual(coordinator.activeContactCount, ControlContactAllocator.defaultMaximumActiveContacts)
+        XCTAssertNil(coordinator.acquireMacro(logicalID: 9), "the eleventh active contact must be rejected")
+
+        coordinator.releaseMacro(logicalID: 1_024)
+        XCTAssertEqual(coordinator.activeContactCount, ControlContactAllocator.defaultMaximumActiveContacts - 1)
+        XCTAssertNotNil(coordinator.acquireMacro(logicalID: 9))
+    }
+
+    func testPlannerAndManualContactsConsumeMacroBudgetAndAvoidLivePlannerIDs() {
+        let coordinator = ControlContactCoordinator()
+        coordinator.updatePlannerActiveContacts([14, 15])
+        XCTAssertEqual(coordinator.activeContactCount, 2)
+
+        let macroID = coordinator.acquireMacro(logicalID: 77)
+        XCTAssertNotNil(macroID)
+        XCTAssertFalse([14, 15].contains(macroID ?? -1))
+
+        XCTAssertTrue(coordinator.setManualContact(ControlContactID.manualPrimary, active: true))
+        XCTAssertEqual(coordinator.activeContactCount, 4)
+        XCTAssertTrue(coordinator.setManualContact(ControlContactID.manualPrimary, active: false))
+        XCTAssertEqual(coordinator.activeContactCount, 3)
+    }
 }
