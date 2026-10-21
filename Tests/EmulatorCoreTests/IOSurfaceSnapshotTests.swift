@@ -187,6 +187,50 @@ final class IOSurfaceSnapshotTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
+    func testFrameRequestRetriesNilUntilAFrameArrivesWithinTheDeadline() throws {
+        var clock: TimeInterval = 0
+        var requestTimeouts: [UInt32] = []
+        var requests = 0
+
+        let frame: String? = try IOSurfaceSnapshot.requestFrameUntilDeadline(
+            timeoutMilliseconds: 1_000,
+            request: { timeoutMilliseconds in
+                requests += 1
+                requestTimeouts.append(timeoutMilliseconds)
+                return requests == 3 ? "frame" : nil
+            },
+            now: { clock },
+            sleep: { interval in clock += interval }
+        )
+
+        XCTAssertEqual(frame, "frame")
+        XCTAssertEqual(requests, 3)
+        XCTAssertEqual(requestTimeouts, [1_000, 990, 980])
+        XCTAssertEqual(clock, 0.02, accuracy: 0.000_001)
+    }
+
+    func testRepeatedNilFrameRequestsStopAtTheTotalDeadline() throws {
+        var clock: TimeInterval = 0
+        var requests = 0
+        var requestTimeouts: [UInt32] = []
+
+        let frame: String? = try IOSurfaceSnapshot.requestFrameUntilDeadline(
+            timeoutMilliseconds: 35,
+            request: { timeoutMilliseconds in
+                requests += 1
+                requestTimeouts.append(timeoutMilliseconds)
+                return nil
+            },
+            now: { clock },
+            sleep: { interval in clock += interval }
+        )
+
+        XCTAssertNil(frame)
+        XCTAssertGreaterThan(requests, 1)
+        XCTAssertEqual(clock, 0.035, accuracy: 0.000_001)
+        XCTAssertTrue(requestTimeouts.allSatisfy { $0 > 0 && $0 <= 35 })
+    }
+
     private func makeSurface(
         width: Int,
         height: Int,

@@ -173,7 +173,12 @@ public enum IOSurfaceSnapshot {
         )
         defer { transport.stop() }
 
-        guard let frame = try transport.request(timeoutMilliseconds: timeoutMilliseconds) else {
+        guard let frame = try requestFrameUntilDeadline(
+            timeoutMilliseconds: timeoutMilliseconds,
+            request: { requestTimeoutMilliseconds in
+                try transport.request(timeoutMilliseconds: requestTimeoutMilliseconds)
+            }
+        ) else {
             throw Error.noFrame
         }
         // The lease is completed only after readback and ImageIO publication.
@@ -210,6 +215,45 @@ public enum IOSurfaceSnapshot {
             rgbaBytes: rgba.count,
             pngBytes: pngBytes
         )
+    }
+
+    /// Retries a diagnostic frame request when the producer reports that no
+    /// frame is ready yet.  The deadline is measured from monotonic system
+    /// uptime, so wall-clock changes cannot extend or shorten the bounded
+    /// capture budget.  A short bounded pause prevents an immediately-empty
+    /// transport from becoming a busy loop while still allowing a newly
+    /// published frame to be observed before the deadline.
+    internal static func requestFrameUntilDeadline<Frame>(
+        timeoutMilliseconds: UInt32,
+        request: (UInt32) throws -> Frame?,
+        now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) throws -> Frame? {
+        guard timeoutMilliseconds > 0 else { return nil }
+
+        let deadline = now() + (TimeInterval(timeoutMilliseconds) / 1_000)
+        let maximumPause: TimeInterval = 0.010
+        while true {
+            let remaining = deadline - now()
+            guard remaining >= 0.001 else { return nil }
+
+            // Floor the remaining budget.  A request rounded up to the next
+            // millisecond could exceed the caller's total deadline.
+            let remainingMilliseconds = UInt32(
+                min(
+                    TimeInterval(timeoutMilliseconds),
+                    floor(remaining * 1_000)
+                )
+            )
+            guard remainingMilliseconds > 0 else { return nil }
+            if let frame = try request(remainingMilliseconds) {
+                return frame
+            }
+
+            let afterRequest = deadline - now()
+            guard afterRequest >= 0.001 else { return nil }
+            sleep(min(maximumPause, afterRequest))
+        }
     }
 
     /// The IOSurface geometry used by the bounded readback.  This is internal

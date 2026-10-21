@@ -1,0 +1,171 @@
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -53,8 +53,14 @@
+     return gl::GetSizedInternalFormatInfo(implFormat);
+ }
+ 
++bool IsUsableColorRenderTarget(const RenderTargetMtl *renderTarget)
++{
++    return renderTarget != nullptr && renderTarget->getFormat() != nullptr &&
++           renderTarget->getTexture() != nullptr;
+ }
+ 
++}
++
+ // FramebufferMtl implementation
+ FramebufferMtl::FramebufferMtl(const gl::FramebufferState &state,
+                                bool flipY,
+@@ -385,8 +391,29 @@
+ 
+     FramebufferMtl *srcFrameBuffer = mtl::GetImpl(glSrcFramebuffer);
+ 
+-    blitColorBuffer =
+-        blitColorBuffer && srcFrameBuffer->getColorReadRenderTarget(context) != nullptr;
++    if (blitColorBuffer)
++    {
++        const gl::FramebufferAttachment *srcColorAttachment =
++            srcFrameBuffer->getState().getReadAttachment();
++        if (!srcColorAttachment)
++        {
++            // Preserve the existing no-op behavior when the read buffer has no
++            // color attachment. A requested attachment that resolves incompletely
++            // still takes the explicit error path below.
++            blitColorBuffer = false;
++        }
++        else
++        {
++            RenderTargetMtl *srcColorRenderTarget =
++                srcFrameBuffer->getColorReadRenderTarget(context);
++            // A read attachment can resolve to an incomplete target while its
++            // render-target cache is being refreshed. Reject that state before
++            // starting the destination render pass.
++            ANGLE_MTL_CHECK(mtl::GetImpl(context),
++                            IsUsableColorRenderTarget(srcColorRenderTarget),
++                            GL_INVALID_FRAMEBUFFER_OPERATION);
++        }
++    }
+     blitDepthBuffer   = blitDepthBuffer && srcFrameBuffer->getDepthRenderTarget() != nullptr;
+     blitStencilBuffer = blitStencilBuffer && srcFrameBuffer->getStencilRenderTarget() != nullptr;
+ 
+@@ -524,18 +551,21 @@
+         memcpy(&colorBlitParams, &baseParams, sizeof(baseParams));
+ 
+         RenderTargetMtl *srcColorRt = srcFrameBuffer->getColorReadRenderTarget(context);
+-        ASSERT(srcColorRt);
++        ANGLE_MTL_CHECK(contextMtl, IsUsableColorRenderTarget(srcColorRt),
++                        GL_INVALID_FRAMEBUFFER_OPERATION);
+ 
+-        colorBlitParams.src      = srcColorRt->getTexture();
+-        colorBlitParams.srcLevel = srcColorRt->getLevelIndex();
+-        colorBlitParams.srcLayer = srcColorRt->getLayerIndex();
++        const mtl::TextureRef srcTexture = srcColorRt->getTexture();
++        const mtl::Format *srcFormat      = srcColorRt->getFormat();
++        colorBlitParams.src              = srcTexture;
++        colorBlitParams.srcLevel         = srcColorRt->getLevelIndex();
++        colorBlitParams.srcLayer         = srcColorRt->getLayerIndex();
+ 
+         colorBlitParams.enabledBuffers = getState().getEnabledDrawBuffers();
+         colorBlitParams.filter         = filter;
+-        colorBlitParams.dstLuminance   = srcColorRt->getFormat()->actualAngleFormat().isLUMA();
++        colorBlitParams.dstLuminance   = srcFormat->actualAngleFormat().isLUMA();
+ 
+         ANGLE_TRY(contextMtl->getDisplay()->getUtils().blitColorWithDraw(
+-            context, renderEncoder, srcColorRt->getFormat()->actualAngleFormat(), colorBlitParams));
++            context, renderEncoder, srcFormat->actualAngleFormat(), colorBlitParams));
+     }
+ 
+     return angle::Result::Continue;
+@@ -689,14 +719,20 @@
+ 
+ RenderTargetMtl *FramebufferMtl::getColorReadRenderTarget(const gl::Context *context) const
+ {
+-    if (mState.getReadIndex() >= mColorRenderTargets.size())
++    if (mState.getReadBufferState() == GL_NONE)
+     {
+         return nullptr;
+     }
+ 
++    const size_t readIndex = mState.getReadIndex();
++    if (readIndex >= mColorRenderTargets.size())
++    {
++        return nullptr;
++    }
++
++    bool isNewDrawable = false;
+     if (mBackbuffer)
+     {
+-        bool isNewDrawable = false;
+         if (IsError(mBackbuffer->ensureCurrentDrawableObtained(context, &isNewDrawable)))
+         {
+             return nullptr;
+@@ -708,11 +744,43 @@
+         }
+     }
+ 
+-    return mColorRenderTargets[mState.getReadIndex()];
++    RenderTargetMtl *cachedRenderTarget = mColorRenderTargets[readIndex];
++    // Re-resolve a backbuffer read attachment after current-drawable acquisition
++    // so the cache observes the target for the drawable currently in use.
++    // Non-default framebuffers keep the existing cache when it is complete.
++    if (!mBackbuffer && IsUsableColorRenderTarget(cachedRenderTarget))
++    {
++        return cachedRenderTarget;
++    }
++
++    const gl::FramebufferAttachment *attachment = mState.getReadAttachment();
++    if (!attachment)
++    {
++        return nullptr;
++    }
++
++    RenderTargetMtl *currentTarget = nullptr;
++    if (IsError(attachment->getRenderTarget(context, attachment->getRenderToTextureSamples(),
++                                            &currentTarget)) ||
++        !IsUsableColorRenderTarget(currentTarget))
++    {
++        return nullptr;
++    }
++
++    // This method remains const because callers use it from read-only queries;
++    // the render-target array is an implementation cache whose refreshed value
++    // is the only state changed here.
++    const_cast<FramebufferMtl *>(this)->mColorRenderTargets[readIndex] = currentTarget;
++    return currentTarget;
+ }
+ 
+ RenderTargetMtl *FramebufferMtl::getColorReadRenderTargetNoCache(const gl::Context *context) const
+ {
++    if (mState.getReadBufferState() == GL_NONE)
++    {
++        return nullptr;
++    }
++
+     if (mState.getReadIndex() >= mColorRenderTargets.size())
+     {
+         return nullptr;
+@@ -724,12 +792,19 @@
+         // the cached color render target.
+         return getColorReadRenderTarget(context);
+     }
+-    // If we have no backbuffer, get the attachment from state color attachments, as it may have
+-    // changed before syncing.
+-    const gl::FramebufferAttachment *attachment = mState.getColorAttachment(mState.getReadIndex());
+-    RenderTargetMtl *currentTarget              = nullptr;
+-    if (attachment->getRenderTarget(context, attachment->getRenderToTextureSamples(),
+-                                    &currentTarget) == angle::Result::Stop)
++    // If we have no backbuffer, get the attachment from state, as it may have
++    // changed before syncing. Use the read attachment so GL_NONE and default
++    // framebuffer read-surface semantics are handled by the frontend.
++    const gl::FramebufferAttachment *attachment = mState.getReadAttachment();
++    if (!attachment)
++    {
++        return nullptr;
++    }
++
++    RenderTargetMtl *currentTarget = nullptr;
++    if (IsError(attachment->getRenderTarget(context, attachment->getRenderToTextureSamples(),
++                                            &currentTarget)) ||
++        !IsUsableColorRenderTarget(currentTarget))
+     {
+         return nullptr;
+     }

@@ -1,0 +1,235 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0019-metal-read-target-refresh.patch",
+  "candidate_only": {
+    "canonical_build_modified": false,
+    "canonical_source_modified": false,
+    "installed": false,
+    "new_angle_libglesv2_built": false,
+    "runtime_launched": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false
+  },
+  "changed_source_lines_candidate": {
+    "blit_source_guard": "394-415",
+    "blit_with_draw_validation": "548-568",
+    "cached_read_target_refresh": "720-775",
+    "helper_validation": "56-60",
+    "no_cache_read_attachment_validation": "777-811"
+  },
+  "external_crash_evidence": {
+    "fixture_outcome": "Process ended after LLDB detach; no exit status was observed and no clean-shutdown proof was obtained.",
+    "fixture_pid": 30387,
+    "qemu_diagnostic_report": {
+      "bytes": 163822,
+      "classification": "related Host-GPU qemu SIGSEGV report; report PID is 16458 and is not asserted to equal LLDB fixture PID 30387",
+      "path": "/Users/nguyenducnhat/Library/Logs/DiagnosticReports/qemu-system-aarch64-headless-2026-10-21-213756.000.ips",
+      "sha256": "d2830b98733e96a7940c856be2e131b5cb45c73c76b1b1af000526d30aab56eb"
+    },
+    "raw_lldb_stdout_path": null,
+    "raw_lldb_stdout_status": "not persisted by the prior LLDB session; the register/backtrace values above are a bounded session summary and must not be treated as a raw transcript",
+    "xctest_diagnostic_report": {
+      "bytes": 48713,
+      "classification": "unrelated DisplayBridge SIGABRT report retained for audit traceability; not used as ANGLE crash proof",
+      "path": "/Users/nguyenducnhat/Library/Logs/DiagnosticReports/xctest-2026-10-21-220453.ips",
+      "sha256": "848c9b0a02049e3af959ab9cd130a4a89eedfcb43569beb514d79fe3126e7b86"
+    }
+  },
+  "followup_20261022": {
+    "actual_native_snapshot": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/guest-systemui-before-qa-angle0019-old-guest/rendered/native-active-retry-before.png",
+    "angle_library_built": true,
+    "artifact_bytes": 13541856,
+    "artifact_sha256": "eac649e29a289e82ff899c1c65702f67cdf480757d4c86dba1564255bdd4e3ce",
+    "baseline_stopped_through_host_control": true,
+    "boot_completed": true,
+    "build_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/new0019-angle-candidate-receipt.json",
+      "sha256": "d7119cfbdf637fd7f261534470238b7ce76add161efdcd3ab0e5dcbe801e7bf7"
+    },
+    "final_image_900_second_acceptance": false,
+    "full_emulator_release_rebuild": false,
+    "hardware_renderer": "ANGLE Metal Renderer: Apple M3 Pro",
+    "host_presentation_visibility": "occluded",
+    "host_presented_frames": 0,
+    "native_snapshot_kind": "one explicit diagnostic CPU readback from a separate authenticated IOSurface lease; production render loop unchanged",
+    "native_snapshot_sequence": 213,
+    "production_rollout_accepted": false,
+    "required_base_exports_preserved": 1932,
+    "runtime_scope": "disposable old-guest baseline only; final 092 guest acceptance remains pending",
+    "strict_adhoc_signature": "passed",
+    "toolchain_incident": "Candidate wrapper creation followed a symlink and overwrote beta clang. It was copied back from the signed same-version installed Xcode peer; current bytes and signature match. No pre-incident beta hash exists, so exact historical restoration is unproven."
+  },
+  "generated_at": "2026-10-21T17:59:56+00:00",
+  "historical_preparation_record": "The preceding candidate_only and initial build checks record the preparation state at generated_at, before public dependency fetches and the follow-up below.",
+  "limitations": [
+    "No full libGLESv2.dylib was produced because the standalone ANGLE source lacks the required Chromium //build graph.",
+    "No candidate installation or runtime launch was performed.",
+    "No 900-second Host-GPU soak result is claimed.",
+    "The gfxstream caller-side m_needFboReattach path remains outside this candidate because its transition was not proven as the crash cause."
+  ],
+  "mechanism": {
+    "cause_boundary": "The LLDB evidence proves the null mFormat dereference. It does not prove that a drawable transition or a particular cache invalidation event caused the stale state; the patch handles that lifecycle condition defensively.",
+    "observed": [
+      "LLDB stopped disposable fixture PID 30387 on EXC_BAD_ACCESS at rx::mtl::FormatBase::actualAngleFormat() const.",
+      "At the fault PC, x0 was 0 and the instruction was ldrsw x8,[x0]; the caller loaded [RenderTargetMtl + 0x30] and called actualAngleFormat.",
+      "RenderTargetMtl::mFormat is at +0x30 in the inspected layout, so the source RenderTargetMtl pointer was non-null while its mFormat was null.",
+      "The stopped backtrace was actualAngleFormat -> FramebufferMtl::blitWithDraw -> FramebufferMtl::blit -> GL_BlitFramebuffer -> ColorBufferGl::blitToSurface -> MeoMeoIOSurfaceCapture::submit.",
+      "The stopped stack contained no eglClientWaitSyncKHR, pollFences, graphicsDriverLock, or FrameBuffer::m_lock evidence; no lock-order deadlock is claimed."
+    ],
+    "qualified_fix": [
+      "Validate the color read target before dereferencing its format or texture.",
+      "For an attached read buffer, return GL_INVALID_FRAMEBUFFER_OPERATION through ANGLE_MTL_CHECK when target resolution is incomplete.",
+      "Preserve no-op behavior for GL_NONE/unattached read buffers before resolving a target.",
+      "After current drawable acquisition, re-resolve the actual state read attachment and refresh the FramebufferMtl cache when needed.",
+      "Use the validated texture and format values for the color blit."
+    ]
+  },
+  "patch_sha256": "46e7322989098192698747bfcb67f4c2c91389130e9383985b1c9f8a2940534c",
+  "patch_stack": [
+    {
+      "name": "new0017-iosurface-fence-poll-lock-scope.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0017-iosurface-fence-poll-lock-scope.patch",
+      "scope": "inherited gfxstream candidate stack",
+      "sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909"
+    },
+    {
+      "name": "new0018-iosurface-producer-lifetime.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0018-iosurface-producer-lifetime.patch",
+      "scope": "inherited gfxstream candidate stack",
+      "sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82"
+    },
+    {
+      "name": "new0018r1-iosurface-quarantine-attach-gate.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.patch",
+      "scope": "inherited gfxstream candidate stack",
+      "sha256": "1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf"
+    },
+    {
+      "applies_after": "ANGLE source commit 901e32aa9923b05c3a2af846bf8a28fc79c93d0be",
+      "name": "new0019-metal-read-target-refresh.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0019-metal-read-target-refresh.patch",
+      "scope": "new ANGLE source delta, candidate only",
+      "sha256": "46e7322989098192698747bfcb67f4c2c91389130e9383985b1c9f8a2940534c",
+      "target": "src/libANGLE/renderer/metal/FrameBufferMtl.mm"
+    }
+  ],
+  "postimage_sha256": "ae67500f470e35ca6c74661673c3a6f8eb1695fb14e34b70dd50e1f951251b26",
+  "preimage_sha256": "cb12a2e384d9db3c4103c3acd0332c342c9ac8c28a7eb919d9d40b6eb90276f1",
+  "review_status": "source_fix_and_translation_unit_verified; full_angle_build_and_runtime_qa_pending_parent_integration",
+  "schema": "meomeoplayer.android-engine.angle-metal-new0019-read-target-refresh.v1",
+  "scope_status": "prepared_candidate_only_not_applied_to_canonical_or_installed",
+  "source": {
+    "baseline_commit": "901e32aa9923b05c3a2af846bf8a28fc79c93d0be",
+    "candidate_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502",
+    "candidate_target": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/source/external/angle/src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+    "candidate_target_sha256": "ae67500f470e35ca6c74661673c3a6f8eb1695fb14e34b70dd50e1f951251b26",
+    "canonical_target": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/external/angle/src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+    "canonical_target_sha256": "cb12a2e384d9db3c4103c3acd0332c342c9ac8c28a7eb919d9d40b6eb90276f1",
+    "checkout": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/external/angle"
+  },
+  "target": "src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+  "verification": {
+    "architecture": "arm64",
+    "focused_source_regression": {
+      "checks": [
+        "fresh forward patch result equals candidate source byte-for-byte",
+        "format and texture guard present",
+        "explicit GL_INVALID_FRAMEBUFFER_OPERATION path present",
+        "GL_NONE read-buffer short-circuit present in both read-target accessors",
+        "unattached read-buffer no-op path preserved before target resolution",
+        "pointer-only ASSERT removed from color blit path",
+        "current framebuffer read attachment is used for target refresh"
+      ],
+      "log": {
+        "bytes": 422,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/focused-source-regression.log",
+        "sha256": "20a85aa1f9483a6ca77e354765f3e0e6d1af1d211bfcc0526a4a00bc379a801e"
+      },
+      "status": "pass"
+    },
+    "full_angle_release": {
+      "command_file": {
+        "bytes": 561,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle-gn.command",
+        "sha256": "2b2602ab017475edc700680277d7447bb7698d86395ad3e0b0c35f595116c17f"
+      },
+      "exit_code": 1,
+      "libGLESv2_artifact_built": false,
+      "log": {
+        "bytes": 285,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle-gn.log",
+        "sha256": "6e85fb7e3db6dbc4bee721bdfa0ef9a7885cac86b74a87a2639530b73ac92ebd"
+      },
+      "meta_file": {
+        "bytes": 12,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle-gn.meta",
+        "sha256": "85acfd2e79dd47df07d214334642196301332f72d792b52068cdfd8898755409"
+      },
+      "reason": "ANGLE .gn imports //build/dotfile_settings.gni, but the candidate checkout has no build/ directory or Chromium build graph; the AndroidEngine checkout also has no ANGLE Chromium build graph.",
+      "status": "blocked_missing_chromium_build_graph"
+    },
+    "inherited_gfxstream_candidate": {
+      "codesign_describe_log": {
+        "bytes": 948,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/gfxstream/codesign.describe.log",
+        "sha256": "190a4150258ecab63f2c3c56df3510fb5856c4a2947a0db5ccc4b650aea6ddb5"
+      },
+      "codesign_verify_log": {
+        "bytes": 379,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/gfxstream/codesign.verify.log",
+        "sha256": "385b54ef0592d9f46b8a1e2dee58abf79fb87cf9585c901cf613226812f8a0af"
+      },
+      "dylib": {
+        "bytes": 16458480,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/artifacts/lib64/libgfxstream_backend.dylib",
+        "sha256": "37b22e3e5770e60faa1b98d8ba8d49e23e0d527d9472afb1a68de646367acd3c"
+      },
+      "dylib_architecture": "arm64",
+      "dylib_codesign_verify": "pass",
+      "note": "These artifacts are inherited from the prepared new0018r1 gfxstream candidate; the new ANGLE object is not linked into this dylib.",
+      "object": {
+        "bytes": 807088,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/gfxstream_backend_static/meomeo_iosurface_capture.cpp.o",
+        "sha256": "c67e53a64eb0aee99cbb6b7fe60e3097217764b866b92a033223714ae4af1ec6"
+      },
+      "source": {
+        "bytes": 76295,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/source/hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+        "sha256": "d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1"
+      },
+      "static_archive": {
+        "bytes": 32202800,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/artifacts/archives/libgfxstream_backend_static.a",
+        "sha256": "261f410d93fcfa97e972b3520ee095ee8d7efe28be2ee8a635bec0a246a56e20"
+      }
+    },
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "translation_unit": {
+      "command_file": {
+        "bytes": 2013,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/FrameBufferMtl.compile.command",
+        "sha256": "5e4f5316ad29013570b87409731cf32f17b97298d6d41aa587d502b9f1fb1a2e"
+      },
+      "log": {
+        "bytes": 1653,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/FrameBufferMtl.compile.log",
+        "sha256": "19fe34d4c045f201904b316a83509fdc3a396c69c286e336304be9b6ba00f4d3"
+      },
+      "meta_file": {
+        "bytes": 12,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/FrameBufferMtl.compile.meta",
+        "sha256": "bde294368bfed77c2cddf8cec271d398aee9cdbab3b26e1059281bd33adb0120"
+      },
+      "object": {
+        "bytes": 175208,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/FrameBufferMtl.mm.o",
+        "sha256": "252f3083f7ff97b01882a9fd8aaff4f109daa8a74f264a7d5afb6373889b8a10"
+      },
+      "source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/source/external/angle/src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+      "source_sha256": "ae67500f470e35ca6c74661673c3a6f8eb1695fb14e34b70dd50e1f951251b26",
+      "status": "pass",
+      "warnings": [
+        "2 pre-existing -Wnontrivial-memcall warnings in FrameBufferMtl.mm memcpy calls (lines 500 and 551)"
+      ]
+    }
+  }
+}
