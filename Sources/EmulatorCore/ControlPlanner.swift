@@ -1,0 +1,505 @@
+import Foundation
+
+public enum ControlInputEvent: Equatable, Sendable {
+    case keyDown(String)
+    case keyUp(String)
+    case pointerDown(button: ControlMouseButton, at: ControlPoint)
+    case pointerMove(delta: ControlVector)
+    case pointerUp(button: ControlMouseButton, at: ControlPoint?)
+    case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
+    case pinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase)
+    case cancel
+}
+
+public struct ControlContact: Codable, Equatable, Hashable, Sendable {
+    public let identifier: Int
+    public let point: ControlPoint
+    public let pressure: Double
+
+    public init(identifier: Int, point: ControlPoint, pressure: Double) {
+        self.identifier = identifier
+        self.point = point
+        self.pressure = pressure
+    }
+}
+
+public enum ControlCommand: Equatable, Sendable {
+    /// `active` contains every contact that must remain down after this
+    /// command. `released` contains zero-pressure contacts for this frame.
+    case touchFrame(active: [ControlContact], released: [ControlContact])
+    case keyDown(String)
+    case keyUp(String)
+    case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
+}
+
+public enum ControlPlanFailure: Equatable, Sendable {
+    case contactCapacityExceeded(requested: Int, maximum: Int)
+    case contactSlotUnavailable(ControlContactOwner)
+}
+
+public struct ControlPlan: Equatable, Sendable {
+    public let commands: [ControlCommand]
+    /// The controller should wake the planner no earlier than this time to
+    /// produce a repeat or complete a timed swipe. There is no Task or clock
+    /// in EmulatorCore.
+    public let nextDeadline: TimeInterval?
+    public let failure: ControlPlanFailure?
+
+    public init(
+        commands: [ControlCommand] = [],
+        nextDeadline: TimeInterval? = nil,
+        failure: ControlPlanFailure? = nil
+    ) {
+        self.commands = commands
+        self.nextDeadline = nextDeadline
+        self.failure = failure
+    }
+}
+
+/// Deterministic, synchronous control state machine. It maps profile triggers
+/// to bounded guest touch/key commands and is intentionally independent of
+/// SwiftUI, AppKit, ADB, and wall-clock scheduling.
+public struct ControlPlanner: Sendable {
+    private struct ActiveBinding: Sendable {
+        let bindingID: UUID
+        let action: ControlAction
+        let contactID: Int?
+        let trigger: ControlTrigger
+        var currentPoint: ControlPoint?
+        var nextDeadline: TimeInterval?
+        var repeatCount: Int
+    }
+
+    private let profile: ControlProfile
+    private let preferredContactIDs: [UUID: Int]
+    private var contactIDs: [UUID: Int] = [:]
+    private var contactAllocator: ControlContactAllocator
+    private let maximumActiveContacts: Int
+    private var activeBindings: [UUID: ActiveBinding] = [:]
+    private var activeContacts: [Int: ControlContact] = [:]
+    private var activeKeys: Set<String> = []
+    private var pointerBindings: [ControlMouseButton: UUID] = [:]
+    private var lastTime: TimeInterval = 0
+    private var pendingFailure: ControlPlanFailure?
+
+    public init(
+        profile: ControlProfile,
+        maximumActiveContacts: Int = ControlContactAllocator.defaultMaximumActiveContacts
+    ) throws {
+        let validatedProfile = try profile.validated()
+        self.profile = validatedProfile
+        let allocator = try ControlContactAllocator(
+            validatingMaximumActiveContacts: maximumActiveContacts
+        )
+        self.maximumActiveContacts = allocator.maximumActiveContacts
+        let mappingBindings = validatedProfile.bindings.filter {
+            $0.isEnabled && $0.action.requiresMappingContact
+        }
+        self.preferredContactIDs = Dictionary(
+            uniqueKeysWithValues: mappingBindings.compactMap { binding in
+                guard let contactID = binding.contactID else { return nil }
+                return (binding.id, contactID)
+            }
+        )
+        self.contactAllocator = allocator
+    }
+
+    public var activeContactIDs: [Int] { activeContacts.keys.sorted() }
+    public var activeGuestKeys: [String] { activeKeys.sorted() }
+    public var isIdle: Bool { activeBindings.isEmpty && activeContacts.isEmpty && activeKeys.isEmpty }
+
+    /// Returns the active physical slot for a binding. A slot is stable from
+    /// activation until release; inactive mappings do not reserve all ten
+    /// mapping IDs, so a macro can use a free slot while controls are idle.
+    public func physicalContactID(for bindingID: UUID) -> Int? {
+        contactIDs[bindingID]
+    }
+
+    public var contactAllocations: [ControlContactOwner: Int] {
+        contactAllocator.owners
+    }
+
+    public var backendMaximumActiveContacts: Int {
+        maximumActiveContacts
+    }
+
+    private struct StateSnapshot: Sendable {
+        let activeBindings: [UUID: ActiveBinding]
+        let activeContacts: [Int: ControlContact]
+        let contactIDs: [UUID: Int]
+        let activeKeys: Set<String>
+        let pointerBindings: [ControlMouseButton: UUID]
+        let contactAllocator: ControlContactAllocator
+    }
+
+    private func snapshot() -> StateSnapshot {
+        StateSnapshot(
+            activeBindings: activeBindings,
+            activeContacts: activeContacts,
+            contactIDs: contactIDs,
+            activeKeys: activeKeys,
+            pointerBindings: pointerBindings,
+            contactAllocator: contactAllocator
+        )
+    }
+
+    private mutating func restore(_ snapshot: StateSnapshot) {
+        activeBindings = snapshot.activeBindings
+        activeContacts = snapshot.activeContacts
+        contactIDs = snapshot.contactIDs
+        activeKeys = snapshot.activeKeys
+        pointerBindings = snapshot.pointerBindings
+        contactAllocator = snapshot.contactAllocator
+        pendingFailure = nil
+    }
+
+    private mutating func setFailure(_ failure: ControlPlanFailure) {
+        if pendingFailure == nil { pendingFailure = failure }
+    }
+
+    private mutating func acquireContact(for binding: ControlBinding) -> Int? {
+        guard binding.action.requiresMappingContact else { return nil }
+        if let existing = contactIDs[binding.id] { return existing }
+        let owner = ControlContactOwner.mapping(binding.id)
+        let preferredRange = preferredContactIDs[binding.id].map { $0...$0 }
+            ?? ControlContactID.mappingRange
+        guard let id = contactAllocator.acquire(owner: owner, preferredRange: preferredRange) else {
+            setFailure(.contactSlotUnavailable(owner))
+            return nil
+        }
+        contactIDs[binding.id] = id
+        return id
+    }
+
+    private mutating func releaseContact(for bindingID: UUID) {
+        contactAllocator.release(owner: .mapping(bindingID))
+        contactIDs.removeValue(forKey: bindingID)
+    }
+
+    /// Reject a command batch atomically when it would exceed the negotiated
+    /// backend capacity. No partial touch-down is sent and the planner stays
+    /// ready for a later key-up or cancellation.
+    private mutating func validated(_ plan: ControlPlan, restoring snapshot: StateSnapshot) -> ControlPlan {
+        if plan.failure != nil {
+            restore(snapshot)
+            return plan
+        }
+        for command in plan.commands {
+            guard case .touchFrame(let active, _) = command else { continue }
+            let requested = Set(active.map(\.identifier)).count
+            guard requested <= maximumActiveContacts else {
+                restore(snapshot)
+                return ControlPlan(
+                    failure: .contactCapacityExceeded(
+                        requested: requested,
+                        maximum: maximumActiveContacts
+                    )
+                )
+            }
+        }
+        return plan
+    }
+
+    public mutating func step(_ event: ControlInputEvent, at requestedTime: TimeInterval) -> ControlPlan {
+        let state = snapshot()
+        pendingFailure = nil
+        let now = max(lastTime, requestedTime.isFinite ? requestedTime : lastTime)
+        lastTime = now
+        let plan: ControlPlan
+        switch event {
+        case .keyDown(let key):
+            plan = handleKeyDown(normalizedKey(key), at: now)
+        case .keyUp(let key):
+            plan = handleKeyUp(normalizedKey(key), at: now)
+        case .pointerDown(let button, let point):
+            plan = handlePointerDown(button, at: point, now: now)
+        case .pointerMove(let delta):
+            plan = handlePointerMove(delta, now: now)
+        case .pointerUp(let button, let point):
+            plan = handlePointerUp(button, at: point, now: now)
+        case .scroll(let point, let deltaX, let deltaY):
+            plan = deltaX.isFinite && deltaY.isFinite
+                ? ControlPlan(commands: [.scroll(at: point, deltaX: deltaX, deltaY: deltaY)])
+                : ControlPlan()
+        case .pinch(let center, let radius, let phase):
+            plan = handlePinch(center: center, radius: radius, phase: phase, now: now)
+        case .cancel:
+            plan = cancelAll()
+        }
+        let result = pendingFailure.map { ControlPlan(failure: $0) } ?? plan
+        pendingFailure = nil
+        return validated(result, restoring: state)
+    }
+
+    /// Advances repeat and timed-swipe state without sampling a frame. The
+    /// caller controls when this is invoked using `ControlPlan.nextDeadline`.
+    public mutating func advance(to requestedTime: TimeInterval) -> ControlPlan {
+        let state = snapshot()
+        pendingFailure = nil
+        let now = max(lastTime, requestedTime.isFinite ? requestedTime : lastTime)
+        lastTime = now
+        var commands: [ControlCommand] = []
+        for binding in profile.bindings where binding.isEnabled {
+            guard var active = activeBindings[binding.id], var deadline = active.nextDeadline else { continue }
+            switch active.action {
+            case .repeatTap(let point, let count, let interval):
+                var emitted = 0
+                while now >= deadline && active.repeatCount < count && emitted < count {
+                    guard let id = acquireContact(for: binding) else { break }
+                    commands.append(contentsOf: tapCommands(point: point, identifier: id))
+                    releaseContact(for: binding.id)
+                    active.repeatCount += 1
+                    emitted += 1
+                    deadline += interval
+                }
+                if active.repeatCount >= count {
+                    active.nextDeadline = nil
+                } else {
+                    active.nextDeadline = deadline
+                }
+                activeBindings[binding.id] = active
+            case .swipe(_, let to, _):
+                guard now >= deadline else { continue }
+                if let id = active.contactID {
+                    commands.append(contentsOf: moveAndRelease(id: id, to: to))
+                }
+                activeBindings.removeValue(forKey: binding.id)
+                releaseContact(for: binding.id)
+            default:
+                break
+            }
+        }
+        let plan = pendingFailure.map { ControlPlan(failure: $0) }
+            ?? ControlPlan(commands: commands, nextDeadline: nextDeadline())
+        pendingFailure = nil
+        return validated(
+            plan,
+            restoring: state
+        )
+    }
+
+    public mutating func cancelAll() -> ControlPlan {
+        let releases = activeContacts.values.sorted { $0.identifier < $1.identifier }.map {
+            ControlContact(identifier: $0.identifier, point: $0.point, pressure: 0)
+        }
+        let commands = releases.isEmpty ? [] : [ControlCommand.touchFrame(active: [], released: releases)]
+        let keyReleases = activeKeys.sorted().map(ControlCommand.keyUp)
+        activeContacts.removeAll()
+        activeBindings.removeAll()
+        activeKeys.removeAll()
+        pointerBindings.removeAll()
+        contactIDs.removeAll()
+        contactAllocator.reset()
+        return ControlPlan(commands: commands + keyReleases, nextDeadline: nil)
+    }
+
+    private mutating func handleKeyDown(_ key: String, at now: TimeInterval) -> ControlPlan {
+        guard !key.isEmpty else { return ControlPlan() }
+        var commands: [ControlCommand] = []
+        for binding in profile.bindings where binding.isEnabled {
+            guard case .key(let trigger) = binding.trigger,
+                  normalizedKey(trigger) == key,
+                  activeBindings[binding.id] == nil else { continue }
+            commands.append(contentsOf: activate(binding, at: now))
+        }
+        return ControlPlan(commands: commands, nextDeadline: nextDeadline())
+    }
+
+    private mutating func handleKeyUp(_ key: String, at now: TimeInterval) -> ControlPlan {
+        guard !key.isEmpty else { return ControlPlan() }
+        var commands: [ControlCommand] = []
+        for binding in profile.bindings where binding.isEnabled {
+            guard case .key(let trigger) = binding.trigger,
+                  normalizedKey(trigger) == key,
+                  let active = activeBindings[binding.id] else { continue }
+            commands.append(contentsOf: deactivate(binding, active: active, now: now))
+        }
+        return ControlPlan(commands: commands, nextDeadline: nextDeadline())
+    }
+
+    private mutating func handlePointerDown(_ button: ControlMouseButton, at point: ControlPoint, now: TimeInterval) -> ControlPlan {
+        var commands: [ControlCommand] = []
+        for binding in profile.bindings where binding.isEnabled {
+            guard case .mouseButton(let trigger) = binding.trigger,
+                  trigger == button,
+                  pointerBindings[button] == nil else { continue }
+            let generated = activate(binding, at: now, pointer: point)
+            if pendingFailure == nil {
+                pointerBindings[button] = binding.id
+            }
+            commands.append(contentsOf: generated)
+        }
+        return ControlPlan(commands: commands, nextDeadline: nextDeadline())
+    }
+
+    private mutating func handlePointerMove(_ delta: ControlVector, now: TimeInterval) -> ControlPlan {
+        var commands: [ControlCommand] = []
+        for binding in profile.bindings where binding.isEnabled {
+            guard case .aim(let center, let radius, let sensitivity) = binding.action,
+                  let active = activeBindings[binding.id],
+                  let id = active.contactID,
+                  let current = active.currentPoint else { continue }
+            let next = clampedPoint(
+                x: current.x + delta.x * sensitivity,
+                y: current.y + delta.y * sensitivity,
+                around: center,
+                radius: radius
+            )
+            let contact = ControlContact(identifier: id, point: next, pressure: 1)
+            activeContacts[id] = contact
+            var updated = active
+            updated.currentPoint = next
+            activeBindings[binding.id] = updated
+            commands.append(.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: []))
+        }
+        return ControlPlan(commands: commands, nextDeadline: nextDeadline())
+    }
+
+    private mutating func handlePointerUp(_ button: ControlMouseButton, at point: ControlPoint?, now: TimeInterval) -> ControlPlan {
+        guard let bindingID = pointerBindings.removeValue(forKey: button),
+              let binding = profile.bindings.first(where: { $0.id == bindingID }),
+              let active = activeBindings[bindingID] else { return ControlPlan() }
+        return ControlPlan(commands: deactivate(binding, active: active, now: now), nextDeadline: nextDeadline())
+    }
+
+    private mutating func handlePinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase, now: TimeInterval) -> ControlPlan {
+        let safeRadius = min(0.2, max(0.02, radius.isFinite ? radius : 0.08))
+        let first = pinchPoint(center: center, radius: safeRadius, side: -1)
+        let second = pinchPoint(center: center, radius: safeRadius, side: 1)
+        let firstContact = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: phase == .ended || phase == .cancelled ? 0 : 1)
+        let secondContact = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: phase == .ended || phase == .cancelled ? 0 : 1)
+        switch phase {
+        case .began, .changed:
+            activeContacts[ControlContactID.pinchFirst] = firstContact
+            activeContacts[ControlContactID.pinchSecond] = secondContact
+            return ControlPlan(commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])], nextDeadline: nextDeadline())
+        case .ended, .cancelled:
+            activeContacts.removeValue(forKey: ControlContactID.pinchFirst)
+            activeContacts.removeValue(forKey: ControlContactID.pinchSecond)
+            return ControlPlan(commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [firstContact, secondContact])], nextDeadline: nextDeadline())
+        }
+    }
+
+    private mutating func activate(_ binding: ControlBinding, at now: TimeInterval, pointer: ControlPoint? = nil) -> [ControlCommand] {
+        switch binding.action {
+        case .tap(let point):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let commands = tapCommands(point: point, identifier: id)
+            releaseContact(for: binding.id)
+            return commands
+        case .repeatTap(let point, let count, let interval):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let commands = tapCommands(point: point, identifier: id)
+            releaseContact(for: binding.id)
+            activeBindings[binding.id] = ActiveBinding(bindingID: binding.id, action: binding.action, contactID: nil, trigger: binding.trigger, currentPoint: nil, nextDeadline: count > 1 ? now + interval : nil, repeatCount: 1)
+            return commands
+        case .swipe(let from, _, let duration):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let contact = ControlContact(identifier: id, point: from, pressure: 1)
+            activeContacts[id] = contact
+            activeBindings[binding.id] = ActiveBinding(bindingID: binding.id, action: binding.action, contactID: id, trigger: binding.trigger, currentPoint: from, nextDeadline: now + duration, repeatCount: 0)
+            return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])]
+        case .hold(let point), .skill(let point):
+            guard let id = acquireContact(for: binding) else { return [] }
+            return activateContact(binding, id: id, point: point)
+        case .dpad(let center, let radius, let direction), .joystick(let center, let radius, let direction):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let point = clampedPoint(x: center.x + direction.x * radius, y: center.y + direction.y * radius, around: center, radius: radius)
+            return activateContact(binding, id: id, point: point)
+        case .aim(let center, let radius, _):
+            guard let id = acquireContact(for: binding) else { return [] }
+            let inputPoint = pointer ?? center
+            let point = clampedPoint(x: inputPoint.x, y: inputPoint.y, around: center, radius: radius)
+            return activateContact(binding, id: id, point: point)
+        case .scroll(let point, let deltaX, let deltaY):
+            return [.scroll(at: point, deltaX: deltaX, deltaY: deltaY)]
+        case .pinch(let center, let radius, let scale):
+            let safeRadius = min(0.2, max(0.02, radius * scale))
+            let first = pinchPoint(center: center, radius: safeRadius, side: -1)
+            let second = pinchPoint(center: center, radius: safeRadius, side: 1)
+            let firstContact = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: 1)
+            let secondContact = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: 1)
+            activeContacts[ControlContactID.pinchFirst] = firstContact
+            activeContacts[ControlContactID.pinchSecond] = secondContact
+            activeBindings[binding.id] = ActiveBinding(bindingID: binding.id, action: binding.action, contactID: nil, trigger: binding.trigger, currentPoint: nil, nextDeadline: nil, repeatCount: 0)
+            return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])]
+        case .guestKey(let key):
+            activeKeys.insert(key)
+            return [.keyDown(key)]
+        }
+    }
+
+    private mutating func activateContact(_ binding: ControlBinding, id: Int, point: ControlPoint) -> [ControlCommand] {
+        let contact = ControlContact(identifier: id, point: point, pressure: 1)
+        activeContacts[id] = contact
+        activeBindings[binding.id] = ActiveBinding(bindingID: binding.id, action: binding.action, contactID: id, trigger: binding.trigger, currentPoint: point, nextDeadline: nil, repeatCount: 0)
+        return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])]
+    }
+
+    private mutating func deactivate(_ binding: ControlBinding, active: ActiveBinding, now: TimeInterval) -> [ControlCommand] {
+        activeBindings.removeValue(forKey: binding.id)
+        defer { releaseContact(for: binding.id) }
+        switch active.action {
+        case .guestKey(let key):
+            activeKeys.remove(key)
+            return [.keyUp(key)]
+        case .pinch:
+            let releases = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap { id -> ControlContact? in
+                guard let point = activeContacts.removeValue(forKey: id) else { return nil }
+                return ControlContact(identifier: id, point: point.point, pressure: 0)
+            }
+            return releases.isEmpty ? [] : [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: releases)]
+        case .repeatTap, .scroll:
+            return []
+        case .swipe(_, let to, _):
+            guard let id = active.contactID else { return [] }
+            return moveAndRelease(id: id, to: to)
+        default:
+            guard let id = active.contactID, let point = activeContacts.removeValue(forKey: id) else { return [] }
+            let release = ControlContact(identifier: id, point: point.point, pressure: 0)
+            return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [release])]
+        }
+    }
+
+    private mutating func moveAndRelease(id: Int, to point: ControlPoint) -> [ControlCommand] {
+        activeContacts[id] = ControlContact(identifier: id, point: point, pressure: 1)
+        let active = activeContacts.values.sorted { $0.identifier < $1.identifier }
+        activeContacts.removeValue(forKey: id)
+        return [
+            .touchFrame(active: active, released: []),
+            .touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [ControlContact(identifier: id, point: point, pressure: 0)])
+        ]
+    }
+
+    private func tapCommands(point: ControlPoint, identifier: Int) -> [ControlCommand] {
+        let contact = ControlContact(identifier: identifier, point: point, pressure: 1)
+        return [
+            .touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier } + [contact], released: []),
+            .touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [ControlContact(identifier: identifier, point: point, pressure: 0)])
+        ]
+    }
+
+    private func nextDeadline() -> TimeInterval? {
+        activeBindings.values.compactMap(\.nextDeadline).min()
+    }
+
+    private func pinchPoint(center: ControlPoint, radius: Double, side: Double) -> ControlPoint {
+        let x = min(1, max(0, center.x + side * radius))
+        return try! ControlPoint(x: x, y: center.y)
+    }
+
+    private func clampedPoint(x: Double, y: Double, around center: ControlPoint, radius: Double) -> ControlPoint {
+        let dx = x - center.x
+        let dy = y - center.y
+        let length = sqrt(dx * dx + dy * dy)
+        let factor = length > radius && length > 0 ? radius / length : 1
+        return try! ControlPoint(
+            x: min(1, max(0, center.x + dx * factor)),
+            y: min(1, max(0, center.y + dy * factor))
+        )
+    }
+
+    private func normalizedKey(_ key: String) -> String {
+        key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}

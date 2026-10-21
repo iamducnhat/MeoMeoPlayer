@@ -1,0 +1,355 @@
+import XCTest
+@testable import EmulatorCore
+
+final class ControlModelsTests: XCTestCase {
+    private func point(_ x: Double, _ y: Double) -> ControlPoint {
+        try! ControlPoint(x: x, y: y)
+    }
+
+    private func vector(_ x: Double, _ y: Double) -> ControlVector {
+        try! ControlVector(x: x, y: y)
+    }
+
+    private func binding(
+        id: String,
+        label: String,
+        trigger: ControlTrigger,
+        action: ControlAction,
+        contactID: Int? = nil
+    ) -> ControlBinding {
+        ControlBinding(
+            id: UUID(uuidString: id)!,
+            label: label,
+            trigger: trigger,
+            action: action,
+            contactID: contactID
+        )
+    }
+
+    private func profile(_ bindings: [ControlBinding]) throws -> ControlProfile {
+        try ControlProfile(
+            id: UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!,
+            name: "Liên Quân Mobile",
+            packageID: "com.garena.game.kgvn",
+            bindings: bindings,
+            updatedAt: Date(timeIntervalSince1970: 1)
+        ).validated()
+    }
+
+    private func touchFrame(
+        _ plan: ControlPlan
+    ) -> (active: [ControlContact], released: [ControlContact])? {
+        guard let command = plan.commands.compactMap({ command -> (active: [ControlContact], released: [ControlContact])? in
+            guard case .touchFrame(let active, let released) = command else { return nil }
+            return (active, released)
+        }).last else { return nil }
+        return command
+    }
+
+    func testNormalizedValuesAndProfileValidation() throws {
+        XCTAssertThrowsError(try ControlPoint(x: -0.01, y: 0.5))
+        XCTAssertThrowsError(try ControlVector(x: 1.1, y: 0))
+
+        let duplicate = UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!
+        let bindings = [
+            ControlBinding(
+                id: duplicate,
+                label: "Skill",
+                trigger: .key("Q"),
+                action: .tap(at: point(0.8, 0.8))
+            ),
+            ControlBinding(
+                label: "Another skill",
+                trigger: .key("Q"),
+                action: .tap(at: point(0.7, 0.7))
+            )
+        ]
+        XCTAssertThrowsError(try ControlProfile(name: "Invalid", bindings: bindings).validated()) { error in
+            guard case ControlValidationError.duplicateTrigger(.key("Q")) = error else {
+                return XCTFail("unexpected validation error: \(error)")
+            }
+        }
+
+        let commandShortcut = ControlBinding(
+            label: "Host command",
+            trigger: .key("⌘K"),
+            action: .tap(at: point(0.5, 0.5))
+        )
+        XCTAssertThrowsError(try ControlProfile(name: "Invalid", bindings: [commandShortcut]).validated()) { error in
+            guard case ControlValidationError.commandShortcutNotAllowed = error else {
+                return XCTFail("unexpected command shortcut error: \(error)")
+            }
+        }
+    }
+
+    func testLegacyMappingsMigratePixelAndNormalizedCoordinates() throws {
+        let mappings = [
+            KeyMapping(key: "Q", x: 400, y: 450, label: "Skill"),
+            KeyMapping(key: "W", x: 0.25, y: 0.75)
+        ]
+        let migrated = try ControlProfile.migrating(
+            legacy: mappings,
+            displayWidth: 1_600,
+            displayHeight: 900,
+            name: "Legacy"
+        )
+        XCTAssertEqual(migrated.bindings.count, 2)
+        XCTAssertEqual(migrated.bindings[0].label, "Skill")
+        guard case .tap(let firstPoint) = migrated.bindings[0].action,
+              case .tap(let secondPoint) = migrated.bindings[1].action else {
+            return XCTFail("legacy mappings did not become tap actions")
+        }
+        XCTAssertEqual(firstPoint, point(0.25, 0.5))
+        XCTAssertEqual(secondPoint, point(0.25, 0.75))
+    }
+
+    func testAllocatorKeepsOwnersSeparateAndMapsMacroIDsToPhysicalRange() {
+        var allocator = ControlContactAllocator()
+        let mappingID = UUID(uuidString: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC")!
+        let mappingOwner = ControlContactOwner.mapping(mappingID)
+        let firstMacro = ControlContactOwner.macro(900)
+        let secondMacro = ControlContactOwner.macro(901)
+
+        XCTAssertEqual(allocator.id(for: .manualPrimary), ControlContactID.manualPrimary)
+        XCTAssertEqual(allocator.acquire(owner: mappingOwner), 4)
+        XCTAssertEqual(allocator.acquire(owner: firstMacro), 14)
+        XCTAssertEqual(allocator.acquire(owner: secondMacro), 15)
+        XCTAssertTrue(allocator.allocatedIDs.isSubset(of: ControlContactID.physicalRange))
+
+        // Releasing a different logical owner cannot release the mapping or
+        // the macro slot that is currently active.
+        allocator.release(owner: .macro(9010))
+        XCTAssertEqual(allocator.id(for: mappingOwner), 4)
+        XCTAssertEqual(allocator.id(for: firstMacro), 14)
+
+        allocator.release(owner: mappingOwner)
+        XCTAssertNil(allocator.id(for: mappingOwner))
+        XCTAssertEqual(allocator.id(for: firstMacro), 14)
+        XCTAssertEqual(allocator.acquire(owner: .macro(902)), 4)
+
+        XCTAssertEqual(allocator.maximumActiveContacts, 10)
+        XCTAssertTrue(allocator.canRepresent(activeContactCount: 10))
+        XCTAssertFalse(allocator.canRepresent(activeContactCount: 11))
+        XCTAssertThrowsError(try allocator.validate(activeContactCount: 11)) { error in
+            XCTAssertEqual(
+                error as? ControlContactAllocationError,
+                .capacityExceeded(requested: 11, maximum: 10)
+            )
+        }
+        XCTAssertThrowsError(try ControlContactAllocator(validatingMaximumActiveContacts: 17)) { error in
+            XCTAssertEqual(error as? ControlContactAllocationError, .invalidCapacity(17))
+        }
+    }
+
+    func testPlannerKeepsJoystickAndSkillContactsSimultaneous() throws {
+        let joystickID = "10000000-0000-0000-0000-000000000001"
+        let skillID = "10000000-0000-0000-0000-000000000002"
+        let gameProfile = try profile([
+            binding(
+                id: joystickID,
+                label: "Move",
+                trigger: .key("W"),
+                action: .joystick(
+                    center: point(0.2, 0.75),
+                    radius: 0.08,
+                    vector: vector(0, -1)
+                )
+            ),
+            binding(
+                id: skillID,
+                label: "Skill",
+                trigger: .key("Q"),
+                action: .skill(at: point(0.84, 0.8))
+            )
+        ])
+        var planner = try ControlPlanner(profile: gameProfile)
+        let joystickUUID = UUID(uuidString: joystickID)!
+        let skillUUID = UUID(uuidString: skillID)!
+        // Mapping slots are allocated on activation, so idle profiles do not
+        // consume the bridge's finite simultaneous-contact budget.
+        XCTAssertNil(planner.physicalContactID(for: joystickUUID))
+        XCTAssertNil(planner.physicalContactID(for: skillUUID))
+
+        let move = planner.step(.keyDown("w"), at: 0)
+        XCTAssertEqual(touchFrame(move)?.active.map(\.identifier), [4])
+        XCTAssertEqual(planner.physicalContactID(for: joystickUUID), 4)
+
+        let moveAndSkill = planner.step(.keyDown("q"), at: 0.01)
+        XCTAssertEqual(touchFrame(moveAndSkill)?.active.map(\.identifier), [4, 5])
+        XCTAssertEqual(planner.physicalContactID(for: skillUUID), 5)
+
+        let skillRelease = planner.step(.keyUp("Q"), at: 0.02)
+        XCTAssertEqual(touchFrame(skillRelease)?.active.map(\.identifier), [4])
+        XCTAssertEqual(touchFrame(skillRelease)?.released.map(\.identifier), [5])
+
+        let cancelled = planner.cancelAll()
+        XCTAssertEqual(touchFrame(cancelled)?.active, [])
+        XCTAssertEqual(touchFrame(cancelled)?.released.map(\.identifier), [4])
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testDecodedProfilesRejectUnsupportedSchemaAndOutOfRangeNumbers() throws {
+        let valid = try profile([
+            binding(
+                id: "60000000-0000-0000-0000-000000000001",
+                label: "Tap",
+                trigger: .key("A"),
+                action: .tap(at: point(0.3, 0.4))
+            )
+        ])
+
+        var unsupported = valid
+        unsupported.schemaVersion = 99
+        XCTAssertThrowsError(try unsupported.validated()) { error in
+            XCTAssertEqual(error as? ControlValidationError, .unsupportedSchemaVersion(99))
+        }
+
+        // Synthesized Codable initializers intentionally do not throw. The
+        // profile boundary must validate decoded values before planning them.
+        let invalidPoint = try JSONDecoder().decode(
+            ControlPoint.self,
+            from: Data(#"{"x":1.25,"y":0.5}"#.utf8)
+        )
+        var malformed = valid
+        malformed.bindings[0].action = .tap(at: invalidPoint)
+        XCTAssertThrowsError(try malformed.validated()) { error in
+            guard case ControlValidationError.invalidPoint = error else {
+                return XCTFail("unexpected malformed-point error: \(error)")
+            }
+        }
+
+        let invalidVector = try JSONDecoder().decode(
+            ControlVector.self,
+            from: Data(#"{"x":-1.5,"y":0}"#.utf8)
+        )
+        malformed.bindings[0].action = .joystick(
+            center: point(0.2, 0.8),
+            radius: 0.08,
+            vector: invalidVector
+        )
+        XCTAssertThrowsError(try malformed.validated()) { error in
+            guard case ControlValidationError.invalidVector = error else {
+                return XCTFail("unexpected malformed-vector error: \(error)")
+            }
+        }
+    }
+
+    func testRepeatTapUsesInjectedDeadlinesWithoutAClockTask() throws {
+        let repeated = try profile([
+            binding(
+                id: "20000000-0000-0000-0000-000000000001",
+                label: "Attack",
+                trigger: .key("E"),
+                action: .repeatTap(at: point(0.65, 0.5), count: 3, interval: 0.1)
+            )
+        ])
+        var planner = try ControlPlanner(profile: repeated)
+
+        let first = planner.step(.keyDown("e"), at: 0)
+        XCTAssertEqual(first.commands.count, 2)
+        XCTAssertEqual(first.nextDeadline ?? -1, 0.1, accuracy: 0.000_001)
+
+        let second = planner.advance(to: 0.1)
+        XCTAssertEqual(second.commands.count, 2)
+        XCTAssertEqual(second.nextDeadline ?? -1, 0.2, accuracy: 0.000_001)
+
+        let third = planner.advance(to: 0.2)
+        XCTAssertEqual(third.commands.count, 2)
+        XCTAssertNil(third.nextDeadline)
+        XCTAssertTrue(planner.isIdle == false) // key release still ends the binding state.
+
+        let keyUp = planner.step(.keyUp("e"), at: 0.21)
+        XCTAssertTrue(keyUp.commands.isEmpty)
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testAimIsotropicAndBoundedToItsNormalizedRadius() throws {
+        let aim = try profile([
+            binding(
+                id: "30000000-0000-0000-0000-000000000001",
+                label: "Aim",
+                trigger: .mouseButton(.right),
+                action: .aim(center: point(0.5, 0.5), radius: 0.1, sensitivity: 1)
+            )
+        ])
+        var planner = try ControlPlanner(profile: aim)
+        _ = planner.step(.pointerDown(button: .right, at: point(0.5, 0.5)), at: 0)
+        let moved = planner.step(.pointerMove(delta: vector(0.2, 0)), at: 0.01)
+        guard let active = touchFrame(moved)?.active.first else {
+            return XCTFail("aim move did not produce an active contact")
+        }
+        XCTAssertEqual(active.identifier, 4)
+        XCTAssertEqual(active.point.x, 0.6, accuracy: 0.000_001)
+        XCTAssertEqual(active.point.y, 0.5, accuracy: 0.000_001)
+
+        let released = planner.step(.pointerUp(button: .right, at: active.point), at: 0.02)
+        XCTAssertEqual(touchFrame(released)?.released.map(\.identifier), [4])
+    }
+
+    func testPinchUsesReservedContactsAndReleasesOnlyItsContacts() throws {
+        var planner = try ControlPlanner(profile: ControlProfile.empty())
+        let began = planner.step(
+            .pinch(center: point(0.5, 0.5), radius: 0.08, phase: .began),
+            at: 0
+        )
+        XCTAssertEqual(touchFrame(began)?.active.map(\.identifier), [2, 3])
+
+        let ended = planner.step(
+            .pinch(center: point(0.5, 0.5), radius: 0.08, phase: .ended),
+            at: 0.1
+        )
+        XCTAssertEqual(touchFrame(ended)?.active, [])
+        XCTAssertEqual(touchFrame(ended)?.released.map(\.identifier), [2, 3])
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testCapacityFailureIsAtomicAndCancelReleasesAllActiveContacts() throws {
+        let bindings = (0..<9).map { index in
+            binding(
+                id: String(format: "50000000-0000-0000-0000-%012d", index + 1),
+                label: "Skill \(index)",
+                trigger: .key("F\(index)"),
+                action: .hold(at: point(0.1 + Double(index) * 0.08, 0.8))
+            )
+        }
+        var planner = try ControlPlanner(profile: try profile(bindings))
+        for index in 0..<9 {
+            let plan = planner.step(.keyDown("f\(index)"), at: Double(index) * 0.01)
+            XCTAssertNil(plan.failure)
+        }
+        XCTAssertEqual(planner.activeContactIDs.count, 9)
+
+        let overCapacity = planner.step(
+            .pinch(center: point(0.5, 0.5), radius: 0.06, phase: .began),
+            at: 0.2
+        )
+        XCTAssertEqual(
+            overCapacity.failure,
+            .contactCapacityExceeded(requested: 11, maximum: 10)
+        )
+        XCTAssertTrue(overCapacity.commands.isEmpty)
+        XCTAssertEqual(planner.activeContactIDs.count, 9)
+
+        let cancelled = planner.cancelAll()
+        XCTAssertEqual(touchFrame(cancelled)?.active, [])
+        XCTAssertEqual(touchFrame(cancelled)?.released.map(\.identifier), Array(4...12))
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testProfileCodableRoundTripAndDuplicateCreatesNewIdentity() throws {
+        let original = try profile([
+            binding(
+                id: "40000000-0000-0000-0000-000000000001",
+                label: "Tap",
+                trigger: .key("A"),
+                action: .tap(at: point(0.3, 0.4))
+            )
+        ])
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(ControlProfile.self, from: data)
+        XCTAssertEqual(decoded, original)
+        let copy = try original.duplicated()
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertTrue(copy.name.hasSuffix(" Copy"))
+    }
+}
