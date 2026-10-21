@@ -407,6 +407,34 @@ final class DisplayBridgeTests: XCTestCase {
         )
     }
 
+    func testDisplayFrameRateFreshnessExpiresRetainedFrameRateWithoutChangingConnectionState() {
+        let active = DisplayFrameRateFreshness.sample(
+            arrivals: [100.0, 100.25, 100.5],
+            now: 100.5
+        )
+        XCTAssertEqual(active.fps, 4.0, accuracy: 0.000_001)
+        XCTAssertEqual(active.recentArrivals, [100.0, 100.25, 100.5])
+
+        // The Metal surface may still be drawing its last retained lease, but
+        // the bridge has accepted no new frame in the bounded freshness
+        // window. The diagnostic rate must therefore become zero.
+        let idle = DisplayFrameRateFreshness.sample(
+            arrivals: active.recentArrivals,
+            now: 101.51
+        )
+        XCTAssertEqual(idle.fps, 0, accuracy: 0.000_001)
+        XCTAssertTrue(idle.recentArrivals.isEmpty)
+    }
+
+    func testDisplayFrameRateFreshnessIgnoresFutureAndNonFiniteSamples() {
+        let sample = DisplayFrameRateFreshness.sample(
+            arrivals: [Double.nan, 99.0, 100.0, 100.25, 100.5, 101.0],
+            now: 100.5
+        )
+        XCTAssertEqual(sample.fps, 4.0, accuracy: 0.000_001)
+        XCTAssertEqual(sample.recentArrivals, [100.0, 100.25, 100.5])
+    }
+
     @MainActor
     func testCaptureMetricsPathIsOptInAndAbsoluteOnly() async throws {
         let directory = FileManager.default.temporaryDirectory

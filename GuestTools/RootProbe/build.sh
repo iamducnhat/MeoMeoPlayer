@@ -6,6 +6,9 @@ set -euo pipefail
 # Usage:
 #   ANDROID_SDK_ROOT=/path/to/sdk GuestTools/RootProbe/build.sh \
 #       --output /tmp/MeoMeoRootProbe.apk
+#   ANDROID_SDK_ROOT=/path/to/sdk GuestTools/RootProbe/build.sh \
+#       --keystore "$HOME/.android/debug.keystore" \
+#       --output /tmp/MeoMeoRootProbe.apk
 #
 # The output must be outside this repository. The acceptance runner receives
 # the APK explicitly with --root-probe-apk and never silently builds or installs
@@ -15,6 +18,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd "$script_dir/../.." && pwd)"
 sdk_dir="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 output_path=""
+keystore_path="${MEOMEOPLAYER_ROOT_PROBE_KEYSTORE:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -26,6 +30,11 @@ while [[ $# -gt 0 ]]; do
         --sdk)
             [[ $# -ge 2 ]] || { echo "--sdk requires a path" >&2; exit 2; }
             sdk_dir="$2"
+            shift 2
+            ;;
+        --keystore)
+            [[ $# -ge 2 ]] || { echo "--keystore requires a path" >&2; exit 2; }
+            keystore_path="$2"
             shift 2
             ;;
         *)
@@ -115,23 +124,41 @@ unsigned_apk="$work_dir/unsigned.apk"
 aligned_apk="$work_dir/aligned.apk"
 "$zipalign" -f 4 "$unsigned_apk" "$aligned_apk"
 
-keystore="$work_dir/debug.keystore"
-keytool -genkeypair \
-    -keystore "$keystore" \
-    -storepass android \
-    -keypass android \
-    -alias androiddebugkey \
-    -dname 'CN=MeoMeo Root Probe,O=MeoMeoPlayer,C=VN' \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    >/dev/null 2>&1
+if [[ -n "$keystore_path" ]]; then
+    keystore_path="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$keystore_path")"
+    [[ -f "$keystore_path" ]] || {
+        echo "The supplied debug keystore does not exist: $keystore_path" >&2
+        exit 2
+    }
+    # Keep the ordinary probe on the standard Android debug identity. The
+    # keystore is supplied outside the checkout so repeated QA APKs retain
+    # the same certificate without committing private signing material.
+    "$apksigner" sign \
+        --ks "$keystore_path" \
+        --ks-key-alias androiddebugkey \
+        --ks-pass pass:android \
+        --key-pass pass:android \
+        --out "$output_path" \
+        "$aligned_apk"
+else
+    keystore="$work_dir/debug.keystore"
+    keytool -genkeypair \
+        -keystore "$keystore" \
+        -storepass android \
+        -keypass android \
+        -alias androiddebugkey \
+        -dname 'CN=MeoMeo Root Probe,O=MeoMeoPlayer,C=VN' \
+        -keyalg RSA \
+        -keysize 2048 \
+        -validity 10000 \
+        >/dev/null 2>&1
 
-"$apksigner" sign \
-    --ks "$keystore" \
-    --ks-pass pass:android \
-    --key-pass pass:android \
-    --out "$output_path" \
-    "$aligned_apk"
+    "$apksigner" sign \
+        --ks "$keystore" \
+        --ks-pass pass:android \
+        --key-pass pass:android \
+        --out "$output_path" \
+        "$aligned_apk"
+fi
 "$apksigner" verify --verbose "$output_path" >/dev/null
 echo "$output_path"

@@ -87,7 +87,23 @@ public struct GuestHomeUpdate: Sendable {
         var packagePaths = try await verifyPackage(client: client)
         var didInstall = false
 
-        if previousDigest != digest || packagePaths.isEmpty {
+        // A secure setting is only a host-written receipt. It can survive a
+        // guest rollback or a failed runtime restart, so a matching setting
+        // must be paired with a digest of the APK that PackageManager actually
+        // resolves before we skip installation.
+        let installedDigestMatches: Bool
+        if previousDigest == digest, !packagePaths.isEmpty {
+            try await verifyFence(fence, client: client)
+            installedDigestMatches = try await installedPackageMatches(
+                digest,
+                paths: packagePaths,
+                client: client
+            )
+        } else {
+            installedDigestMatches = false
+        }
+
+        if previousDigest != digest || packagePaths.isEmpty || !installedDigestMatches {
             try await verifyFence(fence, client: client)
             let output = try await client.installPackage(apk, replace: true, grantPermissions: false)
             guard output.localizedCaseInsensitiveContains("success") else {
@@ -99,9 +115,15 @@ public struct GuestHomeUpdate: Sendable {
             guard !packagePaths.isEmpty else {
                 throw GuestHomeUpdateError.packageVerificationFailed("pm path returned no installed APK")
             }
+            try await verifyFence(fence, client: client)
+            guard try await installedPackageMatches(digest, paths: packagePaths, client: client) else {
+                throw GuestHomeUpdateError.packageVerificationFailed(
+                    "sha256sum did not match the bundled APK after installation"
+                )
+            }
             // The secure digest is written only after install -r returned
-            // Success, pm confirmed this package, and the original boot fence
-            // still identifies the same guest.
+            // Success, pm and sha256sum confirmed this package, and the
+            // original boot fence still identifies the same guest.
             try await verifyFence(fence, client: client)
             _ = try await client.shell([
                 "settings", "put", "secure", Self.digestSetting, digest
@@ -202,21 +224,34 @@ public struct GuestHomeUpdate: Sendable {
     }
 
     private func verifyPackage(client: ADBClient) async throws -> [String] {
-        let output = try await client.shell([
-            "pm", "path", Self.packageName
-        ], maxOutputBytes: 128 * 1024)
-        let paths = output.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-            let value = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value.hasPrefix("package:") else { return nil }
-            let path = String(value.dropFirst("package:".count))
-            return path.isEmpty ? nil : path
-        }
-        guard !paths.isEmpty else {
+        do {
+            return try await GuestAPKVerification.readPackagePaths(
+                packageName: Self.packageName,
+                client: client
+            )
+        } catch let error as GuestAPKVerificationError {
             throw GuestHomeUpdateError.packageVerificationFailed(
-                "pm path \(Self.packageName) returned: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+                error.errorDescription ?? "PackageManager verification failed"
             )
         }
-        return paths
+    }
+
+    private func installedPackageMatches(
+        _ expectedDigest: String,
+        paths: [String],
+        client: ADBClient
+    ) async throws -> Bool {
+        do {
+            return try await GuestAPKVerification.installedPackageMatches(
+                expectedDigest: expectedDigest,
+                paths: paths,
+                client: client
+            )
+        } catch let error as GuestAPKVerificationError {
+            throw GuestHomeUpdateError.packageVerificationFailed(
+                error.errorDescription ?? "Installed package verification failed"
+            )
+        }
     }
 
     private static func sha256(of url: URL) throws -> String {

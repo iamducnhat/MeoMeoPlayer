@@ -6,6 +6,13 @@ import ImageIO
 
 private let orbitMaxFrameDimension = 8_192
 private let orbitMaxFramePayload = 256 * 1024 * 1024
+/// A displayed FPS value describes frames accepted by the bridge during the
+/// recent receive window. Once that window has no arrivals, the diagnostic
+/// must fall to zero even if the Metal surface keeps redrawing its retained
+/// IOSurface. This is deliberately separate from connection/error state: an
+/// idle guest display can still have a healthy bridge.
+private let orbitFrameRateFreshnessWindow: TimeInterval = 1.0
+private let orbitFrameRateFreshnessMonitorInterval: Duration = .milliseconds(250)
 private let orbitMaxDiagnosticBytes = 32 * 1024
 /// A pooled frame owns four frame-sized blocks at most.  Keep the pool below
 /// this cap so a large or unusual guest surface falls back to a normal owned
@@ -193,6 +200,30 @@ enum IOSurfaceRequestCadence {
         guard scheduled.isFinite else { return now }
         guard now.isFinite else { return scheduled }
         return max(scheduled, now)
+    }
+}
+
+/// Pure frame-arrival accounting shared by the pipe and IOSurface paths.
+///
+/// The host may continue presenting the last leased IOSurface while the guest
+/// is idle or while the producer has stopped delivering new leases. Reusing
+/// the previous scalar FPS in that state makes the status bar claim that the
+/// guest is still producing frames. Keep this helper independent of transport
+/// and wall-clock scheduling so the stale-to-zero boundary is unit-testable.
+enum DisplayFrameRateFreshness {
+    static let window: TimeInterval = orbitFrameRateFreshnessWindow
+
+    static func sample(arrivals: [TimeInterval], now: TimeInterval) -> (fps: Double, recentArrivals: [TimeInterval]) {
+        guard now.isFinite else { return (0, []) }
+        let cutoff = now - window
+        let recent = arrivals.filter { arrival in
+            arrival.isFinite && arrival >= cutoff && arrival <= now
+        }
+        guard recent.count > 1, let first = recent.first else {
+            return (0, recent)
+        }
+        let elapsed = max(now - first, 0.001)
+        return (Double(recent.count - 1) / elapsed, recent)
     }
 }
 
@@ -1334,6 +1365,7 @@ public final class DisplayBridge: ObservableObject {
     private var stderrDiagnostic: String?
     private var firstFrameWatchdog: Task<Void, Never>?
     private var staleFrameRecoveryTask: Task<Void, Never>?
+    private var frameRateFreshnessTask: Task<Void, Never>?
     private var staleRecoveryInFlight = false
     private var staleRecoveryAttempts = 0
     private var staleRecoveryNonce: UInt64 = 0
@@ -1872,6 +1904,8 @@ public final class DisplayBridge: ObservableObject {
     /// invalidated. Process/writer ownership is handled by the caller so an
     /// async drain can keep those references alive until the child exits.
     private func resetPresentationState(status: String) {
+        frameRateFreshnessTask?.cancel()
+        frameRateFreshnessTask = nil
         image = nil
         frameStore.clear()
         fps = 0
@@ -1890,6 +1924,48 @@ public final class DisplayBridge: ObservableObject {
         mmapFallbackDiagnostic = nil
         inputTransportDiagnostic = nil
         self.status = status
+    }
+
+    /// Keep the displayed FPS tied to recent bridge arrivals. The task is a
+    /// diagnostic monitor only: it never changes `status` or `lastError`, so a
+    /// quiet but connected guest remains an idle display rather than becoming
+    /// a transport error. Generation/session checks fence callbacks from a
+    /// previous runtime during stop/start replacement.
+    private func startFrameRateFreshnessMonitorIfNeeded(
+        runID: UInt64,
+        sessionID: String
+    ) {
+        guard frameRateFreshnessTask == nil else { return }
+        frameRateFreshnessTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: orbitFrameRateFreshnessMonitorInterval)
+                } catch {
+                    return
+                }
+                guard let self,
+                      !Task.isCancelled,
+                      self.generation == runID,
+                      self.sessionID == sessionID,
+                      self.status != "stopped",
+                      self.status != "stopping" else {
+                    return
+                }
+                self.refreshFrameRate(at: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+    }
+
+    /// Prune the bounded one-second arrival window and publish its current
+    /// rate at most four times per second. The same path is used after an
+    /// arrival and by the idle monitor, which makes a stopped producer settle
+    /// to zero without touching the retained frame or connection status.
+    private func refreshFrameRate(at now: TimeInterval) {
+        let sample = DisplayFrameRateFreshness.sample(arrivals: frameArrivalTimes, now: now)
+        frameArrivalTimes = sample.recentArrivals
+        guard now - lastFPSPublishUptime >= fpsPublishInterval else { return }
+        if abs(fps - sample.fps) >= 0.01 { fps = sample.fps }
+        lastFPSPublishUptime = now
     }
 
     private func startStaleFrameRecoveryWatchdogIfNeeded() {
@@ -2216,22 +2292,8 @@ public final class DisplayBridge: ObservableObject {
         hasEstablishedFrame = true
         startStaleFrameRecoveryWatchdogIfNeeded()
         frameArrivalTimes.append(now)
-        let cutoff = now - 1.0
-        frameArrivalTimes.removeAll { $0 < cutoff }
-        // FPS is diagnostic UI state. Publishing it for every frame causes
-        // the entire SwiftUI scene to invalidate at the display rate, even
-        // though the video image itself is already coalesced. Keep the
-        // monotonic one-second sample window, but publish at most 4 Hz.
-        if now - lastFPSPublishUptime >= fpsPublishInterval {
-            let nextFPS: Double
-            if frameArrivalTimes.count > 1, let first = frameArrivalTimes.first {
-                nextFPS = Double(frameArrivalTimes.count - 1) / max(now - first, 0.001)
-            } else {
-                nextFPS = 0
-            }
-            if abs(fps - nextFPS) >= 0.01 { fps = nextFPS }
-            lastFPSPublishUptime = now
-        }
+        startFrameRateFreshnessMonitorIfNeeded(runID: runID, sessionID: sessionID)
+        refreshFrameRate(at: now)
     }
 
     private func drainFrames(coalescer: FrameCoalescer, runID: UInt64, sessionID: String) {
@@ -2426,14 +2488,8 @@ public final class DisplayBridge: ObservableObject {
         if lastError != nil { lastError = nil }
         if status != "streaming" { status = "streaming" }
         frameArrivalTimes.append(now)
-        let cutoff = now - 1.0
-        frameArrivalTimes.removeAll { $0 < cutoff }
-        if now - lastFPSPublishUptime >= fpsPublishInterval {
-            if frameArrivalTimes.count > 1, let first = frameArrivalTimes.first {
-                fps = Double(frameArrivalTimes.count - 1) / max(now - first, 0.001)
-            }
-            lastFPSPublishUptime = now
-        }
+        startFrameRateFreshnessMonitorIfNeeded(runID: runID, sessionID: sessionID)
+        refreshFrameRate(at: now)
         if coalescer.finishDrain() {
             Task { @MainActor [weak self, coalescer] in
                 self?.drainSurfaceFrames(

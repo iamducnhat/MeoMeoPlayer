@@ -1,0 +1,254 @@
+import CryptoKit
+import Foundation
+import XCTest
+import EmulatorCore
+@testable import EmulatorPlatform
+
+/// A narrowly scoped transport fixture for the HOME updater. It models the
+/// fenced ADB calls used by the updater and deliberately does not expose a
+/// generic guest command interpreter.
+private actor GuestHomeFixtureRunner: ADBProcessRunner {
+    private let packagePath: String
+    private let replacementDigest: String
+    private let blockHash: Bool
+
+    private var recordedDigest: String?
+    private var installedDigest: String
+    private var packageInstalled: Bool
+    private var installCount = 0
+    private var hashCount = 0
+    private var settingsPutCount = 0
+    private var hashStarted = false
+    private var hashWaiter: CheckedContinuation<Void, Never>?
+    private var hashRelease: CheckedContinuation<Void, Never>?
+    private var commands: [String] = []
+
+    init(
+        packagePath: String = "/system/product/app/MeoMeoHome/MeoMeoHome.apk",
+        recordedDigest: String?,
+        installedDigest: String,
+        replacementDigest: String,
+        packageInstalled: Bool = true,
+        blockHash: Bool = false
+    ) {
+        self.packagePath = packagePath
+        self.recordedDigest = recordedDigest
+        self.installedDigest = installedDigest
+        self.replacementDigest = replacementDigest
+        self.packageInstalled = packageInstalled
+        self.blockHash = blockHash
+    }
+
+    func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
+        if arguments.contains("install") {
+            installCount += 1
+            packageInstalled = true
+            installedDigest = replacementDigest
+            return ADBProcessResult(exitCode: 0, stdout: Data("Success\n".utf8))
+        }
+
+        let command = arguments.last ?? ""
+        commands.append(command)
+
+        if command.contains("'cat' '/proc/sys/kernel/random/boot_id'") {
+            return ADBProcessResult(exitCode: 0, stdout: Data("boot-home-update-fixture\n".utf8))
+        }
+        if command.contains("'settings' 'get' 'secure' '\(GuestHomeUpdate.digestSetting)'") {
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data(((recordedDigest ?? "null") + "\n").utf8)
+            )
+        }
+        if command.contains("'settings' 'get' 'secure' '\(GuestHomeUpdate.initializedSetting)'") {
+            return ADBProcessResult(exitCode: 0, stdout: Data("1\n".utf8))
+        }
+        if command.contains("'settings' 'put' 'secure' '\(GuestHomeUpdate.digestSetting)'") {
+            recordedDigest = replacementDigest
+            settingsPutCount += 1
+            return ADBProcessResult(exitCode: 0, stdout: Data("OK\n".utf8))
+        }
+        if command.contains("'pm' 'path' '\(GuestHomeUpdate.packageName)'") {
+            let output = packageInstalled ? "package:\(packagePath)\n" : "package not found\n"
+            return ADBProcessResult(exitCode: 0, stdout: Data(output.utf8))
+        }
+        if command.contains("'/system/bin/sha256sum'") {
+            hashCount += 1
+            if blockHash {
+                hashStarted = true
+                hashWaiter?.resume()
+                hashWaiter = nil
+                await withCheckedContinuation { continuation in
+                    hashRelease = continuation
+                }
+            }
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data("\(installedDigest)  \(packagePath)\n".utf8)
+            )
+        }
+        return ADBProcessResult(exitCode: 0)
+    }
+
+    func waitForHashStart() async {
+        if hashStarted { return }
+        await withCheckedContinuation { continuation in
+            hashWaiter = continuation
+        }
+    }
+
+    func releaseHash() {
+        hashRelease?.resume()
+        hashRelease = nil
+    }
+
+    func installCallCount() -> Int { installCount }
+    func hashCallCount() -> Int { hashCount }
+    func settingsPutCallCount() -> Int { settingsPutCount }
+    func recordedDigestValue() -> String? { recordedDigest }
+    func recordedCommands() -> [String] { commands }
+}
+
+final class GuestHomeUpdateTests: XCTestCase {
+    private let instanceID = UUID(uuidString: "D53B5E9D-2953-4C9F-AAB0-2B74824B9E73")!
+    private let sessionEpoch = UUID(uuidString: "B8D42B6D-2E96-4B4F-9A3C-8BFA8E64C76A")!
+
+    private func apk() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeo-home-\(UUID().uuidString).apk")
+        try Data("home-v2-fixture\n".utf8).write(to: url, options: .atomic)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func digest(of url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func client(runner: GuestHomeFixtureRunner) async -> ADBClient {
+        let client = ADBClient(
+            adb: URL(fileURLWithPath: "/fixture/adb"),
+            serial: "emulator-home-update",
+            runner: runner,
+            serverPort: 5057
+        )
+        await client.setSessionFence(
+            MemorySessionFence(
+                instanceID: instanceID,
+                sessionEpoch: sessionEpoch,
+                bootID: "boot-home-update-fixture",
+                configRevision: 1
+            )
+        )
+        return client
+    }
+
+    func testRecordedDigestCannotMaskFallbackAPKAndReinstallsBeforeCommit() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let fallbackDigest = String(repeating: "a", count: 64)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: expected,
+            installedDigest: fallbackDigest,
+            replacementDigest: expected
+        )
+        let client = await client(runner: runner)
+
+        let result = try await GuestHomeUpdate().updateIfNeeded(
+            from: file,
+            to: client,
+            instanceID: instanceID
+        )
+
+        XCTAssertTrue(result.installedAPK)
+        XCTAssertEqual(result.apkSHA256, expected)
+        XCTAssertEqual(result.installedPackagePaths, [
+            "/system/product/app/MeoMeoHome/MeoMeoHome.apk"
+        ])
+        let hashCount = await runner.hashCallCount()
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigestValue()
+        XCTAssertEqual(hashCount, 2, "The stale receipt must be checked before and after install.")
+        XCTAssertEqual(installCount, 1)
+        XCTAssertEqual(settingsPutCount, 1)
+        XCTAssertEqual(recordedDigest, expected)
+    }
+
+    func testSessionDisconnectDuringInstalledDigestCheckPreventsInstallAndCommit() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let staleDigest = String(repeating: "b", count: 64)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: expected,
+            installedDigest: staleDigest,
+            replacementDigest: expected,
+            blockHash: true
+        )
+        let client = await client(runner: runner)
+        let task = Task {
+            try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+        }
+
+        await runner.waitForHashStart()
+        await client.setSessionFence(
+            MemorySessionFence(
+                instanceID: instanceID,
+                sessionEpoch: UUID(uuidString: "9A3D6C53-2D6B-4E07-8D99-1E7D0E9E9440")!,
+                bootID: "boot-home-update-restarted",
+                configRevision: 2
+            )
+        )
+        await runner.releaseHash()
+
+        do {
+            _ = try await task.value
+            XCTFail("A guest restart during APK verification must invalidate the update.")
+        } catch let error as ADBClientError {
+            XCTAssertEqual(error, .sessionChanged)
+        }
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigestValue()
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(settingsPutCount, 0)
+        XCTAssertEqual(recordedDigest, expected)
+    }
+
+    func testPackageManagerPathOutsideAllowlistIsRejectedBeforeHashing() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            packagePath: "/data/local/tmp/MeoMeoHome.apk",
+            recordedDigest: expected,
+            installedDigest: expected,
+            replacementDigest: expected
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("An APK path outside the PackageManager allowlist must be rejected.")
+        } catch let error as GuestHomeUpdateError {
+            guard case .packageVerificationFailed(let detail) = error else {
+                XCTFail("Unexpected updater error: \(error)")
+                return
+            }
+            XCTAssertTrue(detail.contains("outside the guest allowlist"))
+        }
+        let hashCount = await runner.hashCallCount()
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        XCTAssertEqual(hashCount, 0)
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(settingsPutCount, 0)
+    }
+}

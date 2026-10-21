@@ -1,0 +1,162 @@
+# MeoMeo RootProbe consent QA
+
+`RootProbe` is an ordinary application UID fixture. It has no platform
+certificate, shared UID, privileged permission, or custom SELinux domain. Its
+`su -c "id -u"` call therefore exercises the same authenticated app-facing
+consent path that a normal guest application uses.
+
+The probe keeps the historical five-second command bound by default. Consent
+approval can take up to the daemon's 45-second pending-request window, so a QA
+launch may pass the explicit `--es root_probe_command_timeout_ms 60000` extra.
+The APK accepts only values from 1,000 through 60,000 ms; malformed or
+out-of-range values fall back to 5,000 ms. The selected bound is emitted as
+`command_timeout_ms` in the `ROOT_PROBE_RESULT` JSON log record.
+
+## Build outside the repository
+
+The build output and signing key belong outside the checkout. The normal
+build uses the Android debug signing identity (`androiddebugkey`, password
+`android`). Create one stable QA key once if this host does not already have
+one, then reuse it for every consent run:
+
+```bash
+SDK="$HOME/Library/Android/sdk"
+QA_DIR="$HOME/Library/Developer/MeoMeoPlayer/RootProbe"
+QA_KEYSTORE="$QA_DIR/debug.keystore"
+mkdir -p "$QA_DIR"
+if [ ! -f "$QA_KEYSTORE" ]; then
+  keytool -genkeypair \
+    -keystore "$QA_KEYSTORE" \
+    -storepass android \
+    -keypass android \
+    -alias androiddebugkey \
+    -dname 'CN=Android Debug,O=Android,C=US' \
+    -keyalg RSA -keysize 2048 -validity 10000 -noprompt
+fi
+
+ANDROID_SDK_ROOT="$SDK" GuestTools/RootProbe/build.sh \
+  --keystore "$QA_KEYSTORE" \
+  --output /tmp/MeoMeoRootProbe-consent.apk
+```
+
+The APK is still an ordinary app; signing it with the debug key does not give
+it root or manager authority. Install it only in the disposable QA guest:
+
+```bash
+adb install --no-incremental /tmp/MeoMeoRootProbe-consent.apk
+```
+
+Use the isolated ADB server and serial selected for the current managed-guest
+run. The examples below use `$ADB` and `$SERIAL` as placeholders; they do not
+start, stop, reboot, or mutate a guest by themselves.
+
+## Common launch and evidence commands
+
+Start with root enabled and no persistent grant for the RootProbe UID. The
+control commands require the product's trusted manager/root route:
+
+```bash
+ADB="adb -s $SERIAL"
+PKG=dev.meomeoplayer.rootprobe
+COMP="$PKG/.MainActivity"
+
+$ADB shell /system/bin/meomeo-rootctl enable
+$ADB shell pm list packages -U | grep "$PKG"
+# Resolve the UID from the line above, then:
+$ADB shell /system/bin/meomeo-rootctl revoke <ROOT_PROBE_UID>
+$ADB logcat -c
+```
+
+Launch a consent request with the bounded QA wait:
+
+```bash
+NONCE="consent-$(date +%s)"
+$ADB shell am force-stop "$PKG"
+$ADB shell am start -W -n "$COMP" \
+  --es root_probe_nonce "$NONCE" \
+  --es root_probe_command_timeout_ms 60000
+$ADB logcat -d -s RootProbe:V '*:S' | grep 'ROOT_PROBE_RESULT'
+```
+
+The manager dialog identifies the caller from the daemon's authenticated
+pending record. It does not trust the activity extras for package, UID, or
+PID. For a completed run, the JSON record should contain the requested nonce,
+the RootProbe UID, `command_timeout_ms:60000`, and either `status:"root"` or
+`status:"denied"`.
+
+## Consent cases
+
+For each case, clear any previous UID grant first. The dialog is shown by the
+boot-started MeoMeoRoot consent service; opening the manager manually is not a
+precondition.
+
+### Allow once
+
+Launch the request above and press **Allow once**. The probe should report
+`status:"root"` and `su_uid:0`. A subsequent request after the connection has
+ended must show the dialog again, and `meomeo-rootctl status` must not list the
+RootProbe UID.
+
+### Always allow
+
+Launch the request and press **Always allow**. The current request should
+report `status:"root"`; then:
+
+```bash
+$ADB shell /system/bin/meomeo-rootctl status
+$ADB shell am force-stop "$PKG"
+$ADB shell am start -W -n "$COMP" --es root_probe_nonce always-follow-up
+$ADB logcat -d -s RootProbe:V '*:S' | grep 'ROOT_PROBE_RESULT'
+```
+
+The status output must contain the RootProbe UID and the follow-up request
+must complete without a second dialog. Revoke the UID after the case.
+
+### Deny
+
+Launch with the 60-second QA bound and press **Deny**. The record must report
+`status:"denied"`, a nonzero `su_exit`, and no `su_uid:0`. The UID must not
+appear in `meomeo-rootctl status`.
+
+### Timeout or dismissal
+
+Launch with the 60-second QA bound and leave the dialog untouched until the
+daemon's 45-second request lifetime expires. The probe must finish with
+`status:"denied"`; dismissal and timeout never create a persistent grant.
+The 60-second app bound is only a test harness allowance and is not a root
+authorization.
+
+### Requesting-app disconnect
+
+Launch a request, then stop the requesting app while the dialog is pending:
+
+```bash
+$ADB shell am force-stop "$PKG"
+$ADB shell /system/bin/meomeo-rootctl status
+```
+
+The daemon must clear the pending request, terminate the waiting `su` path,
+and leave the UID ungranted. The manager may close the dialog or return to its
+waiting state.
+
+### Global root disable
+
+Launch a request and, while its dialog is pending, disable root from the
+trusted control route:
+
+```bash
+$ADB shell /system/bin/meomeo-rootctl disable
+$ADB shell /system/bin/meomeo-rootctl status
+```
+
+The pending request must be denied and no UID grant may be created. Re-enable
+root only after recording the result:
+
+```bash
+$ADB shell /system/bin/meomeo-rootctl enable
+```
+
+These commands are a QA procedure, not a claim that a guest has passed live
+runtime acceptance. Record the boot ID, APK hash, manager build, guest image
+hash, and the complete bounded `RootProbe`/framework log evidence with each
+run.

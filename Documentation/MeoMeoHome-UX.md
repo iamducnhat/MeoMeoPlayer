@@ -19,11 +19,11 @@ second taskbar.
 - **Five-column HOME grid.** The home grid keeps five columns by default, as
   required by the product layout. After real window insets and padding are
   applied, the measured content width is checked against a 48dp minimum target
-  plus actual spacing. A narrow portrait window such as the 225dp logical
-  width at density 640 may use fewer columns only when five would violate that
-  target; this is a bounded accessibility exception, not a user-facing grid
-  preference. It scrolls instead of allowing the search or dock to cover a
-  label.
+plus actual spacing and a native `TextPaint` measurement of a representative
+label. A narrow portrait window such as the 225dp logical width at density
+640/font scale 2 may use fewer columns when five or three would break labels;
+this is a bounded accessibility exception, not a user-facing grid preference.
+It scrolls instead of allowing the search or dock to cover a label.
   Labels use native `sp` measurement with `WRAP_CONTENT` and bounded line
   counts; Android's nonlinear accessibility font scaling is allowed to grow a
   row and the grid scrolls rather than applying a hand-written `fontScale`
@@ -65,6 +65,9 @@ second taskbar.
   On a very narrow portrait window, where two 48dp trailing actions would
   leave no usable text field, Close moves to a title-less 48dp header and Clear
   remains in the search row. Both actions retain native focus and touch targets.
+  When the IME leaves an exceptionally short landscape viewport, the drawer
+  derives its top margin and padding from the post-IME height, hides the title
+  header, and keeps one complete search row above the keyboard.
   Empty results are owned by the visible surface: Home does not show its
   wallpaper message behind the drawer, and drawer feedback uses measured
   `WRAP_CONTENT` height at enlarged font scales.
@@ -86,8 +89,9 @@ wallpaper label treatment.
 
 Installed package icons are the source of truth. Adaptive icons go directly to
 `ImageView`, retaining Android's own adaptive mask and safe zone. A legacy
-icon gets one dynamic neutral container and a small inset. The launcher no
-longer replaces Settings, Files, Root, Play Store, or user apps with arbitrary
+icon gets one dynamic neutral container and a small inset, clipped through the
+same `AdaptiveIconDrawable.getIconMask()` path supplied by the framework
+overlay. The launcher no longer replaces Settings, Files, Root, Play Store, or user apps with arbitrary
 colored Arcticons tiles. The old Arcticons raster resources remain only because
 the managed guest packaging/resource-audit contract still carries them for
 older images; they are not selected by the current render path. See

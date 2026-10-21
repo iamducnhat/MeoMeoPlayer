@@ -37,18 +37,25 @@ public final class MainActivity extends Activity {
     private static final String TAG = "RootProbe";
     private static final String RESULT_MARKER = "ROOT_PROBE_RESULT ";
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
-    private static final long COMMAND_TIMEOUT_MS = 5_000L;
+    private static final long DEFAULT_COMMAND_TIMEOUT_MS = 5_000L;
+    private static final long MAX_COMMAND_TIMEOUT_MS = 60_000L;
+    private static final long MIN_COMMAND_TIMEOUT_MS = 1_000L;
+    /** Test-only launch override for the 45-second native consent window. */
+    private static final String COMMAND_TIMEOUT_EXTRA =
+            "root_probe_command_timeout_ms";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean destroyed;
     private TextView resultView;
     private String nonce = "manual";
+    private long commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(buildContent());
         readNonce(getIntent());
+        readCommandTimeout(getIntent());
         runProbe();
     }
 
@@ -57,6 +64,7 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         readNonce(intent);
+        readCommandTimeout(intent);
         runProbe();
     }
 
@@ -100,11 +108,34 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void readCommandTimeout(android.content.Intent intent) {
+        commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS;
+        if (intent == null) return;
+        Object raw = intent.getExtras() == null
+                ? null : intent.getExtras().get(COMMAND_TIMEOUT_EXTRA);
+        String requested = raw instanceof String
+                ? (String) raw
+                : raw instanceof Number ? String.valueOf(raw) : null;
+        if (requested == null || requested.trim().isEmpty()) return;
+        try {
+            long parsed = Long.parseLong(requested.trim());
+            if (parsed < MIN_COMMAND_TIMEOUT_MS || parsed > MAX_COMMAND_TIMEOUT_MS) {
+                Log.w(TAG, "Ignoring out-of-range command timeout: " + parsed
+                        + "ms; using default " + DEFAULT_COMMAND_TIMEOUT_MS + "ms");
+                return;
+            }
+            commandTimeoutMs = parsed;
+        } catch (NumberFormatException error) {
+            Log.w(TAG, "Ignoring invalid command timeout extra", error);
+        }
+    }
+
     private void runProbe() {
         final String requestedNonce = nonce;
+        final long requestedTimeoutMs = commandTimeoutMs;
         if (resultView != null) resultView.setText("Running app UID root probe…");
         executor.execute(() -> {
-            ProbeResult result = executeProbe(requestedNonce);
+            ProbeResult result = executeProbe(requestedNonce, requestedTimeoutMs);
             if (!destroyed) {
                 runOnUiThread(() -> {
                     if (resultView != null) resultView.setText(result.summary());
@@ -114,11 +145,13 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private ProbeResult executeProbe(String requestedNonce) {
+    private ProbeResult executeProbe(String requestedNonce, long requestedTimeoutMs) {
         int callerUID = Process.myUid();
-        CommandResult callerIdentity = runCommand(new String[]{"/system/bin/id", "-Z"});
+        CommandResult callerIdentity = runCommand(
+                new String[]{"/system/bin/id", "-Z"}, requestedTimeoutMs);
         String callerContext = callerIdentity.output.trim();
-        CommandResult su = runCommand(new String[]{"/system/bin/su", "-c", "id -u"});
+        CommandResult su = runCommand(
+                new String[]{"/system/bin/su", "-c", "id -u"}, requestedTimeoutMs);
         String suUIDText = su.output.trim();
         Integer suUID = parseSingleUID(suUIDText);
         boolean root = su.exitCode == 0 && suUID != null && suUID == 0;
@@ -132,7 +165,8 @@ public final class MainActivity extends Activity {
                 root ? "root" : "denied",
                 su.exitCode,
                 suUID,
-                su.output.trim());
+                su.output.trim(),
+                requestedTimeoutMs);
     }
 
     private static Integer parseSingleUID(String output) {
@@ -146,13 +180,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static CommandResult runCommand(String[] command) {
+    private static CommandResult runCommand(String[] command, long timeoutMs) {
         java.lang.Process process = null;
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         int exitCode = 125;
         try {
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            if (!process.waitFor(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly();
                 process.waitFor(500, TimeUnit.MILLISECONDS);
                 append(output, "command timed out");
@@ -203,9 +237,11 @@ public final class MainActivity extends Activity {
         final int suExit;
         final Integer suUID;
         final String suOutput;
+        final long commandTimeoutMs;
 
         ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
-                int callerContextExit, String status, int suExit, Integer suUID, String suOutput) {
+                int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
+                long commandTimeoutMs) {
             this.nonce = nonce;
             this.packageName = packageName;
             this.pid = pid;
@@ -216,6 +252,7 @@ public final class MainActivity extends Activity {
             this.suExit = suExit;
             this.suUID = suUID;
             this.suOutput = suOutput == null ? "" : suOutput;
+            this.commandTimeoutMs = commandTimeoutMs;
         }
 
         String toJSON() {
@@ -229,6 +266,7 @@ public final class MainActivity extends Activity {
                 object.put("caller_context_exit", callerContextExit);
                 object.put("status", status);
                 object.put("su_exit", suExit);
+                object.put("command_timeout_ms", commandTimeoutMs);
                 if (suUID == null) object.put("su_uid", JSONObject.NULL);
                 else object.put("su_uid", suUID);
                 object.put("su_output", suOutput);
@@ -246,7 +284,8 @@ public final class MainActivity extends Activity {
                     + "caller context exit=" + callerContextExit + "\n"
                     + "su status=" + status + "\n"
                     + "su exit=" + suExit + "\n"
-                    + "su UID=" + (suUID == null ? "unknown" : suUID);
+                    + "su UID=" + (suUID == null ? "unknown" : suUID) + "\n"
+                    + "command timeout ms=" + commandTimeoutMs;
         }
     }
 }

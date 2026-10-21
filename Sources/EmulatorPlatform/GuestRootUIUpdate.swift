@@ -86,7 +86,25 @@ public struct GuestRootUIUpdate: Sendable {
         var packagePaths = try await readInstalledPackagePaths(client: client)
         var didInstall = false
 
-        if previousDigest != digest || packagePaths.isEmpty {
+        // The secure digest is only a host-written receipt. It can survive a
+        // guest rollback or a failed runtime restart, so a matching setting
+        // must be paired with a digest of the APK that PackageManager actually
+        // resolves before the update is skipped.
+        let installedDigestMatches: Bool
+        if previousDigest == digest, !packagePaths.isEmpty {
+            try await verifyFence(fence, client: client)
+            let matches = try await installedPackageMatches(
+                digest,
+                paths: packagePaths,
+                client: client
+            )
+            try await verifyFence(fence, client: client)
+            installedDigestMatches = matches
+        } else {
+            installedDigestMatches = false
+        }
+
+        if previousDigest != digest || packagePaths.isEmpty || !installedDigestMatches {
             try await verifyFence(fence, client: client)
             let output = try await client.installPackage(apk, replace: true, grantPermissions: false)
             let normalizedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,8 +122,23 @@ public struct GuestRootUIUpdate: Sendable {
             }
 
             // `-r` has already made PackageManager enforce the current
-            // platform signer/lineage. Record the host digest only after that
-            // install and the post-install session fence both succeeded.
+            // platform signer/lineage. Hash the exact APK path returned by
+            // PackageManager before recording the host digest.
+            try await verifyFence(fence, client: client)
+            let matches = try await installedPackageMatches(
+                digest,
+                paths: packagePaths,
+                client: client
+            )
+            try await verifyFence(fence, client: client)
+            guard matches else {
+                throw GuestRootUIUpdateError.packageVerificationFailed(
+                    "sha256sum did not match the bundled APK after installation"
+                )
+            }
+
+            // Record the host digest only after install -r, pm, sha256sum,
+            // and the post-install session fence all succeeded.
             try await verifyFence(fence, client: client)
             _ = try await client.shell([
                 "settings", "put", "secure", Self.digestSetting, digest
@@ -174,14 +207,33 @@ public struct GuestRootUIUpdate: Sendable {
     }
 
     private func readInstalledPackagePaths(client: ADBClient) async throws -> [String] {
-        let output = try await client.shell([
-            "pm", "path", Self.packageName
-        ], maxOutputBytes: 128 * 1024)
-        return output.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-            let value = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value.hasPrefix("package:") else { return nil }
-            let path = String(value.dropFirst("package:".count))
-            return path.isEmpty ? nil : path
+        do {
+            return try await GuestAPKVerification.readPackagePaths(
+                packageName: Self.packageName,
+                client: client
+            )
+        } catch let error as GuestAPKVerificationError {
+            throw GuestRootUIUpdateError.packageVerificationFailed(
+                error.errorDescription ?? "PackageManager verification failed"
+            )
+        }
+    }
+
+    private func installedPackageMatches(
+        _ expectedDigest: String,
+        paths: [String],
+        client: ADBClient
+    ) async throws -> Bool {
+        do {
+            return try await GuestAPKVerification.installedPackageMatches(
+                expectedDigest: expectedDigest,
+                paths: paths,
+                client: client
+            )
+        } catch let error as GuestAPKVerificationError {
+            throw GuestRootUIUpdateError.packageVerificationFailed(
+                error.errorDescription ?? "Installed package verification failed"
+            )
         }
     }
 

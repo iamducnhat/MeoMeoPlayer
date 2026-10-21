@@ -24,6 +24,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -34,6 +35,7 @@ import android.content.res.Configuration;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextPaint;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -45,6 +47,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.util.TypedValue;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -758,8 +761,11 @@ public final class MainActivity extends Activity {
 
     /**
      * Five columns is the product default. A narrow portrait window is the
-     * only exception: reduce the count only when the measured content width
-     * cannot hold a 48dp touch target in every column plus the real spacing.
+     * only exception: reduce the count when the measured content width cannot
+     * hold the native 48dp touch target and a representative scaled label in
+     * every column plus the real spacing. This keeps enlarged text from being
+     * broken into character fragments such as "File/s" while retaining the
+     * five-column layout at the normal font scale.
      * This uses the laid-out window and inset-adjusted padding rather than
      * DisplayMetrics' physical display width, so a resizable guest and RTL
      * window follow the same accessibility rule. GridView keeps native
@@ -771,16 +777,34 @@ public final class MainActivity extends Activity {
         }
         int availableWidth = Math.max(0,
                 grid.getWidth() - grid.getPaddingLeft() - grid.getPaddingRight());
-        int minimumTouchWidth = dp(48);
+        int minimumTileWidth = minimumTileWidthPx();
         int spacing = dp(8);
         int columns = maximumColumns;
         while (columns > 1
-                && availableWidth < columns * minimumTouchWidth + (columns - 1) * spacing) {
+                && availableWidth < columns * minimumTileWidth + (columns - 1) * spacing) {
             columns--;
         }
         if (grid.getNumColumns() != columns) {
             grid.setNumColumns(columns);
         }
+    }
+
+    /**
+     * Returns the narrowest usable native tile for the current text scale.
+     * TextPaint receives the platform SP conversion, including Android's
+     * nonlinear accessibility scaling; no Configuration.fontScale arithmetic
+     * is performed here. The extra 8dp is the tile's existing horizontal
+     * padding and the 48dp floor preserves the touch target contract.
+     */
+    private int minimumTileWidthPx() {
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        paint.setTextSize(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, labelTextSizeSp(), metrics));
+        float representativeLabel = paint.measureText("Settings");
+        int labelWidth = (int) Math.ceil(representativeLabel);
+        return Math.max(dp(48), labelWidth + dp(8));
     }
 
     private int imeBottomInset(WindowInsets insets) {
@@ -1049,6 +1073,12 @@ public final class MainActivity extends Activity {
             return;
         }
         float density = getResources().getDisplayMetrics().density;
+        float availableHeightDp = searchOverlay != null && searchOverlay.getHeight() > 0
+                && density > 0f
+                ? searchOverlay.getHeight() / density
+                : currentWindowHeightDp();
+        boolean imeShort = imeBottomInset > 0 && availableHeightDp <= 180f;
+        refreshDrawerPanelBounds(availableHeightDp, imeShort);
         float panelHeightDp = drawerPanel.getHeight() > 0 && density > 0f
                 ? drawerPanel.getHeight() / density
                 : currentWindowHeightDp();
@@ -1060,10 +1090,49 @@ public final class MainActivity extends Activity {
         // short windows the compact close remains in the same row.
         boolean narrow = currentWindowWidthDp() < 280f;
         boolean narrowCompact = compact && narrow;
-        drawerHeader.setVisibility(narrowCompact || !compact ? View.VISIBLE : View.GONE);
-        drawerTitle.setVisibility(narrowCompact ? View.GONE : View.VISIBLE);
-        drawerHeaderClose.setVisibility(narrowCompact || !compact ? View.VISIBLE : View.GONE);
-        drawerCompactClose.setVisibility(compact && !narrow ? View.VISIBLE : View.GONE);
+        drawerHeader.setVisibility(imeShort
+                ? View.GONE : (narrowCompact || !compact ? View.VISIBLE : View.GONE));
+        drawerTitle.setVisibility(!imeShort && narrowCompact ? View.GONE : View.VISIBLE);
+        drawerHeaderClose.setVisibility(!imeShort
+                && (narrowCompact || !compact) ? View.VISIBLE : View.GONE);
+        drawerCompactClose.setVisibility(imeShort || (compact && !narrow)
+                ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * Edge-to-edge IME insets may leave a short landscape window whose fixed
+     * 62dp drawer top margin consumes the entire usable height. Fit the panel
+     * to the measured overlay while retaining one complete 52dp search row.
+     */
+    private void refreshDrawerPanelBounds(float availableHeightDp, boolean imeShort) {
+        if (drawerPanel == null || searchOverlay == null) {
+            return;
+        }
+        ViewGroup.LayoutParams rawParams = drawerPanel.getLayoutParams();
+        if (!(rawParams instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) rawParams;
+        int availableHeight = searchOverlay.getHeight();
+        int desiredBottom = imeBottomInset > 0 ? dp(4) : dp(10);
+        int minimumPanel = dp(imeShort ? 60 : 92);
+        int desiredTop = dp(62);
+        if (imeBottomInset > 0 && availableHeight > 0) {
+            desiredTop = Math.min(desiredTop,
+                    Math.max(0, availableHeight - desiredBottom - minimumPanel));
+        }
+        boolean changed = params.topMargin != desiredTop
+                || params.bottomMargin != desiredBottom;
+        if (changed) {
+            params.topMargin = desiredTop;
+            params.bottomMargin = desiredBottom;
+            drawerPanel.setLayoutParams(params);
+        }
+
+        int horizontal = imeShort ? dp(8) : dp(16);
+        int verticalTop = imeShort ? dp(4) : dp(14);
+        int verticalBottom = imeShort ? dp(4) : dp(12);
+        drawerPanel.setPadding(horizontal, verticalTop, horizontal, verticalBottom);
     }
 
     /**
@@ -1909,11 +1978,17 @@ public final class MainActivity extends Activity {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private final Path clip = new Path();
+        private final Drawable maskProvider;
 
         IconTileDrawable(Drawable source, int backgroundColor, float sourceInsetFraction) {
             this.source = source;
             this.backgroundColor = backgroundColor;
             this.sourceInsetFraction = sourceInsetFraction;
+            maskProvider = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new AdaptiveIconDrawable(
+                            new ColorDrawable(Color.TRANSPARENT),
+                            new ColorDrawable(Color.TRANSPARENT))
+                    : null;
         }
 
         @Override
@@ -1923,54 +1998,48 @@ public final class MainActivity extends Activity {
             float size = Math.min(width, height);
             float left = getBounds().left + (width - size) / 2f;
             float top = getBounds().top + (height - size) / 2f;
-            float radius = size * 0.22f;
             rect.set(left, top, left + size, top + size);
 
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(backgroundColor);
-            canvas.drawRoundRect(rect, radius, radius, paint);
             if (source == null) {
+                canvas.drawRect(rect, paint);
                 return;
             }
 
             float inset = size * sourceInsetFraction;
-            clip.reset();
-            clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
             canvas.save();
-            canvas.clipPath(clip);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    && source instanceof AdaptiveIconDrawable) {
-                drawAdaptiveLayers(canvas, (AdaptiveIconDrawable) source, left, top, size);
+            if (maskProvider != null) {
+                // AdaptiveIconDrawable reads the framework config_icon_mask,
+                // including product overlays. Legacy icons therefore share
+                // the exact mask used by installed adaptive icons instead of
+                // introducing a second hard-coded corner radius.
+                int leftPx = Math.round(left);
+                int topPx = Math.round(top);
+                int rightPx = Math.round(left + size);
+                int bottomPx = Math.round(top + size);
+                AdaptiveIconDrawable adaptiveMask = (AdaptiveIconDrawable) maskProvider;
+                adaptiveMask.setBounds(leftPx, topPx, rightPx, bottomPx);
+                canvas.clipPath(adaptiveMask.getIconMask());
+                canvas.drawRect(rect, paint);
             } else {
+                float radius = size * 0.22f;
+                clip.reset();
+                clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+                canvas.clipPath(clip);
+                canvas.drawRect(rect, paint);
+                source.setBounds(
+                        Math.round(left + inset), Math.round(top + inset),
+                        Math.round(left + size - inset), Math.round(top + size - inset));
+                source.draw(canvas);
+            }
+            if (maskProvider != null) {
                 source.setBounds(
                         Math.round(left + inset), Math.round(top + inset),
                         Math.round(left + size - inset), Math.round(top + size - inset));
                 source.draw(canvas);
             }
             canvas.restore();
-        }
-
-        /**
-         * Kept for callers that need to render adaptive layers into a custom
-         * tile. The normal launcher path returns AdaptiveIconDrawable directly
-         * so the platform remains the owner of the adaptive mask.
-         */
-        private void drawAdaptiveLayers(
-                Canvas canvas, AdaptiveIconDrawable adaptive, float left, float top, float size) {
-            int leftPx = Math.round(left);
-            int topPx = Math.round(top);
-            int rightPx = Math.round(left + size);
-            int bottomPx = Math.round(top + size);
-            Drawable background = adaptive.getBackground();
-            if (background != null) {
-                background.setBounds(leftPx, topPx, rightPx, bottomPx);
-                background.draw(canvas);
-            }
-            Drawable foreground = adaptive.getForeground();
-            if (foreground != null) {
-                foreground.setBounds(leftPx, topPx, rightPx, bottomPx);
-                foreground.draw(canvas);
-            }
         }
 
         @Override public void setAlpha(int alpha) {

@@ -2,6 +2,20 @@
 
 Requested work is tracked in the [work queue](Documentation/WorkQueue.md).
 
+Source được lưu tại repository **private**
+[`iamducnhat/MeoMeoPlayer`](https://github.com/iamducnhat/MeoMeoPlayer), nhánh
+`codex/android16-expressive`. App yêu cầu macOS 27 trở lên trên Apple Silicon.
+
+**Trạng thái ngày 21/10/2026:** đang triển khai Android 16 theo ngôn ngữ thiết kế
+Pixel / Material 3 Expressive và cơ chế hỏi quyền root tại thời điểm ứng dụng
+yêu cầu. Home, Root, SystemUI overlay và release flags đã có source; full-image
+build và kiểm tra trên hệ điều hành mới vẫn đang chạy. Host GPU đang có lỗi
+ngừng cập nhật frame và một lần watchdog thoát với status 11 trong QA; chưa coi
+bản này là bản phát hành ổn định. Xem
+[phạm vi và kiểm chứng](Documentation/Android16-Expressive.md),
+[quy trình GPU candidate](Documentation/IOSurfaceCandidateRuntimeQA.md) và
+[chuẩn bị công khai mã nguồn](Documentation/OpenSource.md).
+
 MeoMeoPlayer là ứng dụng SwiftUI native trên macOS Apple Silicon. Đường chạy
 sản phẩm hiện tại dùng **một** gói hệ thống MeoMeo Android đã được kiểm tra,
 `MeoMeoAndroid.meomeosystem`, thay vì cho người dùng chọn Android SDK, API,
@@ -10,7 +24,7 @@ guest Linux AOSP `meomeo_arm64` userdebug, `platform-tools` và build input
 Google đã prebake. App chỉ cho start thiết bị sau khi `system.json`, inventory,
 provenance và toàn bộ hash trong gói qua kiểm tra.
 
-Thiết kế managed-only đã có trong source. Lượt b83 hiện đã build/export/package
+Thiết kế managed-only đã có trong source. Lượt b83 trước đây đã build/export/package
 đầy đủ, cài canonical system và pass controlled Mac-side engineering smoke cho
 Android boot, root broker/app-facing grant-revoke, memory, MMAP và Store launch.
 Play account/service/Integrity, Liên Quân và final native UI vẫn là các product gate
@@ -31,10 +45,12 @@ commercial readiness.
   host tool, guest image và ADB vào đúng gói đã kiểm tra. Một device mới chỉ
   start sau khi gói được verify; SDK discovery và image chooser chỉ còn để
   đọc/thu hồi một session SDK cũ đã tồn tại, không phải đường start mới.
-- `DisplayBridge`/`RuntimeBridge` kết nối emulator gRPC có token, nhận frame
-  qua file MMAP riêng khi backend hỗ trợ. Swift copy pixel vào buffer sở hữu
-  riêng rồi gửi ACK trước lần chụp tiếp theo; pipe RGBA là đường dự phòng.
-  Input và clipboard vẫn đi qua đúng phiên runtime.
+- Đường hiển thị Host GPU hiện dùng IOSurface được chia sẻ với Metal khi
+  package khai báo hỗ trợ transport đó. `DisplayBridge` nhận lease gắn với
+  sequence và runtime, còn Metal giữ lease tới khi command buffer hoàn tất.
+  gRPC có token phục vụ điều khiển và các đường chẩn đoán; MMAP/pipe vẫn có
+  trong source cho transport khác. Việc có đường IOSurface chưa chứng minh
+  mọi frame đã trình chiếu đúng hoặc GPU đã ổn định.
 - Refresh rate đã nối từ cấu hình tới engine, MMAP và Android; giá trị hiệu
   lực giới hạn theo màn hình Mac đang kết nối khi khởi động. Phím mapping
   được kiểm tra rỗng/trùng trước khi lưu. Footer player theo kích thước frame
@@ -92,7 +108,7 @@ thất bại vì SELinux AVC chặn `init -> meomeorootd unix_stream_socket list
 để `/dev/socket/meomeorootd` không tồn tại. Root, Store, memory và Play Integrity
 không được claim từ lượt đó; cleanup đã hoàn tất và deallocation đã được xác minh.
 
-Lượt hiện tại `b83c7e63-2cd6-4373-8cc9-831f5b9de261` dùng source inventory 79 mục
+Lượt trước `b83c7e63-2cd6-4373-8cc9-831f5b9de261` dùng source inventory 79 mục
 (SHA `166fc1d0c18d2469df8cd27d038ef927785f0d77c02f395925ee562fcf31439f`) và 14
 Google inputs đã xác minh từ donor `f0ccbe87-1b5d-47b0-9079-8059649a8d37`. Các
 policy gates userdebug-only cho root app, daemon MLS trusted subject và

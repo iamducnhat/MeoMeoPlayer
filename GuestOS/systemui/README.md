@@ -49,6 +49,33 @@ tokens remain owned by the AOSP Android 16 SystemUI implementation.  This
 keeps the overlay compatible with density/font-scale changes and avoids a
 static mock or a hard-coded Pixel-only palette.
 
+## High-density status-bar accessibility contract
+
+The core overlay sets `status_bar_height_default` to `24sp`.  This is the
+resource consumed by AOSP `SystemBarUtils`; it lets the framework window grow
+with Android's native nonlinear SP converter while keeping the default
+fontScale=1 geometry at 24dp.  With the AOSP r4 converter, 24sp resolves to
+36dp at fontScale=2 and the stock 22sp SystemUI icon container resolves to
+about 35dp, leaving the status-bar content room to render without clipping.
+
+The product does not replace `status_bar_height_portrait` or
+`status_bar_height_landscape`, and it does not resize
+`status_bar_icon_size_sp`, `status_bar_system_icons_height`, or the clock.
+Those values remain owned by AOSP so density, font scale, night mode, RTL and
+configuration changes continue through the platform resource graph.  The
+validator is source-only:
+
+```sh
+python3 GuestOS/systemui/statusbar/validate-statusbar-accessibility.py \
+  --aosp-root /path/to/aosp-android-16
+```
+
+It proves the overlay unit and the resolved r4 resource names/values.  It
+does not prove that a rebuilt image renders correctly.  Booted-image QA at
+high DPI, large font scale, portrait/landscape and configuration changes is
+still pending until the Linux build is available and the product ADB
+transport is online.
+
 ## Integration and validation
 
 The guest build script should stage the release value files into the pinned

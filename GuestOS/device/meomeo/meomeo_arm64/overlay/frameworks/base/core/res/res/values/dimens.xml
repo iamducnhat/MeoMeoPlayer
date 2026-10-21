@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Keep the status-bar window on the same nonlinear accessibility curve as
+     the SystemUI icon container.  At fontScale=1 this remains 24dp; at
+     larger font scales Android's native SP converter grows the window with
+     the 22sp status-bar content instead of clipping it.
+
+     This deliberately overrides only status_bar_height_default.  The
+     framework's SystemBarUtils is the owner of the derived status-bar
+     height, and the portrait/landscape aliases remain AOSP-owned until
+     runtime evidence shows that they need a product override.
+-->
+<resources>
+    <dimen name="status_bar_height_default">24sp</dimen>
+</resources>

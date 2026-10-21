@@ -154,7 +154,19 @@ def find_link_command(output: str, target_name: str) -> list[str]:
             continue
         output_index = tokens.index("-o")
         if output_index + 1 < len(tokens) and Path(tokens[output_index + 1]).name == target_name:
-            return tokens
+            dynamic_index = tokens.index("-dynamiclib")
+            compiler_index = None
+            for index in range(dynamic_index - 1, -1, -1):
+                if Path(tokens[index]).name in {"g++", "clang++", "clang", "c++"}:
+                    compiler_index = index
+                    break
+            if compiler_index is None:
+                raise RuntimeError(f"could not isolate the linker command for {target_name}")
+            try:
+                end_index = tokens.index("&&", dynamic_index)
+            except ValueError:
+                end_index = len(tokens)
+            return tokens[compiler_index:end_index]
     raise RuntimeError(f"Ninja dependency graph did not expose the {target_name} link command")
 
 
@@ -274,15 +286,6 @@ def main() -> int:
     patch = args.patch.resolve()
     provenance = args.provenance.resolve()
     candidate_root = args.candidate_root
-    if candidate_root.exists():
-        existing_receipt = candidate_root / "candidate-receipt.json"
-        if existing_receipt.is_file() and not existing_receipt.is_symlink():
-            print(f"Candidate already exists; refusing to mutate it: {candidate_root}")
-            print(f"Review or remove it before rebuilding: {existing_receipt}")
-            return 0
-        raise RuntimeError(
-            f"candidate root already exists without a complete receipt: {candidate_root}"
-        )
     if candidate_root.is_symlink():
         raise RuntimeError(f"candidate root may not be a symlink: {candidate_root}")
     if source_root == candidate_root or build_root == candidate_root:
@@ -306,6 +309,46 @@ def main() -> int:
     baseline_dylib = build_root / DYLIB_RELATIVE
     regular(baseline_archive, "composed-v3 static archive")
     regular(baseline_dylib, "composed-v3 gfxstream dylib")
+    if candidate_root.exists():
+        existing_receipt = candidate_root / "candidate-receipt.json"
+        if not existing_receipt.is_file() or existing_receipt.is_symlink():
+            raise RuntimeError(
+                f"candidate root already exists without a complete receipt: {candidate_root}"
+            )
+        try:
+            existing = json.loads(existing_receipt.read_text(encoding="utf-8"))
+            if (
+                existing.get("status") != "built_candidate_external_incremental"
+                or existing.get("scope_status") != "candidate_only_not_installed"
+                or existing.get("patch", {}).get("sha256") != patch_sha
+                or existing.get("patch", {}).get("preimage_sha256") != preimage_sha
+                or existing.get("patch", {}).get("postimage_sha256") != postimage_sha
+            ):
+                raise RuntimeError("candidate receipt identity does not match new0017")
+            artifact_records = [
+                existing["candidate_source"]["target"],
+                existing["build"]["object"]["path"],
+                existing["build"]["static_archive"]["path"],
+                existing["build"]["dylib"]["path"],
+                existing["build"]["log"]["path"],
+            ]
+            artifact_hashes = [
+                existing["candidate_source"]["target_sha256"],
+                existing["build"]["object"]["sha256"],
+                existing["build"]["static_archive"]["sha256"],
+                existing["build"]["dylib"]["sha256"],
+                existing["build"]["log"]["sha256"],
+            ]
+            for artifact_path, expected_hash in zip(artifact_records, artifact_hashes):
+                artifact = Path(artifact_path)
+                regular(artifact, "existing candidate artifact")
+                if digest(artifact) != expected_hash:
+                    raise RuntimeError(f"existing candidate artifact hash changed: {artifact}")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(f"existing candidate receipt is malformed: {existing_receipt}") from exc
+        print(f"Verified existing candidate; refusing to mutate it: {candidate_root}")
+        print(f"Candidate receipt: {existing_receipt}")
+        return 0
 
     parent = candidate_root.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -464,7 +507,7 @@ def main() -> int:
                     "sha256": candidate_dylib_hash,
                     "bytes": size(candidate_dylib),
                     "baseline_sha256": digest(baseline_dylib),
-                    "file": dylib_file_description,
+                    "file": dylib_file_description.replace(str(temporary_root), str(final_root)),
                 },
                 "log": {
                     "path": final_path(log_path),

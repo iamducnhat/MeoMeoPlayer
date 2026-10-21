@@ -48,7 +48,7 @@ Reducing DPI is not an accessibility repair.
 | Density | Use logical available window bounds and insets | Low/default/high DPI and portrait/landscape |
 | Home | Five columns where they fit, bounded scroll viewport above Home-only controls | No icon/label painting under Search or dock |
 | Search | Functional app drawer with real PackageManager results, keyboard focus and empty state | Search, clear, no-match, keyboard, IME |
-| Icons | Actual package adaptive icons and a consistent adaptive mask; legacy safe area | Store, Root, Settings, Files and an installed third-party app |
+| Icons | Actual package icons, Pixel-style circular framework mask, legacy safe area | Store, Root, Settings, Files and an installed third-party app |
 | Motion | Platform transitions; respect animator, transition and window animation scales | All three scales set to zero; no forced drawer animation |
 | Navigation | macOS host owns physical Back/Home/Recent; Home alone owns favorites | No guest navigation bar or taskbar over applications |
 | Root | Authenticated daemon consent and native dialog, not a launcher preference | Boot without opening Root; allow once, always, deny, timeout, disconnect |
@@ -101,3 +101,29 @@ replacement for those services. Remove it from the user's guest after QA.
 Host UI remains subject to `macOS-27-UI-Guidelines.md`; guest Java surfaces are
 not SwiftUI views. Player icon source is updated from the user-supplied file,
 while Device icon source is preserved. Repository publication stays private.
+
+## Live checks recorded on 21 October 2026
+
+The revised host was built, signed and installed, then the primary instance was
+started through the manager. A live SurfaceFlinger dump identified ANGLE Metal
+on Apple M3 Pro. The managed rectangular-display migration disabled the old
+Pixel hardware overlays while preserving the dynamic-color overlays. The new
+Home APK was cold-launched and actual player-window screenshots were captured.
+
+At 480 DPI and font scale 1, Home's Search moved into the dock and did not
+intersect app labels. The 640 DPI / font scale 2 / portrait run exposed duplicate
+empty-state rendering and a narrow Search row. A subsequent installed revision
+removed the duplicate state and kept the dock behind the drawer. The measured
+label-width and IME matrix still needs completion; these individual observations
+are not full accessibility acceptance.
+
+Quick Settings showed its scrim but blank content in the native player even
+after a delayed capture. An intervening runtime restart also changed the boot
+identity and private ADB port. Both findings remain under investigation. The
+full Android build and root-consent boot acceptance are still pending.
+
+Private source was pushed to `iamducnhat/MeoMeoPlayer` on branch
+`codex/android16-expressive`; GitHub API visibility and the remote commit were
+checked. Runtime data, Google bundles, signing inputs and build outputs were
+excluded. Public distribution remains subject to the licensing work in
+`OpenSource.md`.

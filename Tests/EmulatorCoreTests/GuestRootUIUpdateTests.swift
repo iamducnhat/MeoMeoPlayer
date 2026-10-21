@@ -13,17 +13,25 @@ private enum RootUIInstallOutcome: Sendable {
 /// It models only the commands the updater is allowed to issue; no generic
 /// fake shell or root protocol is involved.
 private actor RootUIFixtureRunner: ADBProcessRunner {
-    private static let packagePath = "package:/system/priv-app/MeoMeoRoot/MeoMeoRoot.apk\n"
+    private static let installedAPKPath = "/system/priv-app/MeoMeoRoot/MeoMeoRoot.apk"
+    private static let packagePath = "package:\(installedAPKPath)\n"
     private static let bootID = "boot-root-ui-fixture"
 
     private var digest: String?
+    private var installedDigest: String
     private var packageInstalled: Bool
     private let installOutcome: RootUIInstallOutcome
     private let blockInstall: Bool
+    private let replacementDigest: String?
+    private let blockHash: Bool
     private var installStarted = false
     private var installWaiter: CheckedContinuation<Void, Never>?
     private var installRelease: CheckedContinuation<Void, Never>?
+    private var hashStarted = false
+    private var hashWaiter: CheckedContinuation<Void, Never>?
+    private var hashRelease: CheckedContinuation<Void, Never>?
     private var installCount = 0
+    private var hashCount = 0
     private var lastInstallArguments: [String] = []
     private var settingsPutCount = 0
     private var commands: [String] = []
@@ -32,12 +40,18 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
         digest: String? = nil,
         packageInstalled: Bool = false,
         installOutcome: RootUIInstallOutcome = .success,
-        blockInstall: Bool = false
+        blockInstall: Bool = false,
+        installedDigest: String = String(repeating: "0", count: 64),
+        replacementDigest: String? = nil,
+        blockHash: Bool = false
     ) {
         self.digest = digest
+        self.installedDigest = installedDigest
         self.packageInstalled = packageInstalled
         self.installOutcome = installOutcome
         self.blockInstall = blockInstall
+        self.replacementDigest = replacementDigest
+        self.blockHash = blockHash
     }
 
     func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
@@ -55,6 +69,9 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
             switch installOutcome {
             case .success:
                 packageInstalled = true
+                if let replacementDigest {
+                    installedDigest = replacementDigest
+                }
                 return ADBProcessResult(exitCode: 0, stdout: Data("Success\n".utf8))
             case .explicitFailure:
                 return ADBProcessResult(
@@ -89,6 +106,21 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
             let output = packageInstalled ? Self.packagePath : "package not found\n"
             return ADBProcessResult(exitCode: 0, stdout: Data(output.utf8))
         }
+        if command.contains("'/system/bin/sha256sum'") {
+            hashCount += 1
+            if blockHash {
+                hashStarted = true
+                hashWaiter?.resume()
+                hashWaiter = nil
+                await withCheckedContinuation { continuation in
+                    hashRelease = continuation
+                }
+            }
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data("\(installedDigest)  \(Self.installedAPKPath)\n".utf8)
+            )
+        }
 
         return ADBProcessResult(exitCode: 0)
     }
@@ -105,9 +137,22 @@ private actor RootUIFixtureRunner: ADBProcessRunner {
         installRelease = nil
     }
 
+    func waitForHashStart() async {
+        if hashStarted { return }
+        await withCheckedContinuation { continuation in
+            hashWaiter = continuation
+        }
+    }
+
+    func releaseHash() {
+        hashRelease?.resume()
+        hashRelease = nil
+    }
+
     func recordedDigest() -> String? { digest }
     func installedPackage() -> Bool { packageInstalled }
     func installCallCount() -> Int { installCount }
+    func hashCallCount() -> Int { hashCount }
     func lastInstallCommand() -> [String] { lastInstallArguments }
     func settingsPutCallCount() -> Int { settingsPutCount }
     func recordedCommands() -> [String] { commands }
@@ -177,9 +222,10 @@ final class GuestRootUIUpdateTests: XCTestCase {
     }
 
     func testSessionRestartDuringInstallPreventsDigestCommit() async throws {
-        let runner = RootUIFixtureRunner(blockInstall: true)
-        let client = await client(runner: runner)
         let file = try apk()
+        let digest = try expectedDigest(for: file)
+        let runner = RootUIFixtureRunner(blockInstall: true, replacementDigest: digest)
+        let client = await client(runner: runner)
         let update = GuestRootUIUpdate()
         let task = Task {
             try await update.updateIfNeeded(from: file, to: client, instanceID: instanceID)
@@ -239,7 +285,11 @@ final class GuestRootUIUpdateTests: XCTestCase {
     func testMatchingDigestAndPackageIsIdempotent() async throws {
         let file = try apk()
         let digest = try expectedDigest(for: file)
-        let runner = RootUIFixtureRunner(digest: digest, packageInstalled: true)
+        let runner = RootUIFixtureRunner(
+            digest: digest,
+            packageInstalled: true,
+            installedDigest: digest
+        )
         let client = await client(runner: runner)
 
         let result = try await GuestRootUIUpdate().updateIfNeeded(
@@ -258,10 +308,85 @@ final class GuestRootUIUpdateTests: XCTestCase {
         XCTAssertEqual(settingsPutCount, 0)
     }
 
+    func testRecordedDigestCannotMaskStaleInstalledRootUIAndReinstallsBeforeCommit() async throws {
+        let file = try apk()
+        let expected = try expectedDigest(for: file)
+        let staleDigest = String(repeating: "a", count: 64)
+        let runner = RootUIFixtureRunner(
+            digest: expected,
+            packageInstalled: true,
+            installedDigest: staleDigest,
+            replacementDigest: expected
+        )
+        let client = await client(runner: runner)
+
+        let result = try await GuestRootUIUpdate().updateIfNeeded(
+            from: file,
+            to: client,
+            instanceID: instanceID
+        )
+
+        XCTAssertTrue(result.installedAPK)
+        XCTAssertEqual(result.apkSHA256, expected)
+        let hashCount = await runner.hashCallCount()
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigest()
+        XCTAssertEqual(hashCount, 2, "The stale receipt must be checked before and after install.")
+        XCTAssertEqual(installCount, 1)
+        XCTAssertEqual(settingsPutCount, 1)
+        XCTAssertEqual(recordedDigest, expected)
+    }
+
+    func testSessionDisconnectDuringInstalledRootUIDigestCheckPreventsInstallAndCommit() async throws {
+        let file = try apk()
+        let expected = try expectedDigest(for: file)
+        let staleDigest = String(repeating: "b", count: 64)
+        let runner = RootUIFixtureRunner(
+            digest: expected,
+            packageInstalled: true,
+            installedDigest: staleDigest,
+            replacementDigest: expected,
+            blockHash: true
+        )
+        let client = await client(runner: runner)
+        let task = Task {
+            try await GuestRootUIUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+        }
+
+        await runner.waitForHashStart()
+        await client.setSessionFence(
+            MemorySessionFence(
+                instanceID: instanceID,
+                sessionEpoch: UUID(uuidString: "9A3D6C53-2D6B-4E07-8D99-1E7D0E9E9440")!,
+                bootID: "boot-root-ui-restarted",
+                configRevision: 2
+            )
+        )
+        await runner.releaseHash()
+
+        do {
+            _ = try await task.value
+            XCTFail("A guest restart during installed APK verification must invalidate the update.")
+        } catch let error as ADBClientError {
+            XCTAssertEqual(error, .sessionChanged)
+        }
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigest()
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(settingsPutCount, 0)
+        XCTAssertEqual(recordedDigest, expected)
+    }
+
     func testSuccessfulReplacementRecordsDigestOnlyAfterPackageVerification() async throws {
         let file = try apk()
         let digest = try expectedDigest(for: file)
-        let runner = RootUIFixtureRunner()
+        let runner = RootUIFixtureRunner(replacementDigest: digest)
         let client = await client(runner: runner)
 
         let result = try await GuestRootUIUpdate().updateIfNeeded(
