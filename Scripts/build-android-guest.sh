@@ -790,6 +790,10 @@ run_sepolicy_neverallows
 BUILD_GOALS=(
     droid
     emu_img_zip
+    # Keep the native RenderEngine blur tests in the same bounded Soong graph
+    # as the guest image. The binary is retained outside the product export
+    # for the host GPU QA harness and is never installed into the guest.
+    librenderengine_test
 )
 
 log "building ${TARGET_PRODUCT}/${TARGET_DEVICE} with ${JOBS} jobs"
