@@ -1,0 +1,172 @@
+import Foundation
+
+/// A platform-neutral size used by the player-window geometry policy.
+///
+/// Keeping the policy independent of AppKit makes the resize contract
+/// deterministic and lets the host adapter use the same calculations for a
+/// normal window, a restored window, and a display-size change.
+public struct PlayerWindowSize: Equatable, Sendable {
+    public var width: Double
+    public var height: Double
+
+    public init(width: Double, height: Double) {
+        self.width = width
+        self.height = height
+    }
+
+    public var isFinite: Bool { width.isFinite && height.isFinite }
+    public var isPositive: Bool { width > 0 && height > 0 }
+}
+
+/// Host-owned vertical and horizontal space outside the Android canvas.
+///
+/// `top` and `bottom` are deliberately separate. The title/toolbar area is
+/// measured by the AppKit adapter, while the player status strip and any
+/// transient error banner are measured by SwiftUI. The guest aspect ratio is
+/// therefore never applied to the whole window frame.
+public struct PlayerWindowChrome: Equatable, Sendable {
+    public var top: Double
+    public var bottom: Double
+    public var leading: Double
+    public var trailing: Double
+
+    public init(
+        top: Double = 0,
+        bottom: Double = 0,
+        leading: Double = 0,
+        trailing: Double = 0
+    ) {
+        self.top = max(0, top)
+        self.bottom = max(0, bottom)
+        self.leading = max(0, leading)
+        self.trailing = max(0, trailing)
+    }
+
+    public var horizontal: Double { leading + trailing }
+    public var vertical: Double { top + bottom }
+}
+
+/// Keeps the Android display rectangular while allowing the surrounding
+/// macOS chrome to have its own measured height.
+///
+/// The policy does not know about `NSWindow`, title bars, or SwiftUI. The
+/// AppKit adapter converts frame sizes to this value type, calls
+/// `resizedFrameSize`, and converts the result back. This avoids putting an
+/// AppKit delegate in the guest display or locking the total window to the
+/// guest's aspect ratio.
+public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
+    public let guestSize: PlayerWindowSize
+    public let chrome: PlayerWindowChrome
+    public let minimumCanvasSize: PlayerWindowSize
+    public let maximumCanvasSize: PlayerWindowSize?
+
+    public init(
+        guestSize: PlayerWindowSize,
+        chrome: PlayerWindowChrome = .init(),
+        minimumCanvasSize: PlayerWindowSize = .init(width: 320, height: 180),
+        maximumCanvasSize: PlayerWindowSize? = nil
+    ) {
+        precondition(guestSize.isPositive && guestSize.isFinite, "The Android display size must be finite and positive.")
+        precondition(minimumCanvasSize.isPositive && minimumCanvasSize.isFinite, "The minimum Android canvas size must be finite and positive.")
+        if let maximumCanvasSize {
+            precondition(maximumCanvasSize.isPositive && maximumCanvasSize.isFinite, "The maximum Android canvas size must be finite and positive.")
+        }
+        self.guestSize = guestSize
+        self.chrome = chrome
+        let ratio = guestSize.width / guestSize.height
+        let minimumWidth = max(minimumCanvasSize.width, minimumCanvasSize.height * ratio)
+        self.minimumCanvasSize = Self.aspectSize(width: minimumWidth, ratio: ratio)
+        if let maximumCanvasSize {
+            let maximumWidth = max(0, min(maximumCanvasSize.width, maximumCanvasSize.height * ratio))
+            self.maximumCanvasSize = Self.aspectSize(width: maximumWidth, ratio: ratio)
+        } else {
+            self.maximumCanvasSize = nil
+        }
+    }
+
+    public var guestAspectRatio: Double { guestSize.width / guestSize.height }
+
+    /// Returns the canvas rectangle available inside a complete window frame.
+    /// A negative result is clamped to zero while a window is temporarily too
+    /// small for its measured chrome.
+    public func canvasSize(forWindowFrameSize frameSize: PlayerWindowSize) -> PlayerWindowSize {
+        PlayerWindowSize(
+            width: max(0, frameSize.width - chrome.horizontal),
+            height: max(0, frameSize.height - chrome.vertical)
+        )
+    }
+
+    public func windowFrameSize(forCanvasSize canvasSize: PlayerWindowSize) -> PlayerWindowSize {
+        let fitted = fittedCanvasSize(canvasSize)
+        return PlayerWindowSize(
+            width: fitted.width + chrome.horizontal,
+            height: fitted.height + chrome.vertical
+        )
+    }
+
+    /// Fits a requested canvas to the guest aspect ratio and policy bounds.
+    /// Width is used as the stable axis, which keeps a width-driven window
+    /// resize predictable and avoids accumulating rounding drift.
+    public func fittedCanvasSize(_ requested: PlayerWindowSize) -> PlayerWindowSize {
+        guard requested.isFinite else { return minimumCanvasSize }
+        let width = max(0, requested.width)
+        let height = max(0, requested.height)
+        let widthFromHeight = height * guestAspectRatio
+        var fittedWidth = min(width, widthFromHeight)
+        if width == 0 { fittedWidth = widthFromHeight }
+        if height == 0 { fittedWidth = width }
+        return boundedCanvasSize(Self.aspectSize(width: fittedWidth, ratio: guestAspectRatio))
+    }
+
+    /// Constrains a proposed complete window frame while preserving the guest
+    /// aspect. The dominant changed axis is treated as the user's resize
+    /// intent; this makes edge drags width-driven or height-driven and makes a
+    /// corner drag choose the dimension that changed farther.
+    public func resizedFrameSize(
+        proposedFrameSize: PlayerWindowSize,
+        currentFrameSize: PlayerWindowSize
+    ) -> PlayerWindowSize {
+        let proposedCanvas = canvasSize(forWindowFrameSize: proposedFrameSize)
+        let currentCanvas = canvasSize(forWindowFrameSize: currentFrameSize)
+        let widthDelta = abs(proposedCanvas.width - currentCanvas.width)
+        let heightDelta = abs(proposedCanvas.height - currentCanvas.height)
+
+        let requestedWidth: Double
+        if widthDelta == 0 && heightDelta == 0 {
+            requestedWidth = currentCanvas.width
+        } else if widthDelta >= heightDelta {
+            requestedWidth = proposedCanvas.width
+        } else {
+            requestedWidth = proposedCanvas.height * guestAspectRatio
+        }
+        return windowFrameSize(forCanvasSize: boundedCanvasSize(Self.aspectSize(
+            width: requestedWidth,
+            ratio: guestAspectRatio
+        )))
+    }
+
+    /// Reconciles a current frame after a toolbar/status/error-banner height
+    /// changes. Keeping the current canvas width as the anchor avoids a
+    /// surprising scale jump when an error strip appears or disappears.
+    public func frameSizePreservingCanvasWidth(_ frameSize: PlayerWindowSize) -> PlayerWindowSize {
+        let currentCanvas = canvasSize(forWindowFrameSize: frameSize)
+        return windowFrameSize(forCanvasSize: Self.aspectSize(
+            width: currentCanvas.width,
+            ratio: guestAspectRatio
+        ))
+    }
+
+    private func boundedCanvasSize(_ size: PlayerWindowSize) -> PlayerWindowSize {
+        let minimumWidth = minimumCanvasSize.width
+        var width = max(minimumWidth, size.width)
+        if let maximumCanvasSize {
+            width = min(width, maximumCanvasSize.width)
+        }
+        return Self.aspectSize(width: width, ratio: guestAspectRatio)
+    }
+
+    private static func aspectSize(width: Double, ratio: Double) -> PlayerWindowSize {
+        let safeWidth = max(0, width)
+        return PlayerWindowSize(width: safeWidth, height: safeWidth / ratio)
+    }
+}

@@ -15,6 +15,15 @@ struct PlayerView: View {
     @State private var showControlsSettings = false
     @State private var showMacroManager = false
     @State private var showMedia = false
+    @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
+
+    private var playerGuestSize: PlayerWindowSize {
+        let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration
+        let width = configuration.map { Double(max(1, $0.displayWidth)) } ?? 1600
+        let height = configuration.map { Double(max(1, $0.displayHeight)) } ?? 900
+        return PlayerWindowSize(width: width, height: height)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let error = model.error {
@@ -22,6 +31,14 @@ struct PlayerView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(.bar)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: PlayerWindowChromeMeasurementKey.self,
+                                value: PlayerWindowChromeMeasurement(top: proxy.size.height)
+                            )
+                        }
+                    }
             }
             ZStack {
                 Color.black
@@ -157,7 +174,18 @@ struct PlayerView: View {
                         Text("\(configuration.displayWidth) × \(configuration.displayHeight)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-            }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.bar)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PlayerWindowChromeMeasurementKey.self,
+                        value: PlayerWindowChromeMeasurement(bottom: proxy.size.height)
+                    )
+                }
+            }
         }
         .navigationTitle(model.device(id)?.name ?? "Android Player")
         .toolbar {
@@ -243,6 +271,31 @@ struct PlayerView: View {
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
         .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
         .frame(minWidth: 640, minHeight: 420)
+        .onPreferenceChange(PlayerWindowChromeMeasurementKey.self) { measurement in
+            if measuredPlayerChrome != measurement {
+                measuredPlayerChrome = measurement
+            }
+        }
+        .background {
+            let chrome = PlayerWindowChrome(
+                top: Double(measuredPlayerChrome.top),
+                bottom: Double(measuredPlayerChrome.bottom)
+            )
+            Group {
+                if let bridge = model.bridges[id] {
+                    PlayerWindowSizingSource(
+                        bridge: bridge,
+                        fallbackGuestSize: playerGuestSize,
+                        chrome: chrome
+                    )
+                } else {
+                    PlayerWindowSizingView(guestSize: playerGuestSize, chrome: chrome)
+                }
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
         .focusedSceneValue(\.orbitDeviceID, id)
     }
 
