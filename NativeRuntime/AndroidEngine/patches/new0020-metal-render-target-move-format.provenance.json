@@ -1,0 +1,211 @@
+{
+  "schema": "meomeoplayer.android-engine.metal-render-target-move-format-candidate.v1",
+  "status": "built_candidate_external_incremental",
+  "scope_status": "candidate_only_not_installed",
+  "generated_at": "2026-10-21T20:28:28.238166+00:00",
+  "target": "src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+  "change": "Preserve mFormat(other.mFormat) in RenderTargetMtl move constructor.",
+  "patch": {
+    "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0020-metal-render-target-move-format.patch",
+    "sha256": "18e22b1fcf18aeea7373c14a6376ffcbf28c012b5e61ebe0782c015f13cf3914",
+    "documentation_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0020-metal-render-target-move-format.md",
+    "documentation_sha256": "a2a94e0aac8a1c4b7f8f3a53513c6e189874150b22541ee972b4f887ad850913",
+    "preimage_sha256": "d2b9e1d0083b4ef42d3633bc72ab18a19ec9949adffbba4a79b904721d5465d7",
+    "postimage_sha256": "d171a0a8896c3c0e767e9df71293363b5e242e14e8ed473c550782c6d6b237b6",
+    "applies_after": {
+      "name": "new0019-metal-read-target-refresh.patch",
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0019-metal-read-target-refresh.patch",
+      "sha256": "46e7322989098192698747bfcb67f4c2c91389130e9383985b1c9f8a2940534c"
+    },
+    "angle_commit": "901e32aa9923b05c3a2af846bf8a28fc79c93d0be",
+    "apply_check": "pass; isolated 0019 candidate copy accepted the patch with no fuzz or offset"
+  },
+  "candidate": {
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022",
+    "source_target_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+    "source_target_sha256": "d171a0a8896c3c0e767e9df71293363b5e242e14e8ed473c550782c6d6b237b6",
+    "source_mirror_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/external/angle/src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+    "source_mirror_sha256": "d171a0a8896c3c0e767e9df71293363b5e242e14e8ed473c550782c6d6b237b6",
+    "framebuffer_0019_sha256": "ae67500f470e35ca6c74661673c3a6f8eb1695fb14e34b70dd50e1f951251b26",
+    "generated_build_ninja_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/build.ninja",
+    "path_isolation_check": "pass; generated build.ninja/toolchain/args contain no new0019 candidate path"
+  },
+  "native_regression": {
+    "kind": "actual_native_metal_class_regression",
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression",
+    "script": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/run-new0020.sh",
+    "source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/src/render_target_move_regression.mm",
+    "base_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/source/build/angle-deps-root/angle/src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+    "patched_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+    "base_exit_code": 1,
+    "patched_exit_code": 0,
+    "base_output": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/base.stdout",
+      "sha256": "f4cf91474f048c936ea1807af151bd16362f4b207e634a1dc4330162a54d4dc3",
+      "size": 188
+    },
+    "patched_output": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/patched.stdout",
+      "sha256": "3f47cc5704f416fa025057c9597fe0667c187da97cd46aa7dc4bf7484a6d17a4",
+      "size": 191
+    },
+    "base_stderr": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/base.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "patched_stderr": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/patched.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "build_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/build.log",
+      "sha256": "c2d549d3dcfcf28c9c1890058343e704c09f94616fa2f7d6f4ece8b9405ca5fb",
+      "size": 18986
+    },
+    "summary": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/diagnostics/render-target-move-regression/results/summary.txt",
+      "sha256": "16776b6f9f74c60c029db3e18c9f0371dc7cebe55f828495096c9e28ebc17dcd",
+      "size": 216
+    },
+    "metal_device": "Apple M3 Pro",
+    "actual_metal_texture": true,
+    "base_observed": {
+      "moved_texture": true,
+      "moved_format": false,
+      "vector_relocated_texture": true,
+      "vector_relocated_format": false,
+      "status": "fail"
+    },
+    "patched_observed": {
+      "moved_texture": true,
+      "moved_format": true,
+      "vector_relocated_texture": true,
+      "vector_relocated_format": true,
+      "status": "pass"
+    },
+    "fix_check": "pass; base reproduces the format loss and candidate source passes direct move plus vector relocation",
+    "runtime_library_loaded_by_harness": false,
+    "software_rendering_fallback": false
+  },
+  "build": {
+    "target": "libGLESv2",
+    "architecture": "arm64",
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "sdk_version": "27.0",
+    "binary_deployment_minimum": "11.0 (inherited ANGLE GN target; host app minimum remains governed by host build)",
+    "compiler": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/xcode-clang-shim/bin/clang++",
+    "compiler_version": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "wrapper_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/xcode-clang-shim/bin/clang++",
+    "wrapper_sha256": "5cde08caa141da36945ba8581e2cd2c80f6e8b575201cd98751a2027a3c9b38a",
+    "gn_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/prebuilts/android-emulator-build/qt/darwin-aarch64/libexec/gn",
+    "gn_version": "6.5.3.qtwebengine.qt.io",
+    "gn_command_file": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/gn-gen.command",
+      "sha256": "182a8c0b97633477becb70af59140dddd85332d7e01593ad20fa03dbd79c9098",
+      "size": 484
+    },
+    "gn_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/gn-gen.log",
+      "sha256": "69555fc01295e62b2fe7e8b2e6faed0c259e783bad4a25920a98d7306a4a4549",
+      "size": 47
+    },
+    "args": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/args.gn",
+      "sha256": "606b634a26b75c4a98b89199a46090ddf7d626bfb19490d6d2d091aed200ef3c",
+      "size": 684
+    },
+    "toolchain": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/toolchain.ninja",
+      "sha256": "4c2c849d9d81caa24ca95e302cb567224704fd488424136e5b01627d36427de6",
+      "size": 58657
+    },
+    "build_ninja": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/build.ninja",
+      "sha256": "11e0fff67c0b29efb3ccb381889912bb2a3cf967986773a457b959bef5c25d22",
+      "size": 84550
+    },
+    "ninja_command_file": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/ninja-libGLESv2.command",
+      "sha256": "b958399f2c4a54775e095bf81d00a0681500ed7955eca7e769571e43b11210ab",
+      "size": 218
+    },
+    "ninja_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/ninja-libGLESv2-xcode27.log",
+      "sha256": "d6c16555d6c2712f4926361a606bc7b9740b3cb1e070c1a63e7f27d3586d1496",
+      "size": 47720
+    },
+    "ninja_exit_code": 0,
+    "ninja_elapsed_seconds": 3.021,
+    "incremental_rebuild": true,
+    "raw_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/libGLESv2.dylib",
+      "sha256": "76f6099ce1887a8c231e8251ae73b179815e63103959eda955de72a3fd1c18a9",
+      "size": 13545216
+    },
+    "staged_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/angle/libGLESv2.dylib",
+      "sha256": "726a182d128b43bf1ac86e69e44e68ab6cdcbdd9722f3b16398338b8340849be",
+      "size": 13466576
+    },
+    "source_build_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/source/build/angle-deps-root/angle/out/arm64-metal/libGLESv2.dylib",
+    "staged_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/angle/libGLESv2.dylib",
+    "software_rendering_fallback": false,
+    "old_candidate_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0019-metal-read-target-refresh-9d143502/build/angle/libGLESv2.dylib",
+      "sha256": "eac649e29a289e82ff899c1c65702f67cdf480757d4c86dba1564255bdd4e3ce",
+      "size": 13541856
+    },
+    "old_candidate_sha256": "eac649e29a289e82ff899c1c65702f67cdf480757d4c86dba1564255bdd4e3ce",
+    "old_candidate_sha256_from_receipt": "eac649e29a289e82ff899c1c65702f67cdf480757d4c86dba1564255bdd4e3ce",
+    "old_source_output_reused_only_as_cow_cache": true,
+    "old_candidate_mutated": false,
+    "old_candidate_source_target_sha256_after_build": "d2b9e1d0083b4ef42d3633bc72ab18a19ec9949adffbba4a79b904721d5465d7",
+    "old_candidate_source_target_unchanged": true,
+    "path_isolation_check": "pass; generated build.ninja/toolchain/args contain no new0019 candidate path"
+  },
+  "abi_check": {
+    "base_export_count": 1934,
+    "candidate_export_count": 1934,
+    "missing_base_exports": 0,
+    "additional_exports": 0,
+    "report": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0020-metal-render-target-move-format-20261022/build/export-compare.txt",
+      "sha256": "6c176ce31cdd47e8e3f3809ad2b28dedb3b19017b45469c20914b9e93510d651",
+      "size": 102
+    },
+    "required_base_exports_preserved": true
+  },
+  "runtime": {
+    "installed": false,
+    "launched": false,
+    "isolated_candidate_qa": {
+      "status": "launched_and_loaded_candidate_library",
+      "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/angle0020-gpu-qa-20261022",
+      "engine_pid": 8652,
+      "loaded_library_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/angle0020-gpu-qa-20261022/Systems/MeoMeoAndroid.meomeosystem/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "loaded_library_sha256": "726a182d128b43bf1ac86e69e44e68ab6cdcbdd9722f3b16398338b8340849be",
+      "loaded_libraries_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/angle0020-gpu-qa-20261022/qa-native-systemui-20261022/loaded-host-libraries.json",
+      "native_capture_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/angle0020-gpu-qa-20261022/qa-native-systemui-20261022/qs-native-receipt.json",
+      "native_capture_sequence": 271,
+      "native_capture_sha256": "aee370ea0e52eadcad4767ff46ee626a333e0fa82fb814a4961882c20a94bba4",
+      "adb_capture_sha256": "669f42f8de14ed8bc0b4473706b59ec50512b8fdf73e9446e7435d909680b0ce",
+      "blur_observation": "unresolved; QS hierarchy/window state reported expanded while native and ADB pixels remained the home screen apart from status-bar changes",
+      "valid_blur_pixel_regression": false,
+      "root_cause": "unproven"
+    },
+    "runtime_900_soak": false,
+    "vm_modified": false,
+    "canonical_engine_modified": false,
+    "canonical_source_modified": false,
+    "applications_modified": false,
+    "software_rendering_fallback": false
+  },
+  "limitations": [
+    "This is an isolated ANGLE libGLESv2 target build; it has not been installed into the canonical emulator or launched in a guest.",
+    "The native regression directly exercises RenderTargetMtl with an actual Apple M3 Pro Metal device; it does not load the staged dylib.",
+    "No 900-second Host-GPU soak, gameplay validation, or Play Integrity result is claimed.",
+    "The inherited GN target reports a macOS 11.0 binary minimum while using the macOS 27 SDK; this receipt records that fact rather than changing the established target contract."
+  ]
+}
