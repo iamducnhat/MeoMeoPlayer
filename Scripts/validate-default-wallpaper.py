@@ -64,6 +64,11 @@ QUALIFIED_RESOURCE_PATHS = (
     "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
     "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
 )
+QUALIFIER_LOOKUPS = {
+    "nodpi": "res/drawable-nodpi-v4/default_wallpaper.xml",
+    "sw600dp-nodpi": "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+    "sw720dp-nodpi": "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+}
 COMPILED_SOURCE_PATHS = (
     "res/drawable-nodpi-v4/meomeo_default_wallpaper.jpg",
     "res/drawable-nodpi/meomeo_default_wallpaper.jpg",
@@ -177,11 +182,106 @@ def resource_block(resources_dump: str) -> str:
     fail("compiled framework-res has no drawable/default_wallpaper resource entry")
 
 
+def resource_id(resources_dump: str) -> str:
+    """Return the compiled ID for drawable/default_wallpaper."""
+    for line in resources_dump.splitlines():
+        match = re.match(
+            r"^\s*resource\s+(0x[0-9a-fA-F]+)\s+drawable/default_wallpaper\s*$",
+            line,
+        )
+        if match is not None:
+            return match.group(1).lower()
+    fail("compiled resources have no drawable/default_wallpaper resource ID")
+
+
+def validate_idmap_wallpaper_binding(
+    base_apk: Path,
+    overlay_apk: Path,
+    idmap2: Path,
+    base_id: str,
+    overlay_id: str,
+) -> dict[str, Any]:
+    """Probe the offline target/overlay mapping for every reviewed qualifier.
+
+    OverlayManager creates the runtime idmap during boot.  A standalone
+    ``idmap2 --ignore-overlayable`` probe still gives us useful, deterministic
+    evidence that the compiled target and RRO resource IDs line up and that
+    each reviewed display qualifier resolves to the intended alias.  The
+    proof records this as an offline probe and never presents it as runtime
+    boot evidence.
+    """
+    tool = require_regular(idmap2.expanduser().resolve(strict=True), "idmap2")
+    if not os.access(tool, os.X_OK):
+        fail(f"idmap2 is not executable: {tool}")
+    with tempfile.TemporaryDirectory(prefix="meomeo-wallpaper-idmap-") as directory:
+        idmap_path = Path(directory) / "wallpaper.idmap"
+        run_tool(
+            (
+                str(tool),
+                "create",
+                "--target-apk-path",
+                str(base_apk),
+                "--overlay-apk-path",
+                str(overlay_apk),
+                "--idmap-path",
+                str(idmap_path),
+                "--ignore-overlayable",
+            ),
+            "idmap2 wallpaper target/overlay probe",
+        )
+        dump = run_tool(
+            (str(tool), "dump", "--idmap-path", str(idmap_path), "--verbose"),
+            "idmap2 wallpaper mapping dump",
+        )
+        target_line = f"{base_id[2:]}  target id: drawable/default_wallpaper"
+        overlay_line = f"{overlay_id[2:]}  overlay id: drawable/default_wallpaper"
+        if target_line not in dump or overlay_line not in dump:
+            fail(
+                "idmap2 did not bind drawable/default_wallpaper IDs: "
+                f"expected {target_line!r} and {overlay_line!r}"
+            )
+
+        lookups: dict[str, dict[str, str]] = {}
+        for config, expected_path in QUALIFIER_LOOKUPS.items():
+            output = run_tool(
+                (
+                    str(tool),
+                    "lookup",
+                    "--idmap-path",
+                    str(idmap_path),
+                    "--config",
+                    config,
+                    "--resid",
+                    "android:drawable/default_wallpaper",
+                ),
+                f"idmap2 wallpaper qualifier lookup ({config})",
+            ).strip()
+            match = re.search(r'value="([^"]+)', output)
+            if match is None or match.group(1).strip() != expected_path:
+                fail(
+                    f"idmap2 qualifier {config} resolved unexpectedly: "
+                    f"expected {expected_path!r}, got {output!r}"
+                )
+            lookups[config] = {
+                "resolved_path": match.group(1).strip(),
+                "raw": output,
+            }
+
+    return {
+        "base_resource_id": base_id,
+        "overlay_resource_id": overlay_id,
+        "idmap_id_binding": f"{base_id} -> {overlay_id}",
+        "idmap_mode": "offline-probe-ignore-overlayable",
+        "qualifier_lookups": lookups,
+    }
+
+
 def validate_framework_res(
     framework_res: Path,
     aapt2: Path,
     source_hash: str,
     compiled_overlay: Path | None = None,
+    idmap2: Path | None = None,
 ) -> dict[str, Any]:
     apk = require_regular(framework_res.expanduser().resolve(strict=True), "framework-res APK")
     tool = require_regular(aapt2.expanduser().resolve(strict=True), "aapt2")
@@ -189,7 +289,15 @@ def validate_framework_res(
         fail(f"aapt2 is not executable: {tool}")
 
     if compiled_overlay is not None:
-        return validate_runtime_resource_overlay(apk, compiled_overlay, tool, source_hash)
+        if idmap2 is None:
+            fail("--idmap2 is required when validating a compiled framework RRO")
+        return validate_runtime_resource_overlay(
+            apk,
+            compiled_overlay,
+            tool,
+            source_hash,
+            idmap2,
+        )
 
     try:
         with zipfile.ZipFile(apk) as archive:
@@ -242,6 +350,7 @@ def validate_runtime_resource_overlay(
     compiled_overlay: Path,
     aapt2: Path,
     source_hash: str,
+    idmap2: Path,
 ) -> dict[str, Any]:
     """Validate the final device RRO and retain the base framework evidence.
 
@@ -289,6 +398,15 @@ def validate_runtime_resource_overlay(
     except (OSError, zipfile.BadZipFile, KeyError) as exc:
         fail(f"cannot inspect compiled framework RRO APK: {exc}")
 
+    base_dump = run_tool(
+        (str(aapt2), "dump", "resources", str(framework_res)),
+        "aapt2 base framework resource dump",
+    )
+    base_block = resource_block(base_dump)
+    if "default_wallpaper.png" not in base_block:
+        fail("base framework-res does not retain the expected AOSP wallpaper resource")
+    base_id = resource_id(base_dump)
+
     dump = run_tool((str(aapt2), "dump", "resources", str(overlay)), "aapt2 framework RRO resource dump")
     block = resource_block(dump)
     for expected in QUALIFIED_RESOURCE_PATHS:
@@ -320,6 +438,14 @@ def validate_runtime_resource_overlay(
             f"got priority={priority_text!r}, isStatic={static_text!r}"
         )
 
+    mapping = validate_idmap_wallpaper_binding(
+        framework_res,
+        overlay,
+        idmap2,
+        base_id,
+        resource_id(dump),
+    )
+
     return {
         "artifact_kind": "runtime-resource-overlay",
         "framework_res": str(framework_res),
@@ -330,6 +456,7 @@ def validate_runtime_resource_overlay(
         "overlay_is_static": static_text == "true",
         "overlay_priority": int(priority_text),
         "compiled_resource_paths": list(QUALIFIED_RESOURCE_PATHS),
+        **mapping,
         "runtime_idmap": "not generated during offline build; verify after boot",
     }
 
@@ -372,6 +499,11 @@ def main(argv: list[str]) -> int:
         type=Path,
         help="pinned aapt2 executable; required with --framework-res",
     )
+    parser.add_argument(
+        "--idmap2",
+        type=Path,
+        help="pinned idmap2 executable; required with --compiled-overlay",
+    )
     parser.add_argument("--output", type=Path, help="optional JSON proof path")
     args = parser.parse_args(argv)
     if args.aapt2 is not None and args.framework_res is None:
@@ -382,6 +514,10 @@ def main(argv: list[str]) -> int:
         parser.error("--compiled-overlay requires --framework-res")
     if args.compiled_overlay is not None and args.aapt2 is None:
         parser.error("--compiled-overlay requires --aapt2")
+    if args.idmap2 is not None and args.compiled_overlay is None:
+        parser.error("--idmap2 requires --compiled-overlay")
+    if args.compiled_overlay is not None and args.idmap2 is None:
+        parser.error("--compiled-overlay requires --idmap2")
 
     try:
         result: dict[str, Any] = {
@@ -394,6 +530,7 @@ def main(argv: list[str]) -> int:
                 args.aapt2,
                 result["overlay"]["source_sha256"],
                 args.compiled_overlay,
+                args.idmap2,
             )
         if args.output is not None:
             write_json(args.output, result)

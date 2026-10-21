@@ -97,6 +97,12 @@ AOSP_TAG = "android-16.0.0_r4"
 AOSP_MANIFEST_COMMIT = "15128c9e27cfa599c48d294babd39286ee8f1426"
 AOSP_GOLDFISH_COMMIT = "f3487b53aafe47000f08501243f5924526f1809a"
 EXPECTED_WALLPAPER_SOURCE_SHA256 = "1d5afe1c57a9ccb75c59d6fa7dc5727c2cc8f0733a72735ffac9ea5d6518dad1"
+EXPECTED_WALLPAPER_BASE_RESOURCE_ID = "0x01080305"
+EXPECTED_WALLPAPER_QUALIFIER_LOOKUPS = {
+    "nodpi": "res/drawable-nodpi-v4/default_wallpaper.xml",
+    "sw600dp-nodpi": "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+    "sw720dp-nodpi": "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+}
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ANDROID_API_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$")
@@ -460,6 +466,40 @@ def validate_wallpaper_resource_proof(
             fail(f"{label} compiled framework RRO does not target android")
         if compiled.get("overlay_is_static") is not True or compiled.get("overlay_priority") != 0:
             fail(f"{label} compiled framework RRO is not static with priority 0")
+        base_resource_id = compiled.get("base_resource_id")
+        if base_resource_id != EXPECTED_WALLPAPER_BASE_RESOURCE_ID:
+            fail(
+                f"{label} compiled base wallpaper resource ID is not the reviewed Android 16 ID: "
+                f"expected {EXPECTED_WALLPAPER_BASE_RESOURCE_ID}, got {base_resource_id!r}"
+            )
+        overlay_resource_id = compiled.get("overlay_resource_id")
+        if (
+            not isinstance(overlay_resource_id, str)
+            or re.fullmatch(r"0x[0-9a-fA-F]{8}", overlay_resource_id) is None
+        ):
+            fail(f"{label} has an invalid compiled RRO wallpaper resource ID")
+        if compiled.get("idmap_id_binding") != (
+            f"{EXPECTED_WALLPAPER_BASE_RESOURCE_ID} -> {overlay_resource_id}"
+        ):
+            fail(f"{label} has an invalid offline idmap wallpaper ID binding")
+        if compiled.get("idmap_mode") != "offline-probe-ignore-overlayable":
+            fail(f"{label} has an invalid offline idmap probe mode")
+        qualifier_lookups = compiled.get("qualifier_lookups")
+        if not isinstance(qualifier_lookups, dict) or set(qualifier_lookups) != set(
+            EXPECTED_WALLPAPER_QUALIFIER_LOOKUPS
+        ):
+            fail(f"{label} does not cover all offline wallpaper qualifier lookups")
+        for qualifier, expected_path in EXPECTED_WALLPAPER_QUALIFIER_LOOKUPS.items():
+            lookup = qualifier_lookups.get(qualifier)
+            if not isinstance(lookup, dict):
+                fail(f"{label} has no structured offline lookup for {qualifier}")
+            if lookup.get("resolved_path") != expected_path:
+                fail(
+                    f"{label} offline lookup {qualifier} resolved unexpectedly: "
+                    f"expected {expected_path!r}, got {lookup.get('resolved_path')!r}"
+                )
+            if not isinstance(lookup.get("raw"), str) or not lookup["raw"].strip():
+                fail(f"{label} offline lookup {qualifier} has no raw idmap evidence")
         if compiled.get("runtime_idmap") != "not generated during offline build; verify after boot":
             fail(f"{label} has an invalid runtime idmap status")
     compiled_paths = compiled.get("compiled_resource_paths")

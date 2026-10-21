@@ -334,6 +334,24 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                         "overlay_target_package": "android",
                         "overlay_is_static": True,
                         "overlay_priority": 0,
+                        "base_resource_id": "0x01080305",
+                        "overlay_resource_id": "0x7f050000",
+                        "idmap_id_binding": "0x01080305 -> 0x7f050000",
+                        "idmap_mode": "offline-probe-ignore-overlayable",
+                        "qualifier_lookups": {
+                            "nodpi": {
+                                "raw": "cookie=1 config='nodpi' value=\"res/drawable-nodpi-v4/default_wallpaper.xml",
+                                "resolved_path": "res/drawable-nodpi-v4/default_wallpaper.xml",
+                            },
+                            "sw600dp-nodpi": {
+                                "raw": "cookie=1 config='sw600dp-nodpi' value=\"res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+                                "resolved_path": "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
+                            },
+                            "sw720dp-nodpi": {
+                                "raw": "cookie=1 config='sw720dp-nodpi' value=\"res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+                                "resolved_path": "res/drawable-sw720dp-nodpi-v13/default_wallpaper.xml",
+                            },
+                        },
                         "compiled_resource_paths": [
                             "res/drawable-nodpi-v4/default_wallpaper.xml",
                             "res/drawable-sw600dp-nodpi-v13/default_wallpaper.xml",
@@ -880,6 +898,19 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         result = self.run_packager(output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("compiled framework RRO does not target android", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_wallpaper_proof_with_unverified_qualifier_mapping(self) -> None:
+        def corrupt_qualifier_mapping(value) -> None:
+            value["compiled"]["qualifier_lookups"]["sw600dp-nodpi"]["resolved_path"] = (
+                "res/drawable-nodpi-v4/default_wallpaper.xml"
+            )
+
+        self.update_wallpaper_resource_proof(corrupt_qualifier_mapping)
+        output = self.root / "invalid-wallpaper-qualifier-mapping"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("offline lookup sw600dp-nodpi resolved unexpectedly", result.stderr)
         self.assertFalse(output.exists())
 
     def test_rejects_guest_export_with_missing_root_adaptive_resource(self) -> None:

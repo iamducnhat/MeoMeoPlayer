@@ -763,6 +763,8 @@ if [[ -z "$AAPT2_PATH" || -z "$APKSIGNER_PATH" ]]; then
 fi
 [[ -x "$AAPT2_PATH" ]] || die "AOSP aapt2 is required for MeoMeo APK resource validation: ${AAPT2_PATH}"
 [[ -x "$APKSIGNER_PATH" ]] || die "AOSP apksigner is required for MeoMeo APK resource validation: ${APKSIGNER_PATH}"
+IDMAP2_PATH="${AOSP_HOST_OUT_EXECUTABLES}/idmap2"
+[[ -x "$IDMAP2_PATH" ]] || die "AOSP idmap2 is required for MeoMeo wallpaper RRO proof: ${IDMAP2_PATH}"
 
 PLATFORM_CERT_PATH="${AOSP_ROOT}/build/make/target/product/security/platform.x509.pem"
 [[ -f "$PLATFORM_CERT_PATH" && ! -L "$PLATFORM_CERT_PATH" ]] || die "AOSP platform certificate is required for MeoMeo APK signer validation: ${PLATFORM_CERT_PATH}"
@@ -829,6 +831,7 @@ python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
     --framework-res "$FRAMEWORK_RES_APK" \
     --compiled-overlay "$FRAMEWORK_RES_OVERLAY_APK" \
     --aapt2 "$AAPT2_PATH" \
+    --idmap2 "$IDMAP2_PATH" \
     --output "$WALLPAPER_RESOURCE_PROOF" \
     >/dev/null
 [[ -s "$WALLPAPER_RESOURCE_PROOF" ]] || die "wallpaper resource validator returned without a proof: ${WALLPAPER_RESOURCE_PROOF}"

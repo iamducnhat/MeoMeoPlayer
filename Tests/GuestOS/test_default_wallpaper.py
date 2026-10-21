@@ -55,6 +55,8 @@ class DefaultWallpaperOverlayTests(unittest.TestCase):
         self.assertIn("--framework-res \"$FRAMEWORK_RES_APK\"", build_script)
         self.assertIn("FRAMEWORK_RES_OVERLAY_APK=", build_script)
         self.assertIn("--compiled-overlay \"$FRAMEWORK_RES_OVERLAY_APK\"", build_script)
+        self.assertIn("IDMAP2_PATH=\"${AOSP_HOST_OUT_EXECUTABLES}/idmap2\"", build_script)
+        self.assertIn("--idmap2 \"$IDMAP2_PATH\"", build_script)
         self.assertIn("WALLPAPER_RESOURCE_PROOF_SHA256", build_script)
 
     def test_source_validator_accepts_overlay(self) -> None:
@@ -66,6 +68,12 @@ class DefaultWallpaperOverlayTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_compiled_validator_records_offline_rro_mapping_contract(self) -> None:
+        validator = (ROOT / "Scripts/validate-default-wallpaper.py").read_text()
+        self.assertIn("validate_idmap_wallpaper_binding", validator)
+        self.assertIn("qualifier_lookups", validator)
+        self.assertIn("offline-probe-ignore-overlayable", validator)
 
 
 if __name__ == "__main__":

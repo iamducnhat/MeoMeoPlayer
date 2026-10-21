@@ -190,6 +190,11 @@ class GuestRemoteBuildTests(unittest.TestCase):
         )
         self.assertTrue((extracted / "source/Scripts/validate-meomeo-app-resources.py").is_file())
         self.assertIn(
+            "source/Scripts/validate-default-wallpaper.py",
+            {row["path"] for row in plan.inventory.payload["records"]},
+        )
+        self.assertTrue((extracted / "source/Scripts/validate-default-wallpaper.py").is_file())
+        self.assertIn(
             "source/Scripts/patch-guest-safety-center.py",
             {row["path"] for row in plan.inventory.payload["records"]},
         )
