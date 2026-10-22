@@ -107,3 +107,22 @@ Runtime acceptance must read glGetString(GL_VENDOR), GL_RENDERER and GL_VERSION
 inside the guest, compare extensions and limits with the default profile, and
 verify Host GPU/ANGLE Metal remains selected. GUI controls, profile JSON and
 engine capability metadata alone do not prove the app-visible result.
+
+The updated `GuestTools/PerformanceProbe` APK records eleven GLES limit queries
+alongside renderer/vendor/version, extension enumeration and EGL configuration.
+It is built and signature-verified but has not been run against GPU0041 yet.
+A reproducible comparison command for two completed, distinct GPU runs is:
+
+```sh
+python3 Scripts/compare-gpu-model-probes.py baseline.json selected.json \
+  --expected-renderer 'Adreno (TM) 850' --expected-vendor Qualcomm
+```
+
+Omit `--expected-vendor` when testing Custom with an empty vendor; the comparison
+then requires the baseline vendor to remain unchanged. Missing measurements,
+query errors, truncated extension enumeration, a different API version, or
+changed measured limits/EGL configuration cause failure. Four synthetic
+self-check cases exercised the comparator's acceptance and rejection paths;
+these fixtures are not Android/GPU observations. A passing comparison still
+needs separate engine/backend logs and a real Host GPU workload before runtime
+acceptance.
