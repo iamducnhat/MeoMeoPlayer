@@ -27,8 +27,8 @@ expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
 # (versionCode 36) while making every host build use the same monotonic value.
 # This is passed to aapt2 with --replace-version so a stale manifest cannot
 # silently produce a downgrade APK again.
-home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102212}"
-home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.8}"
+home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102213}"
+home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.9}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
