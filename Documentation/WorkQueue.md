@@ -920,7 +920,55 @@ was removed, and the canonical devices store was unchanged at SHA-256
 `e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
 Evidence is `parent-clean-stop-verdict.json` in the GPU0034 fixture root.
 
-## Remaining acceptance queue after GPU0034 A/B
+## GPU0035 final-MSL/native-state diagnostic actual result — 22 October 2026
+
+GPU0035 was run from the GPU0033 baseline as a bounded Host GPU diagnostic on
+session epoch `6FC28954-38B2-42D6-95D6-FAC16EE1BE86`, boot ID
+`88d7cff1-57b9-4215-98ed-2791903fbc3e`, engine PID `30817` and native test
+PID `3661`. Software rendering was not requested. The targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` case ran once
+and failed in `0.211` seconds with one failure and zero skips; the red/green
+edge remained unmixed (`left=255,0,0`, `right=0,255,0`). GPU0035 therefore
+does not establish a blur fix or a production-path change.
+
+The final diagnostic captured the emitted ANGLE Metal shader text in
+`final-vertex.metal` (7,190 bytes, SHA-256
+`b9e80f069cb4b96f640a88577ca1ede99ce4f23e6b6c71df2583ddc5cd1cfdfc`) and
+`final-fragment.metal` (4,218 bytes, SHA-256
+`5d829b710e629651ee337f33340fd4bcae1f12d87d204c7a6ee08150daff046e`).
+At the filtered final draw, the cached native state observed a full
+160x90 viewport and scissor, cull `0`, color write mask `0xf`, and blending
+disabled. The vertex attributes were observed from the active native buffers:
+position/color shared a 20-byte stride with color at offset `8`, and the
+local-coordinate attribute used an 8-byte stride. These are bounded diagnostic
+observations of the candidate path, not proof of the production RenderEngine
+path.
+
+The driver uniform payload included a 112-byte slot-17 block, but the bounded
+dump exposed only a 64-byte tail; the available evidence does not establish
+the `negFlipXY` or coverage values. The preflight receipt at
+`E/native-first21-flat-repro-20261022/gpu0035-native-preflight-20261022/`
+reports all 24 independent native checks passing, including exact MSL
+capture, target native state, full scissor, vertex attributes and MSL
+semantics. That is a separate native EGL/GLES positive control: it did not
+boot Android, use ADB or exercise the VM/production RenderEngine, and it does
+not convert the GPU0035 runtime failure into an acceptance result.
+
+The separate `parent-host014-post-probe.jpeg` shows the guest Home visible
+while the window was inactive with a reported `0 FPS`; it is not an active,
+unoccluded presentation acceptance. Native quit and stop were confirmed at
+`2026-10-22T11:41:32.764209Z`: engine PID `30817` was absent, the session
+was removed, and the canonical devices store was unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is under
+`final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-20261022/parent-radius51-final-msl-native-state/`,
+including `binding-verdict.json`, `result.xml`, `engine-test-window.log`,
+the two extracted MSL files and `parent-clean-stop-verdict.json`.
+
+This bounded run has no 900-second stability, 240 FPS, normal presentation,
+Root, Play Store, Play Integrity or full-game acceptance result.
+
+## Remaining acceptance queue after GPU0035 final-MSL diagnostic
 
 - Preserve the GPU0033 filtered retry as a bounded failed-correctness result;
   keep the startup disk-space rejection separate from its completed native
@@ -930,10 +978,15 @@ Evidence is `parent-clean-stop-verdict.json` in the GPU0034 fixture root.
   production path. GPU0033 observed the targeted source-texture to native-view
   replay and final draw, while native vertex contents and exact MSL/pipeline
   identity remain unresolved; preserve the observed deferred nil-encoder state.
-- Build and run GPU0035 from the GPU0033 baseline, not from GPU0034. Capture
-  the exact MSL, native vertex-buffer/layout and pipeline write-mask
-  observations before considering any production-path change; do not promote
-  the GPU0034 setup-range-only candidate.
+- Preserve GPU0035 as a bounded failed-correctness diagnostic. Its exact MSL,
+  native state and vertex-buffer observations are now recorded, but the
+  red/green mixing assertion still fails and no production path may be
+  promoted from this result.
+- Run the next discriminator against the missing final driver-uniform evidence:
+  capture the unobserved `negFlipXY` and coverage tail at the same final draw
+  and correlate it with the final fragment output/state. Keep the independent
+  GPU0035 native preflight positive control separate from VM and production
+  RenderEngine acceptance.
 - Replace the disk-startup canvas/banner raw-header dump with short,
   actionable storage copy and a Runtime Log/recovery link; validate the normal,
   failure and keyboard-focus states after the host copy is implemented.
