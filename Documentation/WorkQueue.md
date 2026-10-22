@@ -1149,3 +1149,54 @@ correctness failure or a completed 960-second pass. The engine/session stayed
 constant in the separate observer; presentation remained occluded and no
 positive presented frame was recorded. A result-only export from the owned
 non-debuggable probe is being implemented without widening adbd/root policy.
+
+
+## Checkpoint — 23 October 2026, density and safe viewport
+
+Home 0.9.10 (2026102214) was built with the image's platform certificate and
+installed into the disposable b629 / GPU0039 fixture. Actual captures cover
+light and dark appearance, density 120, density 640 at 1600×900, a paired
+2560×1440 profile, and density 640 with font scale 2. At the 400×225dp logical
+viewport, the native Home scroll reaches the full dock; content leaving the
+viewport clips below the status-bar inset. The Settings label still wraps
+awkwardly at font scale 2. The matrix's automatic accessibility findings are
+retained separately from the manual image review; screenshots do not close
+VoiceOver, TalkBack, keyboard, or all touch-target gates.
+
+A bottom-edge swipe initially appeared not to scroll Home. Instrumented input
+showed that the gesture never reached the app because Android's gestural
+navigation overlay remained enabled despite the hidden navigation bar. The
+host now verifies physical navigation mode and selects the existing AOSP
+three-button overlay when needed, while retaining the hidden guest bar and
+physical host controls. The migration was applied to the disposable fixture:
+mode changed from 2 to 0, the bar stayed hidden, and display/font settings were
+unchanged. This is separate from the source overlay's default for new images.
+
+The full AOSP build c0107c44-30aa-4d68-b126-2845b26df2c1 completed with exit 0
+on 22 October at 17:49 UTC. Its frozen source is 8a97e94, with Home 0.9.10,
+Root 0.5.8, physical navigation defaults, and compact SystemUI header resources.
+This image has not booted locally. The dated Quick Settings captures still
+belong to b629; they do not validate or disprove the new SystemUI overlay.
+Native QS scrolling, footer stability and accessibility scroll actions must
+be checked on the new image before further layout changes are justified.
+
+Root 0.5.9 (2026102301) moves system/IME insets from the scrolling child onto
+the ScrollView and clips content to that safe viewport. The previous Root
+capture shows status-card text entering the status-icon region while scrolled.
+The repaired platform-signed APK and its Home resource contract pass offline
+validation. Actual scrolled, large-text and consent captures of this version
+remain pending; the change does not alter root grant semantics.
+
+Host019 was rebuilt from d162ce7 with a complete standalone Python runtime.
+The launch-frame repair passes 20 geometry and 8 AppKit bridge tests. Separate
+Host017 and Host019 no-system fixtures produced actual empty-state and native
+Settings screenshots. Command-comma opened Settings in both. Tab did not
+establish an AX focus transition, and edge-drag attempts did not yield a
+measured resize; those checks remain unverified. A running guest and visible
+long-workload proof are still required.
+
+Local storage is the current runtime blocker. The owned QA guest was stopped
+cleanly; no canonical instance, primary game data, or existing backup was
+deleted. Old disposable QA data has been inventoried, but removal is awaiting
+the user's answer because those instances could have acquired user data.
+No software-rendering fallback was introduced.
