@@ -1,0 +1,271 @@
+--- a/libs/renderengine/tests/RenderEngineTest.cpp
++++ b/libs/renderengine/tests/RenderEngineTest.cpp
+@@ -3233,7 +3233,268 @@
+     static constexpr int kMinimumExpectedShadersCompiled = 60;
+     ASSERT_GT(static_cast<skia::SkiaGLRenderEngine*>(mRE.get())->reportShadersCompiled(),
+               kMinimumExpectedShadersCompiled);
++}
++
++// Focused host-GPU blur diagnostics.  This fixture deliberately only selects the
++// Ganesh GLES RenderEngine.  It is separate from the broad parameterized suite
++// above so adding the DualFilterV2 comparison does not multiply every other
++// RenderEngine test.
++namespace {
++
++constexpr int kBlurDiagnosticWidth = 160;
++constexpr int kBlurDiagnosticHeight = 90;
++constexpr uint64_t kGraphicBufferUsage =
++        GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN |
++        GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE;
++
++const char* blurDiagnosticAlgorithmName(RenderEngine::BlurAlgorithm algorithm) {
++    switch (algorithm) {
++        case RenderEngine::BlurAlgorithm::Kawase:
++            return "Kawase";
++        case RenderEngine::BlurAlgorithm::KawaseDualFilterV2:
++            return "KawaseDualFilterV2";
++        default:
++            return "unsupported";
++    }
+ }
++
++struct BlurDiagnosticPixel {
++    uint8_t r = 0;
++    uint8_t g = 0;
++    uint8_t b = 0;
++    uint8_t a = 0;
++};
++
++struct BlurDiagnosticSamples {
++    BlurDiagnosticPixel leftOfEdge;
++    BlurDiagnosticPixel rightOfEdge;
++};
++
++class BlurDiagnosticTest : public ::testing::TestWithParam<RenderEngine::BlurAlgorithm> {
++protected:
++    void SetUp() override {
++        // This probe is intentionally a host-GL/Ganesh diagnostic.  It must not
++        // silently fall back to Vulkan, Graphite, or a software renderer.
++        ASSERT_TRUE(RenderEngine::canSupport(RenderEngine::GraphicsApi::GL));
++
++        const auto args = RenderEngineCreationArgs::Builder()
++                                  .setPixelFormat(static_cast<int>(ui::PixelFormat::RGBA_8888))
++                                  .setImageCacheSize(1)
++                                  .setEnableProtectedContext(false)
++                                  .setPrecacheToneMapperShaderOnly(false)
++                                  .setBlurAlgorithm(GetParam())
++                                  .setContextPriority(RenderEngine::ContextPriority::Medium)
++                                  .setThreaded(RenderEngine::Threaded::No)
++                                  .setGraphicsApi(RenderEngine::GraphicsApi::GL)
++                                  .setSkiaBackend(RenderEngine::SkiaBackend::Ganesh)
++                                  .build();
++        mRE = RenderEngine::create(args);
++        ASSERT_NE(mRE, nullptr)
++                << "Unable to create Ganesh GLES RenderEngine for "
++                << blurDiagnosticAlgorithmName(GetParam());
++
++        mOutput = std::make_shared<renderengine::impl::ExternalTexture>(
++                sp<GraphicBuffer>::make(kBlurDiagnosticWidth, kBlurDiagnosticHeight,
++                                        HAL_PIXEL_FORMAT_RGBA_8888, 1, kGraphicBufferUsage,
++                                        "blur-diagnostic-output"),
++                *mRE,
++                renderengine::impl::ExternalTexture::Usage::READABLE |
++                        renderengine::impl::ExternalTexture::Usage::WRITEABLE);
++        ASSERT_NE(mOutput, nullptr);
++        ASSERT_NE(mOutput->getBuffer(), nullptr);
++
++        // Existing AOSP blur tests skip this assertion.  This probe is intended
++        // to answer whether the selected GPU path actually rendered blur, so an
++        // unsupported implementation is a hard failure rather than a pass.
++        ASSERT_TRUE(mRE->supportsBackgroundBlur())
++                << "Background blur unsupported for "
++                << blurDiagnosticAlgorithmName(GetParam());
++    }
++
++    static Rect fullRect() {
++        return Rect(kBlurDiagnosticWidth, kBlurDiagnosticHeight);
++    }
++
++    std::shared_ptr<renderengine::ExternalTexture> allocateSourceBuffer() {
++        return std::make_shared<renderengine::impl::ExternalTexture>(
++                sp<GraphicBuffer>::make(1, 1, HAL_PIXEL_FORMAT_RGBA_8888, 1,
++                                        GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN |
++                                                GRALLOC_USAGE_HW_TEXTURE,
++                                        "blur-diagnostic-input"),
++                *mRE,
++                renderengine::impl::ExternalTexture::Usage::READABLE |
++                        renderengine::impl::ExternalTexture::Usage::WRITEABLE);
++    }
++
++    std::shared_ptr<renderengine::ExternalTexture> makeSolidBuffer(uint8_t r, uint8_t g,
++                                                                    uint8_t b) {
++        const auto buffer = allocateSourceBuffer();
++        uint8_t* pixels = nullptr;
++        buffer->getBuffer()->lock(GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN,
++                                  reinterpret_cast<void**>(&pixels));
++        EXPECT_NE(pixels, nullptr);
++        if (pixels != nullptr) {
++            pixels[0] = r;
++            pixels[1] = g;
++            pixels[2] = b;
++            pixels[3] = 255;
++        }
++        buffer->getBuffer()->unlock();
++        return buffer;
++    }
++
++    void setSource(renderengine::LayerSettings* layer, float r, float g, float b,
++                   bool graphicBuffer) {
++        layer->sourceDataspace = ui::Dataspace::V0_SRGB_LINEAR;
++        if (graphicBuffer) {
++            layer->source.buffer.buffer = makeSolidBuffer(static_cast<uint8_t>(r * 255.0f),
++                                                           static_cast<uint8_t>(g * 255.0f),
++                                                           static_cast<uint8_t>(b * 255.0f));
++            layer->source.buffer.isOpaque = true;
++        } else {
++            layer->source.solidColor = half3(r, g, b);
++        }
++    }
++
++    void invokeDiagnosticDraw(uint32_t blurRadius, bool graphicBuffer) {
++        const Rect outputRect = fullRect();
++        renderengine::DisplaySettings settings;
++        settings.physicalDisplay = outputRect;
++        settings.clip = outputRect;
++        settings.outputDataspace = ui::Dataspace::V0_SRGB_LINEAR;
++
++        std::vector<renderengine::LayerSettings> layers;
++
++        renderengine::LayerSettings background;
++        background.geometry.boundaries = outputRect.toFloatRect();
++        setSource(&background, 0.0f, 1.0f, 0.0f, graphicBuffer);
++        background.alpha = 1.0f;
++        layers.emplace_back(std::move(background));
++
++        renderengine::LayerSettings leftHalf;
++        leftHalf.geometry.boundaries = Rect(kBlurDiagnosticWidth / 2,
++                                            kBlurDiagnosticHeight).toFloatRect();
++        setSource(&leftHalf, 1.0f, 0.0f, 0.0f, graphicBuffer);
++        leftHalf.alpha = 1.0f;
++        layers.emplace_back(std::move(leftHalf));
++
++        renderengine::LayerSettings blurLayer;
++        blurLayer.geometry.boundaries = outputRect.toFloatRect();
++        blurLayer.backgroundBlurRadius = blurRadius;
++        setSource(&blurLayer, 0.0f, 0.0f, 1.0f, graphicBuffer);
++        // A zero-alpha layer requests a blur of the already-composited layers
++        // beneath it without adding blue to the result.
++        blurLayer.alpha = 0.0f;
++        layers.emplace_back(std::move(blurLayer));
++
++        ftl::Future<FenceResult> future =
++                mRE->drawLayers(settings, layers, mOutput, base::unique_fd());
++        ASSERT_TRUE(future.valid());
++        auto result = future.get();
++        ASSERT_TRUE(result.ok());
++        auto fence = result.value();
++        ASSERT_NE(fence, nullptr);
++        fence->waitForever(LOG_TAG);
++    }
++
++    BlurDiagnosticPixel readPixel(int x, int y) {
++        BlurDiagnosticPixel pixel;
++        uint8_t* pixels = nullptr;
++        const auto lockStatus = mOutput->getBuffer()->lock(
++                GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN,
++                reinterpret_cast<void**>(&pixels));
++        EXPECT_EQ(lockStatus, NO_ERROR);
++        EXPECT_NE(pixels, nullptr);
++        if (lockStatus == NO_ERROR && pixels != nullptr) {
++            const uint8_t* source =
++                    pixels + (mOutput->getBuffer()->getStride() * y + x) * 4;
++            pixel = {source[0], source[1], source[2], source[3]};
++            mOutput->getBuffer()->unlock();
++        }
++        return pixel;
++    }
++
++    BlurDiagnosticSamples renderSamples(uint32_t blurRadius, bool graphicBuffer) {
++        invokeDiagnosticDraw(blurRadius, graphicBuffer);
++        const int edge = kBlurDiagnosticWidth / 2;
++        const int y = kBlurDiagnosticHeight / 2;
++        return {
++                .leftOfEdge = readPixel(edge - 1, y),
++                .rightOfEdge = readPixel(edge, y),
++        };
++    }
++
++    static bool isMixedEdgePixel(const BlurDiagnosticPixel& pixel) {
++        // The two full-height source layers are pure red and pure green.  A
++        // correct blur must create non-zero contributions from both channels at
++        // the boundary while keeping the transparent blur layer's blue channel
++        // near zero.  This deliberately tests a semantic range rather than one
++        // implementation-specific exact kernel value.
++        return pixel.r >= 8 && pixel.r <= 247 && pixel.g >= 8 && pixel.g <= 247 &&
++                pixel.b <= 32 && pixel.a >= 200;
++    }
++
++    static int channelDistance(const BlurDiagnosticPixel& a, const BlurDiagnosticPixel& b) {
++        const auto distance = [](uint8_t lhs, uint8_t rhs) {
++            return lhs >= rhs ? lhs - rhs : rhs - lhs;
++        };
++        return distance(a.r, b.r) + distance(a.g, b.g) + distance(a.b, b.b);
++    }
++
++    void runRadiusComparison(uint32_t radius, bool graphicBuffer) {
++        const auto noBlur = renderSamples(0, graphicBuffer);
++        ASSERT_FALSE(isMixedEdgePixel(noBlur.leftOfEdge));
++        ASSERT_FALSE(isMixedEdgePixel(noBlur.rightOfEdge));
++
++        const auto blurred = renderSamples(radius, graphicBuffer);
++        const bool mixed = isMixedEdgePixel(blurred.leftOfEdge) ||
++                isMixedEdgePixel(blurred.rightOfEdge);
++        ASSERT_TRUE(mixed)
++                << "radius=" << radius << " algorithm="
++                << blurDiagnosticAlgorithmName(GetParam()) << " did not mix the red/green edge; "
++                << "left=" << static_cast<int>(blurred.leftOfEdge.r) << ","
++                << static_cast<int>(blurred.leftOfEdge.g) << ","
++                << static_cast<int>(blurred.leftOfEdge.b) << " right="
++                << static_cast<int>(blurred.rightOfEdge.r) << ","
++                << static_cast<int>(blurred.rightOfEdge.g) << ","
++                << static_cast<int>(blurred.rightOfEdge.b);
++
++        const int distance = channelDistance(blurred.leftOfEdge, noBlur.leftOfEdge) +
++                channelDistance(blurred.rightOfEdge, noBlur.rightOfEdge);
++        ASSERT_GT(distance, 16)
++                << "radius=" << radius << " produced no measurable GPU change from no-blur";
++    }
++
++    std::unique_ptr<RenderEngine> mRE;
++    std::shared_ptr<renderengine::ExternalTexture> mOutput;
++};
++
++TEST_P(BlurDiagnosticTest, radius6_colorSource) {
++    runRadiusComparison(6, false);
++}
++
++TEST_P(BlurDiagnosticTest, radius51_colorSource) {
++    runRadiusComparison(51, false);
++}
++
++TEST_P(BlurDiagnosticTest, radius6_graphicBufferSource) {
++    runRadiusComparison(6, true);
++}
++
++TEST_P(BlurDiagnosticTest, radius51_graphicBufferSource) {
++    runRadiusComparison(51, true);
++}
++
++INSTANTIATE_TEST_SUITE_P(
++        HostGpuGanesh, BlurDiagnosticTest,
++        testing::Values(RenderEngine::BlurAlgorithm::Kawase,
++                        RenderEngine::BlurAlgorithm::KawaseDualFilterV2),
++        [](const testing::TestParamInfo<RenderEngine::BlurAlgorithm>& info) {
++            return info.index == 0 ? "Kawase" : "KawaseDualFilterV2";
++        });
++
++} // namespace
++
+ } // namespace renderengine
+ } // namespace android
+ 
