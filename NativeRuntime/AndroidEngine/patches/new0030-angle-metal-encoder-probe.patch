@@ -1,0 +1,180 @@
+--- /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0021-gpu-compose-blit-diagnostics-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm
++++ /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0030-angle-metal-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -10,6 +10,13 @@
+ #include "libANGLE/renderer/metal/ContextMtl.h"
+ 
+ #include <TargetConditionals.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <iomanip>
+ 
+ #include "GLSLANG/ShaderLang.h"
+ #include "common/debug.h"
+@@ -45,6 +52,122 @@
+ // Allow up to 10 buffers for trifan/line loop generation without stalling the GPU.
+ constexpr uint32_t kMaxTriFanLineLoopBuffersPerFrame = 10;
+ #endif
++
++// Opt-in, bounded probe for the exact Metal render-pass transition involved in the
++// 160x90 blur diagnostic. It only reads ANGLE's cached descriptor and Objective-C
++// identities; it does not end/restart encoders, synchronize resources, or perform
++// readback. Keep this disabled in production.
++class MeoMeoAngleMetalEncoderProbe final
++{
++  public:
++    static bool enabled()
++    {
++        static const bool value = [] {
++            const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE");
++            return raw != nullptr && std::strcmp(raw, "1") == 0;
++        }();
++        return value;
++    }
++
++    static bool matches(const mtl::RenderPassDesc &desc)
++    {
++        if (!enabled() || desc.numColorAttachments == 0)
++        {
++            return false;
++        }
++
++        const mtl::RenderPassColorAttachmentDesc &color = desc.colorAttachments[0];
++        if (!color.texture)
++        {
++            return false;
++        }
++
++        return color.texture->width(color.level) == 160 &&
++               color.texture->height(color.level) == 90;
++    }
++
++    static bool begin(const mtl::RenderPassDesc &desc)
++    {
++        if (!matches(desc))
++        {
++            return false;
++        }
++
++        const uint64_t call = calls().fetch_add(1, std::memory_order_relaxed) + 1;
++        return call <= limit();
++    }
++
++    static void record(const char *phase,
++                       const char *path,
++                       const mtl::RenderPassDesc &desc,
++                       const mtl::RenderCommandEncoder *encoder,
++                       const FramebufferMtl *drawFramebuffer)
++    {
++        const mtl::RenderPassColorAttachmentDesc &color = desc.colorAttachments[0];
++        const auto nativeColor = color.texture ? color.texture->get() : nil;
++        const auto nativeImplicitMS =
++            color.implicitMSTexture ? color.implicitMSTexture->get() : nil;
++        const auto nativeEncoder =
++            encoder ? static_cast<const mtl::CommandEncoder *>(encoder)->get() : nil;
++        const auto nativeDepth = desc.depthAttachment.texture ? desc.depthAttachment.texture->get()
++                                                               : nil;
++        const auto nativeStencil =
++            desc.stencilAttachment.texture ? desc.stencilAttachment.texture->get() : nil;
++
++        WARN() << "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE"
++               << " phase=" << phase << " path=" << path
++               << " fbo=0x" << std::hex << reinterpret_cast<uintptr_t>(drawFramebuffer)
++               << " encoder=0x" << reinterpret_cast<uintptr_t>(nativeEncoder)
++               << " color_texture=0x" << reinterpret_cast<uintptr_t>(nativeColor)
++               << " color_implicit_ms=0x" << reinterpret_cast<uintptr_t>(nativeImplicitMS)
++               << " depth_texture=0x" << reinterpret_cast<uintptr_t>(nativeDepth)
++               << " stencil_texture=0x" << reinterpret_cast<uintptr_t>(nativeStencil)
++               << " color_format=0x" << static_cast<uint32_t>(color.texture->pixelFormat())
++               << " color_level=" << std::dec << color.level.get()
++               << " color_slice=" << color.sliceOrDepth
++               << " color_width=" << color.texture->width(color.level)
++               << " color_height=" << color.texture->height(color.level)
++               << " color_samples=" << color.texture->samples()
++               << " pass_colors=" << desc.numColorAttachments
++               << " pass_samples=" << desc.sampleCount
++               << " color_load=" << static_cast<uint32_t>(color.loadAction)
++               << " color_store=" << static_cast<uint32_t>(color.storeAction)
++               << " color_store_options="
++               << static_cast<uint32_t>(color.storeActionOptions)
++               << " depth_load=" << static_cast<uint32_t>(desc.depthAttachment.loadAction)
++               << " depth_store=" << static_cast<uint32_t>(desc.depthAttachment.storeAction)
++               << " stencil_load=" << static_cast<uint32_t>(desc.stencilAttachment.loadAction)
++               << " stencil_store=" << static_cast<uint32_t>(desc.stencilAttachment.storeAction)
++               << std::dec;
++    }
++
++  private:
++    static uint32_t limit()
++    {
++        static const uint32_t value = [] {
++            const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE_LIMIT");
++            if (raw == nullptr || *raw == '\0')
++            {
++                return 8u;
++            }
++
++            char *end = nullptr;
++            const unsigned long parsed = std::strtoul(raw, &end, 10);
++            if (end == raw || *end != '\0')
++            {
++                return 8u;
++            }
++            return static_cast<uint32_t>(std::min<unsigned long>(parsed, 64ul));
++        }();
++        return value;
++    }
++
++    static std::atomic<uint64_t> &calls()
++    {
++        static std::atomic<uint64_t> value{0};
++        return value;
++    }
++};
+ 
+ #define ANGLE_MTL_XFB_DRAW(DRAW_PROC)                                                            \
+     if (!mState.isTransformFeedbackActiveUnpaused())                                             \
+@@ -1640,8 +1763,22 @@
+ 
+ mtl::RenderCommandEncoder *ContextMtl::getRenderPassCommandEncoder(const mtl::RenderPassDesc &desc)
+ {
+-    if (hasStartedRenderPass(desc))
+-    {
++    const bool alreadyStarted = hasStartedRenderPass(desc);
++    const bool probe = MeoMeoAngleMetalEncoderProbe::begin(desc);
++    if (probe)
++    {
++        MeoMeoAngleMetalEncoderProbe::record(
++            "before", alreadyStarted ? "existing" : "restart", desc, &mRenderEncoder,
++            mDrawFramebuffer);
++    }
++
++    if (alreadyStarted)
++    {
++        if (probe)
++        {
++            MeoMeoAngleMetalEncoderProbe::record("after", "existing", desc, &mRenderEncoder,
++                                                 mDrawFramebuffer);
++        }
+         return &mRenderEncoder;
+     }
+ 
+@@ -1676,7 +1813,14 @@
+             }
+         }
+     }
+-    return &mRenderEncoder.restart(desc);
++
++    mtl::RenderCommandEncoder &encoder = mRenderEncoder.restart(desc);
++    if (probe)
++    {
++        MeoMeoAngleMetalEncoderProbe::record("after", "restart", desc, &encoder,
++                                             mDrawFramebuffer);
++    }
++    return &encoder;
+ }
+ 
+ // Utilities to quickly create render command encoder to a specific texture:
