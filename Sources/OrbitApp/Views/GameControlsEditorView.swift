@@ -79,7 +79,7 @@ struct GameControlsEditorView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                     Spacer(minLength: 8)
-                    Button("Cancel") { reloadDraft() }
+                    Button("Cancel") { cancelDraft() }
                         .keyboardShortcut(.cancelAction)
                     Button("Apply") { applyDraft() }
                         .keyboardShortcut(.defaultAction)
@@ -563,6 +563,11 @@ struct GameControlsEditorView: View {
         store.updateSelected { $0 = draft }
         onApply(draft)
         status = "Applied \(draft.name)."
+        dismiss()
+    }
+
+    private func cancelDraft() {
+        reloadDraft()
         dismiss()
     }
 
