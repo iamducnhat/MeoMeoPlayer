@@ -26,6 +26,11 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
         guard packageText.hasPrefix("/") else {
             throw LifecycleError.message("MEOMEOPLAYER_MANAGED_SYSTEM must be an absolute package path.")
         }
+        // Resolve the harness-only storage override before creating any
+        // runtime object or private runtime directory. This keeps malformed
+        // requests outside the Android startup path and preserves the
+        // production/runtime six-GB floor.
+        let managedDiskGB = try Self.managedDiskGB(from: environment)
         let duration = try Self.longDuration(from: environment)
         let workloadMode = try Self.workloadMode(from: environment)
         let transport = try Self.lifecycleTransport(from: environment)
@@ -82,7 +87,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
         var configuration = DeviceConfiguration()
         configuration.cpuCount = 4
         configuration.memoryMB = 4_096
-        configuration.diskGB = 16
+        configuration.diskGB = managedDiskGB
         configuration.imagePackage = ManagedAndroidSystem.packageID
         configuration.displayWidth = 1_600
         configuration.displayHeight = 900
@@ -110,6 +115,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             "instance_id": instanceID.uuidString,
             "duration_requested_seconds": duration,
             "duration_bound_seconds": Self.maximumDuration,
+            "storage": Self.managedDiskEvidence(for: managedDiskGB),
             "transport_requested": transport.rawValue,
             "workload_mode": workloadMode.rawValue,
             "workload": [
@@ -122,6 +128,8 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
             "configuration": [
                 "cpu_count": configuration.cpuCount,
                 "memory_mb": configuration.memoryMB,
+                "disk_gb_requested": managedDiskGB,
+                "disk_gb_effective": configuration.diskGB,
                 "display_width": configuration.displayWidth,
                 "display_height": configuration.displayHeight,
                 "graphics": configuration.graphics,
@@ -660,6 +668,43 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
 }
 
 extension ManagedAndroidGuestLifecycleTests {
+    func testManagedAndroidLongSmokeDiskDefaultsToSixteenGB() throws {
+        let diskGB = try Self.managedDiskGB(from: [:])
+        XCTAssertEqual(diskGB, 16)
+        XCTAssertEqual(
+            Self.managedDiskEvidence(for: diskGB)["disk_gb_effective"],
+            16
+        )
+    }
+
+    func testManagedAndroidLongSmokeDiskAcceptsSupportedBoundariesAndWhitespace() throws {
+        for (raw, expected) in [("6", 6), (" 8 ", 8), ("64", 64)] {
+            let diskGB = try Self.managedDiskGB(from: [
+                Self.managedDiskEnvironment: raw
+            ])
+            XCTAssertEqual(diskGB, expected, "raw value: \(raw)")
+            let evidence = Self.managedDiskEvidence(for: diskGB)
+            XCTAssertEqual(evidence["disk_gb_requested"], expected)
+            XCTAssertEqual(evidence["disk_gb_effective"], expected)
+        }
+    }
+
+    func testManagedAndroidLongSmokeDiskRejectsValuesOutsideTheRuntimeContract() {
+        for raw in ["", "5", "65", "0", "-1", "6.0", "six"] {
+            XCTAssertThrowsError(
+                try Self.managedDiskGB(from: [
+                    Self.managedDiskEnvironment: raw
+                ])
+            ) { error in
+                let message = error.localizedDescription
+                XCTAssertTrue(
+                    message.contains("between 6 and 64 GB"),
+                    "raw value: \(raw), error: \(message)"
+                )
+            }
+        }
+    }
+
     func testIOSurfacePixelProbeSamplesInteriorBeyondBlackBorder() throws {
         let width = 24
         let height = 16
@@ -786,6 +831,10 @@ extension ManagedAndroidGuestLifecycleTests {
 }
 
 private extension ManagedAndroidGuestLifecycleTests {
+    static let managedDiskEnvironment = "MEOMEOPLAYER_MANAGED_ANDROID_LONG_SMOKE_DISK_GB"
+    static let defaultManagedDiskGB = 16
+    static let minimumManagedDiskGB = 6
+    static let maximumManagedDiskGB = 64
     static let maximumDuration: TimeInterval = 7_200
     static let minimumDuration: TimeInterval = 30
     static let minimumNativeIOSurfaceDuration: TimeInterval = 900
@@ -1530,6 +1579,31 @@ private extension ManagedAndroidGuestLifecycleTests {
                 "last_arrival_uptime": lastArrivalUptime,
             ]
         }
+    }
+
+    static func managedDiskGB(from environment: [String: String]) throws -> Int {
+        guard let rawValue = environment[managedDiskEnvironment] else {
+            return defaultManagedDiskGB
+        }
+        let raw = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Int(raw),
+              value >= minimumManagedDiskGB,
+              value <= maximumManagedDiskGB else {
+            let displayedValue = rawValue.isEmpty ? "<empty>" : rawValue
+            throw LifecycleError.message(
+                "\(managedDiskEnvironment) must be an integer between \(minimumManagedDiskGB) and \(maximumManagedDiskGB) GB; received \(displayedValue)."
+            )
+        }
+        return value
+    }
+
+    static func managedDiskEvidence(for diskGB: Int) -> [String: Int] {
+        [
+            "disk_gb_requested": diskGB,
+            "disk_gb_effective": diskGB,
+            "minimum_disk_gb": minimumManagedDiskGB,
+            "maximum_disk_gb": maximumManagedDiskGB,
+        ]
     }
 
     static func longDuration(from environment: [String: String]) throws -> TimeInterval {
