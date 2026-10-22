@@ -1,0 +1,84 @@
+{
+  "base": {
+    "angle_artifact_sha256": "410fc893f6733fa0b13914c9669c075b680baaf22af93a6a75b901eb6aeea308",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0035-angle-metal-final-msl-vertex-diagnostic-20261022",
+    "release_id": "meomeo-final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-candidate-20261022",
+    "system_manifest_sha256": "d72580a98cd82907208ce7cff73a3cdd91a56cc7105436ba6d22efb2fcfaf2ca"
+  },
+  "candidate_only": true,
+  "derived": {
+    "artifact_path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "4d3ff1a24205fd6c5ab42bf63cb505ebf709030f90370fbf9b96efc3462daa68",
+    "guest_preserved": true,
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_manifest_sha256": "4a99b70131a6ce0d4114dbb24dedb6c818957e2ad717ec40c1705bb78d64ecef"
+  },
+  "diagnostic_contract": {
+    "coverage_disable": false,
+    "coverage_unchanged": true,
+    "default_enabled": false,
+    "encoder_restart": false,
+    "encoder_unchanged": true,
+    "geometry_unchanged": true,
+    "gl_finish_or_wait": false,
+    "guard": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA=1",
+    "host_gpu_required": true,
+    "inline_payload_previous_cap_bytes": 64,
+    "inline_payload_raw_prefix_bytes": 128,
+    "native_state_additions": [
+      "pipelineDesc.rasterizationType",
+      "pipelineDesc.emulateCoverageMask",
+      "pipelineDesc.outputDescriptor.sampleCount",
+      "pipelineDesc.alphaToCoverageEnabled"
+    ],
+    "native_state_read_only": true,
+    "pixel_readback": false,
+    "production_cpu_copy": false,
+    "replacement_event": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA event=exact_replacement",
+    "runtime_result_pending_parent": true,
+    "scope": "Before Metal library compilation, only a fragment source matching the known final shader identity (the coordinate marker and exactly one exact color assignment) is copied locally and has that one assignment replaced with opaque magenta.",
+    "software_rendering_fallback": false,
+    "source_identity": {
+      "other_shaders_changed": false,
+      "replacement": "ANGLE_fragmentOut._usk_FragColor = metal::float4(1.0f, 0.0f, 1.0f, 1.0f);",
+      "required_assignment": "ANGLE_fragmentOut._usk_FragColor = _uoutput_S1;",
+      "required_assignment_count": 1,
+      "required_coordinate_marker": "_uvTransformedCoords_3_S0",
+      "stage": "fragment",
+      "translatedMslInfo_unchanged": true
+    },
+    "state_fix": false,
+    "store_unchanged": true,
+    "vertex_unchanged": true
+  },
+  "fixture": {
+    "display_name": "MeoMeo Shader QA 36",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022",
+    "prepared_stopped": true,
+    "requested_data_disk_gb": 4,
+    "runtime_result_pending_parent": true
+  },
+  "offline_gates": {
+    "arm64_compile": true,
+    "codesign": true,
+    "managed_system_verify": "files_verified",
+    "manifest_verified": true,
+    "rtld_now_dlopen_package": true,
+    "rtld_now_dlopen_source": true
+  },
+  "production_rollout_accepted": false,
+  "release_id": "meomeo-final44-gpu0036-angle-metal-final-magenta-diagnostic-candidate-20261022",
+  "schema": "meomeoplayer.managed-android-host-angle-metal-final-magenta-diagnostic-delta.v1",
+  "source_patch": {
+    "changed_files": [
+      "src/libANGLE/renderer/metal/ContextMtl.mm",
+      "src/libANGLE/renderer/metal/ProgramMtl.mm",
+      "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+    ],
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-new0036-angle-metal-final-magenta-diagnostic.patch",
+    "sha256": "908527cba1361a63d096b3d4655f42007058cf76d895419004d23958d9ece6ca"
+  }
+}
