@@ -944,9 +944,15 @@ local-coordinate attribute used an 8-byte stride. These are bounded diagnostic
 observations of the candidate path, not proof of the production RenderEngine
 path.
 
-The driver uniform payload included a 112-byte slot-17 block, but the bounded
-dump exposed only a 64-byte tail; the available evidence does not establish
-the `negFlipXY` or coverage values. The preflight receipt at
+The driver uniform payload included a 112-byte slot-17 block, but the logging
+helper emits only a 64-byte prefix, leaving the final 48 bytes unobserved. The
+full-payload FNV-1a 64 value for slot 17 was
+`0xf73dd5215b2e4c94`; the complete 64-byte slot-19 payload was
+`0xa3534bc1b9c5441e`. Both values exactly match the native PASS first-21
+fixture in `gpu0035-limit8.stderr.log`. This weakens the packed-uniform
+mismatch hypothesis, but it is not raw-byte proof of the missing 48-byte tail
+or proof against a hash collision, and it does not establish the runtime
+`negFlipXY` or coverage values. The preflight receipt at
 `E/native-first21-flat-repro-20261022/gpu0035-native-preflight-20261022/`
 reports all 24 independent native checks passing, including exact MSL
 capture, target native state, full scissor, vertex attributes and MSL
@@ -982,11 +988,12 @@ Root, Play Store, Play Integrity or full-game acceptance result.
   native state and vertex-buffer observations are now recorded, but the
   red/green mixing assertion still fails and no production path may be
   promoted from this result.
-- Run the next discriminator against the missing final driver-uniform evidence:
-  capture the unobserved `negFlipXY` and coverage tail at the same final draw
-  and correlate it with the final fragment output/state. Keep the independent
-  GPU0035 native preflight positive control separate from VM and production
-  RenderEngine acceptance.
+- Treat the matching slot-17 full-payload and slot-19 FNV-1a values as
+  bounded supporting evidence, not as raw-tail proof. Prioritize the next
+  discriminator on the constant opaque final fragment and actual replay state;
+  do not make the remaining 48-byte uniform tail the sole mismatch hypothesis.
+  Keep the independent GPU0035 native preflight positive control separate from
+  VM and production RenderEngine acceptance.
 - Replace the disk-startup canvas/banner raw-header dump with short,
   actionable storage copy and a Runtime Log/recovery link; validate the normal,
   failure and keyboard-focus states after the host copy is implemented.
