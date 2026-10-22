@@ -1,0 +1,318 @@
+--- /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0030-angle-metal-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm
++++ /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -12,10 +12,11 @@
+ #include <TargetConditionals.h>
+ 
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <iomanip>
+ 
+ #include "GLSLANG/ShaderLang.h"
+@@ -52,21 +53,33 @@
+ // Allow up to 10 buffers for trifan/line loop generation without stalling the GPU.
+ constexpr uint32_t kMaxTriFanLineLoopBuffersPerFrame = 10;
+ #endif
+ 
+ // Opt-in, bounded probe for the exact Metal render-pass transition involved in the
+-// 160x90 blur diagnostic. It only reads ANGLE's cached descriptor and Objective-C
++// 160x90 blur diagnostic. It only reads ANGLE's cached descriptors and Objective-C
+ // identities; it does not end/restart encoders, synchronize resources, or perform
+-// readback. Keep this disabled in production.
++// readback. Keep this disabled in production. Direct stderr is intentional here:
++// WARN() is compiled out by release builds unless ANGLE tracing/asserts are enabled.
+ class MeoMeoAngleMetalEncoderProbe final
+ {
+   public:
+     static bool enabled()
+     {
+         static const bool value = [] {
+             const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE");
+-            return raw != nullptr && std::strcmp(raw, "1") == 0;
++            const bool enabled = raw != nullptr && std::strcmp(raw, "1") == 0;
++            if (enabled)
++            {
++                const char *limitRaw =
++                    std::getenv("MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE_LIMIT");
++                std::fprintf(stderr,
++                             "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE event=armed guard=1 "
++                             "limit=%s\n",
++                             limitRaw != nullptr ? limitRaw : "default");
++                std::fflush(stderr);
++            }
++            return enabled;
+         }();
+         return value;
+     }
+ 
+     static bool matches(const mtl::RenderPassDesc &desc)
+@@ -95,52 +108,139 @@
+ 
+         const uint64_t call = calls().fetch_add(1, std::memory_order_relaxed) + 1;
+         return call <= limit();
+     }
+ 
++    // Record the draw-side checkpoint only after ContextMtl has processed the
++    // draw-framebuffer dirty bit.  This is intentionally stricter than the
++    // render-pass transition probe above: startup and intermediate passes may
++    // also target 160x90, while the failing diagnostic draw is the known
++    // first=21/count=4 quad.
++    static void recordFinalDrawCheckpoint(GLint firstVertex,
++                                          GLsizei vertexOrIndexCount,
++                                          const MTLViewport &viewport,
++                                          const mtl::RenderCommandEncoder *encoder,
++                                          const mtl::RenderPassDesc *activeDesc,
++                                          const FramebufferMtl *drawFramebuffer,
++                                          const ProgramMtl *program)
++    {
++        if (!enabled() || firstVertex != 21 || vertexOrIndexCount != 4 || viewport.width != 160.0 ||
++            viewport.height != 90.0)
++        {
++            return;
++        }
++
++        const bool activeHasColor = activeDesc != nullptr && activeDesc->numColorAttachments > 0;
++        const mtl::RenderPassColorAttachmentDesc *active =
++            activeHasColor ? &activeDesc->colorAttachments[0] : nullptr;
++
++        const uint64_t call = finalDrawCalls().fetch_add(1, std::memory_order_relaxed) + 1;
++        if (call > limit())
++        {
++            return;
++        }
++
++        const bool activeHasTexture = active != nullptr && active->texture != nullptr;
++        const auto activeWrapper =
++            activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture.get()) : 0;
++        const auto activeNative =
++            activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture->get()) : 0;
++        const auto nativeEncoder =
++            encoder ? static_cast<const mtl::CommandEncoder *>(encoder)->get() : nil;
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE event=final_draw_checkpoint "
++            "first=%d count=%d viewport=%g,%g,%g,%g "
++            "encoder=0x%llx encoder_valid=%d draw_fbo=0x%llx program=0x%llx "
++            "active_wrapper=0x%llx active_native=0x%llx active_width=%u active_height=%u "
++            "active_format=0x%x active_samples=%u active_pass_colors=%u "
++            "active_pass_samples=%u\n",
++            firstVertex,
++            vertexOrIndexCount,
++            viewport.originX,
++            viewport.originY,
++            viewport.width,
++            viewport.height,
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(nativeEncoder)),
++            encoder != nullptr && encoder->valid() ? 1 : 0,
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(drawFramebuffer)),
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(program)),
++            static_cast<unsigned long long>(activeWrapper),
++            static_cast<unsigned long long>(activeNative),
++            activeHasTexture ? active->texture->width(active->level) : 0,
++            activeHasTexture ? active->texture->height(active->level) : 0,
++            activeHasTexture ? static_cast<unsigned int>(active->texture->pixelFormat()) : 0,
++            activeHasTexture ? active->texture->samples() : 0,
++            activeDesc->numColorAttachments,
++            activeDesc->sampleCount);
++        std::fflush(stderr);
++    }
++
+     static void record(const char *phase,
+                        const char *path,
+-                       const mtl::RenderPassDesc &desc,
++                       const mtl::RenderPassDesc &requestedDesc,
++                       const mtl::RenderPassDesc *activeDesc,
+                        const mtl::RenderCommandEncoder *encoder,
+                        const FramebufferMtl *drawFramebuffer)
+     {
+-        const mtl::RenderPassColorAttachmentDesc &color = desc.colorAttachments[0];
+-        const auto nativeColor = color.texture ? color.texture->get() : nil;
+-        const auto nativeImplicitMS =
+-            color.implicitMSTexture ? color.implicitMSTexture->get() : nil;
++        const mtl::RenderPassColorAttachmentDesc &requested =
++            requestedDesc.colorAttachments[0];
++        const bool requestedHasTexture = requested.texture != nullptr;
++        const auto requestedWrapper =
++            requestedHasTexture ? reinterpret_cast<uintptr_t>(requested.texture.get()) : 0;
++        const auto requestedNative =
++            requestedHasTexture ? reinterpret_cast<uintptr_t>(requested.texture->get()) : 0;
++
++        const bool activeHasColor =
++            activeDesc != nullptr && activeDesc->numColorAttachments > 0;
++        const mtl::RenderPassColorAttachmentDesc *active =
++            activeHasColor ? &activeDesc->colorAttachments[0] : nullptr;
++        const bool activeHasTexture = active != nullptr && active->texture != nullptr;
++        const auto activeWrapper =
++            activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture.get()) : 0;
++        const auto activeNative =
++            activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture->get()) : 0;
++
+         const auto nativeEncoder =
+             encoder ? static_cast<const mtl::CommandEncoder *>(encoder)->get() : nil;
+-        const auto nativeDepth = desc.depthAttachment.texture ? desc.depthAttachment.texture->get()
+-                                                               : nil;
+-        const auto nativeStencil =
+-            desc.stencilAttachment.texture ? desc.stencilAttachment.texture->get() : nil;
+-
+-        WARN() << "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE"
+-               << " phase=" << phase << " path=" << path
+-               << " fbo=0x" << std::hex << reinterpret_cast<uintptr_t>(drawFramebuffer)
+-               << " encoder=0x" << reinterpret_cast<uintptr_t>(nativeEncoder)
+-               << " color_texture=0x" << reinterpret_cast<uintptr_t>(nativeColor)
+-               << " color_implicit_ms=0x" << reinterpret_cast<uintptr_t>(nativeImplicitMS)
+-               << " depth_texture=0x" << reinterpret_cast<uintptr_t>(nativeDepth)
+-               << " stencil_texture=0x" << reinterpret_cast<uintptr_t>(nativeStencil)
+-               << " color_format=0x" << static_cast<uint32_t>(color.texture->pixelFormat())
+-               << " color_level=" << std::dec << color.level.get()
+-               << " color_slice=" << color.sliceOrDepth
+-               << " color_width=" << color.texture->width(color.level)
+-               << " color_height=" << color.texture->height(color.level)
+-               << " color_samples=" << color.texture->samples()
+-               << " pass_colors=" << desc.numColorAttachments
+-               << " pass_samples=" << desc.sampleCount
+-               << " color_load=" << static_cast<uint32_t>(color.loadAction)
+-               << " color_store=" << static_cast<uint32_t>(color.storeAction)
+-               << " color_store_options="
+-               << static_cast<uint32_t>(color.storeActionOptions)
+-               << " depth_load=" << static_cast<uint32_t>(desc.depthAttachment.loadAction)
+-               << " depth_store=" << static_cast<uint32_t>(desc.depthAttachment.storeAction)
+-               << " stencil_load=" << static_cast<uint32_t>(desc.stencilAttachment.loadAction)
+-               << " stencil_store=" << static_cast<uint32_t>(desc.stencilAttachment.storeAction)
+-               << std::dec;
++        const auto fboIdentity = reinterpret_cast<uintptr_t>(drawFramebuffer);
++
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE phase=%s path=%s "
++            "fbo=0x%llx encoder=0x%llx encoder_valid=%d "
++            "requested_has_color=%d requested_wrapper=0x%llx requested_native=0x%llx "
++            "requested_width=%u requested_height=%u requested_format=0x%x "
++            "requested_samples=%u requested_pass_colors=%u requested_pass_samples=%u "
++            "active_has_color=%d active_has_texture=%d active_wrapper=0x%llx "
++            "active_native=0x%llx active_width=%u active_height=%u active_format=0x%x "
++            "active_samples=%u active_pass_colors=%u active_pass_samples=%u\n",
++            phase,
++            path,
++            static_cast<unsigned long long>(fboIdentity),
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(nativeEncoder)),
++            encoder != nullptr && encoder->valid() ? 1 : 0,
++            requestedHasTexture ? 1 : 0,
++            static_cast<unsigned long long>(requestedWrapper),
++            static_cast<unsigned long long>(requestedNative),
++            requestedHasTexture ? requested.texture->width(requested.level) : 0,
++            requestedHasTexture ? requested.texture->height(requested.level) : 0,
++            requestedHasTexture ? static_cast<unsigned int>(requested.texture->pixelFormat()) : 0,
++            requestedHasTexture ? requested.texture->samples() : 0,
++            requestedDesc.numColorAttachments,
++            requestedDesc.sampleCount,
++            activeHasColor ? 1 : 0,
++            activeHasTexture ? 1 : 0,
++            static_cast<unsigned long long>(activeWrapper),
++            static_cast<unsigned long long>(activeNative),
++            activeHasTexture ? active->texture->width(active->level) : 0,
++            activeHasTexture ? active->texture->height(active->level) : 0,
++            activeHasTexture ? static_cast<unsigned int>(active->texture->pixelFormat()) : 0,
++            activeHasTexture ? active->texture->samples() : 0,
++            activeDesc != nullptr ? activeDesc->numColorAttachments : 0,
++            activeDesc != nullptr ? activeDesc->sampleCount : 0);
++        std::fflush(stderr);
+     }
+ 
+   private:
+     static uint32_t limit()
+     {
+@@ -161,10 +261,16 @@
+         }();
+         return value;
+     }
+ 
+     static std::atomic<uint64_t> &calls()
++    {
++        static std::atomic<uint64_t> value{0};
++        return value;
++    }
++
++    static std::atomic<uint64_t> &finalDrawCalls()
+     {
+         static std::atomic<uint64_t> value{0};
+         return value;
+     }
+ };
+@@ -1765,20 +1871,31 @@
+ {
+     const bool alreadyStarted = hasStartedRenderPass(desc);
+     const bool probe = MeoMeoAngleMetalEncoderProbe::begin(desc);
+     if (probe)
+     {
+-        MeoMeoAngleMetalEncoderProbe::record(
+-            "before", alreadyStarted ? "existing" : "restart", desc, &mRenderEncoder,
+-            mDrawFramebuffer);
++        const mtl::RenderPassDesc *activeDesc =
++            mRenderEncoder.valid() ? &mRenderEncoder.renderPassDesc() : nullptr;
++        MeoMeoAngleMetalEncoderProbe::record("before",
++                                             alreadyStarted ? "existing" : "restart",
++                                             desc,
++                                             activeDesc,
++                                             &mRenderEncoder,
++                                             mDrawFramebuffer);
+     }
+ 
+     if (alreadyStarted)
+     {
+         if (probe)
+         {
+-            MeoMeoAngleMetalEncoderProbe::record("after", "existing", desc, &mRenderEncoder,
++            const mtl::RenderPassDesc *activeDesc =
++                mRenderEncoder.valid() ? &mRenderEncoder.renderPassDesc() : nullptr;
++            MeoMeoAngleMetalEncoderProbe::record("after",
++                                                 "existing",
++                                                 desc,
++                                                 activeDesc,
++                                                 &mRenderEncoder,
+                                                  mDrawFramebuffer);
+         }
+         return &mRenderEncoder;
+     }
+ 
+@@ -1815,11 +1932,17 @@
+     }
+ 
+     mtl::RenderCommandEncoder &encoder = mRenderEncoder.restart(desc);
+     if (probe)
+     {
+-        MeoMeoAngleMetalEncoderProbe::record("after", "restart", desc, &encoder,
++        const mtl::RenderPassDesc *activeDesc =
++            encoder.valid() ? &encoder.renderPassDesc() : nullptr;
++        MeoMeoAngleMetalEncoderProbe::record("after",
++                                             "restart",
++                                             desc,
++                                             activeDesc,
++                                             &encoder,
+                                              mDrawFramebuffer);
+     }
+     return &encoder;
+ }
+ 
+@@ -2301,10 +2424,19 @@
+ 
+     if (mDirtyBits.test(DIRTY_BIT_DRAW_FRAMEBUFFER))
+     {
+         ANGLE_TRY(handleDirtyRenderPass(context));
+     }
++
++    // The render-pass transition probe can fire before the dirty framebuffer
++    // work above.  Capture one bounded checkpoint here so the final diagnostic
++    // draw is correlated with the encoder and attachment that setupDraw will
++    // actually use.
++    MeoMeoAngleMetalEncoderProbe::recordFinalDrawCheckpoint(
++        firstVertex, vertexOrIndexCount, mViewport, &mRenderEncoder,
++        mRenderEncoder.valid() ? &mRenderEncoder.renderPassDesc() : nullptr, mDrawFramebuffer,
++        mProgram);
+ 
+     if (mOcclusionQuery && mOcclusionQueryPool.getNumRenderPassAllocatedQueries() == 0)
+     {
+         // The occlusion query is still active, and a new render pass has started.
+         // We need to continue the querying process in the new render encoder.
