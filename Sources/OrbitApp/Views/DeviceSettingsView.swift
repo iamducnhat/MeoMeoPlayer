@@ -161,7 +161,7 @@ struct DeviceSettingsView: View {
 
     private var gpuModelForm: some View {
         Section("GPU Model") {
-            Picker("GPU identity", selection: gpuModeBinding) {
+            Picker("GPU profile", selection: gpuModeBinding) {
                 Text("Actual Host GPU").tag(GuestGPUProfile.Mode.automatic.rawValue)
                 Text("Low").tag(GuestGPUProfile.Mode.low.rawValue)
                 Text("Medium").tag(GuestGPUProfile.Mode.medium.rawValue)
@@ -178,7 +178,7 @@ struct DeviceSettingsView: View {
                     }
                 }
                 if let preset = selectedGPUProfilePreset {
-                    LabeledContent("Reports to Android") {
+                    LabeledContent("GPU name") {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(preset.renderer)
                             Text(preset.vendor)
@@ -190,17 +190,19 @@ struct DeviceSettingsView: View {
                     }
                 }
             } else if draft.configuration.gpuProfile.mode == .custom {
-                LabeledContent("Renderer model") {
+                LabeledContent("Model") {
                     TextField("Required", text: gpuCustomRendererBinding)
                         .labelsHidden()
+                        .accessibilityLabel("Custom GPU model")
                         .frame(maxWidth: 360)
                 }
                 LabeledContent("Vendor (optional)") {
                     TextField("Use actual host vendor", text: gpuCustomVendorBinding)
                         .labelsHidden()
+                        .accessibilityLabel("Custom GPU vendor")
                         .frame(maxWidth: 360)
                 }
-                LabeledContent("Reports to Android") {
+                LabeledContent("GPU name") {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(customGPUModelDisplay)
                         Text(customGPUVendorDisplay)
@@ -211,10 +213,10 @@ struct DeviceSettingsView: View {
                     .textSelection(.enabled)
                 }
             } else {
-                InfoRow(title: "Reports to Android", value: "Actual host GPU")
+                InfoRow(title: "GPU name", value: "Actual host GPU")
             }
         } footer: {
-            Text("Reports the selected GPU name to OpenGL ES apps. Rendering and available features remain Host GPU. Restart required.")
+            Text("Changes the GPU name seen by OpenGL ES apps. Rendering still uses your Mac’s GPU, with the same available features. Applies on next start.")
         }
     }
 
