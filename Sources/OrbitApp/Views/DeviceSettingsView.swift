@@ -160,7 +160,7 @@ struct DeviceSettingsView: View {
     }
 
     private var gpuModelForm: some View {
-        Section("GPU Model") {
+        Section {
             Picker("GPU profile", selection: gpuModeBinding) {
                 Text("Actual Host GPU").tag(GuestGPUProfile.Mode.automatic.rawValue)
                 Text("Low").tag(GuestGPUProfile.Mode.low.rawValue)
@@ -215,6 +215,8 @@ struct DeviceSettingsView: View {
             } else {
                 InfoRow(title: "GPU name", value: "Actual host GPU")
             }
+        } header: {
+            Text("GPU Model")
         } footer: {
             Text(draft.configuration.graphics == "host"
                 ? "Changes the GPU name seen by OpenGL ES apps. Rendering still uses your Mac’s GPU, with the same available features. Applies on next start."
