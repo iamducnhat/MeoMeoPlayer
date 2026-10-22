@@ -90,7 +90,7 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
 
     def test_home_scroll_candidates_ignore_hidden_offscreen_cells(self) -> None:
         xml = b"""<hierarchy>
-          <node class="android.widget.ScrollView" scrollable="true" bounds="[0,0][320,180]">
+          <node class="android.widget.ScrollView" scrollable="false" bounds="[0,0][320,180]">
             <node class="android.widget.LinearLayout" clickable="true" bounds="[8,8][72,72]">
               <node class="android.widget.TextView" text="Visible app" bounds="[12,44][68,68]" />
             </node>
@@ -102,6 +102,37 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         candidates = self.module.labeled_clickable_nodes_within(xml, (0, 0, 320, 180))
         self.assertEqual([candidate["label"] for candidate in candidates], ["Visible app"])
         self.assertTrue(candidates[0]["fully_within_scroll_view"])
+        self.assertEqual(
+            len(self.module.visible_nodes(xml, class_suffix="ScrollView")),
+            1,
+        )
+
+    def test_empty_search_field_uses_hint_aware_query(self) -> None:
+        empty = self.module.ET.fromstring(
+            '<node class="android.widget.EditText" text="Search apps" hint="Search apps" />'
+        )
+        filled = self.module.ET.fromstring(
+            '<node class="android.widget.EditText" text="Settings" hint="Search apps" />'
+        )
+        self.assertEqual(self.module.edit_text_query(empty), "")
+        self.assertEqual(self.module.edit_text_query(filled), "Settings")
+
+    def test_home_state_assertion_rejects_drawer_and_requires_search_pill(self) -> None:
+        home = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node class="android.widget.LinearLayout" content-desc="Search apps"
+                  clickable="true" bounds="[40,40][400,100]" />
+          </node>
+        </hierarchy>"""
+        drawer = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node class="android.widget.EditText" content-desc="Search apps"
+                  focusable="true" bounds="[40,40][400,100]" />
+          </node>
+        </hierarchy>"""
+        self.assertTrue(self.module.assert_home_hierarchy(home)["search_pill_visible"])
+        with self.assertRaises(self.module.AuditError):
+            self.module.assert_home_hierarchy(drawer)
 
     def test_hierarchy_does_not_measure_descendants_of_hidden_ancestors(self) -> None:
         xml = b"""<hierarchy>
@@ -170,6 +201,10 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("keycombination", source)
         self.assertIn("favorite_dock", source)
         self.assertIn("restored_to_top", source)
+        self.assertIn("hierarchy_compressed=False", source)
+        self.assertIn("start_and_verify_home", source)
+        self.assertIn("class_suffix=\"ScrollView\"", source)
+        self.assertIn("logical_height_dp < 360.0", source)
 
 
 if __name__ == "__main__":

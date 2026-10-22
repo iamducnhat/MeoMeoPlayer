@@ -648,10 +648,18 @@ def audit_hierarchy(
     }
 
 
-def dump_hierarchy(adb: ADB) -> tuple[bytes, dict[str, Any]]:
+def dump_hierarchy(
+    adb: ADB,
+    *,
+    compressed: bool = True,
+) -> tuple[bytes, dict[str, Any]]:
     """Return one current UIAutomator XML dump and its command evidence."""
     remote = f"/data/local/tmp/meomeo-visual-interaction-{uuid.uuid4().hex}.xml"
-    dump = adb.shell(("uiautomator", "dump", "--compressed", remote), check=False)
+    dump_args: tuple[str, ...] = ("uiautomator", "dump")
+    if compressed:
+        dump_args += ("--compressed",)
+    dump_args += (remote,)
+    dump = adb.shell(dump_args, check=False)
     xml_result = adb.exec_out(("cat", remote), check=False)
     adb.shell(("rm", "-f", remote), check=False)
     if dump.returncode != 0 or xml_result.returncode != 0 or not xml_result.stdout:
@@ -660,6 +668,7 @@ def dump_hierarchy(adb: ADB) -> tuple[bytes, dict[str, Any]]:
             f"dump={dump.returncode}, cat={xml_result.returncode}"
         )
     return xml_result.stdout, {
+        "compressed": compressed,
         "dump": result_record(dump),
         "cat": result_record(xml_result),
     }
@@ -745,6 +754,61 @@ def search_field_nodes(
     )
 
 
+def edit_text_query(element: ET.Element) -> str:
+    """Return the user query, treating Android's duplicated hint as empty."""
+    text = element.attrib.get("text", "")
+    hint = element.attrib.get("hint", "")
+    if hint and text == hint:
+        return ""
+    return text
+
+
+def home_state_observation(xml_bytes: bytes) -> dict[str, Any]:
+    """Describe the launcher state required before a Home surface capture."""
+    drawer_nodes = visible_nodes(xml_bytes, content_desc="App drawer")
+    drawer_text_nodes = exact_text_nodes(xml_bytes, "App drawer")
+    search_fields = search_field_nodes(xml_bytes)
+    search_pills = visible_nodes(xml_bytes, content_desc="Search apps", clickable=True)
+    return {
+        "drawer_visible": bool(drawer_nodes or drawer_text_nodes),
+        "search_field_visible": bool(search_fields),
+        "search_pill_visible": bool(search_pills),
+        "drawer_node_count": len(drawer_nodes) + len(drawer_text_nodes),
+        "search_field_node_count": len(search_fields),
+        "search_pill_node_count": len(search_pills),
+    }
+
+
+def assert_home_hierarchy(xml_bytes: bytes) -> dict[str, Any]:
+    """Require an actual launcher surface, rather than a stale drawer capture."""
+    observation = home_state_observation(xml_bytes)
+    if observation["drawer_visible"] or observation["search_field_visible"]:
+        raise AuditError(
+            "Home verification found an open app drawer or Search apps EditText"
+        )
+    if not observation["search_pill_visible"]:
+        raise AuditError("Home verification found no clickable Search apps affordance")
+    return observation
+
+
+def start_and_verify_home(adb: ADB) -> list[dict[str, Any]]:
+    """Return Home to the launcher state and reject a stale open drawer."""
+    actions: list[dict[str, Any]] = []
+    home_key = adb.shell(("input", "keyevent", "KEYCODE_HOME"), check=False)
+    actions.append({"step": "press_home", **result_record(home_key)})
+    start = adb.shell(
+        ("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"),
+        check=False,
+    )
+    actions.append({"step": "launch_home", **result_record(start)})
+    time.sleep(0.3)
+    xml, dump_record = dump_hierarchy(adb)
+    actions.append({"step": "verify_home_state", **dump_record})
+    observation = assert_home_hierarchy(xml)
+    actions.append({"step": "home_state_assertion", **observation})
+    return actions
+
+
 def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
     left, top, right, bottom = bounds
     if right <= left or bottom <= top:
@@ -765,12 +829,7 @@ def open_drawer_and_query(
 ) -> list[dict[str, Any]]:
     """Open Home's drawer, clear stale state, enter one exact query and verify it."""
     actions: list[dict[str, Any]] = []
-    start = adb.shell(
-        ("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"),
-        check=False,
-    )
-    actions.append({"step": "launch_home", **result_record(start)})
-    time.sleep(0.25)
+    actions.extend(start_and_verify_home(adb))
     xml, dump_record = dump_hierarchy(adb)
     actions.append({"step": "find_home_search", **dump_record})
     search_nodes = visible_nodes(xml, content_desc="Search apps", clickable=True)
@@ -783,7 +842,7 @@ def open_drawer_and_query(
     field_nodes = search_field_nodes(xml)
     if not field_nodes:
         raise AuditError("app drawer Search apps EditText was not found")
-    current_text = field_nodes[0][1].attrib.get("text", "")
+    current_text = edit_text_query(field_nodes[0][1])
     if current_text:
         clear_nodes = visible_nodes(xml, content_desc="Clear search")
         if clear_nodes:
@@ -807,7 +866,7 @@ def open_drawer_and_query(
         xml, clear_dump_record = dump_hierarchy(adb)
         actions.append({"step": "verify_stale_query_cleared", **clear_dump_record})
         field_nodes = search_field_nodes(xml)
-        if not field_nodes or field_nodes[0][1].attrib.get("text", ""):
+        if not field_nodes or edit_text_query(field_nodes[0][1]):
             raise AuditError("native drawer clear did not empty the stale query")
     # Reacquire the field after clearing: the TextWatcher rebuilds the filtered
     # grid, so the earlier UIAutomator node is deliberately considered stale.
@@ -830,7 +889,7 @@ def open_drawer_and_query(
     final_xml, final_dump_record = dump_hierarchy(adb)
     actions.append({"step": "verify_query_and_result", **final_dump_record})
     final_fields = search_field_nodes(final_xml)
-    observed_query = final_fields[0][1].attrib.get("text", "") if final_fields else None
+    observed_query = edit_text_query(final_fields[0][1]) if final_fields else None
     if observed_query != query:
         raise AuditError(
             f"drawer query mismatch: expected {query!r}, observed {observed_query!r}"
@@ -880,10 +939,15 @@ def capture_surface(
     identity_before: Mapping[str, Any],
     density_dpi: int = 160,
     font_scale: float = 1.0,
+    hierarchy_compressed: bool = True,
 ) -> dict[str, Any]:
     assert_guest_fence(adb, identity_before)
     remote = f"/data/local/tmp/meomeo-visual-{uuid.uuid4().hex}.xml"
-    dump = adb.shell(("uiautomator", "dump", "--compressed", remote), check=False)
+    dump_args: tuple[str, ...] = ("uiautomator", "dump")
+    if hierarchy_compressed:
+        dump_args += ("--compressed",)
+    dump_args += (remote,)
+    dump = adb.shell(dump_args, check=False)
     xml_result = adb.exec_out(("cat", remote), check=False)
     adb.shell(("rm", "-f", remote), check=False)
     screenshot = adb.exec_out(("screencap", "-p"), check=False)
@@ -899,22 +963,29 @@ def capture_surface(
         density_dpi=density_dpi,
         font_scale=font_scale,
     )
+    home_assertion: dict[str, Any] | None = None
+    if surface == "home" and xml_result.stdout:
+        home_assertion = assert_home_hierarchy(xml_result.stdout)
     capture_ok = (
         dump.returncode == 0
         and xml_result.returncode == 0
         and bool(xml_result.stdout)
         and bounds["status"] == "pass"
     )
-    return {
+    result = {
         "surface": surface,
         "status": "captured_pending_visual_review" if capture_ok else "incomplete",
         "automatic_visual_pass": False,
         "manual_visual_review_required": True,
         "uiautomator_dump_returncode": dump.returncode,
+        "hierarchy_compressed": hierarchy_compressed,
         "screenshot": png_record,
         "hierarchy": xml_record,
         "bounds": bounds,
     }
+    if home_assertion is not None:
+        result["home_state_assertion"] = home_assertion
+    return result
 
 
 def labeled_clickable_nodes_within(
@@ -977,6 +1048,26 @@ def labeled_clickable_nodes_within(
     return candidates
 
 
+def hierarchy_root_bounds(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Return the largest top-level node bounds from a UIAutomator hierarchy."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse Home hierarchy root: {exc}") from exc
+    candidates = [
+        bounds
+        for element in root
+        for bounds in (parse_bounds(element.attrib.get("bounds")),)
+        if bounds is not None
+    ]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda value: max(0, value[2] - value[0]) * max(0, value[3] - value[1]),
+    )
+
+
 def capture_home_scroll(
     adb: ADB,
     case_dir: Path,
@@ -986,13 +1077,50 @@ def capture_home_scroll(
     font_scale: float,
 ) -> dict[str, Any]:
     """Exercise compact Home's outer ScrollView and return it to the top."""
-    initial_xml, initial_dump = dump_hierarchy(adb)
-    scroll_nodes = visible_nodes(initial_xml, scrollable=True)
+    # The compact launcher can omit its non-focusable outer ScrollView from a
+    # compressed dump.  Use the full hierarchy for both state verification and
+    # the scroll probe so a missing accessibility node is recorded honestly.
+    initial_xml, initial_dump = dump_hierarchy(adb, compressed=False)
+    home_state = assert_home_hierarchy(initial_xml)
+    root_bounds = hierarchy_root_bounds(initial_xml)
+    logical_height_dp: float | None = None
+    if root_bounds is not None:
+        root_height_px = max(0, root_bounds[3] - root_bounds[1])
+        logical_height_dp = root_height_px * 160.0 / density_dpi
+    scroll_nodes = visible_nodes(initial_xml, class_suffix="ScrollView")
     if not scroll_nodes:
+        if logical_height_dp is None:
+            return {
+                "status": "incomplete",
+                "reason": (
+                    "full Home hierarchy has no ScrollView and no root bounds; "
+                    "cannot classify compact scroll coverage safely"
+                ),
+                "initial_hierarchy": initial_dump,
+                "home_state_assertion": home_state,
+                "logical_height_dp": None,
+                "manual_visual_review_required": True,
+            }
+        if logical_height_dp < 360.0:
+            return {
+                "status": "incomplete",
+                "reason": (
+                    "compact Home is below 360dp logical height but the full "
+                    "hierarchy contains no visible ScrollView"
+                ),
+                "initial_hierarchy": initial_dump,
+                "home_state_assertion": home_state,
+                "root_bounds": root_bounds,
+                "logical_height_dp": round(logical_height_dp, 3),
+                "manual_visual_review_required": True,
+            }
         return {
             "status": "not_applicable_no_scroll_view",
             "reason": "Home is laid out without a scrollable outer container at this geometry",
             "initial_hierarchy": initial_dump,
+            "home_state_assertion": home_state,
+            "root_bounds": root_bounds,
+            "logical_height_dp": round(logical_height_dp, 3),
             "manual_visual_review_required": True,
         }
     scroll_bounds = max(
@@ -1000,12 +1128,15 @@ def capture_home_scroll(
         key=lambda value: max(0, value[2] - value[0]) * max(0, value[3] - value[1]),
     )
     left, top, right, bottom = scroll_bounds
-    if right - left < 20 or bottom - top < 40:
+    if right - left < 20 or bottom - top < 96:
         return {
             "status": "incomplete",
             "reason": f"Home scroll viewport is too small for a bounded swipe: {scroll_bounds!r}",
             "scroll_view_bounds": scroll_bounds,
             "initial_hierarchy": initial_dump,
+            "home_state_assertion": home_state,
+            "root_bounds": root_bounds,
+            "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
         }
     x = (left + right) // 2
     down_y = max(top + 24, bottom - 24)
@@ -1022,6 +1153,7 @@ def capture_home_scroll(
         identity_before=identity_before,
         density_dpi=density_dpi,
         font_scale=font_scale,
+        hierarchy_compressed=False,
     )
     scrolled_xml = (case_dir / "home-scrolled.xml").read_bytes()
     dock_nodes = visible_nodes(scrolled_xml, content_desc="Favorite apps")
@@ -1040,9 +1172,17 @@ def capture_home_scroll(
         check=False,
     )
     time.sleep(0.35)
-    top_xml, top_dump = dump_hierarchy(adb)
-    top_search_nodes = visible_nodes(top_xml, content_desc="Search apps", clickable=True)
-    restored_to_top = restore_top.returncode == 0 and bool(top_search_nodes)
+    top_xml, top_dump = dump_hierarchy(adb, compressed=False)
+    top_home_state = None
+    try:
+        top_home_state = assert_home_hierarchy(top_xml)
+    except AuditError:
+        # Keep the exact hierarchy evidence in the receipt; the result remains
+        # incomplete and the caller can inspect the stale surface.
+        top_home_state = home_state_observation(top_xml)
+    restored_to_top = restore_top.returncode == 0 and top_home_state["search_pill_visible"] and not (
+        top_home_state["drawer_visible"] or top_home_state["search_field_visible"]
+    )
     scroll_capture_ok = (
         scroll_down_ok
         and scrolled["status"] == "captured_pending_visual_review"
@@ -1056,6 +1196,10 @@ def capture_home_scroll(
         "automatic_visual_pass": False,
         "manual_visual_review_required": True,
         "scroll_view_bounds": scroll_bounds,
+        "home_state_assertion": home_state,
+        "root_bounds": root_bounds,
+        "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
+        "scroll_view_class": "android.widget.ScrollView",
         "scroll_down": result_record(scroll_down),
         "scroll_capture": scrolled,
         "favorite_dock": {
@@ -1068,7 +1212,8 @@ def capture_home_scroll(
         "restore_to_top": {
             "gesture": result_record(restore_top),
             "hierarchy": top_dump,
-            "search_affordance_visible": bool(top_search_nodes),
+            "home_state_assertion": top_home_state,
+            "search_affordance_visible": top_home_state["search_pill_visible"],
             "restored_to_top": restored_to_top,
             "note": "UIAutomator has no scrollY field; top is checked through the restored Home Search affordance after the reverse gesture.",
         },
@@ -1120,8 +1265,7 @@ def state_font_scale(state: Mapping[str, Any]) -> float:
 
 def run_surface(adb: ADB, surface: str, root_activity: str | None) -> list[dict[str, Any]]:
     if surface == "home":
-        result = adb.shell(("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)
-        actions = [{"step": "launch_home", **result_record(result)}]
+        actions = start_and_verify_home(adb)
     elif surface == "drawer_empty":
         actions = open_drawer_and_query(
             adb,
