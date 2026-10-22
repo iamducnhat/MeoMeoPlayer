@@ -1,0 +1,35 @@
+diff --git a/frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp b/frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp
+--- a/frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -982,6 +982,30 @@ void SkiaRenderEngine::drawLayers(
+                         // make a copy of the surface to the image since we will be writing to the
+                         // surface while sampling the blurInput.
+                         blurInput = activeSurface->makeImageSnapshot();
++                    } else if (activeSurface == dstSurface) {
++                        // Diagnostic-only topology probe. The normal large-radius path snapshots
++                        // the wrapped output surface directly. Copy that snapshot through a
++                        // same-size GPU render target before running the blur so the diagnostic
++                        // can distinguish wrapped-output snapshot ordering from blur math.
++                        //
++                        // Do not replace this with readPixels(), glFinish(), or a software path:
++                        // the probe must keep the host GPU path and the existing imageInfo.
++                        sk_sp<SkSurface> blurInputSurface =
++                                activeSurface->makeSurface(activeSurface->imageInfo());
++                        LOG_ALWAYS_FATAL_IF(blurInputSurface == nullptr,
++                                            "Failed to create blur diagnostic surface");
++
++                        auto sourceSnapshot = activeSurface->makeImageSnapshot();
++                        LOG_ALWAYS_FATAL_IF(sourceSnapshot == nullptr,
++                                            "Failed to snapshot blur diagnostic source");
++
++                        SkPaint copyPaint;
++                        copyPaint.setBlendMode(SkBlendMode::kSrc);
++                        blurInputSurface->getCanvas()->drawImage(
++                                sourceSnapshot, 0, 0, SkSamplingOptions(), &copyPaint);
++                        blurInput = blurInputSurface->makeImageSnapshot();
++                        LOG_ALWAYS_FATAL_IF(blurInput == nullptr,
++                                            "Failed to snapshot blur diagnostic copy");
+                     } else {
+                         blurInput = activeSurface->makeTemporaryImage();
+                     }
+*** End Patch
