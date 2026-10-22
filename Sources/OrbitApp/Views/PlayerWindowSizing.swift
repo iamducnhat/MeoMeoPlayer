@@ -166,11 +166,34 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         private func makePolicy(for window: NSWindow? = nil) -> PlayerWindowGeometryPolicy {
-            PlayerWindowGeometryPolicy(
+            let measuredChrome = chrome.adding(nativeChrome(for: window))
+            return PlayerWindowGeometryPolicy(
                 guestSize: guestSize,
-                chrome: chrome,
+                chrome: measuredChrome,
                 minimumCanvasSize: PlayerWindowSize(width: 320, height: 180),
-                maximumCanvasSize: maximumCanvasSize(for: window)
+                maximumCanvasSize: maximumCanvasSize(for: window, chrome: measuredChrome)
+            )
+        }
+
+        /// Returns the portion of the AppKit content rectangle covered by the
+        /// native title-bar/toolbar area. A full-size content window lets its
+        /// content view extend underneath that area, while SwiftUI lays out
+        /// the player inside `contentLayoutRect`. Measuring the two AppKit
+        /// rectangles keeps native chrome separate from the SwiftUI status and
+        /// error regions without baking in a toolbar height.
+        private func nativeChrome(for window: NSWindow?) -> PlayerWindowChrome {
+            guard let window else { return PlayerWindowChrome() }
+            let contentRect = window.contentRect(forFrameRect: window.frame)
+            let layoutRect = window.contentLayoutRect
+            guard contentRect.width > 0, contentRect.height > 0,
+                  layoutRect.width > 0, layoutRect.height > 0
+            else { return PlayerWindowChrome() }
+
+            return PlayerWindowChrome(
+                top: max(0, contentRect.maxY - layoutRect.maxY),
+                bottom: max(0, layoutRect.minY - contentRect.minY),
+                leading: max(0, layoutRect.minX - contentRect.minX),
+                trailing: max(0, contentRect.maxX - layoutRect.maxX)
             )
         }
 
@@ -178,8 +201,11 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         /// the title/toolbar and SwiftUI chrome outside the Android aspect
         /// ratio. `visibleFrame` is a complete window-frame budget, so first
         /// convert it to this window's content budget before subtracting the
-        /// measured SwiftUI chrome.
-        private func maximumCanvasSize(for window: NSWindow?) -> PlayerWindowSize? {
+        /// measured native and SwiftUI chrome.
+        private func maximumCanvasSize(
+            for window: NSWindow?,
+            chrome: PlayerWindowChrome
+        ) -> PlayerWindowSize? {
             guard let window,
                   let screen = window.screen,
                   screen.visibleFrame.width > 0,

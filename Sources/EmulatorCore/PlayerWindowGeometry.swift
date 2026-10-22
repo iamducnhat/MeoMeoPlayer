@@ -44,6 +44,21 @@ public struct PlayerWindowChrome: Equatable, Sendable {
 
     public var horizontal: Double { leading + trailing }
     public var vertical: Double { top + bottom }
+
+    /// Combines independently measured host-owned chrome regions.
+    ///
+    /// The AppKit adapter measures the native title-bar/toolbar safe area and
+    /// SwiftUI measures the player status/error regions. They occupy the same
+    /// complete content rectangle, so the aspect policy must account for the
+    /// sum before choosing a canvas size.
+    public func adding(_ other: PlayerWindowChrome) -> PlayerWindowChrome {
+        PlayerWindowChrome(
+            top: top + other.top,
+            bottom: bottom + other.bottom,
+            leading: leading + other.leading,
+            trailing: trailing + other.trailing
+        )
+    }
 }
 
 /// Keeps the Android display rectangular while allowing the surrounding
@@ -94,11 +109,12 @@ public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
 
     public var guestAspectRatio: Double { guestSize.width / guestSize.height }
 
-    /// The smallest complete SwiftUI content rectangle accepted by this
-    /// policy. The value includes the measured host chrome, but excludes the
-    /// native title bar and toolbar owned by AppKit. Keeping this value on the
-    /// same aspect-aware policy prevents a landscape fallback minimum from
-    /// forcing portrait guests off the usable screen.
+    /// The smallest complete AppKit content rectangle accepted by this policy.
+    /// The adapter passes both native and SwiftUI chrome in `chrome`, so the
+    /// title-bar/toolbar safe area is included whenever the window uses
+    /// full-size content. Keeping this value on the same aspect-aware policy
+    /// prevents a landscape fallback minimum from forcing portrait guests off
+    /// the usable screen.
     public var minimumContentSize: PlayerWindowSize {
         windowFrameSize(forCanvasSize: minimumCanvasSize)
     }

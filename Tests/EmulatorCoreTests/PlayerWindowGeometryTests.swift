@@ -18,6 +18,20 @@ final class PlayerWindowGeometryTests: XCTestCase {
         XCTAssertEqual(canvas.width / canvas.height, policy.guestAspectRatio, accuracy: 0.0001)
     }
 
+    func testNativeToolbarChromeCanBeCombinedWithSwiftUIChrome() {
+        let nativeChrome = PlayerWindowChrome(top: 104)
+        let policy = PlayerWindowGeometryPolicy(
+            guestSize: guest,
+            chrome: chrome.adding(nativeChrome)
+        )
+
+        let frame = policy.windowFrameSize(forCanvasSize: guest)
+
+        XCTAssertEqual(frame.width, 1600, accuracy: 0.0001)
+        XCTAssertEqual(frame.height, 1124, accuracy: 0.0001)
+        XCTAssertEqual(policy.canvasSize(forWindowFrameSize: frame), guest)
+    }
+
     func testWidthDrivenResizePreservesCanvasAspectAndChrome() {
         let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
         let current = policy.windowFrameSize(forCanvasSize: guest)
