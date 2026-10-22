@@ -435,6 +435,66 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedPrepareRejectsBelowUpstreamUserdataFloorBeforeCreatingAVD() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        var instance = fixture.instance
+        instance.configuration.diskGB = 4
+
+        do {
+            try await fixture.runtime.prepare(
+                instance: instance,
+                sdk: fixture.sdk,
+                image: fixture.image,
+                distribution: fixture.identity()
+            )
+            XCTFail("Managed API 36 preparation must reject a 4 GB data partition before creating an AVD")
+        } catch let error as OrbitError {
+            XCTAssertEqual(
+                error.localizedDescription,
+                "This Android image needs at least 6 GB for its userdata partition. The current 4 GB setting is too small; choose 8 GB or more, then try again."
+            )
+        }
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: fixture.runtime.dataDirectory(for: instance).path),
+            "An unsupported storage request must fail before creating runtime data."
+        )
+    }
+
+    func testAOSPUserdataFloorAndSafetyBudgetAreSharedByStoragePolicy() {
+        XCTAssertEqual(
+            AndroidRuntimeStoragePolicy.minimumDataPartitionGB(
+                apiLevel: 36,
+                imagePackage: ManagedAndroidSystem.packageID,
+                imageVariant: "meomeo"
+            ),
+            6
+        )
+        XCTAssertNil(
+            AndroidRuntimeStoragePolicy.minimumDataPartitionGB(
+                apiLevel: 23,
+                imagePackage: "system-images;android-23;default;arm64-v8a",
+                imageVariant: "default"
+            )
+        )
+        XCTAssertEqual(
+            AndroidRuntimeStoragePolicy.minimumDataPartitionGB(
+                apiLevel: 23,
+                imagePackage: "system-images;android-23;google_apis_playstore;arm64-v8a",
+                imageVariant: "google_apis_playstore"
+            ),
+            6
+        )
+        XCTAssertEqual(
+            AndroidRuntimeStoragePolicy.requiredFreeMB(dataPartitionGB: 6),
+            7_372.8,
+            accuracy: 0.001
+        )
+    }
+
+    @MainActor
     func testManagedPrepareRejectsTooSmallLogicalWorkspaceBeforeCreatingAVD() async throws {
         let fixture = try ManagedPrepareFixture()
         defer { fixture.remove() }

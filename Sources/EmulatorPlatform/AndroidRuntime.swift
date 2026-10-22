@@ -55,6 +55,87 @@ internal struct AndroidRuntimeStartupFailureEvidence: Equatable, Sendable {
     }
 }
 
+/// Storage rules shared by the host preflight and the Android emulator's
+/// first-boot userdata creation.  The 6 GiB floor and 1.2 safety factor match
+/// the upstream emulator's Play Store/API-24 policy; keep this contract here
+/// so a requested AVD size cannot pass one check and fail in the child later.
+internal enum AndroidRuntimeStoragePolicy {
+    internal static let minimumDataPartitionGB = 6
+    internal static let dataPartitionSafetyNumerator: UInt64 = 6
+    internal static let dataPartitionSafetyDenominator: UInt64 = 5
+    internal static let bytesPerGiB: UInt64 = 1_073_741_824
+    internal static let bytesPerMiB: Double = 1_048_576
+
+    internal static func minimumDataPartitionGB(
+        apiLevel: Int,
+        imagePackage: String,
+        imageVariant: String
+    ) -> Int? {
+        // This mirrors android-qemu2-glue/main.cpp: API >= 24 or a Play Store
+        // image receives the upstream 6 GiB first-boot floor.
+        guard apiLevel >= 24 ||
+                imagePackage == ManagedAndroidSystem.packageID ||
+                imageVariant.localizedCaseInsensitiveContains("playstore") else {
+            return nil
+        }
+        return Self.minimumDataPartitionGB
+    }
+
+    internal static func requiredFreeBytes(dataPartitionGB: Int) -> UInt64 {
+        guard dataPartitionGB > 0 else { return 0 }
+        let partitionBytes = UInt64(dataPartitionGB) * Self.bytesPerGiB
+        // Ceil(partitionBytes * 1.2) without floating-point rounding.
+        return (partitionBytes * Self.dataPartitionSafetyNumerator +
+                Self.dataPartitionSafetyDenominator - 1) /
+            Self.dataPartitionSafetyDenominator
+    }
+
+    internal static func requiredFreeMB(dataPartitionGB: Int) -> Double {
+        Double(requiredFreeBytes(dataPartitionGB: dataPartitionGB)) / Self.bytesPerMiB
+    }
+
+    internal static func formattedMB(_ bytes: UInt64) -> String {
+        String(
+            format: "%.2f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            Double(bytes) / Self.bytesPerMiB
+        )
+    }
+
+    internal static func unsupportedRequestMessage(
+        requestedGB: Int,
+        minimumGB: Int
+    ) -> String {
+        "This Android image needs at least \(minimumGB) GB for its userdata partition. The current \(requestedGB) GB setting is too small; choose 8 GB or more, then try again."
+    }
+
+    /// Convert the emulator's known userdata-space fatal into short product
+    /// copy. The complete line, including the path and surrounding startup
+    /// output, remains in Runtime Log.
+    internal static func startupFailureMessage(from output: String) -> String? {
+        let pattern = #"(?i)not enough space to create userdata partition[\s\S]*?available:\s*([0-9]+(?:\.[0-9]+)?)\s*MB[\s\S]*?need\s*([0-9]+(?:\.[0-9]+)?)\s*MB"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(
+                in: output,
+                range: NSRange(output.startIndex..., in: output)
+              ),
+              let availableRange = Range(match.range(at: 1), in: output),
+              let requiredRange = Range(match.range(at: 2), in: output),
+              let available = Double(output[availableRange]),
+              let required = Double(output[requiredRange]) else {
+            return nil
+        }
+
+        let shortfall = max(0, required - available)
+        let shortfallText = String(
+            format: "%.2f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            shortfall
+        )
+        return "Not enough disk space to start Android: \(output[availableRange]) MB is available and \(output[requiredRange]) MB is needed for userdata. Free at least \(shortfallText) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+    }
+}
+
 /// Incremental scanner for the emulator process output.  `RunningProcess`
 /// exposes bounded snapshots rather than a stream, so the cursor retains only
 /// the current incomplete line and advances each stream independently.  That
@@ -877,6 +958,12 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("A MeoMeoPlayer emulator process for this device is still running; stop it before preparing")
         }
         let paths = paths(for: instance)
+
+        // The upstream emulator raises API-24+/Play Store userdata to a
+        // 6 GiB first-boot floor. Reject a smaller requested value before any
+        // AVD directory or config file is created instead of letting the
+        // child silently rewrite the config and fail later on free space.
+        try validateDataPartitionRequest(instance: instance, image: image)
 
         try FileManager.default.createDirectory(at: paths.avdHome, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: paths.userHome, withIntermediateDirectories: true)
@@ -1951,6 +2038,7 @@ public final class AndroidRuntime: ObservableObject {
               prepared.image == image else {
             throw OrbitError.message("The prepared Android runtime binding does not match the requested SDK or system image")
         }
+        try validateDataPartitionRequest(instance: instance, image: image)
         if let requested = distribution,
            prepared.distributionIdentity != requested {
             throw OrbitError.message("The prepared Android distribution does not match the requested release")
@@ -1958,6 +2046,7 @@ public final class AndroidRuntime: ObservableObject {
         if distribution == nil, prepared.distributionIdentity != nil {
             throw OrbitError.message("The prepared managed Android distribution must be supplied to start")
         }
+        try validateAvailableDataPartitionSpace(instance: instance, prepared: prepared)
         let effectiveEngineIdentity = engineIdentity ?? prepared.engineIdentity
         if let requested = engineIdentity,
            let existing = prepared.engineIdentity,
@@ -2036,6 +2125,9 @@ public final class AndroidRuntime: ObservableObject {
             let result = await process.result()
             writeLog(result, to: prepared.logURL)
             await stopADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
+            if let message = AndroidRuntimeStoragePolicy.startupFailureMessage(from: result.text) {
+                throw OrbitError.message(message)
+            }
             throw OrbitError.message("Android emulator exited during launch (\(result.status)): \(result.text)")
         }
 
@@ -2187,6 +2279,14 @@ public final class AndroidRuntime: ObservableObject {
                     )
                     throw OrbitError.message(message)
                 }
+                if let message = AndroidRuntimeStoragePolicy.startupFailureMessage(from: result.text) {
+                    let userMessage = await teardownStartupStorageFailure(
+                        session: session,
+                        sdk: sdk,
+                        message: message
+                    )
+                    throw OrbitError.message(userMessage)
+                }
                 // `stop` still owns and removes the exact published session
                 // record even when the child has already exited. This keeps
                 // the ADB server, lease, metadata, and private netsim cleanup
@@ -2275,6 +2375,29 @@ public final class AndroidRuntime: ObservableObject {
                 try? handle.write(contentsOf: evidenceData)
                 try? handle.close()
             }
+        }
+        if let cleanupMessage {
+            return "\(message) Cleanup could not be fully verified: \(cleanupMessage)"
+        }
+        return message
+    }
+
+    private func teardownStartupStorageFailure(
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        message: String
+    ) async -> String {
+        lastStartupFailureMessages[session.deviceID] = message
+        let cleanupMessage: String?
+        do {
+            try await stop(
+                session: session,
+                sdk: sdk,
+                gracefulShutdownTimeout: Self.startupRendererShutdownTimeout
+            )
+            cleanupMessage = nil
+        } catch {
+            cleanupMessage = error.localizedDescription
         }
         if let cleanupMessage {
             return "\(message) Cleanup could not be fully verified: \(cleanupMessage)"
@@ -3544,6 +3667,79 @@ public final class AndroidRuntime: ObservableObject {
     private func hasUserData(in avdDirectory: URL) -> Bool {
         let names = ["userdata-qemu.img", "userdata-qemu.img.qcow2", "snapshots"]
         return names.contains { FileManager.default.fileExists(atPath: avdDirectory.appendingPathComponent($0).path) }
+    }
+
+    private func validateDataPartitionRequest(
+        instance: DeviceInstance,
+        image: AndroidSystemImage
+    ) throws {
+        guard let minimum = AndroidRuntimeStoragePolicy.minimumDataPartitionGB(
+            apiLevel: image.apiLevel,
+            imagePackage: image.package,
+            imageVariant: image.variant
+        ) else { return }
+        guard instance.configuration.diskGB >= minimum else {
+            throw OrbitError.message(
+                AndroidRuntimeStoragePolicy.unsupportedRequestMessage(
+                    requestedGB: instance.configuration.diskGB,
+                    minimumGB: minimum
+                )
+            )
+        }
+    }
+
+    /// Match the emulator's first-boot check before starting ADB or QEMU.
+    /// Existing userdata is handled by the emulator's resize path, so the
+    /// free-space reservation is needed only when a new userdata image will be
+    /// created. The same requested partition size is written to config.ini;
+    /// no host-side clamping is performed.
+    private func validateAvailableDataPartitionSpace(
+        instance: DeviceInstance,
+        prepared: PreparedDevice
+    ) throws {
+        guard !hasUserData(in: prepared.avdDirectory) else { return }
+        let requiredBytes = AndroidRuntimeStoragePolicy.requiredFreeBytes(
+            dataPartitionGB: instance.configuration.diskGB
+        )
+        guard requiredBytes > 0 else { return }
+
+        var volumeURL = prepared.avdDirectory.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: volumeURL.path) {
+            let parent = volumeURL.deletingLastPathComponent()
+            guard parent.path != volumeURL.path else {
+                throw OrbitError.message("Could not verify free disk space before starting Android. Open Runtime Log for details, then try again.")
+            }
+            volumeURL = parent
+        }
+
+        let values: URLResourceValues
+        do {
+            values = try volumeURL.resourceValues(
+                forKeys: [
+                    .volumeAvailableCapacityKey,
+                    .volumeAvailableCapacityForImportantUsageKey,
+                ]
+            )
+        } catch {
+            throw OrbitError.message("Could not verify free disk space before starting Android. Open Runtime Log for details, then try again.")
+        }
+
+        // `volumeAvailableCapacity` is the closest Foundation equivalent to
+        // the emulator's pathFreeSpace() check. Important-usage capacity is a
+        // safe fallback for volumes that do not publish the general value.
+        let availableBytes = values.volumeAvailableCapacity.flatMap { $0 >= 0 ? UInt64($0) : nil }
+            ?? values.volumeAvailableCapacityForImportantUsage.flatMap { $0 >= 0 ? UInt64($0) : nil }
+        guard let availableBytes else {
+            throw OrbitError.message("Could not verify free disk space before starting Android. Open Runtime Log for details, then try again.")
+        }
+        guard availableBytes < requiredBytes else { return }
+
+        let available = AndroidRuntimeStoragePolicy.formattedMB(availableBytes)
+        let required = AndroidRuntimeStoragePolicy.formattedMB(requiredBytes)
+        let shortfall = AndroidRuntimeStoragePolicy.formattedMB(requiredBytes - availableBytes)
+        throw OrbitError.message(
+            "Not enough disk space to start Android: \(available) MB is available and \(required) MB is needed for userdata. Free at least \(shortfall) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+        )
     }
 
     private func imagePath(from config: String) -> String? {

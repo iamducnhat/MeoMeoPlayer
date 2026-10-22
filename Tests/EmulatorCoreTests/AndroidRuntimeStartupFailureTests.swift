@@ -4,6 +4,31 @@ import EmulatorCore
 import XCTest
 
 final class AndroidRuntimeStartupFailureTests: XCTestCase {
+    func testUserdataSpaceFatalProducesShortMessageWithoutRawHeader() {
+        let output = """
+        INFO | Checking: hasSufficientDiskSpace
+        INFO |   Ok: Disk space requirements to run avd are met
+        FATAL | Not enough space to create userdata partition. Available: 5466.54 MB at /tmp/device.avd, need 7372.80 MB.
+        """
+
+        let message = AndroidRuntimeStoragePolicy.startupFailureMessage(from: output)
+
+        XCTAssertEqual(
+            message,
+            "Not enough disk space to start Android: 5466.54 MB is available and 7372.80 MB is needed for userdata. Free at least 1906.26 MB, then try again. Your Android data is intact. Open Runtime Log for details."
+        )
+        XCTAssertFalse(message?.contains("FATAL") == true)
+        XCTAssertFalse(message?.contains("/tmp/device.avd") == true)
+    }
+
+    func testUserdataSpaceParserIgnoresUnrelatedOutput() {
+        XCTAssertNil(
+            AndroidRuntimeStoragePolicy.startupFailureMessage(
+                from: "ERROR | renderer telemetry is unavailable\nINFO | graphics adapter ready\n"
+            )
+        )
+    }
+
     func testRendererFatalMarkerProducesPlainActionableMessageAndKeepsRawContext() {
         let output = ProcessResult(
             stdout: Data(
