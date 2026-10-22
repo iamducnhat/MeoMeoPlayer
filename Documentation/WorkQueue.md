@@ -261,6 +261,18 @@ was removed and its absence verified. This reproduces a blur-output defect
 inside RenderEngine before SurfaceFlinger posting and native capture, while
 leaving shader, uniform, temporary-target and backend causes unresolved.
 
+A separate strict diagnostic was then built from the pinned AOSP source and
+actually run on host008/new0021. All eight cases executed without skips:
+radius 6 passed for both Kawase algorithms and both color/buffer sources;
+radius 51 failed for all four combinations with a sharp red/green boundary.
+PID-scoped logs again confirmed Ganesh and ANGLE Metal. This narrows the
+isolated failure to the large-radius temporary-image path rather than all
+blur sampling. It does not establish that live Quick Settings is correct.
+The isolated binary/XML were removed from the guest after collecting the
+result. An opt-in backend trace is being prepared to inspect actual uniforms,
+texture bindings and target dimensions without changing GL state or adding
+production CPU readback.
+
 Source repairs now include Home 0.9.3, Root 0.5.4 and status-bar geometry in dp
 instead of font-scaled sp. Home's grid capacity is based on touch targets,
 so large labels no longer reduce a sufficiently wide Home from five columns
@@ -269,6 +281,16 @@ Platform-signed rendered reruns remain required. The first combined AOSP
 attempt compiled successfully but failed post-build validation because its
 Home version contract still expected 0.9.2; that attempt is retained and the
 contract has been updated for the retry.
+
+The retry `38e449a0-bce5-403e-ad6d-e9cc8ed486f7` subsequently completed the
+build and offline export validation. Its verified system image hash is
+`1094db6071a47084d1766e60f889b85743e20980ddbe8165aea1bc38176e5bc5`;
+the frozen export contains platform-signed Home 0.9.3 and Root 0.5.4.
+That export has not yet passed boot or visual acceptance. The live 0.9.3
+upgrade kept five Home columns at 640 DPI/font scale 2, but Root 0.5.4 still
+pushed its switch and app search out of the first viewport. Root 0.5.5 now
+has a source/local-build repair for that layout; platform signing and an
+actual rendered rerun remain required.
 
 ## INPUT-003 — Game controls and editable key maps
 
@@ -317,6 +339,15 @@ profile transition atomically. The focused planner/coordinator rerun passed
 32 tests. These repairs and the cached-preview pin change await the host006
 build and actual input-event checks; the earlier host005 binary lacks them.
 
+Host008 opened the editor directly as a native sheet and refreshed its
+authenticated static preview twice without Android input. Actual keyboard
+testing exposed a separate failure: typing `w` changed the text field but
+did not update the control binding; Tab cleared it and Apply remained
+disabled. Cancel/Escape reset the draft without dismissing the sheet.
+These are open runtime findings, with before/empty/invalid/focus captures
+retained. The next editor revision must repair native key capture and sheet
+cancellation before real Android input-event acceptance.
+
 ## WINDOW-004 — Resize the player to its Android canvas
 
 - Status: **In implementation; requested 22 October 2026**.
@@ -347,6 +378,13 @@ the window frame around measured chrome. An isolated geometry calculation
 and the static policy check pass. Actual after-patch resize, native zoom,
 fullscreen, error-state and keyboard checks await host006; the earlier
 runtime gutter is not accepted as the requested result.
+
+Host008's actual window changed the failure to top/bottom gutters. Review
+then confirmed that AppKit's screen-coordinate content rectangle had been
+compared directly with its window-coordinate content-layout rectangle.
+Commit `498d729` normalizes those coordinates, with 12 geometry tests passing.
+The corrected runtime still requires actual measurements, both resize axes,
+native zoom, fullscreen return and error-state acceptance.
 
 A separate actual portrait check found another display boundary. Android's
 logical display and ADB PNG became 900×1600 at rotation 1, while an
