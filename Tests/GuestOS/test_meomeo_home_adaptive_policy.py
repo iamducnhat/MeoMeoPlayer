@@ -42,9 +42,9 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
 
     def test_accessibility_labels_are_measured_multiline_text_views(self) -> None:
         self.assertRegex(self.source, r"LAUNCHER_LABEL_MAX_LINES\s*=\s*2")
-        self.assertEqual(
+        self.assertGreaterEqual(
             self.source.count("setMaxLines(LAUNCHER_LABEL_MAX_LINES)"),
-            2,
+            3,
         )
         self.assertIn("text.setIncludeFontPadding(true)", self.source)
         self.assertIn("ViewGroup.LayoutParams.WRAP_CONTENT", self.source)
@@ -69,6 +69,35 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         )
         for marker in forbidden:
             self.assertNotIn(marker, self.source)
+
+    def test_compact_home_uses_one_scroll_flow_for_all_reachable_controls(self) -> None:
+        self.assertIn("private ScrollView compactHomeScroll", self.source)
+        self.assertIn("private boolean compactHomeUsesScrollContent()", self.source)
+        self.assertIn("buildCompactHomeScroll(root)", self.source)
+        self.assertIn("appsGrid.setNestedScrollingEnabled(!compactHomeScrollable)", self.source)
+        self.assertIn("refreshCompactHomeGridHeight()", self.source)
+        self.assertIn("if (compactHomeScrollable || appsGrid == null", self.source)
+
+        # The 400 x 225dp high-density case cannot display every required
+        # Home surface as fixed siblings. The compact policy must therefore
+        # opt into a scroll flow instead of accepting a clipped first row.
+        required_compact_dp = 66 + 12 + 76 + 24 + 56 + 12 + 8 + 24
+        self.assertGreater(required_compact_dp, 225)
+        self.assertIn("heightDp <= requiredDp", self.source)
+
+    def test_compact_flow_order_is_search_grid_then_home_dock(self) -> None:
+        search = self.source.index("compactHomeContent.addView(compactSearchSlot")
+        grid = self.source.index("compactHomeContent.addView(appsGrid")
+        dock = self.source.index("compactHomeContent.addView(compactDockSlot")
+        self.assertLess(search, grid)
+        self.assertLess(grid, dock)
+        self.assertIn("outer Home ScrollView owns the vertical gesture", self.source)
+        self.assertIn("regular-height composition keeps its existing fixed", self.readme)
+
+    def test_compact_home_preserves_outer_scroll_position_across_recreation(self) -> None:
+        self.assertIn('STATE_HOME_SCROLL_Y = "meomeo.home.scroll_y"', self.source)
+        self.assertIn("outState.putInt(STATE_HOME_SCROLL_Y", self.source)
+        self.assertIn("compactHomeScroll.scrollTo(0, restoreScrollY)", self.source)
 
 
 if __name__ == "__main__":

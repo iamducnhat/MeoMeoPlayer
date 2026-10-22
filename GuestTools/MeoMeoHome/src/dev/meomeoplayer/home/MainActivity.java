@@ -62,6 +62,7 @@ import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -98,6 +99,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_DRAWER_OPEN = "meomeo.home.drawer_open";
     private static final String STATE_HOME_POSITION = "meomeo.home.position";
     private static final String STATE_HOME_TOP = "meomeo.home.top";
+    private static final String STATE_HOME_SCROLL_Y = "meomeo.home.scroll_y";
     private static final int UNKNOWN_WALLPAPER_ID = Integer.MIN_VALUE;
 
     private static final int ICON_NONE = 0;
@@ -138,6 +140,13 @@ public final class MainActivity extends Activity {
     private AppsAdapter appsAdapter;
     private GridView appsGrid;
     private FrameLayout.LayoutParams appsGridLayout;
+    private LinearLayout.LayoutParams compactGridLayout;
+    private ScrollView compactHomeScroll;
+    private LinearLayout compactHomeContent;
+    private FrameLayout compactSearchSlot;
+    private FrameLayout compactDockSlot;
+    private boolean compactHomeScrollable;
+    private int lastCompactGridHeight = -1;
     private LinearLayout favoriteDock;
     private FrameLayout.LayoutParams favoriteDockLayout;
     private WallpaperFrostedChromeView frostedFavoriteDock;
@@ -169,6 +178,7 @@ public final class MainActivity extends Activity {
     private int lastGridBottomMargin;
     private int pendingHomePosition;
     private int pendingHomeTop;
+    private int pendingHomeScrollY;
     private boolean pendingHomeRestore;
     private boolean darkTheme;
     private int onSurfaceColor;
@@ -325,6 +335,9 @@ public final class MainActivity extends Activity {
             View firstChild = appsGrid.getChildAt(0);
             outState.putInt(STATE_HOME_TOP, firstChild == null ? 0 : firstChild.getTop());
         }
+        if (compactHomeScroll != null) {
+            outState.putInt(STATE_HOME_SCROLL_Y, Math.max(0, compactHomeScroll.getScrollY()));
+        }
     }
 
     @Override
@@ -366,6 +379,7 @@ public final class MainActivity extends Activity {
         int homeFirstPosition = appsGrid == null ? 0 : appsGrid.getFirstVisiblePosition();
         View homeFirstChild = appsGrid == null ? null : appsGrid.getChildAt(0);
         int homeFirstTop = homeFirstChild == null ? 0 : homeFirstChild.getTop();
+        int homeScrollY = compactHomeScroll == null ? 0 : compactHomeScroll.getScrollY();
         int drawerFirstPosition = drawerGrid == null ? 0 : drawerGrid.getFirstVisiblePosition();
         View drawerFirstChild = drawerGrid == null ? null : drawerGrid.getChildAt(0);
         int drawerFirstTop = drawerFirstChild == null ? 0 : drawerFirstChild.getTop();
@@ -388,6 +402,10 @@ public final class MainActivity extends Activity {
         final int restoreTop = homeFirstTop;
         if (appsGrid != null && restorePosition > 0) {
             appsGrid.post(() -> appsGrid.setSelectionFromTop(restorePosition, restoreTop));
+        }
+        final int restoreScrollY = homeScrollY;
+        if (compactHomeScroll != null && restoreScrollY > 0) {
+            compactHomeScroll.post(() -> compactHomeScroll.scrollTo(0, restoreScrollY));
         }
         final int restoreDrawerPosition = drawerFirstPosition;
         final int restoreDrawerTop = drawerFirstTop;
@@ -457,8 +475,17 @@ public final class MainActivity extends Activity {
         pendingHomePosition = Math.max(0,
                 savedInstanceState.getInt(STATE_HOME_POSITION, 0));
         pendingHomeTop = savedInstanceState.getInt(STATE_HOME_TOP, 0);
+        pendingHomeScrollY = Math.max(0,
+                savedInstanceState.getInt(STATE_HOME_SCROLL_Y, 0));
         pendingHomeRestore = pendingHomePosition > 0;
         restorePendingHomePosition();
+        if (compactHomeScroll != null && pendingHomeScrollY > 0) {
+            final int restoreScrollY = pendingHomeScrollY;
+            compactHomeScroll.post(() -> {
+                compactHomeScroll.scrollTo(0, restoreScrollY);
+                pendingHomeScrollY = 0;
+            });
+        }
     }
 
     @Override
@@ -914,8 +941,15 @@ public final class MainActivity extends Activity {
         // protected grid viewport for the new root and fixed-control bounds.
         lastGridBottomPadding = -1;
         lastGridBottomMargin = -1;
+        lastCompactGridHeight = -1;
         systemBottomInset = 0;
         imeBottomInset = 0;
+        compactHomeScrollable = compactHomeUsesScrollContent();
+        compactGridLayout = null;
+        compactHomeScroll = null;
+        compactHomeContent = null;
+        compactSearchSlot = null;
+        compactDockSlot = null;
         final FrameLayout root = new FrameLayout(this);
         Drawable wallpaper = loadWallpaper();
         root.setBackground(new WallpaperBackdropDrawable(
@@ -963,6 +997,13 @@ public final class MainActivity extends Activity {
         appsGrid.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         appsGrid.setSelector(android.R.color.transparent);
         appsGrid.setVerticalScrollBarEnabled(false);
+        appsGrid.setNestedScrollingEnabled(!compactHomeScrollable);
+        if (compactHomeScrollable) {
+            // The outer Home ScrollView owns the vertical gesture in the
+            // overflow layout. The GridView remains a real clickable adapter
+            // surface, but it is measured to its full row content below.
+            appsGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
         appsGrid.setFocusable(true);
         appsAdapter = new AppsAdapter(this);
         appsGrid.setAdapter(appsAdapter);
@@ -971,10 +1012,14 @@ public final class MainActivity extends Activity {
             openHomeSettingsPopup();
             return true;
         });
-        appsGridLayout = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        appsGridLayout.gravity = Gravity.TOP | Gravity.START;
-        root.addView(appsGrid, appsGridLayout);
+        if (!compactHomeScrollable) {
+            appsGridLayout = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            appsGridLayout.gravity = Gravity.TOP | Gravity.START;
+            root.addView(appsGrid, appsGridLayout);
+        } else {
+            appsGridLayout = null;
+        }
         gridBaseTopPadding = dp(homeGridTopPaddingDp());
 
         homeGestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -996,7 +1041,7 @@ public final class MainActivity extends Activity {
             }
         });
         appsGrid.setOnTouchListener((view, event) -> {
-            if (homeGestureDetector != null) {
+            if (!compactHomeScrollable && homeGestureDetector != null) {
                 homeGestureDetector.onTouchEvent(event);
             }
             // Let GridView keep ownership of taps, keyboard focus, and the
@@ -1015,23 +1060,30 @@ public final class MainActivity extends Activity {
                 withAlpha(surfaceContainerColor, 72),
                 withAlpha(Color.WHITE, darkTheme ? 76 : 112),
                 dp(28));
-        root.addView(frostedFavoriteDock, frostedPlaceholderLayout());
-        root.addView(favoriteDock, favoriteDockLayout);
-        bindFrostedToControl(favoriteDock, frostedFavoriteDock);
 
         searchPill = buildSearchPill();
         searchPillLayout = new FrameLayout.LayoutParams(
-                dp(172), dp(50), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        searchPillLayout.bottomMargin = dp(106);
+                dp(172), dp(50), compactHomeScrollable
+                        ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                        : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        searchPillLayout.topMargin = compactHomeScrollable ? dp(8) : 0;
+        searchPillLayout.bottomMargin = compactHomeScrollable ? 0 : dp(106);
         frostedSearchPill = buildFrostedChrome(
                 wallpaper,
                 darkTheme ? Color.rgb(65, 61, 72) : Color.rgb(226, 220, 231),
                 withAlpha(surfaceContainerHighColor, 68),
                 withAlpha(Color.WHITE, darkTheme ? 76 : 112),
                 dp(25));
-        root.addView(frostedSearchPill, frostedPlaceholderLayout());
-        root.addView(searchPill, searchPillLayout);
-        bindFrostedToControl(searchPill, frostedSearchPill);
+        if (!compactHomeScrollable) {
+            root.addView(frostedFavoriteDock, frostedPlaceholderLayout());
+            root.addView(favoriteDock, favoriteDockLayout);
+            bindFrostedToControl(favoriteDock, frostedFavoriteDock);
+            root.addView(frostedSearchPill, frostedPlaceholderLayout());
+            root.addView(searchPill, searchPillLayout);
+            bindFrostedToControl(searchPill, frostedSearchPill);
+        } else {
+            buildCompactHomeScroll(root);
+        }
 
         searchOverlayLayout = searchOverlayParams();
         root.addView(buildSearchOverlay(), searchOverlayLayout);
@@ -1066,16 +1118,28 @@ public final class MainActivity extends Activity {
             int bottomInset = safeInsets[3];
             systemBottomInset = bottomInset;
             gridBaseTopPadding = dp(homeGridTopPaddingDp()) + wallpaperInsetTop;
-            appsGrid.setPadding(dp(24) + leftInset,
-                    dp(homeGridTopPaddingDp()) + wallpaperInsetTop,
-                    dp(24) + rightInset, dp(24));
-            if (favoriteDockLayout != null && favoriteDock != null) {
-                favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp()) + bottomInset;
-                favoriteDock.setLayoutParams(favoriteDockLayout);
-            }
-            if (searchPillLayout != null && searchPill != null) {
-                searchPillLayout.bottomMargin = dp(104) + bottomInset;
-                searchPill.setLayoutParams(searchPillLayout);
+            if (compactHomeScrollable) {
+                // The compact flow owns its vertical geometry. Insets belong
+                // to the outer scroll surface so Search, every grid row, and
+                // the dock remain in one coordinate system.
+                if (compactHomeScroll != null) {
+                    compactHomeScroll.setPadding(leftInset, wallpaperInsetTop,
+                            rightInset, bottomInset);
+                }
+                appsGrid.setPadding(dp(24), dp(homeGridTopPaddingDp()),
+                        dp(24), dp(24));
+            } else {
+                appsGrid.setPadding(dp(24) + leftInset,
+                        dp(homeGridTopPaddingDp()) + wallpaperInsetTop,
+                        dp(24) + rightInset, dp(24));
+                if (favoriteDockLayout != null && favoriteDock != null) {
+                    favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp()) + bottomInset;
+                    favoriteDock.setLayoutParams(favoriteDockLayout);
+                }
+                if (searchPillLayout != null && searchPill != null) {
+                    searchPillLayout.bottomMargin = dp(104) + bottomInset;
+                    searchPill.setLayoutParams(searchPillLayout);
+                }
             }
             imeBottomInset = imeBottomInset(insets);
             if (searchOverlayLayout != null && searchOverlay != null) {
@@ -1094,6 +1158,7 @@ public final class MainActivity extends Activity {
         });
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             refreshAdaptiveColumns(root);
+            refreshCompactHomeGridHeight();
             refreshDrawerChrome();
             refreshGridProtection(root);
         });
@@ -1102,12 +1167,176 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * Builds the overflow Home as one native vertical scroll surface. A
+     * 400 x 225dp guest cannot display the Search affordance, one complete
+     * five-column cell row, and the Home-only dock as fixed siblings. Keeping
+     * the three controls in one flow makes each one reachable and prevents a
+     * GridView viewport from clipping the label halfway through a row.
+     */
+    private void buildCompactHomeScroll(FrameLayout root) {
+        compactHomeScroll = new ScrollView(this);
+        compactHomeScroll.setFillViewport(true);
+        compactHomeScroll.setClipToPadding(false);
+        compactHomeScroll.setVerticalScrollBarEnabled(false);
+        compactHomeScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        compactHomeScroll.setFocusable(false);
+        compactHomeScroll.setOnScrollChangeListener((view, scrollX, scrollY,
+                oldScrollX, oldScrollY) -> {
+            if (frostedSearchPill != null) {
+                frostedSearchPill.invalidate();
+            }
+            if (frostedFavoriteDock != null) {
+                frostedFavoriteDock.invalidate();
+            }
+        });
+
+        compactHomeContent = new LinearLayout(this);
+        compactHomeContent.setOrientation(LinearLayout.VERTICAL);
+        compactHomeContent.setGravity(Gravity.CENTER_HORIZONTAL);
+        compactHomeContent.setPadding(0, 0, 0, dp(8));
+
+        compactSearchSlot = new FrameLayout(this);
+        compactSearchSlot.setClipChildren(false);
+        compactSearchSlot.addView(frostedSearchPill, frostedPlaceholderLayout());
+        compactSearchSlot.addView(searchPill, searchPillLayout);
+        compactHomeContent.addView(compactSearchSlot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
+
+        compactGridLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, compactHomeGridHeightPx());
+        compactHomeContent.addView(appsGrid, compactGridLayout);
+
+        compactDockSlot = new FrameLayout(this);
+        compactDockSlot.setClipChildren(false);
+        compactDockSlot.addView(frostedFavoriteDock, frostedPlaceholderLayout());
+        compactDockSlot.addView(favoriteDock, favoriteDockLayout);
+        int dockFlowHeight = dockHeightDp() + dockBottomMarginDp() + 8;
+        compactHomeContent.addView(compactDockSlot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(dockFlowHeight)));
+
+        compactHomeScroll.addView(compactHomeContent, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP | Gravity.START);
+        root.addView(compactHomeScroll, scrollParams);
+        bindFrostedToControl(searchPill, frostedSearchPill);
+        bindFrostedToControl(favoriteDock, frostedFavoriteDock);
+    }
+
+    /**
+     * Returns true only for a short logical viewport where the fixed desktop
+     * composition cannot show Search, one complete app row, and the dock.
+     * The estimate includes the platform status-bar space and the measured
+     * scaled label line box; it never changes density or font scale.
+     */
+    private boolean compactHomeUsesScrollContent() {
+        float heightDp = currentWindowHeightDp();
+        if (heightDp <= 0f || heightDp >= 360f) {
+            return false;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            return false;
+        }
+        float rowHeightDp = measuredLauncherTileHeightPx() / density;
+        float requiredDp = 66f
+                + homeGridTopPaddingDp()
+                + rowHeightDp
+                + 24f
+                + dockHeightDp()
+                + dockBottomMarginDp()
+                + 8f
+                + statusBarInsetEstimateDp();
+        return heightDp <= requiredDp;
+    }
+
+    private int statusBarInsetEstimateDp() {
+        int resourceId = getResources().getIdentifier(
+                "status_bar_height", "dimen", "android");
+        if (resourceId != 0) {
+            try {
+                float density = getResources().getDisplayMetrics().density;
+                if (density > 0f) {
+                    return Math.max(0, Math.round(
+                            getResources().getDimension(resourceId) / density));
+                }
+            } catch (RuntimeException ignored) {
+                // Use the platform's conventional compact status-bar estimate.
+            }
+        }
+        return 24;
+    }
+
+    /**
+     * Measures the same two-line label contract used by AppsAdapter. The
+     * result is used only to size the outer compact flow; TextView remains the
+     * authority for the actual glyph metrics and wrapping.
+     */
+    private int measuredLauncherTileHeightPx() {
+        float density = getResources().getDisplayMetrics().density;
+        int widthPx = density > 0f
+                ? Math.round(currentWindowWidthDp() * density)
+                : dp(400);
+        int availableWidth = Math.max(0, widthPx - dp(48));
+        int columnWidth = Math.max(dp(48),
+                (availableWidth - dp(8) * (HOME_GRID_COLUMNS - 1)) / HOME_GRID_COLUMNS);
+        int horizontalPadding = dp(ultraCompactLauncher() ? 2 : 4);
+        int labelWidth = Math.max(dp(48), columnWidth - horizontalPadding * 2);
+        TextView sample = label("Google Play Store", labelTextSizeSp(), onSurfaceColor);
+        sample.setIncludeFontPadding(true);
+        sample.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
+        sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sample.measure(
+                View.MeasureSpec.makeMeasureSpec(labelWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int verticalPadding = dp(ultraCompactLauncher() ? 1 : 3) * 2;
+        int labelTopMargin = dp(ultraCompactLauncher() ? 1 : 3);
+        int measured = dp(launcherIconDp()) + labelTopMargin
+                + sample.getMeasuredHeight() + verticalPadding;
+        return Math.max(dp(launcherTileHeightDp()), measured);
+    }
+
+    private int compactHomeGridHeightPx() {
+        int columns = appsGrid == null
+                ? HOME_GRID_COLUMNS : Math.max(1, appsGrid.getNumColumns());
+        int rows = Math.max(1, (visibleApps.size() + columns - 1) / columns);
+        int rowHeight = measuredLauncherTileHeightPx();
+        if (appsGrid != null) {
+            for (int index = 0; index < appsGrid.getChildCount(); index++) {
+                View child = appsGrid.getChildAt(index);
+                if (child != null) {
+                    rowHeight = Math.max(rowHeight, child.getHeight());
+                }
+            }
+        }
+        int spacing = dp(ultraCompactLauncher() ? 8 : 16);
+        int top = appsGrid == null ? dp(homeGridTopPaddingDp())
+                : appsGrid.getPaddingTop();
+        int bottom = appsGrid == null ? dp(24) : appsGrid.getPaddingBottom();
+        return top + rows * rowHeight + Math.max(0, rows - 1) * spacing + bottom;
+    }
+
+    private void refreshCompactHomeGridHeight() {
+        if (!compactHomeScrollable || compactGridLayout == null || appsGrid == null) {
+            return;
+        }
+        int height = compactHomeGridHeightPx();
+        if (height == lastCompactGridHeight) {
+            return;
+        }
+        lastCompactGridHeight = height;
+        compactGridLayout.height = height;
+        appsGrid.setLayoutParams(compactGridLayout);
+    }
+
+    /**
      * The display may be a 300dp-high landscape guest, a 600dp-high guest, or
      * have a user font scale above 1.0. Derive the protected grid tail from
      * the actual dock/search positions instead of assuming one screen size.
      */
     private void refreshGridProtection(View root) {
-        if (appsGrid == null || root == null || root.getHeight() <= 0) {
+        if (compactHomeScrollable || appsGrid == null || root == null || root.getHeight() <= 0) {
             return;
         }
         int rootHeight = root.getHeight();
@@ -1131,10 +1360,12 @@ public final class MainActivity extends Activity {
                 ? Math.max(0, rootHeight - protectedBottom)
                 : 0;
 
-        // Keep this bound strict. A previous minimum-height clamp could make
-        // the grid extend underneath fixed controls on an exceptionally short
-        // guest. A partial row is preferable: GridView can scroll it when the
-        // viewport grows, while clipping guarantees no overlap.
+        // Keep this bound strict for the regular fixed-control composition. A
+        // previous minimum-height clamp could make the grid extend underneath
+        // fixed controls on an exceptionally short guest. The compact flow
+        // returns above and gives the complete grid to its outer ScrollView;
+        // here a partial row is preferable to overlap because GridView can
+        // scroll it when the viewport grows.
         int bottomMargin = desiredBottomMargin;
         int gridHeight = Math.max(0, rootHeight - bottomMargin);
         int topPadding = Math.min(gridBaseTopPadding,
@@ -1898,6 +2129,11 @@ public final class MainActivity extends Activity {
         if (appsAdapter != null) {
             appsAdapter.notifyDataSetChanged();
         }
+        if (compactHomeScrollable && appsGrid != null) {
+            // The outer flow owns vertical scrolling, so its GridView child
+            // must grow whenever filtering changes the row count.
+            appsGrid.post(this::refreshCompactHomeGridHeight);
+        }
         boolean drawerVisible = searchOverlay != null
                 && searchOverlay.getVisibility() == View.VISIBLE;
         if (emptyState != null) {
@@ -2623,6 +2859,44 @@ public final class MainActivity extends Activity {
             invalidate();
         }
 
+        /**
+         * Finds the HOME content surface that owns the wallpaper drawable.
+         * Compact Home places the controls below a ScrollView, so the direct
+         * parent is only the local slot and cannot provide the wallpaper's
+         * full coordinate space.
+         */
+        private View wallpaperRoot() {
+            View current = this;
+            while (current != null) {
+                if (current.getBackground() instanceof WallpaperBackdropDrawable) {
+                    return current;
+                }
+                Object parent = current.getParent();
+                current = parent instanceof View ? (View) parent : null;
+            }
+            Object parent = getParent();
+            return parent instanceof View ? (View) parent : null;
+        }
+
+        private int[] positionIn(View ancestor) {
+            int x = 0;
+            int y = 0;
+            View current = this;
+            while (current != null && current != ancestor) {
+                x += current.getLeft();
+                y += current.getTop();
+                Object parent = current.getParent();
+                if (!(parent instanceof View)) {
+                    return new int[] {getLeft(), getTop()};
+                }
+                View parentView = (View) parent;
+                x -= parentView.getScrollX();
+                y -= parentView.getScrollY();
+                current = parentView;
+            }
+            return new int[] {x, y};
+        }
+
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -2648,14 +2922,15 @@ public final class MainActivity extends Activity {
                     || getWidth() <= 0 || getHeight() <= 0) {
                 return false;
             }
-            View parent = getParent() instanceof View ? (View) getParent() : null;
+            View parent = wallpaperRoot();
             int rootWidth = parent == null ? 0 : parent.getWidth();
             int rootHeight = parent == null ? 0 : parent.getHeight();
             if (rootWidth <= 0 || rootHeight <= 0) {
                 return false;
             }
-            int left = getLeft();
-            int top = getTop();
+            int[] position = positionIn(parent);
+            int left = position[0];
+            int top = position[1];
             long nodeWidthLong = (long) getWidth() + 2L * blurPaddingPx;
             long nodeHeightLong = (long) getHeight() + 2L * blurPaddingPx;
             // Keep the GPU display list bounded even when a future device

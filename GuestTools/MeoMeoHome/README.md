@@ -47,17 +47,25 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.4, version code
-2026102208. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.5, version code
+2026102209. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
 the tile, the first-row rhythm uses a 12dp top inset, and the Home-only dock
 is 56dp high with a 12dp bottom margin. Search remains a separate
 launchpad-style pill; it is never inserted as a sixth dock item. Labels retain
 the user's real SP/font scale, use the platform font padding, and are measured
-as two-line TextViews so the grid can scroll instead of painting text under a
-fixed control. The grid only reduces its column count when five native 48dp
-targets cannot fit the actual inset-adjusted width. This is a layout
+as two-line TextViews.
+
+When the fixed composition cannot fit Search, one complete measured grid row,
+and the Home-only dock in the current logical viewport, HOME switches to one
+outer vertical ScrollView. That flow contains the Search slot, the full-height
+five-column GridView, and the dock slot in that order. The GridView's own
+vertical scrolling is disabled in this mode, so a gesture scrolls the whole
+Home surface and cannot leave a half-painted row behind a fixed control. The
+regular-height composition keeps its existing fixed controls and protected
+GridView viewport. The grid only reduces its column count when five native
+48dp targets cannot fit the actual inset-adjusted width. This is a layout
 adaptation for the available viewport, not a forced density or font-scale
 change. Production installation still requires the platform certificate
 belonging to the managed Android image; the local build script defaults to a
