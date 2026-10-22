@@ -129,6 +129,7 @@ struct DeviceSettingsView: View {
             } header: { Text("Device") } footer: {
                 Text("This profile sets virtual hardware and saves your profile details. Android uses the MeoMeoPlayer product model shown below.")
             }
+            gpuModelForm
             Section {
                 identityField("IMEI", text: $draft.identity.imei1, valid: draft.identity.imei1.isEmpty || IdentityTools.validateIMEI(draft.identity.imei1)) {
                     draft.identity.imei1 = IdentityTools.generateIMEI(seed: Data(UUID().uuidString.utf8))
@@ -156,6 +157,121 @@ struct DeviceSettingsView: View {
                 InfoRow(title: "IMEI", value: observation.map { $0.imei.isEmpty ? "Unavailable" : $0.imei } ?? "Start the device to view", monospaced: true)
             }
         }
+    }
+
+    private var gpuModelForm: some View {
+        Section("GPU Model") {
+            Picker("GPU identity", selection: gpuModeBinding) {
+                Text("Actual Host GPU").tag(GuestGPUProfile.Mode.automatic.rawValue)
+                Text("Low").tag(GuestGPUProfile.Mode.low.rawValue)
+                Text("Medium").tag(GuestGPUProfile.Mode.medium.rawValue)
+                Text("High").tag(GuestGPUProfile.Mode.high.rawValue)
+                Text("Ultra").tag(GuestGPUProfile.Mode.ultra.rawValue)
+                Text("Custom").tag(GuestGPUProfile.Mode.custom.rawValue)
+            }
+            .accessibilityHint("Controls the GPU identity reported to OpenGL ES applications. It does not change the Mac rendering backend.")
+
+            if draft.configuration.gpuProfile.mode.requiresPreset {
+                Picker("Model", selection: gpuPresetBinding) {
+                    ForEach(GuestGPUProfile.presets(in: draft.configuration.gpuProfile.mode)) { preset in
+                        Text(preset.name).tag(preset.id)
+                    }
+                }
+                if let preset = selectedGPUProfilePreset {
+                    LabeledContent("Reports to Android") {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(preset.renderer)
+                            Text(preset.vendor)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                    }
+                }
+            } else if draft.configuration.gpuProfile.mode == .custom {
+                LabeledContent("Renderer model") {
+                    TextField("Required", text: gpuCustomRendererBinding)
+                        .labelsHidden()
+                        .frame(maxWidth: 360)
+                }
+                LabeledContent("Vendor (optional)") {
+                    TextField("Use actual host vendor", text: gpuCustomVendorBinding)
+                        .labelsHidden()
+                        .frame(maxWidth: 360)
+                }
+                LabeledContent("Reports to Android") {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(customGPUModelDisplay)
+                        Text(customGPUVendorDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.trailing)
+                    .textSelection(.enabled)
+                }
+            } else {
+                InfoRow(title: "Reports to Android", value: "Actual host GPU")
+            }
+        } footer: {
+            Text("Reports the selected GPU name to OpenGL ES apps. Rendering and available features remain Host GPU. Restart required.")
+        }
+    }
+
+    private var gpuModeBinding: Binding<String> {
+        Binding(
+            get: { draft.configuration.gpuProfile.mode.rawValue },
+            set: { rawValue in
+                guard let mode = GuestGPUProfile.Mode(rawValue: rawValue) else { return }
+                draft.configuration.gpuProfile.mode = mode
+                guard mode.requiresPreset else { return }
+                let selectedID = draft.configuration.gpuProfile.presetID
+                let selectedPreset = selectedID.flatMap(GuestGPUProfile.preset(id:))
+                guard selectedPreset?.tier != mode else { return }
+                draft.configuration.gpuProfile.presetID = GuestGPUProfile.defaultPreset(for: mode)?.id
+            }
+        )
+    }
+
+    private var gpuPresetBinding: Binding<String> {
+        Binding(
+            get: {
+                draft.configuration.gpuProfile.presetID
+                    ?? GuestGPUProfile.defaultPreset(for: draft.configuration.gpuProfile.mode)?.id
+                    ?? ""
+            },
+            set: { draft.configuration.gpuProfile.presetID = $0 }
+        )
+    }
+
+    private var selectedGPUProfilePreset: GuestGPUProfile.Preset? {
+        guard draft.configuration.gpuProfile.mode.requiresPreset,
+              let presetID = draft.configuration.gpuProfile.presetID else { return nil }
+        return GuestGPUProfile.preset(id: presetID)
+    }
+
+    private var gpuCustomRendererBinding: Binding<String> {
+        Binding(
+            get: { draft.configuration.gpuProfile.customRenderer ?? "" },
+            set: { draft.configuration.gpuProfile.customRenderer = $0 }
+        )
+    }
+
+    private var gpuCustomVendorBinding: Binding<String> {
+        Binding(
+            get: { draft.configuration.gpuProfile.customVendor ?? "" },
+            set: { draft.configuration.gpuProfile.customVendor = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var customGPUModelDisplay: String {
+        let value = draft.configuration.gpuProfile.customRenderer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? "Enter a renderer model" : value
+    }
+
+    private var customGPUVendorDisplay: String {
+        let value = draft.configuration.gpuProfile.customVendor?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? "Actual host vendor" : value
     }
 
     private func monospacedField(_ title: String, text: Binding<String>) -> some View {
