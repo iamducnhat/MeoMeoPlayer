@@ -334,8 +334,8 @@ def validate_app_resource_proof(
         },
         "root": {
             "package": "dev.meomeoplayer.root",
-            "version_code": 2026102205,
-            "version_name": "0.5.6",
+            "version_code": 2026102206,
+            "version_name": "0.5.7",
             "activity": "dev.meomeoplayer.root.MainActivity",
             "resources": {
                 "drawable/ic_root_foreground",

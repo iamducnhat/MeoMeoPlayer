@@ -22,4 +22,13 @@
         <item name="android:windowMinWidthMinor">0%</item>
         <item name="android:windowDisablePreview">true</item>
     </style>
+
+    <style name="Widget.MeomeoRoot.SearchView"
+        parent="@android:style/Widget.Material.SearchView">
+        <item name="android:queryBackground">@empty</item>
+        <item name="android:submitBackground">@empty</item>
+        <item name="android:searchIcon">@drawable/phosphor_magnifying_glass_bold</item>
+        <item name="android:searchHintIcon">@drawable/phosphor_magnifying_glass_bold</item>
+        <item name="android:closeIcon">@drawable/phosphor_x_bold</item>
+    </style>
 </resources>

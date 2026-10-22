@@ -295,10 +295,16 @@ public final class MainActivity extends Activity {
         if (stackAppHeader) menuParams.topMargin = dp(8);
         appHeader.addView(appMenu, menuParams);
         if (!denseLargeText) {
-            root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
+            root.addView(appHeader, sectionParams(compactLayout ? 14 : 24));
         }
 
-        appSearch = new SearchView(this);
+        // Keep the platform SearchView's query, focus, IME, accessibility, and
+        // clear-button behavior.  The app style removes the legacy material
+        // query/submit backgrounds and supplies the shared Phosphor glyphs;
+        // defStyleAttr=0 is intentional so the explicit defStyleRes wins over
+        // the theme's default searchViewStyle on both light and dark themes.
+        appSearch = new SearchView(this, null, 0,
+                R.style.Widget_MeomeoRoot_SearchView);
         appSearch.setIconifiedByDefault(false);
         appSearch.setQueryHint("Search apps, packages, or UIDs");
         appSearch.setSubmitButtonEnabled(false);
@@ -322,7 +328,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        LinearLayout.LayoutParams searchParams = sectionParams(dp(compactLayout ? 8 : 12));
+        LinearLayout.LayoutParams searchParams = sectionParams(compactLayout ? 8 : 12);
         // SearchView's text follows the user's font scale. Give the native
         // control enough vertical room for a two-times scale without clipping
         // the baseline or its clear/search affordances.
@@ -338,8 +344,8 @@ public final class MainActivity extends Activity {
             // switch, then the app heading.  The status explanation and
             // policy copy follow in a dedicated card so they remain readable
             // without hiding or shrinking the native controls.
-            root.addView(statusCard, sectionParams(dp(8)));
-            root.addView(appHeader, sectionParams(dp(10)));
+            root.addView(statusCard, sectionParams(8));
+            root.addView(appHeader, sectionParams(10));
         }
 
         statusDetail = text("", 12, palette.secondaryText);
@@ -366,7 +372,7 @@ public final class MainActivity extends Activity {
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
-        root.addView(appsContainer, sectionParams(dp(compactLayout ? 8 : 10)));
+        root.addView(appsContainer, sectionParams(compactLayout ? 8 : 10));
 
         LinearLayout testCard = surfaceCard();
         testCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
@@ -399,7 +405,7 @@ public final class MainActivity extends Activity {
         testOutput = text("", 13, palette.secondaryText);
         testOutput.setPaddingRelative(0, dp(12), 0, 0);
         testCard.addView(testOutput);
-        root.addView(testCard, sectionParams(dp(20)));
+        root.addView(testCard, sectionParams(20));
 
         LinearLayout notificationCard = surfaceCard();
         notificationCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
@@ -421,16 +427,17 @@ public final class MainActivity extends Activity {
         notificationButtonParams.topMargin = dp(10);
         notificationCard.addView(notificationSettings, notificationButtonParams);
         notificationRecovery = notificationCard;
-        root.addView(notificationCard, sectionParams(dp(12)));
+        root.addView(notificationCard, sectionParams(12));
         scroll.requestApplyInsets();
         return scroll;
     }
 
     private void styleSearchField() {
-        // SearchView is still the platform control, but its private child
-        // otherwise receives the old underline drawable from Theme.Material.
-        // Resolve the framework id at runtime so this remains compatible with
-        // the pinned platform without importing hidden Android APIs.
+        // Keep the text appearance tied to the runtime dynamic palette.  The
+        // resource style owns SearchView's query/submit backgrounds and icon
+        // sources; this text adjustment and the explicit icon tint preserve
+        // the product's dynamic light/dark tones without replacing the native
+        // query and IME flow.
         int searchTextId = getResources().getIdentifier(
                 "search_src_text", "id", "android");
         if (searchTextId != 0) {
@@ -450,9 +457,9 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Keep SearchView's query, clear, focus, and accessibility behavior while
-     * replacing only the framework's legacy glyphs with the shared Phosphor
-     * Bold vectors used by MeoMeoHome.
+     * SearchView exposes public drawable attributes but no public icon-tint
+     * attribute.  Keep the public style as the source of the Phosphor assets,
+     * then apply the runtime dynamic tone to the two rendered ImageViews.
      */
     private void styleSearchIcon(String frameworkIdName, String drawableName) {
         int frameworkId = getResources().getIdentifier(
@@ -561,10 +568,10 @@ public final class MainActivity extends Activity {
         return compactLayout && largeTextLayout;
     }
 
-    private LinearLayout.LayoutParams sectionParams(int topMargin) {
+    private LinearLayout.LayoutParams sectionParams(int topMarginDp) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(topMargin);
+        params.topMargin = dp(topMarginDp);
         return params;
     }
 

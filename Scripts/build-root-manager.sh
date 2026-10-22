@@ -15,8 +15,8 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
-root_version_code="${MEOMEO_ROOT_VERSION_CODE:-2026102205}"
-root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-0.5.6}"
+root_version_code="${MEOMEO_ROOT_VERSION_CODE:-2026102206}"
+root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-0.5.7}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -106,21 +106,10 @@ dex_dir="$work_dir/dex"
 gen_dir="$work_dir/generated"
 mkdir -p "$classes_dir" "$dex_dir" "$gen_dir"
 
-java_sources=()
-while IFS= read -r source_file; do
-    java_sources+=("$source_file")
-done < <(find "$source_dir/src" -type f -name '*.java' -print | sort)
-[[ "${#java_sources[@]}" -gt 0 ]] || { echo "Root manager Java sources are missing" >&2; exit 1; }
-
-javac -source 8 -target 8 -Xlint:-options -classpath "$platform_jar" \
-    -d "$classes_dir" "${java_sources[@]}"
-class_files=()
-while IFS= read -r class_file; do
-    class_files+=("$class_file")
-done < <(find "$classes_dir" -type f -name '*.class' -print)
-[[ "${#class_files[@]}" -gt 0 ]] || { echo "javac produced no class files" >&2; exit 1; }
-
-"$d8" --lib "$platform_jar" --min-api 31 --output "$dex_dir" "${class_files[@]}"
+# Link resources before compiling Java so source code can use the generated
+# application R class for public style resources.  The same linked APK is
+# populated with classes.dex below; keeping this in the existing aapt2/d8
+# pipeline avoids introducing Gradle or an external runtime dependency.
 unsigned_apk="$work_dir/unsigned.apk"
 resource_args=()
 if [[ -d "$source_dir/res" ]]; then
@@ -139,6 +128,26 @@ fi
     --java "$gen_dir" \
     -o "$unsigned_apk" \
     "${resource_args[@]}"
+
+java_sources=()
+while IFS= read -r source_file; do
+    java_sources+=("$source_file")
+done < <(find "$source_dir/src" -type f -name '*.java' -print | sort)
+[[ "${#java_sources[@]}" -gt 0 ]] || { echo "Root manager Java sources are missing" >&2; exit 1; }
+generated_sources=()
+while IFS= read -r source_file; do
+    generated_sources+=("$source_file")
+done < <(find "$gen_dir" -type f -name '*.java' -print | sort)
+
+javac -source 8 -target 8 -Xlint:-options -classpath "$platform_jar" \
+    -d "$classes_dir" "${java_sources[@]}" "${generated_sources[@]}"
+class_files=()
+while IFS= read -r class_file; do
+    class_files+=("$class_file")
+done < <(find "$classes_dir" -type f -name '*.class' -print)
+[[ "${#class_files[@]}" -gt 0 ]] || { echo "javac produced no class files" >&2; exit 1; }
+
+"$d8" --lib "$platform_jar" --min-api 31 --output "$dex_dir" "${class_files[@]}"
 (cd "$dex_dir" && zip -q -j "$unsigned_apk" classes.dex)
 aligned_apk="$work_dir/aligned.apk"
 "$zipalign" -f 4 "$unsigned_apk" "$aligned_apk"

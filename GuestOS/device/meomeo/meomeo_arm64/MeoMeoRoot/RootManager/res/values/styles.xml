@@ -31,4 +31,21 @@
         <item name="android:windowMinWidthMinor">0%</item>
         <item name="android:windowDisablePreview">true</item>
     </style>
+
+    <!--
+         SearchView remains the platform control.  The default Material
+         queryBackground is an old underline drawable; the manager already
+         supplies the rounded surface around the control, so keep the native
+         query/IME behavior while removing only that redundant layer.
+         The Phosphor resources are supplied through public SearchView
+         attributes instead of framework child IDs.
+    -->
+    <style name="Widget.MeomeoRoot.SearchView"
+        parent="@android:style/Widget.Material.Light.SearchView">
+        <item name="android:queryBackground">@empty</item>
+        <item name="android:submitBackground">@empty</item>
+        <item name="android:searchIcon">@drawable/phosphor_magnifying_glass_bold</item>
+        <item name="android:searchHintIcon">@drawable/phosphor_magnifying_glass_bold</item>
+        <item name="android:closeIcon">@drawable/phosphor_x_bold</item>
+    </style>
 </resources>
