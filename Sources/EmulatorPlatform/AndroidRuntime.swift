@@ -22,6 +22,142 @@ public struct AndroidRuntimeEngineIdentity: Codable, Equatable, Sendable {
     }
 }
 
+/// A renderer failure emitted by the emulator before Android has finished
+/// booting.  These markers are deliberately narrow: ordinary `ERROR` output
+/// and informational renderer lines must not tear down a healthy session.
+internal struct AndroidRuntimeStartupFailureEvidence: Equatable, Sendable {
+    internal enum Kind: String, Sendable {
+        case openglInitialization
+        case rendererStart
+        case rendererLibrary
+    }
+
+    internal let kind: Kind
+    /// Keep the original lines, including their case and punctuation.  The
+    /// runtime log is the complete record; this bounded copy is for the
+    /// immediate error shown to the caller and for focused tests.
+    internal let rawLines: [String]
+
+    internal var rawText: String {
+        rawLines.joined(separator: "\n")
+    }
+
+    internal var diagnostic: String {
+        switch kind {
+        case .openglInitialization:
+            return "OpenGL ES emulation could not be initialized"
+        case .rendererStart:
+            return "the Android renderer could not be started"
+        case .rendererLibrary:
+            return "the Host GPU renderer library could not be loaded"
+        }
+    }
+
+    internal var userMessage: String {
+        "Android Host GPU renderer failed during startup: \(diagnostic). MeoMeoPlayer stopped this instance without switching to software rendering. Open Runtime Log for the original renderer diagnostic."
+    }
+}
+
+/// Incremental scanner for the emulator process output.  `RunningProcess`
+/// exposes bounded snapshots rather than a stream, so the cursor retains only
+/// the current incomplete line and advances each stream independently.  That
+/// prevents an old fatal line from being rediscovered on every poll while
+/// still matching a marker split over two snapshots.
+internal struct AndroidRuntimeStartupLogCursor: Equatable, Sendable {
+    internal private(set) var stdoutOffset = 0
+    internal private(set) var stderrOffset = 0
+
+    private var stdoutPartialLine = ""
+    private var stderrPartialLine = ""
+
+    /// Keep each incremental scan bounded even if a child floods its pipe
+    /// between monitor polls. The process capture itself is bounded too.
+    private static let scanLimit = 256 * 1024
+
+    internal init() {}
+
+    internal mutating func scan(_ result: ProcessResult) -> AndroidRuntimeStartupFailureEvidence? {
+        let stdoutEvidence = Self.scan(
+            result.stdout,
+            offset: &stdoutOffset,
+            partialLine: &stdoutPartialLine
+        )
+        let stderrEvidence = Self.scan(
+            result.stderr,
+            offset: &stderrOffset,
+            partialLine: &stderrPartialLine
+        )
+        return stdoutEvidence ?? stderrEvidence
+    }
+
+    private static func scan(
+        _ data: Data,
+        offset: inout Int,
+        partialLine: inout String
+    ) -> AndroidRuntimeStartupFailureEvidence? {
+        if data.count < offset {
+            // A capture reset is not expected from RunningProcess, but
+            // treating it as a new stream is safer than using a stale offset.
+            offset = 0
+            partialLine = ""
+        }
+        guard data.count > offset else { return nil }
+
+        let delta = Data(data.dropFirst(offset))
+        offset = data.count
+        let boundedDelta = delta.count > Self.scanLimit
+            ? Data(delta.suffix(Self.scanLimit))
+            : delta
+        if delta.count > Self.scanLimit {
+            // The retained suffix cannot safely be joined to a partial line
+            // from before the bounded window.
+            partialLine = ""
+        }
+
+        let text = partialLine + String(decoding: boundedDelta, as: UTF8.self)
+        let lines = text
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
+        if text.last?.isNewline == true {
+            partialLine = ""
+        } else {
+            partialLine = lines.last ?? ""
+        }
+        return Self.detect(in: lines)
+    }
+
+    private static func detect(in lines: [String]) -> AndroidRuntimeStartupFailureEvidence? {
+        let normalized = lines.map { $0.lowercased() }
+        let marker: (Int, AndroidRuntimeStartupFailureEvidence.Kind)? = normalized.enumerated().compactMap { index, line in
+            if line.contains("could not load gfxstream backend library") &&
+                line.contains("__ztv11samplerdata") {
+                return (index, .rendererLibrary)
+            }
+            if line.contains("could not initialize opengl es emulation") {
+                return (index, .openglInitialization)
+            }
+            if line.contains("could not start renderer") {
+                return (index, .rendererStart)
+            }
+            if line.contains("could not load") &&
+                line.contains("renderer") &&
+                line.contains("__ztv11samplerdata") {
+                return (index, .rendererLibrary)
+            }
+            return nil
+        }.first
+        guard let (markerIndex, kind) = marker else { return nil }
+
+        // The emulator normally emits the dlopen cause immediately before
+        // the two summary errors. Keep a small exact context window so the
+        // raw symbol/path remains visible without returning an unbounded log.
+        let lowerBound = max(0, markerIndex - 2)
+        let upperBound = min(lines.count, markerIndex + 3)
+        let context = Array(lines[lowerBound..<upperBound])
+        return AndroidRuntimeStartupFailureEvidence(kind: kind, rawLines: context)
+    }
+}
+
 @MainActor
 public final class AndroidRuntime: ObservableObject {
     public let baseDirectory: URL
@@ -40,6 +176,16 @@ public final class AndroidRuntime: ObservableObject {
     private static let processScanOutputLimit = 8 * 1024 * 1024
     private static let processRecordOutputLimit = 64 * 1024
     private static let processInspectionTimeout: TimeInterval = 3
+    /// Renderer setup is reported on the emulator's own stdout/stderr before
+    /// Android boot completes. Observe that bounded startup window so a QEMU
+    /// process that is alive but unusable cannot hold AppModel in Booting for
+    /// the full Android boot timeout.
+    private static let startupRendererObservationTimeout: TimeInterval = 30
+    private static let startupRendererObservationPollNanoseconds: UInt64 = 100_000_000
+    /// A known renderer fatal does not need the normal 20-second graceful
+    /// shutdown window. We still use the normal lifecycle path, but bound the
+    /// orderly request before terminating the exact owned process.
+    private static let startupRendererShutdownTimeout: TimeInterval = 1
     /// Managed launchers can briefly remain the process image before they
     /// exec the package-contained QEMU binary. Resolve that transition before
     /// publishing session metadata so observers and relaunch recovery retain
@@ -77,6 +223,10 @@ public final class AndroidRuntime: ObservableObject {
     /// canonical instance.
     public private(set) var unresolvedManagedGuestUpgradeTransactions: [URL]
     public private(set) var lastProcessExitStatuses: [UUID: Int32] = [:]
+    /// The complete raw evidence remains in `emulator.log`; this bounded
+    /// message lets a host observer explain a renderer startup teardown even
+    /// when the process stayed alive long enough to outlive `start()`.
+    @Published public private(set) var lastStartupFailureMessages: [UUID: String] = [:]
 
     private var preparedDevices: [UUID: PreparedDevice] = [:]
     /// A recovered emulator has no `PreparedDevice`, but it still needs the
@@ -1787,6 +1937,7 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("The prior private netsimd cleanup has not been verified; preserve the runtime data for inspection")
         }
         lastProcessExitStatuses.removeValue(forKey: instance.id)
+        lastStartupFailureMessages.removeValue(forKey: instance.id)
         ownedNetsimDaemons.removeValue(forKey: instance.id)
         lastNetsimCleanupReports.removeValue(forKey: instance.id)
         lastNetsimCleanupErrors.removeValue(forKey: instance.id)
@@ -1965,13 +2116,35 @@ public final class AndroidRuntime: ObservableObject {
         sessionPublished = true
 
         let logURL = prepared.logURL
+        // A renderer failure can leave QEMU alive with no usable Android
+        // display. Observe the bounded early output before returning a
+        // session so callers receive the actual Host GPU diagnosis instead of
+        // waiting for AndroidStartupPolicy's ten-minute boot timeout.
+        try await observeStartupRenderer(
+            process: process,
+            session: session,
+            sdk: sdk,
+            logURL: logURL
+        )
         Task { [weak self, process] in
+            var startupCursor = AndroidRuntimeStartupLogCursor()
             var lastOutput: ProcessResult?
             while process.isRunning {
                 let output = process.outputSnapshot()
                 if output != lastOutput {
                     self?.writeLog(output, to: logURL)
                     lastOutput = output
+                }
+                if let failure = startupCursor.scan(output) {
+                    await self?.handleStartupRendererFailure(
+                        deviceID: instance.id,
+                        session: session,
+                        process: process,
+                        sdk: sdk,
+                        logURL: logURL,
+                        evidence: failure
+                    )
+                    return
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -1988,7 +2161,157 @@ public final class AndroidRuntime: ObservableObject {
         return session
     }
 
+    private func observeStartupRenderer(
+        process: RunningProcess,
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        logURL: URL
+    ) async throws {
+        var cursor = AndroidRuntimeStartupLogCursor()
+        var lastOutput: ProcessResult?
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.startupRendererObservationTimeout
+
+        while true {
+            let output = process.outputSnapshot()
+            if output != lastOutput {
+                writeLog(output, to: logURL)
+                lastOutput = output
+            }
+            if let failure = cursor.scan(output) {
+                let message = await teardownStartupRendererFailure(
+                    session: session,
+                    sdk: sdk,
+                    evidence: failure,
+                    logURL: logURL
+                )
+                throw OrbitError.message(message)
+            }
+
+            if !process.isRunning {
+                let result = await process.result()
+                writeLog(result, to: logURL)
+                if let failure = cursor.scan(result) {
+                    let message = await teardownStartupRendererFailure(
+                        session: session,
+                        sdk: sdk,
+                        evidence: failure,
+                        logURL: logURL
+                    )
+                    throw OrbitError.message(message)
+                }
+                // `stop` still owns and removes the exact published session
+                // record even when the child has already exited. This keeps
+                // the ADB server, lease, metadata, and private netsim cleanup
+                // on one lifecycle path.
+                let cleanupMessage: String?
+                do {
+                    try await stop(
+                        session: session,
+                        sdk: sdk,
+                        gracefulShutdownTimeout: Self.startupRendererShutdownTimeout
+                    )
+                    cleanupMessage = nil
+                } catch {
+                    cleanupMessage = error.localizedDescription
+                }
+                var message = "Android emulator exited during startup (status \(result.status)): \(result.text)"
+                if let cleanupMessage {
+                    message += " Cleanup could not be fully verified: \(cleanupMessage)"
+                }
+                throw OrbitError.message(message)
+            }
+
+            // A successful Host GPU launch reports the selected graphics
+            // adapter before Android boot begins. A missing adapter is not a
+            // reason to select software rendering; the bounded deadline only
+            // prevents a future emulator release with different wording from
+            // blocking launch forever.
+            if Self.startupRendererReadinessObserved(in: output) {
+                return
+            }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return }
+            try? await Task.sleep(nanoseconds: Self.startupRendererObservationPollNanoseconds)
+        }
+    }
+
+    private func handleStartupRendererFailure(
+        deviceID: UUID,
+        session: RuntimeSession,
+        process: RunningProcess,
+        sdk: SDKInstallation,
+        logURL: URL,
+        evidence: AndroidRuntimeStartupFailureEvidence
+    ) async {
+        guard activeSessions[deviceID] == session,
+              preparedDevices[deviceID]?.process === process else {
+            return
+        }
+        _ = await teardownStartupRendererFailure(
+            session: session,
+            sdk: sdk,
+            evidence: evidence,
+            logURL: logURL
+        )
+    }
+
+    @discardableResult
+    private func teardownStartupRendererFailure(
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        evidence: AndroidRuntimeStartupFailureEvidence,
+        logURL: URL? = nil
+    ) async -> String {
+        let message = evidence.userMessage
+        lastStartupFailureMessages[session.deviceID] = message
+        // Stop first because the exact lifecycle path writes the final
+        // stdout/stderr snapshot atomically. Append the bounded marker
+        // context afterward so that explicit evidence cannot be replaced by
+        // that final write.
+        let cleanupMessage: String?
+        do {
+            try await stop(
+                session: session,
+                sdk: sdk,
+                gracefulShutdownTimeout: Self.startupRendererShutdownTimeout
+            )
+            cleanupMessage = nil
+        } catch {
+            cleanupMessage = error.localizedDescription
+        }
+        if let logURL {
+            // Preserve the exact evidence even if the process exits between
+            // the monitor snapshot and the lifecycle teardown.
+            let evidenceData = Data(("\n--- startup fatal evidence ---\n" + evidence.rawText + "\n").utf8)
+            if let handle = try? FileHandle(forWritingTo: logURL) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: evidenceData)
+                try? handle.close()
+            }
+        }
+        if let cleanupMessage {
+            return "\(message) Cleanup could not be fully verified: \(cleanupMessage)"
+        }
+        return message
+    }
+
+    private static func startupRendererReadinessObserved(in result: ProcessResult) -> Bool {
+        let text = result.stdoutText + "\n" + result.stderrText
+        return text.range(of: "graphics adapter", options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
     public func stop(session: RuntimeSession, sdk: SDKInstallation) async throws {
+        try await stop(
+            session: session,
+            sdk: sdk,
+            gracefulShutdownTimeout: Self.emulatorGracefulShutdownTimeout
+        )
+    }
+
+    private func stop(
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        gracefulShutdownTimeout: TimeInterval
+    ) async throws {
         guard sessionLifecycleOperations[session.deviceID] == nil else {
             throw OrbitError.message("The runtime session is still completing a lifecycle operation")
         }
@@ -2041,7 +2364,7 @@ public final class AndroidRuntime: ObservableObject {
             // session path below.
             if !(await waitForProcessExit(
                 record.session.processID,
-                timeout: Self.emulatorGracefulShutdownTimeout
+                timeout: gracefulShutdownTimeout
             )) {
                 guard ownsSessionLifecycleOperation(session) else {
                     throw OrbitError.message("The runtime session changed during graceful shutdown")
@@ -2139,7 +2462,7 @@ public final class AndroidRuntime: ObservableObject {
         // and complete emulator service/callback cleanup involved in the
         // observed long-session exit failures.
         let result = await process.terminateAfterGracefulRequest(
-            gracefulTimeout: Self.emulatorGracefulShutdownTimeout,
+            gracefulTimeout: gracefulShutdownTimeout,
             terminateGrace: Self.processTerminationGrace
         )
         guard ownsSessionLifecycleOperation(session, process: process) else {
