@@ -738,13 +738,68 @@ Evidence is `final44-gpu0031-angle-metal-active-encoder-probe-20261022/parent-cl
 GPU0031 changed no production path and does not establish final attachment
 correctness, a blur fix, a 900-second stability pass or a 240 FPS result.
 
-## Remaining acceptance queue after GPU0031
+## GPU0032 indexed final-draw fragment-binding retry — 22 October 2026
 
-- Broaden the next isolated probe across the setup-draw guard and texture
-  binding, and capture an exact final-draw checkpoint. GPU0031's active and
-  requested transition descriptors matched, but the missing final checkpoint
-  leaves the final attachment unresolved. Keep this separate from the
-  production path and preserve the deferred nil-encoder interpretation.
+GPU0032 retried the sealed ANGLE/Metal fragment-binding candidate on session
+epoch `0969115C-820E-46AD-B88B-248E3D800D19`, engine PID `20673` and boot ID
+`36700617-b496-4e4b-a7f9-d6a7e4806b12`. The fixture remained on the Host GPU
+path and did not request software rendering. The retry targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` and completed
+one test with one failure, zero skips and a duration of **233 ms**. The final
+sample remained a sharp red/green edge (`255,0,0` and `0,255,0`), so the
+mixed-edge assertion still failed. This is a bounded correctness failure, not
+a performance result.
+
+The retry's final-draw checkpoint was observed. The encoder probe recorded
+`first=0`, `count=6`, `mode=4` and an active `160x90` attachment whose native
+descriptor was `0x7b55f0a080`. The paired fragment probe recorded an indexed
+draw with six indices, index-buffer offset `96`, a set pipeline
+(`pipeline_set=1`), and fragment texture native handle `0x7b54ed6f80`, which
+was distinct from the active attachment. The diagnostic line also reports
+`encoder=0x0` with `encoder_valid=1`; that observed deferred state is retained
+as evidence and is not an encoder-identity acceptance result.
+
+The binding replay budget was exhausted before the test. Program/texture/queue
+replay, the final texture dimensions and the GL-to-native view mapping remain
+unobserved; this checkpoint therefore does not establish full binding-chain
+acceptance. The first attempt in
+`final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/parent-radius51-metal-fragment-binding/`
+ended with exit status `255` without XML because setup was incomplete. It is
+separate from the completed retry assertion failure and is not a pixel result.
+
+The retry's reported PID `5110` is the outer shell wrapper, not the native
+test executable. A tightly bounded logcat window associates native PID `5112`
+with the test start, but no shell-exec PID proof exists. Do not cite either
+value as a verified native executable identity. Evidence for the completed
+retry is retained under
+`final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/parent-radius51-metal-fragment-binding-retry/`,
+including `metal-draw-verdict.json`, `metal-draw-lines.txt`,
+`binding-verdict.json`, `result.xml` and `pid-identity-clarification.json`.
+
+A separate candidate-only native preflight recorded five passing repeat runs
+for its own `GL_TRIANGLE_STRIP` array controls (`first=0`/`first=21`, flat and
+smooth). It verified Apple M3 Pro ANGLE Metal hardware, no observed software
+renderer and no `glFinish` call, but those array controls do not exercise the
+indexed final-draw path under investigation and are not a production-runtime
+verdict. The preflight evidence is under
+`E/native-first21-flat-repro-20261022/gpu0032-native-preflight-20261022/`.
+
+The parent issued native Stop after the retry. The clean-stop verdict at
+`2026-10-22T10:48:41.727631Z` confirms engine PID `20673` absent, the session
+removed and the canonical devices store unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+GPU0032 changed no production path and does not establish a blur fix, normal
+SystemUI blur acceptance, GL-to-native binding completeness, a 900-second
+Host GPU stability pass or a 240 FPS result.
+
+## Remaining acceptance queue after GPU0032
+
+- Run GPU0033 with filtering before the bounded replay budget is consumed,
+  then broaden the isolated probe across the setup-draw guard and texture
+  binding. GPU0032 captured an indexed final-draw checkpoint, but replay
+  exhaustion leaves the full binding chain, final texture dimensions and
+  GL-to-native view mapping unresolved. Keep this separate from the
+  production path and preserve the observed deferred nil-encoder state.
 - Identify and repair the final-blur correctness failure without enabling
   software rendering or reintroducing CPU readback into the production path.
 - Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
