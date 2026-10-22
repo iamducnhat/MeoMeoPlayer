@@ -889,19 +889,38 @@ GPU0033 changed no production path and does not establish a blur fix, normal
 SystemUI blur acceptance, 900-second stability, a 240 FPS result or complete
 runtime readiness.
 
-## GPU0034 setup-range A/B fixture prepared — 22 October 2026
+## GPU0034 setup-range A/B actual result — 22 October 2026
 
-GPU0034's upstream setup-range A/B candidate has been built and assembled as
-a fresh stopped fixture named `MeoMeo Shader QA 34`. Its managed system files
-and candidate hashes verified, with Host GPU required and software rendering
-not requested. Preparation performed no VM boot, ADB call or GUI launch, so it
-has no runtime, root, Play Store or GPU correctness result yet. The fixture and
-parent handoff are under
-`final44-gpu0034-angle-metal-original-setup-range-20261022/`, with the
-preparation receipt at
-`gpu0034-angle-metal-original-setup-range-fixture-receipt.json`.
+The prepared `MeoMeo Shader QA 34` fixture was run as a bounded Host GPU
+setup-range A/B on session epoch
+`8F1655C2-D06E-4046-B366-BE51DB9EEF97`, boot ID
+`27e06b27-d5c4-45da-a97e-d9136f7a3f6a`, engine PID `27056` and native test
+PID `3672`. The run used the Host GPU path and did not request software
+rendering. The targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` case ran once
+and failed in `0.222` seconds with one failure and zero skips: the red/green
+edge remained unmixed (`left=255,0,0`, `right=0,255,0`). The original
+vertex setup-range change alone therefore did not repair the blur correctness
+failure and is not promoted to the production path.
 
-## Remaining acceptance queue after GPU0033 retry
+The diagnostic binding log recorded the requested and active 160x90 target and
+the final-draw/fragment-probe checkpoints, but this A/B did not produce an
+accepted exact MSL result or the required native vertex-buffer/layout and
+pipeline write-mask observations. It consequently establishes no blur fix,
+normal SystemUI blur acceptance, 900-second stability, 240 FPS result or
+production readiness. The guest probe was removed after the test and no probe
+process remained. Evidence is under
+`final44-gpu0034-angle-metal-original-setup-range-20261022/parent-radius51-original-setup-range-ab/`,
+including `binding-verdict.json`, `result.xml`, `stdout.txt` and
+`engine-test-window.log`.
+
+Native quit and stop were confirmed at
+`2026-10-22T11:19:27.036169Z`: engine PID `27056` was absent, the session
+was removed, and the canonical devices store was unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is `parent-clean-stop-verdict.json` in the GPU0034 fixture root.
+
+## Remaining acceptance queue after GPU0034 A/B
 
 - Preserve the GPU0033 filtered retry as a bounded failed-correctness result;
   keep the startup disk-space rejection separate from its completed native
@@ -911,9 +930,10 @@ preparation receipt at
   production path. GPU0033 observed the targeted source-texture to native-view
   replay and final draw, while native vertex contents and exact MSL/pipeline
   identity remain unresolved; preserve the observed deferred nil-encoder state.
-- Run the prepared GPU0034 setup-range A/B fixture. If it still fails, advance
-  to GPU0035 with exact MSL, native-vertex and pipeline observations before
-  changing the production path.
+- Build and run GPU0035 from the GPU0033 baseline, not from GPU0034. Capture
+  the exact MSL, native vertex-buffer/layout and pipeline write-mask
+  observations before considering any production-path change; do not promote
+  the GPU0034 setup-range-only candidate.
 - Replace the disk-startup canvas/banner raw-header dump with short,
   actionable storage copy and a Runtime Log/recovery link; validate the normal,
   failure and keyboard-focus states after the host copy is implemented.
