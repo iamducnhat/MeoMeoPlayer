@@ -1309,7 +1309,10 @@ public final class MainActivity extends Activity {
     private void buildCompactHomeScroll(FrameLayout root) {
         compactHomeScroll = new ScrollView(this);
         compactHomeScroll.setFillViewport(true);
-        compactHomeScroll.setClipToPadding(false);
+        // Keep the scrolled Home content inside the same safe viewport as its
+        // status-bar padding. Without clipping, the Search surface can move
+        // above that padding and paint over the status icons after a swipe.
+        compactHomeScroll.setClipToPadding(true);
         compactHomeScroll.setVerticalScrollBarEnabled(false);
         compactHomeScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         compactHomeScroll.setFocusable(false);

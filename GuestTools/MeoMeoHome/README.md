@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.9, version code
-2026102213. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.10, version code
+2026102214. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
 the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
@@ -89,7 +89,9 @@ the platform's normal touch-slop arbitration for vertical swipes while
 GridView retains native app taps and long-press actions. The compact ScrollView
 also reserves the platform status-bar safe area when edge-to-edge reports no
 top inset, so the measured overflow has a real scroll range and can reveal the
-full dock and every measured row. The drawer also reserves enough short-window
+full dock and every measured row. The compact ScrollView clips to its safe
+viewport while scrolling, so the Search surface stays below the status icons.
+The drawer also reserves enough short-window
 height for one complete measured result row; additional results continue to
 use GridView scrolling.
 

@@ -112,6 +112,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("refreshCompactHomeContentHeight();", self.source)
         self.assertIn("compactHomeContent.setMinimumHeight(requiredHeight)", self.source)
         self.assertIn("setFillViewport(true)", self.source)
+        self.assertIn("compactHomeScroll.setClipToPadding(true)", self.source)
 
     def test_short_drawer_reserves_a_measured_first_result_row(self) -> None:
         self.assertIn("drawerMinimumPanelHeightDp()", self.source)
@@ -144,8 +145,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.9"', self.manifest)
-        self.assertIn('android:versionCode="2026102213"', self.manifest)
+        self.assertIn('android:versionName="0.9.10"', self.manifest)
+        self.assertIn('android:versionCode="2026102214"', self.manifest)
 
     def test_home_navigation_intent_and_back_keep_home_task_root(self) -> None:
         self.assertIn("protected void onNewIntent(Intent intent)", self.source)
