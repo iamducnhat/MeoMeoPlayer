@@ -395,3 +395,31 @@ portrait presentation failure, not a reason to rotate only the window frame.
 Landscape rotation settings were restored. A Mac window capture obtained
 after the separate snapshot subscriber was black; that observation does not
 by itself establish that rotation caused the black host frame.
+
+## Current integrated QA update — 22 October 2026
+
+The latest run38 full OS candidate has now completed an actual guest boot.
+That supersedes the earlier export-only boundary above, but it remains a QA
+candidate rather than a primary rollout. The run used Host GPU engine 11085
+with boot receipt prefix `61ed…`, and managed Root 0.5.6 is installed. Actual
+guest observations include the supplied default photo and the Play Store icon.
+Play Store sign-in and device attestation/Play Integrity remain unverified.
+
+Host009's bounded control run recorded 107 non-zero tests as passing. Escape
+dismissal also passed twice through actual interaction. The editor still has
+an open runtime issue: the right inspector can be off-screen, which prevented
+an actual capture of the editor sheet through that path. A native zoom run did
+produce an actual edge-to-edge screenshot, but its geometry JSON was recorded
+before the callback and is stale; geometry acceptance remains open while that
+receipt is repaired.
+
+Root 0.5.7's actual `dp²` source repair is commit `52385e0`; platform build v3
+has the receipt prefix `d4b1…`. It remains pending an agent-run rendered QA,
+so the source and build receipt is not a runtime acceptance claim.
+
+The strict GPU matrix remains four passes and four failures across the radius-6
+and radius-51 cases. The wrapped GPU-copy A/B run produced the same result, so
+no copy change has been adopted. The 0024 diagnostic query was prepared but
+has not run. The existing 900×1600 portrait/presentation failure remains
+open, primary rollout remains blocked, Host GPU acceptance is incomplete, and
+there is no 240 FPS claim.
