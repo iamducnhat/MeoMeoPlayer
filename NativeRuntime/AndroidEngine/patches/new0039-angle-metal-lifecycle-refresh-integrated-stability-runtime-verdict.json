@@ -1,0 +1,405 @@
+{
+  "schema": "meomeoplayer.gpu0039-angle-metal-integrated-stability-runtime-verdict.v1",
+  "generated_at_utc": "2026-10-22T14:49:33.248975Z",
+  "status": "incomplete",
+  "verdict": "guest_workload_pass_host_visible_gate_incomplete",
+  "candidate": {
+    "display_name": "MeoMeo Final b629 GPU0039",
+    "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "graphics": "host",
+    "host_gpu_required": true,
+    "software_rendering_fallback": false,
+    "angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "gfxstream_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_image_sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+    "evidence": [
+      {
+        "role": "final b629 GPU0039/Host016 fixture receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-gpu0039-fixture-receipt.json",
+        "bytes": 8076,
+        "sha256": "1b745484fa40bb3f9ee3c464845d1834f7b9d7277a8535cd5692fa5ed5ec3756"
+      },
+      {
+        "role": "GPU0039 source/build receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0039-angle-metal-lifecycle-refresh-build-receipt.json",
+        "bytes": 17735,
+        "sha256": "dd1995e0c1e2a7534fc0481ac7e5f58d2853b9d314bdb5733613504b83ab6b27"
+      },
+      {
+        "role": "final b629 composition build receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/final-b629-gpu0039-composition-build-receipt.json",
+        "bytes": 11197,
+        "sha256": "25763b47e6e87ef908c78e2aeb2a2cf9a88f5f416850bec3e83553ad873e106e"
+      }
+    ]
+  },
+  "scope": {
+    "purpose": "Actual parent-owned integrated stability run for the final b629 guest plus GPU0039 Host GPU package.",
+    "guest_measurement": "8 asynchronous 120-second GPU workloads; measured duration excludes each five-second warmup.",
+    "host_observation": "Separate host Metal and surface observer; visibility/presentation is gated independently from guest draw throughput.",
+    "vm_adb_gui_by_receipt_task": false,
+    "production_install_or_rollout": false,
+    "source0040_direct_blit_clear_gap": "separate follow-up; GPU0039 evidence is unchanged by that work."
+  },
+  "guest_long_workload_gate": {
+    "status": "pass",
+    "evidence": [
+      {
+        "role": "offline guest/visible gate analysis",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/gpu-stability-analysis.json",
+        "bytes": 194463,
+        "sha256": "bcd42df6a4024c43f31941bd2216e1ed091405ddcb686f99b322ea7bead938fd"
+      },
+      {
+        "role": "raw eight-run workload report",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/workloads.json",
+        "bytes": 162360,
+        "sha256": "0605488b5b823594fd6d0a80bb17ed0867cace08ba73e6ad8b001739b4b33435"
+      },
+      {
+        "role": "content-provider probe install receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/probe-install-receipt.json",
+        "bytes": 749,
+        "sha256": "40cc2b52768370dfae2b33bc95f725409542aa2fbcf22cc314a4e857e9009258"
+      },
+      {
+        "role": "workload command stdout",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/workloads.commands/stdout.log",
+        "bytes": 68073,
+        "sha256": "eca67db32b81fb90d5f7d5f001dc605a14463ac0d46bdc914a0a7cf7a1536db6"
+      },
+      {
+        "role": "workload command stderr",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/workloads.commands/stderr.log",
+        "bytes": 5088,
+        "sha256": "bed382e5aa8bc24073a72d8c43a987a46d35c04541ca2229d22825b8f4854357"
+      },
+      {
+        "role": "runner source captured at launch",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/runner-source-at-launch.py",
+        "bytes": 103154,
+        "sha256": "bb5d5159350820892419f4d3e4967ccfa4c3038e013a37af42c5327c912b0b0e"
+      }
+    ],
+    "configuration": {
+      "status": "complete",
+      "completed_runs": 8,
+      "requested_runs": 8,
+      "duration_seconds_per_run": 120,
+      "warmup_seconds_per_run": 5,
+      "measured_duration_seconds_total": 960.0,
+      "target_fps": 240,
+      "async_gpu": true,
+      "finish_each_frame": false
+    },
+    "session_identity": {
+      "epoch": "365213FC-F9FD-482B-84E3-BC2645EC945A",
+      "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8",
+      "engine_pid": 46096,
+      "engine_identity": "365213FC-F9FD-482B-84E3-BC2645EC945A",
+      "all_complete_run_identities_match": true
+    },
+    "renderer": "Android Emulator OpenGL ES Translator (ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Version 27.0 (Build 26A428)))",
+    "angle_git_hash": "901e32aa9923",
+    "draw_submission_throughput_per_second": [
+      59.93333333333333,
+      237.85833333333332,
+      237.65833333333333,
+      234.88333333333333,
+      237.54166666666666,
+      238.36666666666667,
+      238.11666666666667,
+      237.825
+    ],
+    "gl_error_count_per_run": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "run_ids": [
+      "gpu-async-128-1-29a4ae4ede16",
+      "gpu-async-128-2-ce3259b09767",
+      "gpu-async-128-3-d363da775d96",
+      "gpu-async-128-4-ab815bb50dea",
+      "gpu-async-128-5-dd8c0d2a86a7",
+      "gpu-async-128-6-920e75852c27",
+      "gpu-async-128-7-40cbc26cbd9b",
+      "gpu-async-128-8-aef0eada37a6"
+    ],
+    "interpretation": "This is Android GL draw-entry/submission throughput under ANGLE Metal. It is not presented-frame rate, game FPS, or physical scanout."
+  },
+  "host_visible_presentation_gate": {
+    "status": "incomplete",
+    "evidence": [
+      {
+        "role": "raw 1-second host Metal/surface observations",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/host-observations.jsonl",
+        "bytes": 5530937,
+        "sha256": "837314e1be4aca673f48e879c87717c413a662d71a36e5df695d1df68021de61"
+      },
+      {
+        "role": "visible-gate analysis",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/gpu-stability-analysis.json",
+        "bytes": 194463,
+        "sha256": "bcd42df6a4024c43f31941bd2216e1ed091405ddcb686f99b322ea7bead938fd"
+      },
+      {
+        "role": "host power assertions",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/host-power-assertions.txt",
+        "bytes": 3374,
+        "sha256": "15a863d8b0c2dc8fa451323f96c88ea18f67ea18b80cd406d91a12ea3db9351c"
+      },
+      {
+        "role": "host process state",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/host-process-state.txt",
+        "bytes": 74,
+        "sha256": "c9de31d5535636509edf7428d0718e93761f5ee24f8dba2ea4ffc03011505ff5"
+      },
+      {
+        "role": "host VM statistics",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/host-vm-stat.txt",
+        "bytes": 1247,
+        "sha256": "432e0291b9ea0e1924e06662429ac4487ea55509446afcb40569140937215123"
+      }
+    ],
+    "sample_count": 1111,
+    "observed_elapsed_seconds": 1120.619135749992,
+    "presentation_visibility_rows": {
+      "occluded": 1111,
+      "visible": 0
+    },
+    "window_occlusion_visible_rows": 0,
+    "presented_counter_max": 0,
+    "cpu_pixel_bytes_copied_max": 0,
+    "actual_upload_mode_values": [
+      "iosurface"
+    ],
+    "longest_visible_active_sequence_seconds": 0.0,
+    "required_visible_active_sequence_seconds": 900.0,
+    "failure_reasons": [
+      "longest visible active sequence is 0.000s; 900.000s required",
+      "host observations contain one or more invalid/occluded metric rows",
+      "host line 1: metal.windowOcclusionVisible is False, expected True",
+      "host line 1: presentation visibility is 'occluded', expected 'visible'",
+      "host line 2: metal.windowOcclusionVisible is False, expected True",
+      "host line 2: presentation visibility is 'occluded', expected 'visible'"
+    ],
+    "interpretation": "The observer recorded an occluded window for every row and zero presented-frame progress. The long guest run therefore does not close the visible 900-second gate."
+  },
+  "content_provider_reader": {
+    "status": "pass",
+    "reader": "content-provider",
+    "scope": "Owned PerformanceProbe result/sample files only.",
+    "long_run": {
+      "preflight": {
+        "guest_adbd_uid": 2000,
+        "preflight": "passed",
+        "provider": "Row: 0 capable=1, package=dev.meomeoplayer.performanceprobe, uid=2000, schema=meomeoplayer.performance-probe-provider.v1",
+        "reader": "content-provider"
+      },
+      "probe_package": {
+        "code_path": "/data/app/~~aYbHMeJseTt6iJfiLjRopw==/dev.meomeoplayer.performanceprobe-J09pXVVvPDOZu4BK6ZvtLg==/base.apk",
+        "inventory_line": "package:dev.meomeoplayer.performanceprobe uid:10154",
+        "ordinary_uid": true,
+        "package": "dev.meomeoplayer.performanceprobe",
+        "sha256": "354d37d34c412753c7d3772f90d8ba693a5243fe24e57026b3f4bfec7b0e7616",
+        "uid": 10154
+      },
+      "evidence": [
+        {
+          "role": "long-run probe install receipt",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/probe-install-receipt.json",
+          "bytes": 749,
+          "sha256": "40cc2b52768370dfae2b33bc95f725409542aa2fbcf22cc314a4e857e9009258"
+        },
+        {
+          "role": "long-run report containing provider preflight and complete reads",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-stability-960s/workloads.json",
+          "bytes": 162360,
+          "sha256": "0605488b5b823594fd6d0a80bb17ed0867cace08ba73e6ad8b001739b4b33435"
+        }
+      ]
+    },
+    "provider_smoke": {
+      "status": "pass",
+      "preflight": {
+        "guest_adbd_uid": 2000,
+        "preflight": "passed",
+        "provider": "Row: 0 capable=1, package=dev.meomeoplayer.performanceprobe, uid=2000, schema=meomeoplayer.performance-probe-provider.v1",
+        "reader": "content-provider"
+      },
+      "probe_package": {
+        "code_path": "/data/app/~~xEMAyPNWygYmY-GSk74l-A==/dev.meomeoplayer.performanceprobe-7H78r9AE5XPi0sGV3Cf4Mw==/base.apk",
+        "inventory_line": "package:dev.meomeoplayer.performanceprobe uid:10153",
+        "ordinary_uid": true,
+        "package": "dev.meomeoplayer.performanceprobe",
+        "sha256": "354d37d34c412753c7d3772f90d8ba693a5243fe24e57026b3f4bfec7b0e7616",
+        "uid": 10153
+      },
+      "apk": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261022/MeoMeoPerformanceProbe-provider-v5.apk",
+        "sha256": "354d37d34c412753c7d3772f90d8ba693a5243fe24e57026b3f4bfec7b0e7616",
+        "bytes": 41387
+      },
+      "completed_run": {
+        "status": "complete",
+        "run_id": "gpu-async-128-1-ec0b386b0b7c",
+        "gl_error_count": 0,
+        "result_json": {
+          "role": "provider result read output",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/workloads.runs/001-gpu-async-128-1-768d0566/results-gpu-async-128-1-ec0b386b0b7c.json",
+          "bytes": 7578,
+          "sha256": "18ee344d22008910c57ff9e77d613735e8c93d2b645fe7105e3ffbc29bdebe2b"
+        },
+        "samples_json": {
+          "role": "provider samples read output",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/workloads.runs/001-gpu-async-128-1-768d0566/samples-gpu-async-128-1-ec0b386b0b7c.json",
+          "bytes": 1948608,
+          "sha256": "2c307945989fdd1e877ae2e487e593d6e3f95377f1780815deeeddb401149616"
+        }
+      },
+      "evidence": [
+        {
+          "role": "provider smoke workload report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/workloads.json",
+          "bytes": 32206,
+          "sha256": "98157bab068f2d5b3d001c4c7df28bf1906528a3a0266f2e2e044416580c5598"
+        },
+        {
+          "role": "provider smoke APK install receipt",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/probe-install-receipt.json",
+          "bytes": 749,
+          "sha256": "1aec42b1d668808ed2eb263fa80f87779a1cdb763b5b23d42e5539203398508c"
+        },
+        {
+          "role": "provider smoke provider-read commands",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/workloads.commands/stdout.log",
+          "bytes": 68014,
+          "sha256": "5eab6a32e21542e021e52445c77e0b7392870e9f486da784f511809657dc2953"
+        },
+        {
+          "role": "provider smoke provider-read diagnostics",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-provider-smoke/workloads.commands/stderr.log",
+          "bytes": 5088,
+          "sha256": "f95a881c5b0872e4e961088ec764dc8db8c4c852717bcd459c794c47ae30a647"
+        }
+      ],
+      "note": "The first early result-file read occurred before the result was available; the later content-provider reads completed and the run report is complete. This transient readiness race is retained in stderr rather than hidden."
+    }
+  },
+  "distinct_incomplete_attempts": [
+    {
+      "id": "preflight-canonical-instance-path",
+      "status": "incomplete_no_workload_executed",
+      "reason": "The first long-workload invocation looked only in the canonical instance directory, so it stopped during preflight before any workload ran.",
+      "evidence_kind": "checkpoint-and-source-contract",
+      "evidence": [
+        {
+          "role": "checkpoint documenting the first preflight stop",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Documentation/WorkQueue.md",
+          "bytes": 71486,
+          "sha256": "a109b0f868626b3b72cdab589fce8580cc78149e3d1a93c8179b4cbb8719caab",
+          "section": "Checkpoint — 22 October 2026, 14:17 UTC"
+        },
+        {
+          "role": "runner after explicit disposable-fixture bundle support",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Scripts/run-performance-workloads.py",
+          "bytes": 109971,
+          "sha256": "c202d0cc504b4b7da2b6b272ac2584e13f86e85aab16937b19345da26e697658",
+          "source_commit": "740a7f864bdc72d90f32ccf64169e67c1806a55d"
+        },
+        {
+          "role": "offline path-fence tests for the runner",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Tests/PerformanceWorkloads/test_run_performance_workloads.py",
+          "bytes": 27538,
+          "sha256": "bd4846c902dcce12d374f4e6aaf84237c737187ad00d8d86a6e0498b3f7a2678"
+        }
+      ],
+      "raw_attempt_output": "No raw first-attempt workload output is claimed here; the checkpoint is retained as the provenance record."
+    },
+    {
+      "id": "non-debuggable-v5-run-as-reader",
+      "status": "incomplete_measurement_reader_failure",
+      "reason": "Production adbd UID 2000 cannot use run-as with deliberately nondebuggable APK; stdout reports package not debuggable despite exec-out exit0. Runner timed out polling. No accepted960s result.",
+      "no_gpu_failure_conclusion": true,
+      "evidence": [
+        {
+          "role": "failed run-as reader workload report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-gpu-stability-960s-retry/workloads.json",
+          "bytes": 11899,
+          "sha256": "9efb89d0512cdb621a25b83d005be16ca27c8a8191545bf742d455b0d7687b3c"
+        },
+        {
+          "role": "non-debuggable v5 probe install receipt",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-gpu-stability-960s-retry/probe-install-receipt.json",
+          "bytes": 759,
+          "sha256": "1d07c39307cbd4a85e729c5ab285c406c9b875e0e4fa5dc62c203c4b0a4b293b"
+        },
+        {
+          "role": "reader failure clarification",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-gpu-stability-960s-retry/reader-failure-clarification.json",
+          "bytes": 519,
+          "sha256": "74472d1e7705ecbc9e2b4ba9a74e7a11a8c3ac709fb468c805c05461d0b37020"
+        },
+        {
+          "role": "failed reader command stdout",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-gpu-stability-960s-retry/workloads.commands/stdout.log",
+          "bytes": 67134,
+          "sha256": "683621b8bc8f8d8d1aedb5df66777d86576ac5993786b3388ab68fbb441b9753"
+        },
+        {
+          "role": "failed reader command stderr",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-gpu-stability-960s-retry/workloads.commands/stderr.log",
+          "bytes": 4788,
+          "sha256": "4cc1b1da1dc38636ddb63c48ec273e3bdac7f080d0a13cfc1c88bca890ba03b2"
+        }
+      ]
+    }
+  ],
+  "supplemental_native_host_gpu_gate": {
+    "status": "pass",
+    "scope": "Separate native blur diagnostic on the parent post-960 b629 runtime; not the guest long-run gate and not host-window presentation.",
+    "testcases": 8,
+    "failures": 0,
+    "skips": 0,
+    "errors": 0,
+    "elapsed_seconds": 0.352,
+    "software_rendering_requested": false,
+    "binding_stable": true,
+    "native_test_pid": "10554",
+    "native_binary_sha256": "f456ba5be16f50228f64467615ef7547c2a763ac8386ee6caf1cc2049706dfb9",
+    "evidence": [
+      {
+        "role": "post-960 strict-eight binding verdict",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-parent-post960-strict-eight/binding-verdict.json",
+        "bytes": 945,
+        "sha256": "13c4076c4b0df0fe87ce75708c2b8ecf52c97e508b3df48f770fb2909f8d5cff"
+      },
+      {
+        "role": "post-960 strict-eight XML result",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-parent-post960-strict-eight/result.xml",
+        "bytes": 2894,
+        "sha256": "09c85fd1cbef08c2be4f0d6bb06510634e6baee61989342f586d25dab0b55a19"
+      }
+    ]
+  },
+  "limits": [
+    "The guest draw rates are callback/submission throughput and do not prove 240 physical FPS, game FPS, SurfaceFlinger presentation, or scanout.",
+    "The host visible gate is incomplete because every observer row was occluded and the presented counter never advanced.",
+    "The host observer reports zero CPU pixel-copy bytes and IOSurface upload mode, but that does not by itself prove the host window was visibly presented.",
+    "The content-provider reader proves owned PerformanceProbe result access; it does not prove arbitrary third-party memory access, Play Integrity acceptance, Google account sign-in, or Store download.",
+    "The first canonical-path preflight stop and the non-debuggable v5 run-as failure remain separate incomplete attempts and are not folded into the passing provider run."
+  ],
+  "source_commit_context": {
+    "recovery_branch": "codex/android16-fileprovider-recovery-20261022",
+    "gpu0039_source_head": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "runner_fixture_override_commit": "740a7f864bdc72d90f32ccf64169e67c1806a55d",
+    "analysis_commit": "885381d Add offline GPU stability acceptance analyzer"
+  }
+}
