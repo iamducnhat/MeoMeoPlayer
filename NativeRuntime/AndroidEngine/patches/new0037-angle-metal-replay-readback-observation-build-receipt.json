@@ -1,0 +1,186 @@
+{
+  "build": {
+    "architecture": "arm64",
+    "artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+      "sha256": "5eb3c91fdf28263eda89015de437e3d00710febc81936e2e34e7b6823d12ba0e",
+      "size_bytes": 13578608
+    },
+    "build_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-ninja-angle-0037-final.log",
+      "sha256": "4b12198bed2fe5d3c4abb57627fbe62b9c16e7b49f542e193b4dc90f0635f68c",
+      "size_bytes": 241176
+    },
+    "command": "ninja -C out/arm64-metal -j2 libGLESv2.dylib",
+    "package_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/package-final44-gpu0037-angle-metal-replay-readback-observation-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "5eb3c91fdf28263eda89015de437e3d00710febc81936e2e34e7b6823d12ba0e",
+      "size_bytes": 13578608
+    },
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "target": "libGLESv2.dylib",
+    "working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/source/angle"
+  },
+  "candidate_only": true,
+  "candidate_package": {
+    "angle_artifact": {
+      "path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "5eb3c91fdf28263eda89015de437e3d00710febc81936e2e34e7b6823d12ba0e",
+      "size_bytes": 13578608
+    },
+    "guest_preserved": true,
+    "host_gpu_backend": {
+      "path": "emulator/lib64/libgfxstream_backend.dylib",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+      "size_bytes": 16689872
+    },
+    "manifest_file_count": 303,
+    "package_id": "meomeoplayer;android-16;arm64-v8a",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/package-final44-gpu0037-angle-metal-replay-readback-observation-20261022",
+    "release_id": "meomeo-final44-gpu0037-angle-metal-replay-readback-observation-candidate-20261022",
+    "system_image": {
+      "path": "system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+      "size_bytes": 3232759808
+    },
+    "system_manifest_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/package-final44-gpu0037-angle-metal-replay-readback-observation-20261022/system.json",
+    "system_manifest_sha256_at_package_verify": "5524308f6a6bc3e785544082dd1463cf38b9d9ae6e250f043e7614dc36aeeb5c",
+    "system_manifest_sha256_final": "5524308f6a6bc3e785544082dd1463cf38b9d9ae6e250f043e7614dc36aeeb5c"
+  },
+  "created_at_utc": "2026-10-22T11:59:47Z",
+  "diagnostic_contract": {
+    "environment": {
+      "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE_LIMIT": "8 (hard cap)"
+    },
+    "events": [
+      "begin",
+      "set_pipeline",
+      "set_vertex_buffer",
+      "set_vertex_buffer_offset",
+      "set_vertex_bytes",
+      "set_fragment_buffer",
+      "set_fragment_buffer_offset",
+      "set_fragment_bytes",
+      "set_fragment_texture",
+      "set_fragment_sampler",
+      "draw_indexed",
+      "end"
+    ],
+    "fragment_uniforms": "SetFragmentBytes logs full-size FNV-1a64 payload hashes; SetFragmentBuffer logs CPU-visible bounded sample metadata for fragment slots including 17/19.",
+    "index_bytes": "DrawIndexed logs at most six CPU-visible uint32 values from existing MTLBuffer contents; no GPU readback.",
+    "max_events_per_transaction": 128,
+    "max_transactions": 8,
+    "no_gl_finish_or_wait_added": true,
+    "no_ordering_or_state_mutation": true,
+    "no_pixel_readback": true,
+    "no_production_cpu_copy": true,
+    "readback": "readPixelsImpl logs actual read texture pointer/dimensions/format, RenderTargetMtl/cache source, post-existing resolve/fence state, and area.",
+    "software_rendering_fallback": false,
+    "target_filter": "Arm when requested/cached or actual color attachment is exactly 160x90; mismatches are retained rather than filtered out.",
+    "thread_scope": "thread-local replay state; no unsafe process-wide pointer map.",
+    "transaction_order": "begin descriptor after finalizeLoadStoreAction before native encoder creation; actual replay events carry monotonic replay_id and ordinal; end emits event count."
+  },
+  "fixture": {
+    "adb_called": false,
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0037-angle-metal-replay-readback-observation-20261022/Instances/e9b86642-89a7-4849-8b88-ded9f75a066e/MeoMeo Android Device.app",
+    "display_name": "MeoMeo Shader QA 37",
+    "fixture_receipt_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0037-angle-metal-replay-readback-observation-20261022/gpu0037-angle-metal-replay-readback-observation-fixture-receipt.json",
+    "fixture_receipt_sha256": "f6ca95ca6d27087abc8f00c0f223ade98c08d94883816855c9e715b4afbdbe27",
+    "graphics": "host",
+    "gui_opened": false,
+    "instance_id": "E9B86642-89A7-4849-8B88-DED9F75A066E",
+    "launch_attempted": false,
+    "parent_handoff_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0037-angle-metal-replay-readback-observation-20261022/gpu0037-parent-handoff.json",
+    "parent_handoff_sha256": "a10e4f2cc877a9c087bfdb3f48fe48f118bf0117e00117d857ea07837d42e424",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0037-angle-metal-replay-readback-observation-20261022",
+    "prepared_stopped": true,
+    "requested_data_disk_gb": 4,
+    "root_enabled": true,
+    "vm_booted": false
+  },
+  "limitations": [
+    "No runtime GPU0037 result is claimed; parent must launch the stopped fixture and collect the bounded target transaction.",
+    "The probe is observational only and does not prove whether the final Metal draw or readback source is wrong until runtime logs are collected.",
+    "The 4GB userdata/data-disk capacity is metadata for the fresh fixture; userdata was not materialized or copied.",
+    "Managed package provenance is path-linked to this receipt without embedding the receipt hash, preventing a recursive system-manifest hash cycle; all package files are still covered by system.json and system-verify."
+  ],
+  "offline_gates": {
+    "arm64_incremental_compile": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-ninja-angle-0037-final.log",
+      "log_sha256": "4b12198bed2fe5d3c4abb57627fbe62b9c16e7b49f542e193b4dc90f0635f68c",
+      "status": "passed"
+    },
+    "codesign_package_verify": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-codesign-package-0037-final.log",
+      "log_sha256": "abdaa78b740d5576c2d8ee5d4806760c94bbdf4dc8008c0394ad62baa9a312a1",
+      "status": "passed"
+    },
+    "codesign_source_verify": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-codesign-source-0037-final.log",
+      "log_sha256": "a549765692e0f2dc93347b4a29a0a42a89800ecc0258ccee02099f824e424b1b",
+      "status": "passed"
+    },
+    "fixture_system_verify": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0037-angle-metal-replay-readback-observation-20261022/system-verify-fixture-final3.log",
+      "log_sha256": "3d72c68c20e69add6be58c7dc8ac7e95e85bfd4040f11a1dbf42071b1c2f8a24",
+      "status": "files_verified"
+    },
+    "managed_system_verify": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-system-verify-0037-final3.log",
+      "log_sha256": "5159779d39c903bbb781e6990e2cebb62d677fef7b844dfa68a4c8136e2e26f3",
+      "status": "files_verified"
+    },
+    "rtld_now_dlopen_package": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-dlopen-0037-package-final.log",
+      "log_sha256": "23229b2a5e352cdedfa7c485bf9ef0a9493074db0b1c4a02d1185057d114af19",
+      "status": "passed"
+    },
+    "rtld_now_dlopen_source": {
+      "log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-dlopen-0037-source-final.log",
+      "log_sha256": "90f53ae1a8af837afc723622d5c19fbcc8af4c768912968da14742ce991c030c",
+      "status": "passed"
+    }
+  },
+  "production_rollout_accepted": false,
+  "release_id": "meomeo-final44-gpu0037-angle-metal-replay-readback-observation-candidate-20261022",
+  "schema": "meomeoplayer.android-engine-angle-replay-readback-observation-build-receipt.v1",
+  "scope": {
+    "adb_called_by_builder": false,
+    "base_candidate": "new0035-angle-metal-final-msl-vertex-diagnostic-20261022",
+    "base_git_commit": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "default_enabled": false,
+    "gui_opened_by_builder": false,
+    "host_gpu_required": true,
+    "purpose": "GPU0037 bounded, opt-in observation of post-finalize Metal render-pass descriptor, deferred command replay, CPU-visible index/uniform/vertex metadata, and post-resolve readback texture/cache identity.",
+    "runtime_launch_by_builder": false,
+    "software_rendering_fallback": false,
+    "vm_or_guest_test_by_builder": false
+  },
+  "self_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build/new0037-angle-metal-replay-readback-observation-build-receipt.json",
+  "self_sha256_before_final_write": "85101bb77ee8b7ea5ed97d3b73673afa7c02f46a05e463c3173f62d6a958e416",
+  "source": {
+    "archive_preserved": true,
+    "changed_files": [
+      {
+        "path": "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h",
+        "sha256": "c91f9e3a007a0793d5b50c63e8d230ea92eb92bdf5fd3de8f4ca37cbee7bb3bd",
+        "size_bytes": 8018
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/mtl_command_buffer.mm",
+        "sha256": "3975157856b67a91225f5d53d32f1ad24ff31fbc1b28c8c33102b84935a51a20",
+        "size_bytes": 95967
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+        "sha256": "4ef8fa76b0374a090bbc2926c9bf1289d771c39f3f0c9325a994295e634b7981",
+        "size_bytes": 73026
+      }
+    ],
+    "patch_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-new0037-angle-metal-replay-readback-observation.patch",
+    "patch_sha256": "448585935861380dbfac8b55d36a6d7fe0adab2303b689f1a8ff0bddb6a4f260",
+    "patch_size_bytes": 27856,
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/source/angle"
+  }
+}
