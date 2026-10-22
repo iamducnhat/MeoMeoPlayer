@@ -94,6 +94,31 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("ViewGroup.LayoutParams.WRAP_CONTENT", self.source)
         self.assertIn("heightDp <= requiredDp", self.source)
 
+    def test_compact_grid_hands_vertical_swipes_to_outer_home_scroll(self) -> None:
+        self.assertIn("private final class HomeGridView extends GridView", self.source)
+        self.assertIn(
+            "public void requestDisallowInterceptTouchEvent(boolean disallowIntercept)",
+            self.source,
+        )
+        self.assertIn(
+            "if (compactHomeScrollable && disallowIntercept)",
+            self.source,
+        )
+        self.assertIn("documented touch-slop arbitration", self.source)
+        self.assertIn("compactHomeScroll.setPadding(0, dp(statusBarInsetEstimateDp())", self.source)
+
+    def test_compact_flow_reserves_status_bar_and_measured_overflow(self) -> None:
+        self.assertIn("int compactTopInset = Math.max(wallpaperInsetTop", self.source)
+        self.assertIn("refreshCompactHomeContentHeight();", self.source)
+        self.assertIn("compactHomeContent.setMinimumHeight(requiredHeight)", self.source)
+        self.assertIn("setFillViewport(true)", self.source)
+
+    def test_short_drawer_reserves_a_measured_first_result_row(self) -> None:
+        self.assertIn("drawerMinimumPanelHeightDp()", self.source)
+        self.assertIn("measuredLauncherTileHeightPx() / density", self.source)
+        self.assertIn("statusBarInsetEstimateDp()", self.source)
+        self.assertIn("drawerGridTopPadding = ultraCompactLauncher() ? 4 : 18", self.source)
+
     def test_compact_flow_order_is_search_grid_then_home_dock(self) -> None:
         search = self.source.index("compactHomeContent.addView(compactSearchSlot")
         grid = self.source.index("compactHomeContent.addView(appsGrid")
@@ -119,8 +144,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.8"', self.manifest)
-        self.assertIn('android:versionCode="2026102212"', self.manifest)
+        self.assertIn('android:versionName="0.9.9"', self.manifest)
+        self.assertIn('android:versionCode="2026102213"', self.manifest)
 
     def test_home_navigation_intent_and_back_keep_home_task_root(self) -> None:
         self.assertIn("protected void onNewIntent(Intent intent)", self.source)

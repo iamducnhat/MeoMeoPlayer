@@ -1095,7 +1095,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM);
         root.addView(bottomScrim, bottomScrimParams);
 
-        appsGrid = new GridView(this);
+        appsGrid = new HomeGridView(this);
         // Pixel-style launcher rhythm: five stable columns on every HOME
         // page. The cells stretch across the canvas, which keeps app labels
         // usable on the emulator's rectangular landscape display.
@@ -1167,7 +1167,7 @@ public final class MainActivity extends Activity {
                 homeGestureDetector.onTouchEvent(event);
             }
             // Let GridView keep ownership of taps, keyboard focus, and the
-            // native ripple while the detector observes vertical flings.
+            // native ripple while the detector observes regular Home flings.
             return false;
         });
 
@@ -1248,7 +1248,14 @@ public final class MainActivity extends Activity {
                 // to the outer scroll surface so Search, every grid row, and
                 // the dock remain in one coordinate system.
                 if (compactHomeScroll != null) {
-                    compactHomeScroll.setPadding(leftInset, wallpaperInsetTop,
+                    // Android 16 edge-to-edge may report a zero top system-bar
+                    // inset even while the status icons are painted over the
+                    // guest. Keep a small native status-bar safe area in the
+                    // compact flow; use the actual cutout/inset when it is
+                    // larger rather than moving content under the clock.
+                    int compactTopInset = Math.max(wallpaperInsetTop,
+                            dp(statusBarInsetEstimateDp()));
+                    compactHomeScroll.setPadding(leftInset, compactTopInset,
                             rightInset, bottomInset);
                 }
                 appsGrid.setPadding(dp(24), dp(compactHomeGridEdgePaddingTopDp()),
@@ -1284,6 +1291,7 @@ public final class MainActivity extends Activity {
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             refreshAdaptiveColumns(root);
             refreshCompactHomeGridHeight();
+            refreshCompactHomeContentHeight();
             refreshDrawerChrome();
             refreshGridProtection(root);
         });
@@ -1305,6 +1313,11 @@ public final class MainActivity extends Activity {
         compactHomeScroll.setVerticalScrollBarEnabled(false);
         compactHomeScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         compactHomeScroll.setFocusable(false);
+        // The compact flow is measured below the status-bar safe area even
+        // when edge-to-edge supplies no top inset. This is also the viewport
+        // reduction used by the measured overflow calculation, so a large
+        // accessibility font has a real scroll range before first insets.
+        compactHomeScroll.setPadding(0, dp(statusBarInsetEstimateDp()), 0, 0);
         compactHomeScroll.setOnScrollChangeListener((view, scrollX, scrollY,
                 oldScrollX, oldScrollY) -> {
             if (frostedSearchPill != null) {
@@ -1459,6 +1472,37 @@ public final class MainActivity extends Activity {
         lastCompactGridHeight = height;
         compactGridLayout.height = height;
         appsGrid.setLayoutParams(compactGridLayout);
+        refreshCompactHomeContentHeight();
+    }
+
+    /**
+     * Keep the compact flow's minimum height explicit from its measured
+     * Search, grid, and dock slots. The outer ScrollView can then expose the
+     * complete scaled label row and dock as one native content surface, even
+     * when its child starts below the status-bar safe area.
+     */
+    private void refreshCompactHomeContentHeight() {
+        if (!compactHomeScrollable || compactHomeContent == null) {
+            return;
+        }
+        int searchHeight = compactSearchSlot == null
+                ? dp(compactHomeSearchTopMarginDp() + compactHomeSearchMinHeightDp())
+                : Math.max(compactSearchSlot.getMeasuredHeight(),
+                        dp(compactHomeSearchTopMarginDp() + compactHomeSearchMinHeightDp()));
+        int gridHeight = compactGridLayout == null
+                ? compactHomeGridHeightPx() : Math.max(0, compactGridLayout.height);
+        int dockHeight = compactDockSlot == null
+                ? dp(dockHeightDp() + compactHomeDockBottomMarginDp())
+                : Math.max(compactDockSlot.getMeasuredHeight(),
+                        dp(dockHeightDp() + compactHomeDockBottomMarginDp()));
+        int requiredHeight = searchHeight
+                + dp(compactHomeFlowGapDp())
+                + gridHeight
+                + dockHeight
+                + dp(compactHomeContentBottomPaddingDp());
+        if (compactHomeContent.getMinimumHeight() != requiredHeight) {
+            compactHomeContent.setMinimumHeight(requiredHeight);
+        }
     }
 
     /**
@@ -1793,7 +1837,10 @@ public final class MainActivity extends Activity {
         drawerGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         drawerGrid.setHorizontalSpacing(dp(8));
         drawerGrid.setVerticalSpacing(dp(12));
-        drawerGrid.setPadding(dp(4), dp(18), dp(4), dp(12));
+        int drawerGridTopPadding = ultraCompactLauncher() ? 4 : 18;
+        int drawerGridBottomPadding = ultraCompactLauncher() ? 4 : 12;
+        drawerGrid.setPadding(dp(4), dp(drawerGridTopPadding),
+                dp(4), dp(drawerGridBottomPadding));
         drawerGrid.setClipToPadding(true);
         drawerGrid.setClipChildren(true);
         drawerGrid.setSelector(android.R.color.transparent);
@@ -1903,11 +1950,13 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) rawParams;
         int availableHeight = searchOverlay.getHeight();
         int desiredBottom = imeBottomInset > 0 ? dp(4) : dp(10);
-        int minimumPanel = dp(imeShort ? 60 : 92);
+        int minimumPanel = dp(imeShort ? 60 : drawerMinimumPanelHeightDp());
         int desiredTop = dp(62);
-        if (imeBottomInset > 0 && availableHeight > 0) {
+        if (availableHeight > 0) {
+            int minimumTop = imeShort ? 0 : dp(statusBarInsetEstimateDp());
             desiredTop = Math.min(desiredTop,
-                    Math.max(0, availableHeight - desiredBottom - minimumPanel));
+                    Math.max(minimumTop,
+                            availableHeight - desiredBottom - minimumPanel));
         }
         boolean changed = params.topMargin != desiredTop
                 || params.bottomMargin != desiredBottom;
@@ -1921,6 +1970,25 @@ public final class MainActivity extends Activity {
         int verticalTop = imeShort ? dp(4) : dp(14);
         int verticalBottom = imeShort ? dp(4) : dp(12);
         drawerPanel.setPadding(horizontal, verticalTop, horizontal, verticalBottom);
+    }
+
+    /**
+     * Keep one measured drawer result row inside the initial short panel when
+     * the IME is not occupying the window. GridView remains scrollable for
+     * additional rows, but the first result does not start half off-screen.
+     */
+    private int drawerMinimumPanelHeightDp() {
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            return 92;
+        }
+        int rowHeightDp = Math.max(1, (int) Math.ceil(
+                measuredLauncherTileHeightPx() / density));
+        int gridTopPaddingDp = ultraCompactLauncher() ? 4 : 18;
+        int gridBottomPaddingDp = ultraCompactLauncher() ? 4 : 12;
+        int measuredMinimum = 14 + 52 + gridTopPaddingDp
+                + rowHeightDp + gridBottomPaddingDp + 12;
+        return Math.max(92, measuredMinimum);
     }
 
     /**
@@ -2696,6 +2764,29 @@ public final class MainActivity extends Activity {
             return 1;
         }
         return Math.max(1, (int) Math.floor((widthDp - horizontalPaddingDp) / slotDp));
+    }
+
+    /**
+     * The compact Home puts GridView inside one enclosing ScrollView. AbsListView
+     * normally asks its parent not to intercept as soon as a press begins; that
+     * is correct for a standalone grid, but it prevents the outer Home flow from
+     * ever seeing a vertical swipe when the GridView is already at its only row.
+     * Keep the request local to this compact Home instance so the parent can use
+     * its documented touch-slop arbitration while GridView still owns taps and
+     * long-press actions.
+     */
+    private final class HomeGridView extends GridView {
+        HomeGridView(Context context) {
+            super(context);
+        }
+
+        @Override
+        public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+            if (compactHomeScrollable && disallowIntercept) {
+                return;
+            }
+            super.requestDisallowInterceptTouchEvent(disallowIntercept);
+        }
     }
 
     private GradientDrawable verticalGradient(int topColor, int bottomColor) {
