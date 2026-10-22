@@ -323,8 +323,9 @@ def _commands() -> dict[str, Any]:
             f"{shell} wm size <CAPTURED_OVERRIDE_SIZE> OR {shell} wm size reset",
             f"{shell} wm density <CAPTURED_OVERRIDE_DENSITY> OR {shell} wm density reset",
             f"{shell} settings put system font_scale <CAPTURED_FONT_SCALE> OR {shell} settings delete system font_scale",
-            f"{shell} cmd uimode night <CAPTURED_NIGHT_MODE>",
-            "verify settings get secure ui_night_mode and cmd uimode night exactly",
+            f"{shell} cmd uimode night <CAPTURED_NIGHT_MODE>; wait for the effective mode to settle",
+            f"{shell} settings delete secure ui_night_mode when the captured value is null OR {shell} settings put secure ui_night_mode <CAPTURED_BACKING_VALUE>",
+            "re-read settings get secure ui_night_mode and cmd uimode night twice after settling; require stable exact backing and effective values",
             "never mutate system_locales, RTL properties, or dynamic-color values",
         ],
         "screenshot": (
@@ -362,7 +363,11 @@ def _commands() -> dict[str, Any]:
                 "restore the literal captured value; delete only when the captured value "
                 "was null"
             ),
-            "ui_night_mode": "restore a recognized captured mode and compare both secure setting and cmd output",
+            "ui_night_mode": (
+                "restore the recognized effective mode first, wait for it to settle, then restore the "
+                "literal captured secure backing value; delete the key when it was null, never guess 0/1, "
+                "and require two identical post-restore reads"
+            ),
             "system_locales": "never mutate this key; compare exact captured output",
             "rtl": "never mutate; compare both global setting and system property",
             "dynamic_color": "never mutate; compare every captured overlay/color-source value",
@@ -370,6 +375,7 @@ def _commands() -> dict[str, Any]:
         },
         "post_restore_guards": [
             "wm size, wm density, font_scale and night mode match captured values",
+            "the secure night-mode backing value and effective cmd output are stable across two reads",
             "system_locales, RTL and dynamic-color values are byte-for-byte equal",
             "boot_id and ro.build.fingerprint still match the bound session",
             "session.json epoch/processID/deviceID/startedAt still match",

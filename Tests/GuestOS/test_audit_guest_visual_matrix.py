@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,6 +118,70 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(self.module.edit_text_query(empty), "")
         self.assertEqual(self.module.edit_text_query(filled), "Settings")
 
+    def test_restore_night_mode_deletes_a_captured_null_after_effective_settle(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.effective = "no"
+                self.backing = "null"
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                stdout = ""
+                if command == ("wm", "size"):
+                    stdout = "Physical size: 1600x900\nOverride size: 1600x900\n"
+                elif command == ("wm", "density"):
+                    stdout = "Physical density: 240\nOverride density: 240\n"
+                elif command == ("settings", "get", "system", "font_scale"):
+                    stdout = "1.0\n"
+                elif command == ("settings", "get", "secure", "ui_night_mode"):
+                    stdout = f"{self.backing}\n"
+                elif command == ("cmd", "uimode", "night"):
+                    stdout = f"Night mode: {self.effective}\n"
+                elif command[:3] == ("cmd", "uimode", "night"):
+                    self.effective = command[3]
+                    # Reproduce the delayed side effect observed by the live
+                    # matrix: cmd uimode materializes a backing value.
+                    self.backing = "1"
+                    stdout = ""
+                elif command == ("settings", "delete", "secure", "ui_night_mode"):
+                    self.backing = "null"
+                elif command[:4] == ("settings", "put", "secure", "ui_night_mode"):
+                    self.backing = command[4]
+                elif command == ("settings", "get", "secure", "ui_night_mode"):
+                    stdout = f"{self.backing}\n"
+                elif command == ("settings", "get", "secure", "theme_customization_overlay_packages"):
+                    stdout = "null\n"
+                elif command[:3] == ("settings", "get", "secure"):
+                    stdout = "0\n"
+                elif command == ("settings", "get", "global", "debug.force_rtl"):
+                    stdout = "0\n"
+                elif command == ("getprop", "debug.force_rtl"):
+                    stdout = "0\n"
+                elif command == ("settings", "get", "system", "system_locales"):
+                    stdout = "en-US\n"
+                elif command[:3] == ("cmd", "locale", "get"):
+                    stdout = "en-US\n"
+                return module.CommandResult(command, 0, stdout.encode(), b"")
+
+        adb = FakeADB()
+        baseline = module.capture_state(adb)
+        adb.effective = "yes"
+        adb.backing = "1"
+        with mock.patch.object(module.time, "sleep", return_value=None):
+            result = module.restore_state(adb, baseline)
+
+        effective_index = adb.calls.index(("cmd", "uimode", "night", "no"))
+        delete_index = adb.calls.index(("settings", "delete", "secure", "ui_night_mode"))
+        self.assertLess(effective_index, delete_index)
+        self.assertNotIn(("settings", "put", "secure", "ui_night_mode", "null"), adb.calls)
+        self.assertEqual(result["status"], "pass")
+        self.assertTrue(result["night_mode_restore"]["settled_between_reads"])
+        self.assertEqual(result["state_stable"]["ui_night_mode_setting"]["stdout"].strip(), "null")
+
     def test_home_state_assertion_rejects_drawer_and_requires_search_pill(self) -> None:
         home = b"""<hierarchy>
           <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
@@ -205,6 +270,8 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("start_and_verify_home", source)
         self.assertIn("class_suffix=\"ScrollView\"", source)
         self.assertIn("logical_height_dp < 360.0", source)
+        self.assertIn("night_mode_backing_command", source)
+        self.assertIn("state_stable", source)
 
 
 if __name__ == "__main__":

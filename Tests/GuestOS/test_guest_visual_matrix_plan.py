@@ -149,6 +149,12 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
         self.assertIn("font_scale", command_text)
         self.assertIn("RootConsentService", command_text)
         self.assertIn("dynamic-color", command_text)
+        self.assertIn("CAPTURED_BACKING_VALUE", command_text)
+        self.assertIn("stable exact backing and effective values", command_text)
+        self.assertIn(
+            "never guess 0/1",
+            self.plan["state_contract"]["commands"]["restore_rules"]["ui_night_mode"],
+        )
 
     def test_orientation_contract_forbids_fake_host_pass(self) -> None:
         contract = self.plan["orientation_contract"]

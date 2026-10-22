@@ -328,6 +328,15 @@ def parse_night_mode(raw: str) -> str | None:
     return None
 
 
+def night_mode_backing_command(raw: str) -> tuple[str, ...]:
+    """Restore the captured secure setting without inventing a replacement."""
+    if raw in {"", "null"}:
+        return ("settings", "delete", "secure", "ui_night_mode")
+    if "\n" in raw or "\r" in raw:
+        raise AuditError("captured ui_night_mode setting contains unexpected newlines")
+    return ("settings", "put", "secure", "ui_night_mode", raw)
+
+
 def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
     actions: list[dict[str, Any]] = []
 
@@ -347,27 +356,63 @@ def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
     )
     actions.append(result_record(adb.shell(command, check=False)))
 
-    night_mode = parse_night_mode(state_stdout(baseline, "ui_night_mode_command"))
+    baseline_night_command = state_stdout(baseline, "ui_night_mode_command")
+    baseline_night_setting = state_stdout(baseline, "ui_night_mode_setting")
+    night_mode = parse_night_mode(baseline_night_command)
     if night_mode is None:
-        night_mode = parse_night_mode(state_stdout(baseline, "ui_night_mode_setting"))
+        night_mode = parse_night_mode(baseline_night_setting)
     if night_mode is None:
         raise AuditError("captured night mode is not recognizable; refusing unsafe restore")
-    actions.append(result_record(adb.shell(("cmd", "uimode", "night", night_mode), check=False)))
+    effective_restore = adb.shell(("cmd", "uimode", "night", night_mode), check=False)
+    actions.append(
+        {
+            "step": "restore_effective_night_mode",
+            "mode": night_mode,
+            **result_record(effective_restore),
+        }
+    )
+    # cmd uimode may asynchronously materialize secure ui_night_mode.  Let the
+    # effective mode settle before restoring the backing value captured at the
+    # start.  In particular, a captured `null` means delete the key; it does
+    # not authorize writing a guessed 0/1 value.
+    time.sleep(0.35)
+    backing_command = night_mode_backing_command(baseline_night_setting)
+    backing_restore = adb.shell(backing_command, check=False)
+    actions.append(
+        {
+            "step": "restore_night_mode_backing",
+            "captured_value": baseline_night_setting,
+            "command": list(backing_command),
+            **result_record(backing_restore),
+        }
+    )
     actions.append(result_record(adb.shell(("cmd", "statusbar", "collapse"), check=False)))
     actions.append(result_record(adb.shell(("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)))
     time.sleep(0.35)
     after = capture_state(adb)
+    # A second read catches the delayed secure-setting write observed on the
+    # high-density matrix.  Restore is accepted only after this state is stable.
+    time.sleep(0.35)
+    stable = capture_state(adb)
     immutable_keys = tuple(key for key, _ in STATE_COMMANDS if key not in {"wm_size", "wm_density", "font_scale", "ui_night_mode_setting", "ui_night_mode_command"})
-    restore_ok = state_equal(baseline, after, immutable_keys)
-    restore_ok = restore_ok and state_stdout(baseline, "wm_size") == state_stdout(after, "wm_size")
-    restore_ok = restore_ok and state_stdout(baseline, "wm_density") == state_stdout(after, "wm_density")
-    restore_ok = restore_ok and state_stdout(baseline, "font_scale") == state_stdout(after, "font_scale")
-    restore_ok = restore_ok and state_stdout(baseline, "ui_night_mode_setting") == state_stdout(after, "ui_night_mode_setting")
-    restore_ok = restore_ok and parse_night_mode(state_stdout(baseline, "ui_night_mode_command")) == parse_night_mode(state_stdout(after, "ui_night_mode_command"))
+    restore_ok = state_equal(baseline, stable, immutable_keys)
+    restore_ok = restore_ok and state_stdout(baseline, "wm_size") == state_stdout(stable, "wm_size")
+    restore_ok = restore_ok and state_stdout(baseline, "wm_density") == state_stdout(stable, "wm_density")
+    restore_ok = restore_ok and state_stdout(baseline, "font_scale") == state_stdout(stable, "font_scale")
+    restore_ok = restore_ok and state_stdout(baseline, "ui_night_mode_setting") == state_stdout(stable, "ui_night_mode_setting")
+    restore_ok = restore_ok and parse_night_mode(baseline_night_command) == parse_night_mode(state_stdout(stable, "ui_night_mode_command"))
+    restore_ok = restore_ok and after == stable
     return {
         "status": "pass" if restore_ok else "incomplete",
         "actions": actions,
         "state_after": after,
+        "state_stable": stable,
+        "night_mode_restore": {
+            "effective_mode": night_mode,
+            "captured_backing_value": baseline_night_setting,
+            "backing_command": list(backing_command),
+            "settled_between_reads": after == stable,
+        },
         "exact_match": restore_ok,
     }
 
