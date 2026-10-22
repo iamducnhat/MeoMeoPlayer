@@ -166,8 +166,8 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
         "package": "dev.meomeoplayer.home",
-        "version_code": "2026102213",
-        "version_name": "0.9.9",
+        "version_code": "2026102214",
+        "version_name": "0.9.10",
         "activity": "dev.meomeoplayer.home.MainActivity",
         "resources": (
             "drawable/meomeo_root",
