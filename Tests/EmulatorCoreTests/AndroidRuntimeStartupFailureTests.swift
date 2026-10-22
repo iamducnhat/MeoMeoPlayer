@@ -15,7 +15,7 @@ final class AndroidRuntimeStartupFailureTests: XCTestCase {
 
         XCTAssertEqual(
             message,
-            "Not enough disk space to start Android: 5466.54 MB is available and 7372.80 MB is needed for userdata. Free at least 1906.26 MB, then try again. Your Android data is intact. Open Runtime Log for details."
+            "Not enough space to start Android. Available: 5466.54 MB; required: 7372.80 MB. Free at least 1906.26 MB, then try again. Open Runtime Log for details."
         )
         XCTAssertFalse(message?.contains("FATAL") == true)
         XCTAssertFalse(message?.contains("/tmp/device.avd") == true)

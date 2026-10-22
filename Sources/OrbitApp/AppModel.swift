@@ -2042,7 +2042,7 @@ final class AppModel: ObservableObject {
               let match = diskSpaceFailureMatch(in: logTail)
         else { return fallback }
 
-        return "Not enough disk space to start Android: \(match.available) MB is available and \(match.required) MB is needed for userdata. Free at least \(match.shortfall) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+        return "Not enough space to start Android. Available: \(match.available) MB; required: \(match.required) MB. Free at least \(match.shortfall) MB, then try again. Open Runtime Log for details."
     }
 
     private struct DiskSpaceFailureMatch: Sendable {

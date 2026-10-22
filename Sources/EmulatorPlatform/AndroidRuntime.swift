@@ -106,7 +106,7 @@ internal enum AndroidRuntimeStoragePolicy {
         requestedGB: Int,
         minimumGB: Int
     ) -> String {
-        "This Android image needs at least \(minimumGB) GB for its userdata partition. The current \(requestedGB) GB setting is too small; choose 8 GB or more, then try again."
+        "Android needs at least \(minimumGB) GB of storage to set up. The current \(requestedGB) GB setting is too small; choose 8 GB or more, then try again."
     }
 
     /// Convert the emulator's known userdata-space fatal into short product
@@ -132,7 +132,7 @@ internal enum AndroidRuntimeStoragePolicy {
             locale: Locale(identifier: "en_US_POSIX"),
             shortfall
         )
-        return "Not enough disk space to start Android: \(output[availableRange]) MB is available and \(output[requiredRange]) MB is needed for userdata. Free at least \(shortfallText) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+        return "Not enough space to start Android. Available: \(output[availableRange]) MB; required: \(output[requiredRange]) MB. Free at least \(shortfallText) MB, then try again. Open Runtime Log for details."
     }
 }
 
@@ -3738,7 +3738,7 @@ public final class AndroidRuntime: ObservableObject {
         let required = AndroidRuntimeStoragePolicy.formattedMB(requiredBytes)
         let shortfall = AndroidRuntimeStoragePolicy.formattedMB(requiredBytes - availableBytes)
         throw OrbitError.message(
-            "Not enough disk space to start Android: \(available) MB is available and \(required) MB is needed for userdata. Free at least \(shortfall) MB, then try again. Your Android data is intact. Open Runtime Log for details."
+            "Not enough space to start Android. Available: \(available) MB; required: \(required) MB. Free at least \(shortfall) MB, then try again. Open Runtime Log for details."
         )
     }
 

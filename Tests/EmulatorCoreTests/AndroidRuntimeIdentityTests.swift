@@ -453,7 +453,7 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         } catch let error as OrbitError {
             XCTAssertEqual(
                 error.localizedDescription,
-                "This Android image needs at least 6 GB for its userdata partition. The current 4 GB setting is too small; choose 8 GB or more, then try again."
+                "Android needs at least 6 GB of storage to set up. The current 4 GB setting is too small; choose 8 GB or more, then try again."
             )
         }
 
