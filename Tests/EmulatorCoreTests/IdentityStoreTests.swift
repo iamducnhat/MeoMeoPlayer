@@ -243,6 +243,14 @@ final class IdentityStoreTests: XCTestCase {
         var minimum = DeviceConfiguration()
         minimum.memoryMB = DeviceConfiguration.minimumMemoryMB
         XCTAssertNoThrow(try minimum.validate())
+
+        var tooLarge = DeviceConfiguration()
+        tooLarge.memoryMB = DeviceConfiguration.memoryMBRange.upperBound + 1
+        let upperBoundErrors = tooLarge.validationErrors()
+        XCTAssertEqual(
+            upperBoundErrors.first?.localizedDescription,
+            "Android supports at most 131072 MB of memory. The current setting is 131073 MB; choose 131072 MB or less, then try again."
+        )
     }
 
     func testLogicalWorkspacePolicyPreservesSupportedDensityEnvelope() throws {

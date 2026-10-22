@@ -273,8 +273,13 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
     public var errorDescription: String? {
         switch self {
         case let .invalidValue(field, value, allowed):
-            if field == .memoryMB {
-                return "Android needs at least 1 GB of memory to start. The current setting is \(value) MB; choose \(DeviceConfiguration.minimumMemoryMB) MB or more, then try again."
+            if field == .memoryMB, let memoryMB = Int(value) {
+                if memoryMB < DeviceConfiguration.minimumMemoryMB {
+                    return "Android needs at least 1 GB of memory to start. The current setting is \(value) MB; choose \(DeviceConfiguration.minimumMemoryMB) MB or more, then try again."
+                }
+                if memoryMB > DeviceConfiguration.memoryMBRange.upperBound {
+                    return "Android supports at most \(DeviceConfiguration.memoryMBRange.upperBound) MB of memory. The current setting is \(value) MB; choose \(DeviceConfiguration.memoryMBRange.upperBound) MB or less, then try again."
+                }
             }
             return "Invalid \(field.rawValue)=\(value); allowed \(allowed)."
         case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP):
