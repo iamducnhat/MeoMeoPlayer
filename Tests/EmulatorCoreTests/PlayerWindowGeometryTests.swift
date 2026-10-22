@@ -52,6 +52,84 @@ final class PlayerWindowGeometryTests: XCTestCase {
         )
     }
 
+    func testLaunchFramePolicyRepairsOnlyInvalidOrNativeMinimumRestoration() {
+        let policy = PlayerWindowLaunchFramePolicy(
+            preferredFrameSize: PlayerWindowSize(width: 1160, height: 800),
+            minimumFrameSize: PlayerWindowSize(width: 320, height: 309),
+            nearMinimumTolerance: 4
+        )
+
+        XCTAssertEqual(
+            policy.disposition(
+                for: PlayerWindowRect(minX: 20, minY: 700, width: 0, height: 0)
+            ),
+            .repair
+        )
+        XCTAssertEqual(
+            policy.disposition(
+                for: PlayerWindowRect(minX: 20, minY: 700, width: 323, height: 312)
+            ),
+            .repair
+        )
+        XCTAssertEqual(
+            policy.disposition(
+                for: PlayerWindowRect(minX: 20, minY: 700, width: 1083, height: 699)
+            ),
+            .preserve
+        )
+    }
+
+    func testLaunchFrameTargetUsesGuestAspectChromeAndScreenBound() {
+        let geometry = PlayerWindowGeometryPolicy(
+            guestSize: guest,
+            chrome: chrome,
+            maximumCanvasSize: PlayerWindowSize(width: 1000, height: 600)
+        )
+        let launch = PlayerWindowLaunchFramePolicy(
+            preferredFrameSize: PlayerWindowSize(width: 1160, height: 800),
+            minimumFrameSize: PlayerWindowSize(width: 320, height: 309)
+        )
+
+        let target = launch.targetFrameSize(using: geometry)
+        let canvas = geometry.canvasSize(forWindowFrameSize: target)
+
+        XCTAssertEqual(target.width, 1000, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(target.height, 720.0001)
+        XCTAssertEqual(canvas.width / canvas.height, geometry.guestAspectRatio, accuracy: 0.0001)
+        XCTAssertEqual(canvas, PlayerWindowSize(width: 1000, height: 562.5))
+    }
+
+    func testLaunchFrameRepairPreservesTopEdgeAndClampsOnlyWhenNeeded() throws {
+        let policy = PlayerWindowLaunchFramePolicy(
+            preferredFrameSize: PlayerWindowSize(width: 1160, height: 800),
+            minimumFrameSize: PlayerWindowSize(width: 320, height: 309)
+        )
+        let restored = PlayerWindowRect(minX: 120, minY: 700, width: 320, height: 309)
+        let target = PlayerWindowSize(width: 1160, height: 772.5)
+        let visible = PlayerWindowRect(minX: 0, minY: 0, width: 2000, height: 1200)
+
+        let repaired = try XCTUnwrap(
+            policy.repairedFrame(
+                from: restored,
+                targetFrameSize: target,
+                visibleFrame: visible
+            )
+        )
+
+        XCTAssertEqual(repaired.minX, restored.minX, accuracy: 0.0001)
+        XCTAssertEqual(repaired.maxY, restored.maxY, accuracy: 0.0001)
+        XCTAssertEqual(repaired.width, target.width, accuracy: 0.0001)
+        XCTAssertEqual(repaired.height, target.height, accuracy: 0.0001)
+
+        XCTAssertNil(
+            policy.repairedFrame(
+                from: PlayerWindowRect(minX: 120, minY: 700, width: 1083, height: 699),
+                targetFrameSize: target,
+                visibleFrame: visible
+            )
+        )
+    }
+
     func testWidthDrivenResizePreservesCanvasAspectAndChrome() {
         let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
         let current = policy.windowFrameSize(forCanvasSize: guest)

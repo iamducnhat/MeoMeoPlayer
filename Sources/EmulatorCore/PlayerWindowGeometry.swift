@@ -43,6 +43,123 @@ public struct PlayerWindowRect: Equatable, Sendable {
     public var isPositive: Bool { width > 0 && height > 0 }
 }
 
+/// Decides whether a restored player frame is usable at launch.
+///
+/// SwiftUI's scene default size is a preference for a new window. AppKit can
+/// still restore a previously persisted minimum frame, including a frame that
+/// is technically valid but too small to be a useful player window. This
+/// policy keeps that recovery decision independent from AppKit and makes the
+/// one-shot nature explicit: a valid restored frame is preserved, while an
+/// invalid or near-minimum frame may be promoted to the preferred launch
+/// budget.
+public struct PlayerWindowLaunchFramePolicy: Equatable, Sendable {
+    public static let defaultPreferredFrameSize = PlayerWindowSize(width: 1160, height: 800)
+
+    public enum RestoredFrameDisposition: Equatable, Sendable {
+        case preserve
+        case repair
+    }
+
+    public let preferredFrameSize: PlayerWindowSize
+    public let minimumFrameSize: PlayerWindowSize
+    public let nearMinimumTolerance: Double
+
+    public init(
+        preferredFrameSize: PlayerWindowSize = Self.defaultPreferredFrameSize,
+        minimumFrameSize: PlayerWindowSize,
+        nearMinimumTolerance: Double = 4
+    ) {
+        precondition(
+            preferredFrameSize.isFinite && preferredFrameSize.isPositive,
+            "The preferred player frame must be finite and positive."
+        )
+        precondition(
+            minimumFrameSize.isFinite && minimumFrameSize.isPositive,
+            "The minimum player frame must be finite and positive."
+        )
+        precondition(
+            nearMinimumTolerance.isFinite && nearMinimumTolerance >= 0,
+            "The near-minimum tolerance must be finite and non-negative."
+        )
+        self.preferredFrameSize = preferredFrameSize
+        self.minimumFrameSize = minimumFrameSize
+        self.nearMinimumTolerance = nearMinimumTolerance
+    }
+
+    /// Returns `.repair` only for invalid/zero frames or frames that are at
+    /// the native minimum in both axes. A narrow but intentionally resized
+    /// window with a meaningful height remains a valid user choice. AppKit
+    /// does not expose whether a restored minimum frame was intentional, so
+    /// the exact-minimum case is an explicit usability heuristic rather than
+    /// a claim about the user's prior intent.
+    public func disposition(for restoredFrame: PlayerWindowRect) -> RestoredFrameDisposition {
+        guard restoredFrame.isFinite, restoredFrame.isPositive else { return .repair }
+
+        let nearMinimumWidth = restoredFrame.width <= minimumFrameSize.width + nearMinimumTolerance
+        let nearMinimumHeight = restoredFrame.height <= minimumFrameSize.height + nearMinimumTolerance
+        return nearMinimumWidth && nearMinimumHeight ? .repair : .preserve
+    }
+
+    /// Produces the aspect- and screen-aware launch target.
+    ///
+    /// `preferredFrameSize` is the scene's 1160×800 launch budget. The
+    /// geometry policy removes measured host chrome, restores the guest aspect
+    /// ratio, and applies its maximum canvas (derived from the visible screen)
+    /// before putting the chrome back. The result can therefore be shorter
+    /// than 800 points when the native/SwiftUI chrome does not fit the guest
+    /// aspect ratio exactly.
+    public func targetFrameSize(using geometry: PlayerWindowGeometryPolicy) -> PlayerWindowSize {
+        geometry.frameSizeFittingCanvas(preferredFrameSize)
+    }
+
+    /// Returns a repaired frame while preserving the restored top edge when
+    /// the target fits the visible screen. Screen clamping is only used when
+    /// the target would otherwise be inaccessible; it does not run for a
+    /// valid restored frame.
+    public func repairedFrame(
+        from restoredFrame: PlayerWindowRect,
+        targetFrameSize: PlayerWindowSize,
+        visibleFrame: PlayerWindowRect? = nil
+    ) -> PlayerWindowRect? {
+        guard disposition(for: restoredFrame) == .repair,
+              targetFrameSize.isFinite,
+              targetFrameSize.isPositive
+        else { return nil }
+
+        let fallbackTop = visibleFrame?.maxY ?? targetFrameSize.height
+        let top = restoredFrame.minY.isFinite && restoredFrame.height.isFinite
+            ? restoredFrame.maxY
+            : fallbackTop
+        let fallbackX = visibleFrame?.minX ?? 0
+        var repaired = PlayerWindowRect(
+            minX: restoredFrame.minX.isFinite ? restoredFrame.minX : fallbackX,
+            minY: top - targetFrameSize.height,
+            width: targetFrameSize.width,
+            height: targetFrameSize.height
+        )
+
+        guard let visibleFrame,
+              visibleFrame.isFinite,
+              visibleFrame.isPositive
+        else { return repaired }
+
+        let maximumX = visibleFrame.maxX - repaired.width
+        if maximumX >= visibleFrame.minX {
+            repaired.minX = min(max(repaired.minX, visibleFrame.minX), maximumX)
+        } else {
+            repaired.minX = visibleFrame.minX
+        }
+
+        let maximumY = visibleFrame.maxY - repaired.height
+        if maximumY >= visibleFrame.minY {
+            repaired.minY = min(max(repaired.minY, visibleFrame.minY), maximumY)
+        } else {
+            repaired.minY = visibleFrame.minY
+        }
+        return repaired
+    }
+}
+
 /// Host-owned vertical and horizontal space outside the Android canvas.
 ///
 /// `top` and `bottom` are deliberately separate. The title/toolbar area is

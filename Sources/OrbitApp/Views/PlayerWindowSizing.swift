@@ -174,6 +174,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
     final class Coordinator {
         private weak var view: AnchorView?
         private weak var window: NSWindow?
+        private weak var launchFrameWindow: NSWindow?
         private var proxy: PlayerWindowDelegateProxy?
         private var originalContentMinSize: NSSize?
         private var guestSize = PlayerWindowSize(width: 1, height: 1)
@@ -184,7 +185,19 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var geometryRefreshScheduled = false
         private var geometryRefreshGeneration: UInt = 0
         private var fullScreenRefreshGeneration: UInt = 0
+        private var launchFrameEvaluationPending = true
+        private var launchFrameRepairTarget: NSRect?
+        private var launchFrameVerificationScheduled = false
+        private var launchFrameVerificationUsed = false
+        private var launchFrameRepairGeneration: UInt = 0
         private let geometryDiagnosticWriter: PlayerWindowGeometryDiagnosticWriter
+
+        private enum LaunchFrameRepairOutcome: Equatable {
+            case deferred
+            case notNeeded
+            case preserved
+            case repaired
+        }
 
         init(environment: [String: String] = ProcessInfo.processInfo.environment) {
             geometryDiagnosticWriter = PlayerWindowGeometryDiagnosticWriter(environment: environment)
@@ -219,8 +232,10 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 detach(from: window)
             }
             guard let nextWindow else { return }
+            let attachedNewWindow = window !== nextWindow
             if window !== nextWindow {
                 window = nextWindow
+                resetLaunchFrameRepairState(for: nextWindow)
                 install(on: nextWindow)
             } else if nextWindow.delegate !== proxy {
                 // SwiftUI or AppKit may replace a delegate while the view is
@@ -229,7 +244,15 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 install(on: nextWindow)
             }
             applyMinimumSize(on: nextWindow)
-            reconcileFrameIfNeeded()
+            let launchOutcome = attachedNewWindow
+                ? repairLaunchFrameIfNeeded(on: nextWindow)
+                : .notNeeded
+            // A valid restored frame is a user choice. Do not immediately
+            // normalize it against the preferred launch budget; only a
+            // min-sized/invalid restoration is promoted on this one pass.
+            if launchOutcome != .preserved {
+                reconcileFrameIfNeeded()
+            }
         }
 
         func detach() {
@@ -269,7 +292,22 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 self.originalContentMinSize = nil
                 liveResizeAxis = nil
                 geometryReconciliationPending = false
+                launchFrameWindow = nil
+                launchFrameRepairGeneration &+= 1
+                launchFrameEvaluationPending = true
+                launchFrameRepairTarget = nil
+                launchFrameVerificationScheduled = false
+                launchFrameVerificationUsed = false
             }
+        }
+
+        private func resetLaunchFrameRepairState(for window: NSWindow) {
+            launchFrameRepairGeneration &+= 1
+            launchFrameWindow = window
+            launchFrameEvaluationPending = true
+            launchFrameRepairTarget = nil
+            launchFrameVerificationScheduled = false
+            launchFrameVerificationUsed = false
         }
 
         private func applyMinimumSize(on window: NSWindow) {
@@ -307,6 +345,144 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 nativeGeometry: nativeGeometry(for: window),
                 policy: policy
             )
+        }
+
+        /// Repairs the one bad state that scene restoration can produce: an
+        /// invalid or native-minimum frame on a newly attached normal window.
+        /// This is deliberately separate from ordinary aspect reconciliation
+        /// so a valid restored user frame is left alone.
+        private func repairLaunchFrameIfNeeded(on window: NSWindow) -> LaunchFrameRepairOutcome {
+            guard launchFrameEvaluationPending,
+                  launchFrameWindow === window
+            else { return .notNeeded }
+            guard !window.inLiveResize,
+                  !window.styleMask.contains(.fullScreen),
+                  guestSize.isFinite,
+                  guestSize.isPositive
+            else { return .deferred }
+
+            let geometry = makePolicy(for: window, recordDiagnostic: false)
+            let minimumFrameRect = window.frameRect(
+                forContentRect: NSRect(origin: .zero, size: window.contentMinSize)
+            )
+            let minimumFrameSize = PlayerWindowSize(
+                width: Double(minimumFrameRect.width),
+                height: Double(minimumFrameRect.height)
+            )
+            guard minimumFrameSize.isFinite, minimumFrameSize.isPositive else {
+                return .notNeeded
+            }
+            launchFrameEvaluationPending = false
+            let launchPolicy = PlayerWindowLaunchFramePolicy(
+                preferredFrameSize: PlayerWindowLaunchFramePolicy.defaultPreferredFrameSize,
+                minimumFrameSize: minimumFrameSize
+            )
+            let restoredFrame = PlayerWindowRect(
+                minX: Double(window.frame.minX),
+                minY: Double(window.frame.minY),
+                width: Double(window.frame.width),
+                height: Double(window.frame.height)
+            )
+            guard launchPolicy.disposition(for: restoredFrame) == .repair else {
+                return .preserved
+            }
+
+            let targetSize = launchPolicy.targetFrameSize(using: geometry)
+            let visibleFrame = window.screen.map {
+                PlayerWindowRect(
+                    minX: Double($0.visibleFrame.minX),
+                    minY: Double($0.visibleFrame.minY),
+                    width: Double($0.visibleFrame.width),
+                    height: Double($0.visibleFrame.height)
+                )
+            }
+            guard let repaired = launchPolicy.repairedFrame(
+                from: restoredFrame,
+                targetFrameSize: targetSize,
+                visibleFrame: visibleFrame
+            ) else { return .notNeeded }
+
+            let target = NSRect(
+                x: repaired.minX,
+                y: repaired.minY,
+                width: repaired.width,
+                height: repaired.height
+            )
+            launchFrameRepairTarget = target
+            if applyLaunchFrameIfNeeded(target, on: window) {
+                scheduleLaunchFrameVerification(for: window)
+            }
+            return .repaired
+        }
+
+        @discardableResult
+        private func applyLaunchFrameIfNeeded(_ target: NSRect, on window: NSWindow) -> Bool {
+            guard !window.inLiveResize,
+                  !window.styleMask.contains(.fullScreen),
+                  abs(window.frame.minX - target.minX) > 0.5
+                    || abs(window.frame.minY - target.minY) > 0.5
+                    || abs(window.frame.width - target.width) > 0.5
+                    || abs(window.frame.height - target.height) > 0.5
+            else { return false }
+
+            isApplyingFrame = true
+            window.setFrame(target, display: true, animate: false)
+            isApplyingFrame = false
+            return true
+        }
+
+        /// SwiftUI may restore its scene transaction after the first native
+        /// setter. One queued verification is enough to win that race without
+        /// introducing a continuous frame feedback loop.
+        private func scheduleLaunchFrameVerification(for window: NSWindow) {
+            guard launchFrameWindow === window,
+                  launchFrameRepairTarget != nil,
+                  !launchFrameVerificationScheduled,
+                  !launchFrameVerificationUsed
+            else { return }
+
+            launchFrameVerificationScheduled = true
+            let generation = launchFrameRepairGeneration
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self,
+                      self.launchFrameVerificationScheduled,
+                      self.launchFrameRepairGeneration == generation,
+                      let window,
+                      self.window === window
+                else { return }
+                self.launchFrameVerificationScheduled = false
+                guard !window.inLiveResize,
+                      !window.styleMask.contains(.fullScreen)
+                else {
+                    self.geometryReconciliationPending = true
+                    return
+                }
+
+                self.launchFrameVerificationUsed = true
+                guard let target = self.launchFrameRepairTarget else { return }
+                let minimumFrameRect = window.frameRect(
+                    forContentRect: NSRect(origin: .zero, size: window.contentMinSize)
+                )
+                let minimumFrameSize = PlayerWindowSize(
+                    width: Double(minimumFrameRect.width),
+                    height: Double(minimumFrameRect.height)
+                )
+                guard minimumFrameSize.isFinite, minimumFrameSize.isPositive else { return }
+                let launchPolicy = PlayerWindowLaunchFramePolicy(
+                    preferredFrameSize: PlayerWindowLaunchFramePolicy.defaultPreferredFrameSize,
+                    minimumFrameSize: minimumFrameSize
+                )
+                let currentFrame = PlayerWindowRect(
+                    minX: Double(window.frame.minX),
+                    minY: Double(window.frame.minY),
+                    width: Double(window.frame.width),
+                    height: Double(window.frame.height)
+                )
+                guard launchPolicy.disposition(for: currentFrame) == .repair else { return }
+                // Reuse the original target so this bounded pass cannot
+                // drift with a late frame measurement or alternate axis.
+                self.applyLaunchFrameIfNeeded(target, on: window)
+            }
         }
 
         private func makePolicy(
@@ -358,6 +534,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             liveResizeAxis = nil
             geometryReconciliationPending = true
             scheduleGeometryRefresh(for: window)
+            scheduleLaunchFrameVerification(for: window)
         }
 
         private func scheduleGeometryRefresh(for window: NSWindow) {
@@ -625,7 +802,9 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                       let window = self.window,
                       !window.styleMask.contains(.fullScreen)
                 else { return }
+                _ = self.repairLaunchFrameIfNeeded(on: window)
                 self.reconcileFrameIfNeeded()
+                self.scheduleLaunchFrameVerification(for: window)
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self,
                           self.fullScreenRefreshGeneration == generation,

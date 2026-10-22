@@ -175,6 +175,95 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertGreaterThan(window.contentMinSize.height, 83)
     }
 
+    func testLaunchRepairRunsOnceAndWinsOneLateMinimumRestore() {
+        let coordinator = PlayerWindowSizingView.Coordinator(environment: [:])
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = TrackingWindow(
+            contentRect: NSRect(x: 120, y: 700, width: 320, height: 309),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        // Model a SwiftUI scene transaction restoring the persisted minimum
+        // after the first native repair, before the bounded verification turn.
+        window.setFrame(
+            NSRect(x: 120, y: 700, width: 320, height: 309),
+            display: false
+        )
+        drainMainQueue()
+
+        let repairedFrame = window.frame
+        let firstPassCount = window.setFrameCallCount
+        XCTAssertGreaterThan(repairedFrame.width, 320)
+        XCTAssertGreaterThan(repairedFrame.height, 309)
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        drainMainQueue()
+
+        XCTAssertEqual(window.frame, repairedFrame)
+        XCTAssertEqual(window.setFrameCallCount, firstPassCount)
+    }
+
+    func testLaunchRepairPreservesValidRestoredFrameWithoutOscillation() {
+        let coordinator = PlayerWindowSizingView.Coordinator(environment: [:])
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let restoredFrame = NSRect(x: 120, y: 700, width: 1083, height: 699)
+        let window = TrackingWindow(
+            contentRect: restoredFrame,
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        drainMainQueue()
+        let firstPassCount = window.setFrameCallCount
+
+        XCTAssertEqual(window.frame, restoredFrame)
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        drainMainQueue()
+
+        XCTAssertEqual(window.frame, restoredFrame)
+        XCTAssertEqual(window.setFrameCallCount, firstPassCount)
+    }
+
     func testCoordinatorSkipsUnchangedUpdatesAndDefersLiveResizeUntilOneEndTurn() {
         let coordinator = PlayerWindowSizingView.Coordinator(environment: [:])
         let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
