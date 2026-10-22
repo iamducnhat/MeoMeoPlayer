@@ -64,6 +64,17 @@ The cleanup restored the foreground consent watcher and returned to Home
 with no persistent grants. This restoration does not establish Android-only
 clean-boot activation. Compact layout and accessibility review continue.
 
+The later Root 0.5.4 check isolated Android-only startup: `adb reboot` changed
+the guest boot ID while the engine PID and host session epoch stayed the same.
+Before opening Root Manager in the new boot, its consent service was already
+foreground and its recorded caller was the Root package itself. An ordinary
+test app then received the automatic dialog. Allow once returned UID 0 and
+matched its own 32-byte canary; a second request prompted again and Deny
+returned exit 125. The probe was uninstalled and Home restored with the
+watcher still foreground. This closes the isolated-boot check on that
+disposable updated-APK fixture; it does not validate the complete new system
+image, Root's large-text layout, or the GPU rollout gate.
+
 ### Acceptance criteria for implementation
 
 - Identify the requesting application in the dialog and bind the decision to
