@@ -88,6 +88,32 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertFalse(result["font_metrics_available"])
         self.assertIn("manual", result["label_notes"])
 
+    def test_home_scroll_candidates_ignore_hidden_offscreen_cells(self) -> None:
+        xml = b"""<hierarchy>
+          <node class="android.widget.ScrollView" scrollable="true" bounds="[0,0][320,180]">
+            <node class="android.widget.LinearLayout" clickable="true" bounds="[8,8][72,72]">
+              <node class="android.widget.TextView" text="Visible app" bounds="[12,44][68,68]" />
+            </node>
+            <node class="android.widget.LinearLayout" clickable="true" visible-to-user="false" bounds="[8,170][72,250]">
+              <node class="android.widget.TextView" text="Offscreen app" bounds="[12,190][68,230]" />
+            </node>
+          </node>
+        </hierarchy>"""
+        candidates = self.module.labeled_clickable_nodes_within(xml, (0, 0, 320, 180))
+        self.assertEqual([candidate["label"] for candidate in candidates], ["Visible app"])
+        self.assertTrue(candidates[0]["fully_within_scroll_view"])
+
+    def test_hierarchy_does_not_measure_descendants_of_hidden_ancestors(self) -> None:
+        xml = b"""<hierarchy>
+          <node bounds="[0,0][320,180]" visible-to-user="false">
+            <node text="Hidden tiny action" clickable="true" bounds="[1,1][20,20]" />
+          </node>
+        </hierarchy>"""
+        result = self.module.audit_hierarchy(xml, 320, 180)
+        self.assertEqual(result["interactive_node_count"], 0)
+        self.assertEqual(result["touch_target_violations"], [])
+        self.assertEqual(result["clipped_nodes"], [])
+
     def test_png_dimensions_are_read_from_actual_png_header(self) -> None:
         png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1600).to_bytes(4, "big") + (900).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
         self.assertEqual(self.module.png_dimensions(png), (1600, 900))
@@ -140,6 +166,10 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("captured_pending_visual_review", source)
         self.assertIn("drawer_empty", source)
         self.assertIn("drawer_filled", source)
+        self.assertIn("input", source)
+        self.assertIn("keycombination", source)
+        self.assertIn("favorite_dock", source)
+        self.assertIn("restored_to_top", source)
 
 
 if __name__ == "__main__":

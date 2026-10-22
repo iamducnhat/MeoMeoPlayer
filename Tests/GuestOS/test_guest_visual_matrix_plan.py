@@ -96,6 +96,7 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
             if case["status"] == "required":
                 self.assertEqual(case["surfaces"], expected)
         self.assertEqual(set(self.plan["surfaces"]), set(expected))
+        self.assertIn("ScrollView", self.plan["surfaces"]["home"]["analysis"])
 
     def test_dynamic_color_is_captured_without_test_palette_mutation(self) -> None:
         dynamic = self.plan["dynamic_color"]

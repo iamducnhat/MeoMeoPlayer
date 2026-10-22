@@ -383,7 +383,10 @@ def _surfaces() -> dict[str, Any]:
         "home": {
             "launch": "launch.home",
             "capture": "screenshot and uiautomator hierarchy after Home is visible",
-            "analysis": "bounds clipping, sibling interactive overlap, 48dp touch targets and measured labels",
+            "analysis": (
+                "bounds clipping, sibling interactive overlap, 48dp touch targets and measured labels; "
+                "when an outer ScrollView exists, swipe to the bottom dock and restore to top"
+            ),
         },
         "drawer_empty": {
             "launch": "launch.home then use the Home Search apps affordance with a unique no-match query",
@@ -642,6 +645,7 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             ],
             "surface": [
                 "Home screenshot plus uiautomator hierarchy",
+                "Home scroll reachability evidence when a compact outer ScrollView exists",
                 "Home app drawer empty-state screenshot plus uiautomator hierarchy",
                 "Home app drawer filtered-result screenshot plus uiautomator hierarchy",
                 "Root screenshot plus uiautomator hierarchy",
@@ -655,6 +659,8 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
         "acceptance_gates": [
             "Every required case captures Home, an empty app drawer, a filtered app drawer, Root and Quick Settings.",
             "Every required case has a parsed hierarchy with clipping/overlap analysis.",
+            "Compact Home captures the bottom dock and returns to the top after a bounded scroll; "
+            "non-scrollable Home geometry is recorded as not applicable.",
             "Every hierarchy records 48dp target checks and measured label bounds; visual acceptance remains a manual review gate.",
             "Every case has pre/post state JSON and restore guards pass exactly.",
             "Every output records host config, image identity, package/APK versions, boot_id and session epoch.",

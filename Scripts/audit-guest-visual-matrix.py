@@ -523,12 +523,18 @@ def audit_hierarchy(
     def px_to_dp(value: int) -> float:
         return value * 160.0 / density_dpi
 
-    def visit(element: ET.Element, path: tuple[int, ...], parent_path: tuple[int, ...]) -> None:
+    def visit(
+        element: ET.Element,
+        path: tuple[int, ...],
+        parent_path: tuple[int, ...],
+        ancestor_visible: bool = True,
+    ) -> None:
         raw_bounds = element.attrib.get("bounds")
         bounds = parse_bounds(raw_bounds)
         if raw_bounds and bounds is None:
             invalid_bounds.append({"path": "/".join(map(str, path)), "bounds": raw_bounds})
-        if bounds is not None and element.attrib.get("visible-to-user", "true") != "false":
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if bounds is not None and visible:
             children = list(element)
             interactive = element.attrib.get("clickable") == "true" or element.attrib.get("focusable") == "true"
             leaf_label = _meaningful(element) and not any(_meaningful(child) for child in children)
@@ -584,7 +590,7 @@ def audit_hierarchy(
                     }
                 )
         for index, child in enumerate(element):
-            visit(child, (*path, index), path)
+            visit(child, (*path, index), path, visible)
 
     visit(root, (), ())
     clipped = [
@@ -666,28 +672,77 @@ def visible_nodes(
     class_suffix: str | None = None,
     clickable: bool | None = None,
     focusable: bool | None = None,
+    scrollable: bool | None = None,
 ) -> list[tuple[tuple[int, int, int, int], ET.Element]]:
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError as exc:
         raise AuditError(f"cannot parse interaction hierarchy: {exc}") from exc
     matches: list[tuple[tuple[int, int, int, int], ET.Element]] = []
-    for element in root.iter():
-        if element.attrib.get("visible-to-user", "true") == "false":
-            continue
-        if content_desc is not None and element.attrib.get("content-desc", "") != content_desc:
-            continue
-        if class_suffix is not None and not element.attrib.get("class", "").endswith(class_suffix):
-            continue
-        if clickable is not None and (element.attrib.get("clickable") == "true") != clickable:
-            continue
-        if focusable is not None and (element.attrib.get("focusable") == "true") != focusable:
-            continue
-        bounds = parse_bounds(element.attrib.get("bounds"))
-        if bounds is None:
-            continue
-        matches.append((bounds, element))
+
+    def visit(element: ET.Element, ancestor_visible: bool) -> None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible:
+            if content_desc is not None and element.attrib.get("content-desc", "") != content_desc:
+                pass
+            elif class_suffix is not None and not element.attrib.get("class", "").endswith(class_suffix):
+                pass
+            elif clickable is not None and (element.attrib.get("clickable") == "true") != clickable:
+                pass
+            elif focusable is not None and (element.attrib.get("focusable") == "true") != focusable:
+                pass
+            elif scrollable is not None and (element.attrib.get("scrollable") == "true") != scrollable:
+                pass
+            else:
+                bounds = parse_bounds(element.attrib.get("bounds"))
+                if bounds is not None:
+                    matches.append((bounds, element))
+        for child in element:
+            visit(child, visible)
+
+    visit(root, True)
     return matches
+
+
+def exact_text_nodes(
+    xml_bytes: bytes,
+    text: str,
+    *,
+    exclude_class_suffix: str | None = None,
+) -> list[tuple[tuple[int, int, int, int], ET.Element]]:
+    """Find visible nodes with an exact rendered text value."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse text hierarchy: {exc}") from exc
+    matches: list[tuple[tuple[int, int, int, int], ET.Element]] = []
+
+    def visit(element: ET.Element, ancestor_visible: bool) -> None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible and element.attrib.get("text", "") == text:
+            if not (
+                exclude_class_suffix is not None
+                and element.attrib.get("class", "").endswith(exclude_class_suffix)
+            ):
+                bounds = parse_bounds(element.attrib.get("bounds"))
+                if bounds is not None:
+                    matches.append((bounds, element))
+        for child in element:
+            visit(child, visible)
+
+    visit(root, True)
+    return matches
+
+
+def search_field_nodes(
+    xml_bytes: bytes,
+) -> list[tuple[tuple[int, int, int, int], ET.Element]]:
+    return visible_nodes(
+        xml_bytes,
+        content_desc="Search apps",
+        class_suffix="EditText",
+        focusable=True,
+    )
 
 
 def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
@@ -702,8 +757,13 @@ def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
     return {"command": ["input", "tap", str(x), str(y)], **result_record(result)}
 
 
-def open_drawer_and_query(adb: ADB, query: str) -> list[dict[str, Any]]:
-    """Open the real Home drawer, enter a query, and dismiss the IME."""
+def open_drawer_and_query(
+    adb: ADB,
+    query: str,
+    *,
+    expect_empty: bool,
+) -> list[dict[str, Any]]:
+    """Open Home's drawer, clear stale state, enter one exact query and verify it."""
     actions: list[dict[str, Any]] = []
     start = adb.shell(
         ("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"),
@@ -720,14 +780,40 @@ def open_drawer_and_query(adb: ADB, query: str) -> list[dict[str, Any]]:
     time.sleep(0.25)
     xml, dump_record = dump_hierarchy(adb)
     actions.append({"step": "find_drawer_search", **dump_record})
-    field_nodes = visible_nodes(
-        xml,
-        content_desc="Search apps",
-        class_suffix="EditText",
-        focusable=True,
-    )
+    field_nodes = search_field_nodes(xml)
     if not field_nodes:
         raise AuditError("app drawer Search apps EditText was not found")
+    current_text = field_nodes[0][1].attrib.get("text", "")
+    if current_text:
+        clear_nodes = visible_nodes(xml, content_desc="Clear search")
+        if clear_nodes:
+            actions.append({"step": "clear_stale_query", **tap_node(adb, clear_nodes[0][0])})
+        else:
+            # This is only a fallback for a stale field whose native clear
+            # affordance has not become visible yet.  keycombination is an
+            # argument-list ADB operation; it avoids shell quoting and is
+            # verified by a fresh hierarchy dump before typing.
+            actions.append(
+                {
+                    "step": "focus_stale_field_for_fallback_clear",
+                    **tap_node(adb, field_nodes[0][0]),
+                }
+            )
+            select_all = adb.shell(("input", "keycombination", "113", "29"), check=False)
+            actions.append({"step": "select_stale_query", **result_record(select_all)})
+            delete = adb.shell(("input", "keyevent", "KEYCODE_DEL"), check=False)
+            actions.append({"step": "delete_stale_query", **result_record(delete)})
+        time.sleep(0.2)
+        xml, clear_dump_record = dump_hierarchy(adb)
+        actions.append({"step": "verify_stale_query_cleared", **clear_dump_record})
+        field_nodes = search_field_nodes(xml)
+        if not field_nodes or field_nodes[0][1].attrib.get("text", ""):
+            raise AuditError("native drawer clear did not empty the stale query")
+    # Reacquire the field after clearing: the TextWatcher rebuilds the filtered
+    # grid, so the earlier UIAutomator node is deliberately considered stale.
+    field_nodes = search_field_nodes(xml)
+    if not field_nodes:
+        raise AuditError("drawer Search apps EditText disappeared after clear")
     actions.append({"step": "focus_drawer_search", **tap_node(adb, field_nodes[0][0])})
     time.sleep(0.1)
     entered = adb.shell(("input", "text", query), check=False)
@@ -741,6 +827,42 @@ def open_drawer_and_query(adb: ADB, query: str) -> list[dict[str, Any]]:
     hide_ime = adb.shell(("input", "keyevent", "KEYCODE_BACK"), check=False)
     actions.append({"step": "dismiss_ime", **result_record(hide_ime)})
     time.sleep(0.2)
+    final_xml, final_dump_record = dump_hierarchy(adb)
+    actions.append({"step": "verify_query_and_result", **final_dump_record})
+    final_fields = search_field_nodes(final_xml)
+    observed_query = final_fields[0][1].attrib.get("text", "") if final_fields else None
+    if observed_query != query:
+        raise AuditError(
+            f"drawer query mismatch: expected {query!r}, observed {observed_query!r}"
+        )
+    if expect_empty:
+        empty_nodes = exact_text_nodes(final_xml, "No matching apps")
+        if not empty_nodes:
+            raise AuditError("drawer empty query has no visible 'No matching apps' state")
+        validation = {
+            "query": query,
+            "observed_query": observed_query,
+            "empty_state_visible": True,
+            "settings_result_visible": False,
+        }
+    else:
+        settings_nodes = exact_text_nodes(
+            final_xml,
+            "Settings",
+            exclude_class_suffix="EditText",
+        )
+        if not settings_nodes:
+            raise AuditError(
+                "drawer filled query has no visible Settings result; refusing a false filled capture"
+            )
+        validation = {
+            "query": query,
+            "observed_query": observed_query,
+            "empty_state_visible": False,
+            "settings_result_visible": True,
+            "settings_result_bounds": settings_nodes[0][0],
+        }
+    actions.append({"step": "drawer_state_assertion", **validation})
     return actions
 
 
@@ -795,6 +917,164 @@ def capture_surface(
     }
 
 
+def labeled_clickable_nodes_within(
+    xml_bytes: bytes,
+    container_bounds: tuple[int, int, int, int],
+) -> list[dict[str, Any]]:
+    """Find visible clickable cells fully contained by a scroll viewport."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse scrolled Home hierarchy: {exc}") from exc
+    left, top, right, bottom = container_bounds
+    candidates: list[dict[str, Any]] = []
+    ordinal = 0
+
+    def visit(element: ET.Element, ancestor_visible: bool) -> None:
+        nonlocal ordinal
+        path_index = ordinal
+        ordinal += 1
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible and element.attrib.get("clickable") == "true":
+            bounds = parse_bounds(element.attrib.get("bounds"))
+            if bounds is not None and (
+                bounds[0] >= left
+                and bounds[1] >= top
+                and bounds[2] <= right
+                and bounds[3] <= bottom
+            ):
+                labels = [
+                    child.attrib.get("text", "").strip()
+                    for child in element.iter()
+                    if child.attrib.get("text", "").strip()
+                ]
+                labels.extend(
+                    child.attrib.get("content-desc", "").strip()
+                    for child in element.iter()
+                    if child.attrib.get("content-desc", "").strip()
+                )
+                label = next(
+                    (
+                        value
+                        for value in labels
+                        if value not in {"Search apps", "Favorite apps", "Clear search"}
+                    ),
+                    "",
+                )
+                if label:
+                    candidates.append(
+                        {
+                            "ordinal": path_index,
+                            "label": label[:160],
+                            "bounds": bounds,
+                            "fully_within_scroll_view": True,
+                        }
+                    )
+        for child in element:
+            visit(child, visible)
+
+    visit(root, True)
+    return candidates
+
+
+def capture_home_scroll(
+    adb: ADB,
+    case_dir: Path,
+    *,
+    identity_before: Mapping[str, Any],
+    density_dpi: int,
+    font_scale: float,
+) -> dict[str, Any]:
+    """Exercise compact Home's outer ScrollView and return it to the top."""
+    initial_xml, initial_dump = dump_hierarchy(adb)
+    scroll_nodes = visible_nodes(initial_xml, scrollable=True)
+    if not scroll_nodes:
+        return {
+            "status": "not_applicable_no_scroll_view",
+            "reason": "Home is laid out without a scrollable outer container at this geometry",
+            "initial_hierarchy": initial_dump,
+            "manual_visual_review_required": True,
+        }
+    scroll_bounds = max(
+        (bounds for bounds, _ in scroll_nodes),
+        key=lambda value: max(0, value[2] - value[0]) * max(0, value[3] - value[1]),
+    )
+    left, top, right, bottom = scroll_bounds
+    if right - left < 20 or bottom - top < 40:
+        return {
+            "status": "incomplete",
+            "reason": f"Home scroll viewport is too small for a bounded swipe: {scroll_bounds!r}",
+            "scroll_view_bounds": scroll_bounds,
+            "initial_hierarchy": initial_dump,
+        }
+    x = (left + right) // 2
+    down_y = max(top + 24, bottom - 24)
+    up_y = min(bottom - 24, top + 24)
+    scroll_down = adb.shell(
+        ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
+        check=False,
+    )
+    time.sleep(0.35)
+    scrolled = capture_surface(
+        adb,
+        case_dir,
+        "home-scrolled",
+        identity_before=identity_before,
+        density_dpi=density_dpi,
+        font_scale=font_scale,
+    )
+    scrolled_xml = (case_dir / "home-scrolled.xml").read_bytes()
+    dock_nodes = visible_nodes(scrolled_xml, content_desc="Favorite apps")
+    full_cells = labeled_clickable_nodes_within(scrolled_xml, scroll_bounds)
+    dock_bounds = dock_nodes[0][0] if dock_nodes else None
+    dock_in_screen = bool(
+        dock_bounds
+        and dock_bounds[0] >= 0
+        and dock_bounds[1] >= 0
+        and dock_bounds[2] <= scrolled["bounds"]["screen"]["width_px"]
+        and dock_bounds[3] <= scrolled["bounds"]["screen"]["height_px"]
+    )
+    scroll_down_ok = scroll_down.returncode == 0
+    restore_top = adb.shell(
+        ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
+        check=False,
+    )
+    time.sleep(0.35)
+    top_xml, top_dump = dump_hierarchy(adb)
+    top_search_nodes = visible_nodes(top_xml, content_desc="Search apps", clickable=True)
+    restored_to_top = restore_top.returncode == 0 and bool(top_search_nodes)
+    scroll_capture_ok = (
+        scroll_down_ok
+        and scrolled["status"] == "captured_pending_visual_review"
+        and bool(dock_nodes)
+        and dock_in_screen
+        and bool(full_cells)
+        and restored_to_top
+    )
+    return {
+        "status": "captured_pending_visual_review" if scroll_capture_ok else "incomplete",
+        "automatic_visual_pass": False,
+        "manual_visual_review_required": True,
+        "scroll_view_bounds": scroll_bounds,
+        "scroll_down": result_record(scroll_down),
+        "scroll_capture": scrolled,
+        "favorite_dock": {
+            "visible_after_scroll": bool(dock_nodes),
+            "bounds": dock_bounds,
+            "fully_in_screen": dock_in_screen,
+        },
+        "full_cell_candidates": full_cells,
+        "full_cell_not_clipped": bool(full_cells),
+        "restore_to_top": {
+            "gesture": result_record(restore_top),
+            "hierarchy": top_dump,
+            "search_affordance_visible": bool(top_search_nodes),
+            "restored_to_top": restored_to_top,
+            "note": "UIAutomator has no scrollY field; top is checked through the restored Home Search affordance after the reverse gesture.",
+        },
+    }
+
+
 def resolve_root_activity(adb: ADB) -> str:
     result = adb.shell(("cmd", "package", "resolve-activity", "--brief", "dev.meomeoplayer.root"), check=False)
     lines = [line.strip() for line in result.stdout_text.splitlines() if line.strip()]
@@ -843,9 +1123,13 @@ def run_surface(adb: ADB, surface: str, root_activity: str | None) -> list[dict[
         result = adb.shell(("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)
         actions = [{"step": "launch_home", **result_record(result)}]
     elif surface == "drawer_empty":
-        actions = open_drawer_and_query(adb, "NoSuchMeoMeoApp999")
+        actions = open_drawer_and_query(
+            adb,
+            "NoSuchMeoMeoApp999",
+            expect_empty=True,
+        )
     elif surface == "drawer_filled":
-        actions = open_drawer_and_query(adb, "Settings")
+        actions = open_drawer_and_query(adb, "Settings", expect_empty=False)
     elif surface == "root":
         if root_activity is None:
             root_activity = resolve_root_activity(adb)
@@ -920,6 +1204,16 @@ def run_case(
                     density_dpi=density_dpi,
                     font_scale=font_scale,
                 )
+                if surface == "home":
+                    surface_result["home_scroll"] = capture_home_scroll(
+                        adb,
+                        case_dir,
+                        identity_before=identity_before,
+                        density_dpi=density_dpi,
+                        font_scale=font_scale,
+                    )
+                    if surface_result["home_scroll"]["status"] == "incomplete":
+                        surface_result["status"] = "incomplete"
                 surface_result["setup_actions"] = setup_actions
                 result["surfaces"].append(surface_result)
             finally:
