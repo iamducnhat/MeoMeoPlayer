@@ -67,6 +67,18 @@ adb shell am start -n dev.meomeoplayer.performanceprobe/.MainActivity \
   --ei target_fps 240 \
   --ei warmup_ms 5000 \
   --ei duration_ms 30000
+
+# Optional diagnostic strategy. This keeps the initial request above, then
+# posts exactly one second Surface.setFrameRate request after the second
+# Renderer.onDrawFrame entry (the first GLSurfaceView callback has returned).
+# It does not sleep, call glFinish, or reapply on every frame.
+adb shell am start -n dev.meomeoplayer.performanceprobe/.MainActivity \
+  --es mode gpu \
+  --es run_id gpu-240-reapply \
+  --ei target_fps 240 \
+  --es target_fps_strategy reapply-after-first-swap \
+  --ei warmup_ms 5000 \
+  --ei duration_ms 30000
 ```
 
 GPU iterations accepted by the workload are `0`, `32`, `128`, and `512`.
@@ -146,15 +158,35 @@ array is capped at 65,536 samples per phase. Existing `glDrawArrays` through
 `glFinish` completion timing, asynchronous draw-submission timing, shader, and
 frame-barcode fields remain unchanged.
 
+When `target_fps` is present, the result also includes a bounded
+`frame_rate_diagnostic` trace with at most 128 lifecycle events: the surface
+change, each actual `Surface.setFrameRate` call, the first two renderer draw
+entries, and `DisplayManager.DisplayListener.onDisplayChanged` callbacks.
+Each event records the Android active-mode refresh rate and
+`Display.getRefreshRate()` value observed at that event. The
+`reapply-after-first-swap` strategy posts exactly one second request after the
+second `onDrawFrame` entry. That entry is a Java callback boundary after the
+first GLSurfaceView callback has returned (and therefore brackets the normal
+GLSurfaceView swap path); Java callback timing still does not prove a physical
+display scanout rate. The default strategy remains `initial`, with only the
+first request. No per-frame Display polling is added.
+
 The host runner exposes the request as an optional bounded argument. It adds
 the `target_fps` intent extra only when supplied and only validates the new
 request/display/entry telemetry for that opt-in GPU path; runs without the
-flag continue to accept schema-v1 probe receipts, including the prior v4 APK:
+flag continue to accept schema-v1 probe receipts, including the prior v5 APK:
 
 ```sh
 python3 Scripts/run-performance-workloads.py \
   --live --apk /path/to/MeoMeoPerformanceProbe.apk \
   --modes gpu --gpu-iterations 128 --target-fps 240
+
+# Explicitly opt into the one-reapply diagnostic strategy. The runner validates
+# the reported strategy, exactly two setFrameRate attempts, and the trace cap.
+python3 Scripts/run-performance-workloads.py \
+  --live --apk /path/to/MeoMeoPerformanceProbe-provider-v6.apk \
+  --modes gpu --gpu-iterations 128 --target-fps 240 \
+  --target-fps-strategy reapply-after-first-swap
 ```
 
 ## Private result files

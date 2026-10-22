@@ -284,12 +284,104 @@ class PerformanceWorkloadRunnerTests(unittest.TestCase):
         specs = module.workload_specs(args)
         self.assertEqual(len(specs), 1)
         self.assertEqual(specs[0]["target_fps"], 240)
+        self.assertIsNone(specs[0]["target_fps_strategy"])
         self.assertEqual(module.parse_target_fps("30"), 30)
         self.assertEqual(module.parse_target_fps("240"), 240)
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_target_fps("29")
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_target_fps("241")
+
+    def test_explicit_target_fps_strategy_validates_bounded_first_swap_trace(self) -> None:
+        parser = module.build_parser()
+        args = parser.parse_args([
+            "--modes", "gpu", "--gpu-iterations", "32", "--repeats", "1",
+            "--target-fps", "240", "--target-fps-strategy", "reapply-after-first-swap",
+        ])
+        module.validate_arguments(args, parser)
+        specs = module.workload_specs(args)
+        self.assertEqual(specs[0]["target_fps_strategy"], "reapply-after-first-swap")
+        self.assertEqual(
+            module.parse_target_fps_strategy("INITIAL"), "initial"
+        )
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_target_fps_strategy("every-frame")
+
+        events = [
+            {"kind": "surface_changed", "timestamp_nano": 1, "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "set_frame_rate_attempt", "timestamp_nano": 2, "attempt": 1,
+             "strategy": "reapply-after-first-swap", "requested_fps": 240,
+             "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "draw_entry", "timestamp_nano": 3, "ordinal": 1,
+             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "draw_entry", "timestamp_nano": 4, "ordinal": 2,
+             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "reapply_post", "timestamp_nano": 5,
+             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "set_frame_rate_attempt", "timestamp_nano": 6, "attempt": 2,
+             "strategy": "reapply-after-first-swap", "requested_fps": 240,
+             "mode_hz": 240.0, "display_api_hz": 240.0},
+        ]
+        payload = {
+            "schema_version": 1, "status": "complete", "run_id": "gpu-32-1-strategy",
+            "mode": "gpu", "iterations": 32, "finish_each_frame": True,
+            "requested_warmup_ms": 5000, "requested_duration_ms": 30000,
+            "actual_elapsed_ms": 35000, "surface": {"width": 1600, "height": 900},
+            "egl_config": {
+                "red_size": 8, "green_size": 8, "blue_size": 8, "alpha_size": 8,
+                "depth_size": 0, "samples": 0, "sample_buffers": 0,
+            },
+            "gl": {"renderer": "test-renderer"},
+            "counts": {"draw_completion_measured": 1},
+            "frame_rate_request": {
+                "target_provided": True, "requested_fps": 240,
+                "status": "requested", "setFrameRate_called": True,
+            },
+            "display_modes": {
+                "supported": [{"id": 1, "width": 1600, "height": 900, "refreshRate": 240.0}],
+                "active": {"id": 1, "width": 1600, "height": 900, "refreshRate": 240.0},
+                "getRefreshRate": 240.0,
+            },
+            "draw_entry": {
+                "measured_count": 2,
+                "measured_window": {"scheduled_wall_ns": 30000000000},
+                "scope": "GLSurfaceView.Renderer.onDrawFrame entry timestamps; not SurfaceFlinger present",
+            },
+            "frame_rate_diagnostic": {
+                "strategy": "reapply-after-first-swap", "strategy_requested": True,
+                "setFrameRate_attempt_count": 2, "reapply_post_count": 1,
+                "event_count": len(events), "event_dropped": 0, "events": events,
+            },
+            "scope": {
+                "frame_metrics": "Window FrameMetrics callback metrics",
+                "frame_metrics_is_present_measurement": False,
+                "choreographer_intervals": "Callback cadence only; not presented proof",
+            },
+            "files": {
+                "private_app_files_only": True,
+                "raw_samples_json": "samples-gpu-32-1-strategy.json",
+                "raw_samples_csv": "samples-gpu-32-1-strategy.csv",
+            },
+        }
+        checked = module.validate_worker_result(payload, {
+            "run_id": "gpu-32-1-strategy", "mode": "gpu", "worker_mode": "gpu",
+            "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+            "finish_each_frame": True, "target_fps": 240,
+            "target_fps_strategy": "reapply-after-first-swap",
+        })
+        self.assertEqual(checked["target_fps_strategy"], "reapply-after-first-swap")
+        self.assertEqual(checked["frame_rate_diagnostic_event_count"], len(events))
+
+        bounded_failure = dict(payload)
+        bounded_failure["frame_rate_diagnostic"] = dict(payload["frame_rate_diagnostic"])
+        bounded_failure["frame_rate_diagnostic"]["event_count"] = 129
+        with self.assertRaisesRegex(module.RunnerError, "event bounds"):
+            module.validate_worker_result(bounded_failure, {
+                "run_id": "gpu-32-1-strategy", "mode": "gpu", "worker_mode": "gpu",
+                "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+                "finish_each_frame": True, "target_fps": 240,
+                "target_fps_strategy": "reapply-after-first-swap",
+            })
 
     def test_target_fps_result_requires_additive_display_and_draw_entry_telemetry(self) -> None:
         payload = {

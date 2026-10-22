@@ -15,7 +15,10 @@ display-bridge FPS remain observational; the runner never judges a performance
 threshold. An optional --target-fps 30..240 request is passed only to GPU
 workloads when supplied. Its additive Display mode and GLSurfaceView
 onDrawFrame-entry telemetry is validated as callback/draw throughput, never as
-SurfaceFlinger presentation, game FPS, or physical scanout.
+SurfaceFlinger presentation, game FPS, or physical scanout. The optional
+--target-fps-strategy selects the unchanged initial request or one bounded
+reapply after the second GLSurfaceView draw callback (the first Java callback's
+swap boundary); it is only sent when explicitly requested.
 """
 from __future__ import annotations
 
@@ -46,6 +49,7 @@ PROBE_CAPABILITY_URI = "content://" + PROBE_RESULT_AUTHORITY + "/capability"
 PRIVATE_READER_ROOT = "root-exec-out"
 PRIVATE_READER_RUN_AS = "run-as"
 PRIVATE_READER_PROVIDER = "content-provider"
+TARGET_FPS_STRATEGIES = ("initial", "reapply-after-first-swap")
 DEFAULT_SESSION = Path(os.path.expanduser(
     "~/Library/Application Support/MeoMeoPlayer/Runtime/instances/"
     "D53B5E9D-2953-4C9F-AAB0-2B74824B9E73/runtime/session.json"
@@ -667,6 +671,16 @@ def parse_target_fps(value: str) -> int:
     return parsed
 
 
+def parse_target_fps_strategy(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized not in TARGET_FPS_STRATEGIES:
+        choices = ", ".join(TARGET_FPS_STRATEGIES)
+        raise argparse.ArgumentTypeError(
+            f"target-fps-strategy must be one of: {choices}"
+        )
+    return normalized
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apk", type=Path)
@@ -691,6 +705,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--target-fps", type=parse_target_fps, default=None,
         help="optional guest Surface.setFrameRate request for GPU runs (30..240)",
+    )
+    parser.add_argument(
+        "--target-fps-strategy", type=parse_target_fps_strategy, default=None,
+        help=(
+            "optional explicit target-fps request strategy: initial or "
+            "reapply-after-first-swap"
+        ),
     )
     parser.add_argument(
         "--owned-install-receipt", "--installed-probe-receipt",
@@ -742,6 +763,10 @@ def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser
         parser.error("--async-only requires --async-gpu")
     if args.target_fps is not None and "gpu" not in args.modes:
         parser.error("--target-fps requires gpu in --modes")
+    if args.target_fps_strategy is not None and args.target_fps is None:
+        parser.error("--target-fps-strategy requires --target-fps")
+    if args.target_fps_strategy is not None and "gpu" not in args.modes:
+        parser.error("--target-fps-strategy requires gpu in --modes")
 
 
 def workload_specs(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -759,6 +784,9 @@ def workload_specs(args: argparse.Namespace) -> list[dict[str, Any]]:
                         "iterations": iterations, "duration_ms": args.duration * 1000,
                         "warmup_ms": args.warmup * 1000, "finish_each_frame": finish_each,
                         "target_fps": args.target_fps if is_gpu else None,
+                        "target_fps_strategy": (
+                            args.target_fps_strategy if is_gpu else None
+                        ),
                     })
     return specs
 
@@ -781,6 +809,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             "gpu_iterations": list(args.gpu_iterations),
             "gpu_depth_size": args.gpu_depth_size,
             "target_fps": args.target_fps,
+            "target_fps_strategy": args.target_fps_strategy,
             "async_gpu": bool(args.async_gpu), "trace": bool(args.trace),
             "async_only": bool(args.async_only),
             "cleanup_probe": bool(args.cleanup_probe),
@@ -1161,6 +1190,70 @@ def validate_worker_result(
             raise RunnerError("worker measured onDrawFrame wall window is not positive")
         if "SurfaceFlinger" not in str(draw_entry.get("scope", "")):
             raise RunnerError("worker onDrawFrame telemetry scope is missing present boundary")
+        target_fps_strategy = expected.get("target_fps_strategy")
+        if target_fps_strategy is not None:
+            diagnostic = payload.get("frame_rate_diagnostic")
+            if not isinstance(diagnostic, dict):
+                raise RunnerError("explicit target-fps strategy has no diagnostic telemetry")
+            if diagnostic.get("strategy") != target_fps_strategy:
+                raise RunnerError("worker target-fps strategy does not match request")
+            if diagnostic.get("strategy_requested") is not True:
+                raise RunnerError("worker did not record explicit target-fps strategy")
+            attempt_count = diagnostic.get("setFrameRate_attempt_count")
+            expected_attempts = 2 if target_fps_strategy == "reapply-after-first-swap" else 1
+            if attempt_count != expected_attempts:
+                raise RunnerError(
+                    f"worker setFrameRate attempt count {attempt_count} differs from "
+                    f"expected {expected_attempts}"
+                )
+            event_count = diagnostic.get("event_count")
+            event_dropped = diagnostic.get("event_dropped")
+            events = diagnostic.get("events")
+            if (
+                not isinstance(event_count, int) or not 1 <= event_count <= 128
+                or not isinstance(event_dropped, int) or event_dropped < 0
+                or not isinstance(events, list) or len(events) != event_count
+            ):
+                raise RunnerError("worker target-fps diagnostic event bounds are invalid")
+            allowed_event_kinds = {
+                "surface_changed", "draw_entry", "display_changed",
+                "set_frame_rate_attempt", "reapply_post",
+            }
+            for event in events:
+                if not isinstance(event, dict):
+                    raise RunnerError("worker target-fps diagnostic event is malformed")
+                if not isinstance(event.get("timestamp_nano"), int) or event["timestamp_nano"] <= 0:
+                    raise RunnerError("worker target-fps diagnostic event timestamp is invalid")
+                if event.get("kind") not in allowed_event_kinds:
+                    raise RunnerError("worker target-fps diagnostic event kind is invalid")
+                if event.get("strategy") != target_fps_strategy:
+                    raise RunnerError("worker target-fps diagnostic event strategy is invalid")
+                if not positive(event.get("mode_hz")) or not positive(event.get("display_api_hz")):
+                    raise RunnerError("worker target-fps diagnostic display rates are invalid")
+                if event.get("kind") == "set_frame_rate_attempt" and event.get("requested_fps") != target_fps:
+                    raise RunnerError("worker target-fps diagnostic request value is invalid")
+            kinds = [event.get("kind") for event in events]
+            if kinds.count("surface_changed") < 1:
+                raise RunnerError("worker target-fps diagnostic has no surface_changed event")
+            if kinds.count("set_frame_rate_attempt") != expected_attempts:
+                raise RunnerError("worker target-fps diagnostic attempt events are incomplete")
+            draw_ordinals = {
+                event.get("ordinal") for event in events if event.get("kind") == "draw_entry"
+            }
+            if not {1, 2}.issubset(draw_ordinals):
+                raise RunnerError("worker target-fps diagnostic lacks first two draw entries")
+            reapply_posts = diagnostic.get("reapply_post_count")
+            if target_fps_strategy == "reapply-after-first-swap":
+                if reapply_posts != 1 or kinds.count("reapply_post") != 1:
+                    raise RunnerError("worker did not post exactly one first-swap reapply")
+                if not any(
+                    event.get("kind") == "set_frame_rate_attempt"
+                    and event.get("strategy") == "reapply-after-first-swap"
+                    for event in events
+                ):
+                    raise RunnerError("worker first-swap reapply attempt is missing")
+            elif reapply_posts != 0:
+                raise RunnerError("initial target-fps strategy unexpectedly posted a reapply")
     files = payload.get("files")
     safe = str(expected["run_id"])
     if (
@@ -1176,6 +1269,11 @@ def validate_worker_result(
         "egl_depth_size": payload.get("egl_config", {}).get("depth_size") if worker_mode == "gpu" else None,
         "draw_entry_count": payload.get("draw_entry", {}).get("measured_count") if target_fps is not None else None,
         "target_fps": target_fps,
+        "target_fps_strategy": expected.get("target_fps_strategy"),
+        "frame_rate_diagnostic_event_count": (
+            payload.get("frame_rate_diagnostic", {}).get("event_count")
+            if expected.get("target_fps_strategy") is not None else None
+        ),
         "performance_judgment": "not_evaluated",
     }
 
@@ -1631,6 +1729,7 @@ def run_one(
         "warmup_ms": spec["warmup_ms"], "finish_each_frame": spec["finish_each_frame"],
         "gpu_depth_size": args.gpu_depth_size,
         "target_fps": spec.get("target_fps"),
+        "target_fps_strategy": spec.get("target_fps_strategy"),
     }
     started = utc_now()
     player_context: dict[str, Any] = {
@@ -1667,6 +1766,8 @@ def run_one(
                       "--es", "run_id", run_id]
         if spec.get("target_fps") is not None:
             start_args += ["--ei", "target_fps", str(spec["target_fps"])]
+        if spec.get("target_fps_strategy") is not None:
+            start_args += ["--es", "target_fps_strategy", str(spec["target_fps_strategy"])]
         if spec["worker_mode"] == "gpu":
             start_args += ["--ez", "finish_each_frame", "true" if spec["finish_each_frame"] else "false"]
         start = require(client.run(start_args, label="start exact PerformanceProbe component", mutating=True, timeout=30, capture=capture), "start exact PerformanceProbe component")
@@ -1772,6 +1873,7 @@ def run_one(
             "worker_mode": spec["worker_mode"], "iterations": spec["iterations"],
             "finish_each_frame": spec["finish_each_frame"],
             "target_fps": spec.get("target_fps"),
+            "target_fps_strategy": spec.get("target_fps_strategy"),
             "requested_duration_ms": spec["duration_ms"], "requested_warmup_ms": spec["warmup_ms"],
             "started_at_utc": started, "finished_at_utc": utc_now(),
             "session_boot_id": boot_id, "session_epoch": client.session.epoch,
@@ -1821,6 +1923,7 @@ def run_live(args: argparse.Namespace) -> int:
             "gpu_iterations": list(args.gpu_iterations),
             "gpu_depth_size": args.gpu_depth_size,
             "target_fps": args.target_fps,
+            "target_fps_strategy": args.target_fps_strategy,
             "async_gpu": bool(args.async_gpu), "async_only": bool(args.async_only),
             "trace": bool(args.trace), "require_player": bool(args.require_player),
         },
@@ -2093,6 +2196,19 @@ def run_self_test() -> None:
     assert args.gpu_iterations == (0, 32, 128, 512)
     assert len(workload_specs(args)) == 27
     assert args.gpu_depth_size is None
+    strategy_args = parser.parse_args([
+        "--modes", "gpu", "--gpu-iterations", "32", "--target-fps", "240",
+        "--target-fps-strategy", "reapply-after-first-swap", "--self-test",
+    ])
+    assert strategy_args.target_fps_strategy == "reapply-after-first-swap"
+    assert workload_specs(strategy_args)[0]["target_fps_strategy"] == "reapply-after-first-swap"
+    assert parse_target_fps_strategy("INITIAL") == "initial"
+    try:
+        parse_target_fps_strategy("every-frame")
+    except argparse.ArgumentTypeError:
+        pass
+    else:
+        raise AssertionError("unsupported target-fps strategy was accepted")
     async_only = parser.parse_args([
         "--modes", "gpu", "--gpu-iterations", "32,128",
         "--async-gpu", "--async-only", "--self-test",
