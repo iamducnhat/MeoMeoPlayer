@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import ImageIO
 import SwiftUI
@@ -62,13 +61,14 @@ struct GameControlsEditorView: View {
                     ErrorBanner(message: storeError, dismiss: nil)
                         .padding([.horizontal, .top])
                 }
-                HStack(spacing: 16) {
+                HSplitView {
                     preview
-                        .frame(minWidth: 360, idealWidth: 580, maxWidth: .infinity, maxHeight: .infinity)
-                    Divider()
+                        .frame(minWidth: 460, idealWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
                     inspector
-                        .frame(minWidth: 330, idealWidth: 380, maxWidth: 430, maxHeight: .infinity)
+                        .frame(minWidth: 360, idealWidth: 420, maxWidth: 500, maxHeight: .infinity)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 HStack(spacing: 12) {
                     MeoIcon("game-controller", size: 16)
@@ -175,12 +175,13 @@ struct GameControlsEditorView: View {
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Control layout").font(.headline)
-                    Text("Drag a marker to place it on the Android display.")
+                    Text("Drag markers to place controls on the display.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button {
@@ -188,12 +189,21 @@ struct GameControlsEditorView: View {
                 } label: {
                     HStack(spacing: 6) {
                         MeoIcon("arrow-clockwise", size: 14)
-                        Text(previewIsCapturing ? "Capturing…" : "Refresh frame")
+                        Text(previewIsCapturing ? "Capturing…" : "Refresh")
                     }
                 }
+                .controlSize(.small)
                 .disabled(previewIsCapturing || bridge == nil)
                 .help("Capture one current Android frame")
-                Button("Add marker") { addBinding() }
+                Button {
+                    addBinding()
+                } label: {
+                    HStack(spacing: 6) {
+                        MeoIcon("plus", size: 14)
+                        Text("Add")
+                    }
+                }
+                .controlSize(.small)
                     .help("Add a control marker")
             }
             ControlAnnotationCanvas(
@@ -201,17 +211,12 @@ struct GameControlsEditorView: View {
                 selectedBindingID: $selectedBindingID,
                 frameSize: frameSize,
                 guestImage: previewImage ?? frameStore.image,
-                previewCapturedAt: previewCapturedAt,
-                previewCapturedAtUptime: previewCapturedAtUptime,
-                previewSequence: previewSequence,
-                previewGeneration: previewGeneration,
-                previewError: previewError,
                 previewIsCapturing: previewIsCapturing,
-                lastFrameArrivalUptime: bridge?.lastFrameArrivalUptime ?? 0,
-                hasReceivedFrame: bridge?.hasReceivedFrame == true,
                 onRefresh: capturePreview
             )
+            .frame(minHeight: 260)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            previewStatus
             HStack(spacing: 8) {
                 MeoIcon("toggle-right", size: 14)
                     .foregroundStyle(.secondary)
@@ -225,6 +230,65 @@ struct GameControlsEditorView: View {
             }
         }
         .padding(20)
+    }
+
+    private var previewStatus: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let metadata = previewMetadata(now: context.date)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                MeoIcon(metadata.isStale ? "warning" : "check-circle", size: 14)
+                    .foregroundStyle(metadata.isStale ? .orange : .secondary)
+                Text(metadata.text)
+                    .font(.caption)
+                    .foregroundStyle(metadata.isStale ? .orange : .secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Android frame status")
+            .accessibilityValue(metadata.text)
+            .accessibilityHint(previewDiagnosticHint)
+        }
+        .frame(minHeight: 18)
+    }
+
+    private func previewMetadata(now: Date) -> (text: String, isStale: Bool) {
+        if let previewError, !previewError.isEmpty {
+            return ("Could not capture the Android frame: \(previewError)", true)
+        }
+        if previewIsCapturing {
+            return ("Capturing the current Android frame…", false)
+        }
+        if let previewCapturedAt {
+            let age: TimeInterval
+            if let previewCapturedAtUptime,
+               previewCapturedAtUptime.isFinite,
+               previewCapturedAtUptime > 0 {
+                age = max(0, ProcessInfo.processInfo.systemUptime - previewCapturedAtUptime)
+            } else {
+                age = max(0, now.timeIntervalSince(previewCapturedAt))
+            }
+            return ("Frame captured \(Self.durationText(age))", age >= 5)
+        }
+        if bridge?.hasReceivedFrame == true, let lastFrameArrivalUptime = bridge?.lastFrameArrivalUptime,
+           lastFrameArrivalUptime > 0 {
+            let age = max(0, ProcessInfo.processInfo.systemUptime - lastFrameArrivalUptime)
+            return ("Latest Android frame \(Self.durationText(age))", age >= 5)
+        }
+        return ("No current Android frame", false)
+    }
+
+    private var previewDiagnosticHint: String {
+        var details: [String] = []
+        if let previewSequence { details.append("Diagnostic frame sequence \(previewSequence)") }
+        if let previewGeneration { details.append("generation \(previewGeneration)") }
+        return details.isEmpty ? "Use Refresh to capture a current frame." : details.joined(separator: ", ") + "."
+    }
+
+    private static func durationText(_ duration: TimeInterval) -> String {
+        if duration < 1 { return "just now" }
+        if duration < 60 { return "\(Int(duration.rounded()))s ago" }
+        return "\(Int((duration / 60).rounded()))m ago"
     }
 
     @ViewBuilder
@@ -553,14 +617,7 @@ private struct ControlAnnotationCanvas: View {
     @Binding var selectedBindingID: UUID?
     let frameSize: CGSize
     let guestImage: CGImage?
-    let previewCapturedAt: Date?
-    let previewCapturedAtUptime: TimeInterval?
-    let previewSequence: UInt64?
-    let previewGeneration: UInt64?
-    let previewError: String?
     let previewIsCapturing: Bool
-    let lastFrameArrivalUptime: TimeInterval
-    let hasReceivedFrame: Bool
     let onRefresh: () -> Void
 
     var body: some View {
@@ -593,24 +650,6 @@ private struct ControlAnnotationCanvas: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             }
                         }
-                        .overlay(alignment: .topLeading) {
-                            TimelineView(.periodic(from: .now, by: 1)) { context in
-                                previewBadge(now: context.date)
-                                    .padding(10)
-                            }
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            if let previewError, !previewError.isEmpty {
-                                Text("Snapshot: \(previewError)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.88))
-                                    .lineLimit(2)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .padding(10)
-                            }
-                        }
                 } else {
                     VStack(spacing: 10) {
                         Text(previewIsCapturing ? "Capturing Android frame…" : "Android display\nStart the device to preview its frame")
@@ -621,13 +660,6 @@ private struct ControlAnnotationCanvas: View {
                             Button("Capture frame", action: onRefresh)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                        }
-                        if let previewError, !previewError.isEmpty {
-                            Text(previewError)
-                                .font(.caption2)
-                                .foregroundStyle(.orange.opacity(0.9))
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 260)
                         }
                     }
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -658,58 +690,9 @@ private struct ControlAnnotationCanvas: View {
 
     private func fittedSize(in size: CGSize) -> CGSize {
         let ratio = max(0.2, frameSize.width / max(frameSize.height, 1))
+        guard size.width > 1, size.height > 1 else { return .zero }
         let width = min(size.width, size.height * ratio)
-        return CGSize(width: max(160, width), height: max(90, width / ratio))
-    }
-
-    @ViewBuilder
-    private func previewBadge(now: Date) -> some View {
-        let metadata = previewMetadata(now: now)
-        HStack(spacing: 5) {
-            MeoIcon(metadata.isStale ? "warning" : "check-circle", size: 12)
-            Text(metadata.text)
-                .font(.caption2.weight(.medium))
-                .lineLimit(2)
-        }
-        .foregroundStyle(metadata.isStale ? .orange : .white.opacity(0.84))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.black.opacity(0.46), in: Capsule())
-    }
-
-    private func previewMetadata(now: Date) -> (text: String, isStale: Bool) {
-        if let previewCapturedAt {
-            let age: TimeInterval
-            if let previewCapturedAtUptime,
-               previewCapturedAtUptime.isFinite,
-               previewCapturedAtUptime > 0 {
-                age = max(0, ProcessInfo.processInfo.systemUptime - previewCapturedAtUptime)
-            } else {
-                age = max(0, now.timeIntervalSince(previewCapturedAt))
-            }
-            let ageText = Self.durationText(age)
-            let timestamp = previewCapturedAt.formatted(date: .omitted, time: .standard)
-            var text = "Captured \(timestamp) · \(ageText)"
-            if let previewSequence {
-                text += " · frame \(previewSequence)"
-            }
-            if let previewGeneration {
-                text += " · gen \(previewGeneration)"
-            }
-            return (text, age >= 5)
-        }
-
-        if hasReceivedFrame, lastFrameArrivalUptime > 0 {
-            let age = max(0, ProcessInfo.processInfo.systemUptime - lastFrameArrivalUptime)
-            return ("Last received frame · \(Self.durationText(age))", age >= 5)
-        }
-        return (previewIsCapturing ? "Capturing Android frame…" : "No current frame", false)
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        if duration < 1 { return "just now" }
-        if duration < 60 { return "\(Int(duration.rounded()))s ago" }
-        return "\(Int((duration / 60).rounded()))m ago"
+        return CGSize(width: max(1, width), height: max(1, width / ratio))
     }
 }
 
@@ -801,43 +784,104 @@ private struct GridGuide: Shape {
     }
 }
 
-/// A small native text field that records one physical key without a global
-/// event monitor.  It is used only by the profile editor; Android runtime
-/// keyboard routing remains in `AndroidDisplayView`.
-private struct KeyCaptureField: NSViewRepresentable {
+/// A native SwiftUI text field that records one physical key without a global
+/// event monitor.  Capture is explicit: clicking the field (or pressing
+/// Return when it has keyboard focus) enters capture mode, while Escape
+/// cancels it.  Outside capture mode the field remains a normal text field so
+/// Tab and standard macOS keyboard navigation continue to work.
+private struct KeyCaptureField: View {
     @Binding var value: String
     let allowNamedKeys: Bool
 
-    func makeNSView(context: Context) -> KeyCaptureTextField {
-        let field = KeyCaptureTextField(frame: .zero)
-        field.allowNamedKeys = allowNamedKeys
-        field.placeholderString = "Press a key"
-        field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        field.bezelStyle = .roundedBezel
-        field.onKey = { key in value = key }
-        return field
+    @State private var isCapturing = false
+    @State private var valueBeforeCapture = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(isCapturing ? "Press a key · Escape cancels" : "Click to capture a key", text: editableValue)
+            .textFieldStyle(.roundedBorder)
+            .focused($isFocused)
+            .onTapGesture {
+                beginCapture()
+            }
+            .onSubmit {
+                beginCapture()
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    isCapturing = false
+                }
+            }
+            .onKeyPress(phases: .down) { press in
+                guard isCapturing else { return .ignored }
+                // Command shortcuts belong to macOS. Leave them to the
+                // focused window rather than turning them into guest keys.
+                guard !press.modifiers.contains(.command) else { return .ignored }
+                if press.key == .escape {
+                    value = valueBeforeCapture
+                    isCapturing = false
+                    return .handled
+                }
+                guard let key = semanticKey(for: press),
+                      allowNamedKeys || key.count == 1 else {
+                    // Consume unsupported keys while recording so the text
+                    // editor cannot silently append a partial value.
+                    return .handled
+                }
+                value = key
+                isCapturing = false
+                return .handled
+            }
+            .help("Click to capture a physical key. Press Escape to cancel.")
+            .accessibilityValue(isCapturing ? "Press a key. Escape cancels." : (value.isEmpty ? "No key selected." : value))
+            .accessibilityHint("Click to record a physical key. Return also starts capture; Tab keeps normal keyboard navigation.")
     }
 
-    func updateNSView(_ nsView: KeyCaptureTextField, context: Context) {
-        nsView.allowNamedKeys = allowNamedKeys
-        if nsView.stringValue != value { nsView.stringValue = value }
-        nsView.onKey = { key in value = key }
+    private var editableValue: Binding<String> {
+        Binding(
+            get: { value },
+            set: { newValue in
+                guard !isCapturing else { return }
+                value = MeoControlKeyCodec.normalized(newValue)
+            }
+        )
     }
-}
 
-private final class KeyCaptureTextField: NSTextField {
-    var onKey: ((String) -> Void)?
-    var allowNamedKeys = false
+    private func beginCapture() {
+        valueBeforeCapture = value
+        isCapturing = true
+        isFocused = true
+    }
 
-    override func keyDown(with event: NSEvent) {
-        guard !event.modifierFlags.contains(.command) else {
-            NSSound.beep()
-            return
+    private func semanticKey(for press: KeyPress) -> String? {
+        if press.key == .return { return "return" }
+        if press.key == .tab { return "tab" }
+        if press.key == .space { return "space" }
+        if press.key == .delete { return "backspace" }
+        if press.key == .deleteForward { return "deleteforward" }
+        if press.key == .clear { return "clear" }
+        if press.key == .home { return "home" }
+        if press.key == .end { return "end" }
+        if press.key == .pageUp { return "pageup" }
+        if press.key == .pageDown { return "pagedown" }
+        if press.key == .upArrow { return "up" }
+        if press.key == .downArrow { return "down" }
+        if press.key == .leftArrow { return "left" }
+        if press.key == .rightArrow { return "right" }
+
+        // Function keys and arrow keys are represented by the standard
+        // macOS private-use Unicode values in SwiftUI.KeyPress. Keep this
+        // mapping layout-independent without reaching into AppKit's event
+        // monitor or field-editor APIs.
+        if let scalar = press.key.character.unicodeScalars.first?.value {
+            if (0xF704...0xF717).contains(scalar) {
+                return "f\(scalar - 0xF703)"
+            }
         }
-        let key = MeoControlKeyCodec.eventKey(for: event)
-        if !key.isEmpty, allowNamedKeys || key.count == 1 {
-            onKey?(key)
-        }
-        selectText(nil)
+
+        let raw = press.characters.isEmpty ? String(press.key.character) : press.characters
+        let normalized = MeoControlKeyCodec.normalized(raw)
+        guard !normalized.isEmpty, MeoControlKeyCodec.isValid(normalized) else { return nil }
+        return normalized
     }
 }
