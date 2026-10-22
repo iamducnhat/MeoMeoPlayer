@@ -200,6 +200,48 @@ The modern AppKit guidance in WWDC26 session 289 is relevant to the guest
 surface's input code, but it does not authorize recreating the host UI in
 AppKit.
 
+
+## Android display resize and Metal presentation
+
+The display/input AppKit bridge has a separate resize contract in
+[`PlayerLiveResize.md`](PlayerLiveResize.md). Apply that contract when changing
+the player window, Android canvas, or Metal presentation path.
+
+The contract keeps four values separate: the complete macOS window frame, the
+Android content rectangle, the current Metal drawable size, and Android's guest
+display resolution. The default player profile keeps the guest resolution
+fixed. Host resizing constrains the Android content rectangle to its aspect
+ratio, adds measured native and SwiftUI chrome outside that rectangle, and
+updates the Metal viewport. It must not add letterboxing, stretch guest pixels,
+or resize Android on every `windowWillResize` proposal.
+
+Use the documented AppKit live-resize lifecycle. `windowWillResize` is the
+constraint path; while `inLiveResize` is true, defer non-delegate `setFrame`,
+minimum-size, and reconciliation writes. Coalesce one guarded update after
+`windowDidEndLiveResize`, retain a stable width/height axis for the drag, and
+make each geometry update idempotent. Drop deferred work when the window,
+guest dimensions, or generation has changed. Keep filesystem I/O, including
+atomic diagnostic replacement, out of resize, drawable, and render callbacks.
+
+Keep drawable size and guest resolution separate. `MTKView`/`CAMetalLayer`
+callbacks may update Metal viewport and resource ownership, but they do not
+implicitly reconfigure Android. The display path keeps IOSurface/Metal
+resources alive until command-buffer completion and avoids CPU pixel copies,
+blocking GPU waits, and per-drag guest Surface recreation.
+
+`CAMetalLayer.presentsWithTransaction` is a measured opt-in for composition
+that must synchronize with other Core Animation content. Apple documents the
+specific sequence as committing the command buffer, synchronously waiting for
+scheduling, and then calling the drawable's `present()` method. This project
+must not enable it globally or replace the existing presentation call without
+before/after presentation evidence. It is an established API available under
+the macOS 27 target, not a macOS 27-only API.
+
+The binding source and the unverified runtime boundary are recorded in
+[`PlayerLiveResize.md`](PlayerLiveResize.md). The project does not add a
+new dynamic guest-resolution setting from this research. Host controls remain
+native SwiftUI and continue to use the existing Phosphor icon decision.
+
 ## Product boundaries that must remain visible
 
 ### Manager and per-instance apps
