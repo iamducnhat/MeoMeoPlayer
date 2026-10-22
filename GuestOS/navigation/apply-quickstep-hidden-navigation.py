@@ -26,7 +26,9 @@ import tempfile
 
 AOSP_TAG = "android-16.0.0_r4"
 LAUNCHER_PROJECT = Path("packages/apps/Launcher3")
-LAUNCHER_PROJECT_REVISION = "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
+LAUNCHER_PROJECT_TAG_OBJECT = "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
+# repo checks out the peeled commit behind the annotated r4 tag.
+LAUNCHER_PROJECT_REVISION = "bbd0e27be08cf2f957b62f5af95669b3203b92a0"
 SOURCE_RELATIVE = Path(
     "quickstep/src/com/android/quickstep/TouchInteractionService.java"
 )
@@ -194,6 +196,7 @@ def apply_patch(aosp_root: Path, report_path: Path) -> dict[str, object]:
         "aosp_tag": AOSP_TAG,
         "source_project": str(LAUNCHER_PROJECT),
         "source_project_revision": revision,
+        "source_project_tag_object": LAUNCHER_PROJECT_TAG_OBJECT,
         "source_file": str(LAUNCHER_PROJECT / SOURCE_RELATIVE),
         "source_blob_sha1": SOURCE_BLOB_SHA1,
         "source_before_sha256": SOURCE_BEFORE_SHA256,

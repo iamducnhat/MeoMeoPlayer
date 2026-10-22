@@ -38,7 +38,7 @@ commands, or application scrolling.
 `apply-quickstep-hidden-navigation.py` runs after the pinned repo sync and
 before any Ninja target. It verifies:
 
-- Launcher3 project revision `d4462e983b65f0eed7c570b70b2ce172bfc8ad7e`;
+- Launcher3 peeled project commit `bbd0e27be08cf2f957b62f5af95669b3203b92a0`; the annotated r4 tag object is `d4462e983b65f0eed7c570b70b2ce172bfc8ad7e`;
 - the exact Android 16 r4 `TouchInteractionService.java` blob;
 - the reviewed patch SHA-256 and before/after source hashes;
 - a clean `--fuzz=0` dry-run before applying the patch;
