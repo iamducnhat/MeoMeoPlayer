@@ -1,0 +1,107 @@
+{
+  "schema": "meomeoplayer.final-b629-gpu0039-parent-handoff.v1",
+  "created_at_utc": "2026-10-22T13:52:21Z",
+  "status": "ready_for_parent_runtime_validation",
+  "runtime_state": {
+    "launch_attempted_by_preparation": false,
+    "emulator_booted_by_preparation": false,
+    "adb_called_by_preparation": false,
+    "gui_opened_by_preparation": false,
+    "fixture_stopped": true,
+    "requires_parent_runtime_gate": true
+  },
+  "display_name": "MeoMeo Final b629 GPU0039",
+  "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+  "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+  "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app",
+  "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+  "system_package": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022",
+  "system_clone": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Systems/MeoMeoAndroid.meomeosystem",
+  "configuration": {
+    "advanced": {},
+    "audioEnabled": false,
+    "cameraEnabled": false,
+    "clipboardEnabled": true,
+    "cpuCount": 4,
+    "devicePreset": "xiaomi_13",
+    "diskGB": 6,
+    "displayDPI": 240,
+    "displayHeight": 900,
+    "displayWidth": 1600,
+    "dnsServers": "",
+    "graphics": "host",
+    "imagePackage": "meomeoplayer;android-16;arm64-v8a",
+    "keepAwake": true,
+    "keyMappingEnabled": true,
+    "keyMappings": [],
+    "launchAtLogin": false,
+    "locale": "en-US",
+    "maxFPS": 60,
+    "memoryMB": 4096,
+    "microphoneEnabled": false,
+    "networkLatency": "none",
+    "networkSpeed": "full",
+    "openPlayerOnStart": true,
+    "proxy": "",
+    "quickBoot": false,
+    "rootEnabled": true,
+    "showDeviceFrame": false,
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "windowScale": 1,
+    "writableSystem": false
+  },
+  "host_gpu_contract": {
+    "graphics": "host",
+    "software_fallback_added": false,
+    "diagnostics_probes_enabled": false,
+    "diagnostics_environment": {
+      "MEOMEOPLAYER_IOSURFACE": "1"
+    },
+    "angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "gfxstream_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b"
+  },
+  "guest_contract": {
+    "source_package": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/azure-run-b629d4e8-2497-40b9-9e9f-97f67dec4887/b629d4e8-guest-package-fullmode",
+    "system_image_sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+    "kernel_sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+    "ramdisk_sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+    "vendor_sha256": "9733c8a9315805da6c1669f80ed4b1c048d2e6d19af3208d3c907bfbf3c9553b",
+    "userdata_image_sha256": "e2812cf41162db6bcc02144f03dc5b0f357d67dcdfac7244f5e7d828521e0bfd",
+    "avd_userdata_directory_seeded": false
+  },
+  "offline_gates": {
+    "candidate_swift_system_verify_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/system-verify-final-b629-candidate.log",
+    "fixture_swift_system_verify_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/system-verify-fixture.log",
+    "child_codesign_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/codesign-verification.txt",
+    "canonical_store_unchanged": {
+      "devices_store": true,
+      "manager_executable": true,
+      "manager_info": true
+    }
+  },
+  "prior_host_gpu_evidence": {
+    "scope": "same GPU0039 ANGLE/backend layer, prior QA fixture with diagnostics enabled",
+    "strict_eight_status": "PASS",
+    "case_count": 8,
+    "failures": 0,
+    "skips": 0,
+    "source_fixture": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022",
+    "binding_verdict": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/binding-verdict.json",
+      "sha256": "0a6b9bce9ab5beb5e772272431d0d6f07352c83bd433453fc6659d4bc42ebb26",
+      "size": 960
+    },
+    "result_xml": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/result.xml",
+      "sha256": "1e1e0fc25399f0c247587053269e5d7aaf2a92a05ede146043ef1be902e94581",
+      "size": 2894
+    },
+    "engine_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/engine-test-window.log",
+      "sha256": "b324d14a8fce0e993a44f059ef140eda1bb50f6906168c4028fbdead7fe947ce",
+      "size": 726642
+    },
+    "limitation": "This is prior host-layer evidence; it is not a runtime validation of this newly composed b629 guest fixture."
+  },
+  "next_required_gate": "Parent must launch this stopped fixture and validate boot, display, Android UI, ADB, root, Play Store and Play Integrity separately; this handoff does not assert those runtime results."
+}
