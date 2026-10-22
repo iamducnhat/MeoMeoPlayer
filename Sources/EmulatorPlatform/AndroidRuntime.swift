@@ -51,7 +51,7 @@ internal struct AndroidRuntimeStartupFailureEvidence: Equatable, Sendable {
     }
 
     internal var userMessage: String {
-        "Android Host GPU renderer failed during startup: \(diagnostic). MeoMeoPlayer stopped this instance without switching to software rendering. Open Runtime Log for the original renderer diagnostic."
+        "Android couldn’t start the graphics renderer. Open Runtime Log for details, then try again."
     }
 }
 

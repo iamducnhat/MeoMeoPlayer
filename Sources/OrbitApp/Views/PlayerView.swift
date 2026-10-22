@@ -68,7 +68,16 @@ struct PlayerView: View {
                     }
             }
             ZStack {
-                Color.black
+                // Keep the Android guest canvas black while it is active. The
+                // stopped/failed placeholder is host UI, so it uses the
+                // window's semantic background and semantic text colors. A
+                // black host placeholder makes inactive native controls lose
+                // contrast when the window is not key.
+                if model.phase(id).isActive {
+                    Color.black
+                } else {
+                    Color(nsColor: .windowBackgroundColor)
+                }
                 if model.phase(id).isActive, let configuration = model.activeConfigurations[id], let bridge = model.bridges[id] {
                     AndroidDisplayView(
                         bridge: bridge,
@@ -112,16 +121,16 @@ struct PlayerView: View {
                                 .lineLimit(2)
                                 .frame(maxWidth: 420)
                         } else {
-                            MeoIcon("power", size: 42).foregroundStyle(.white.opacity(0.35))
+                            MeoIcon("power", size: 42).foregroundStyle(.secondary)
                             Text(model.device(id)?.name ?? "Device unavailable")
                                 .font(.title3.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             if model.device(id) != nil {
                                 if !model.managedSystemReady {
                                     Text(model.managedSystemDetail)
-                                        .foregroundStyle(.white.opacity(0.7))
+                                        .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
                                         .frame(maxWidth: 420)
                                     if model.managedSystemBusy {
@@ -153,7 +162,7 @@ struct PlayerView: View {
                                         MeoLabel("Open Runtime Log…", icon: "text-align-left", iconSize: 14)
                                     }
                                     .buttonStyle(.plain)
-                                    .foregroundStyle(.white.opacity(0.75))
+                                    .foregroundStyle(.secondary)
                                     .padding(.vertical, 4)
                                     .help("View details of the Android startup failure")
                                 }

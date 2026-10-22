@@ -22,8 +22,11 @@ final class AndroidRuntimeStartupFailureTests: XCTestCase {
         XCTAssertEqual(evidence?.kind, .openglInitialization)
         XCTAssertTrue(evidence?.rawText.contains("__ZTV11SamplerData") == true)
         XCTAssertTrue(evidence?.rawText.contains("Could not start renderer") == true)
-        XCTAssertTrue(evidence?.userMessage.contains("without switching to software rendering") == true)
-        XCTAssertTrue(evidence?.userMessage.contains("Open Runtime Log") == true)
+        XCTAssertEqual(
+            evidence?.userMessage,
+            "Android couldn’t start the graphics renderer. Open Runtime Log for details, then try again."
+        )
+        XCTAssertFalse(evidence?.userMessage.contains("software rendering") == true)
         XCTAssertFalse(evidence?.userMessage.contains("libgfxstream") == true)
     }
 
