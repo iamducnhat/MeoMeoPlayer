@@ -1,0 +1,306 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -184,6 +184,62 @@
+         std::fflush(stderr);
+     }
+ 
++    // The provoking-vertex path already maps the generated index buffer for
++    // setupDraw. Read the six generated uint32 values from that existing
++    // mapping only for the known 4-vertex triangle-strip diagnostic. This is a
++    // bounded CPU observation of bytes already mapped by ANGLE; it performs no
++    // additional GPU readback or synchronization.
++    static void recordProvokingVertexIndices(GLint firstVertex,
++                                             GLsizei vertexCount,
++                                             gl::PrimitiveMode originalMode,
++                                             gl::PrimitiveMode rewrittenMode,
++                                             gl::DrawElementsType convertedType,
++                                             size_t outputIndexCount,
++                                             size_t outputIndexOffset,
++                                             const uint8_t *mappedIndices,
++                                             GLsizei instances)
++    {
++        if (!enabled() || firstVertex != 21 || vertexCount != 4 ||
++            originalMode != gl::PrimitiveMode::TriangleStrip ||
++            rewrittenMode != gl::PrimitiveMode::Triangles ||
++            convertedType != gl::DrawElementsType::UnsignedInt || outputIndexCount < 6 ||
++            mappedIndices == nullptr)
++        {
++            return;
++        }
++
++        const uint64_t call = provokingCalls().fetch_add(1, std::memory_order_relaxed) + 1;
++        if (call > limit())
++        {
++            return;
++        }
++
++        uint32_t values[6] = {};
++        std::memcpy(values, mappedIndices + outputIndexOffset, sizeof(values));
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE event=provoking_indices "
++            "first=%d original_count=%d original_mode=%u rewritten_mode=%u "
++            "converted_type=%u output_count=%zu output_offset=%zu instances=%d "
++            "mapped=0x%llx values=%u,%u,%u,%u,%u,%u\n",
++            firstVertex,
++            vertexCount,
++            static_cast<unsigned int>(originalMode),
++            static_cast<unsigned int>(rewrittenMode),
++            static_cast<unsigned int>(convertedType),
++            outputIndexCount,
++            outputIndexOffset,
++            instances,
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mappedIndices)),
++            values[0],
++            values[1],
++            values[2],
++            values[3],
++            values[4],
++            values[5]);
++        std::fflush(stderr);
++    }
++
+     static void record(const char *phase,
+                        const char *path,
+                        const mtl::RenderPassDesc &requestedDesc,
+@@ -282,6 +338,12 @@
+         static std::atomic<uint64_t> value{0};
+         return value;
+     }
++
++    static std::atomic<uint64_t> &provokingCalls()
++    {
++        static std::atomic<uint64_t> value{0};
++        return value;
++    }
+ };
+ 
+ #define ANGLE_MTL_XFB_DRAW(DRAW_PROC)                                                            \
+@@ -847,6 +909,10 @@
+     {
+         return angle::Result::Stop;
+     }
++
++    MeoMeoAngleMetalEncoderProbe::recordProvokingVertexIndices(
++        first, count, mode, outIndexMode, convertedType, outIndexCount, outIndexOffset, mappedIndices,
++        instances);
+ 
+ #define DRAW_PROVOKING_VERTEX_ARRAY(xfbPass)                                                      \
+     if (xfbPass)                                                                                  \
+--- a/src/libANGLE/renderer/metal/ProgramMtl.mm
++++ b/src/libANGLE/renderer/metal/ProgramMtl.mm
+@@ -1329,13 +1329,19 @@
+                 const gl::SamplerState *samplerState =
+                     sampler ? &sampler->getSamplerState() : &texture->getSamplerState();
+                 TextureMtl *textureMtl = mtl::GetImpl(texture);
+-                if (meomeo_metal_probe::allow())
++                const mtl::TextureRef &nativeTexture = textureMtl->getNativeTexture();
++                const uint32_t nativeWidth =
++                    nativeTexture ? nativeTexture->width(mtl::kZeroNativeMipLevel) : 0;
++                const uint32_t nativeHeight =
++                    nativeTexture ? nativeTexture->height(mtl::kZeroNativeMipLevel) : 0;
++                if (meomeo_metal_probe::allowRelevantTexture(nativeWidth, nativeHeight))
+                 {
+                     std::fprintf(
+                         stderr,
+                         "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=program_update_texture "
+                         "program=0x%llx shader_type=%u texture_unit=%u texture_slot=%u "
+-                        "sampler_slot=%u texture_mtl=0x%llx gl_texture=0x%llx force=%d\n",
++                        "sampler_slot=%u texture_mtl=0x%llx gl_texture=0x%llx force=%d "
++                        "native_width=%u native_height=%u\n",
+                         meomeo_metal_probe::ptr(this),
+                         static_cast<unsigned int>(shaderType),
+                         textureUnit,
+@@ -1343,7 +1349,9 @@
+                         samplerSlot,
+                         meomeo_metal_probe::ptr(textureMtl),
+                         static_cast<unsigned long long>(texture->id().value),
+-                        forceUpdate ? 1 : 0);
++                        forceUpdate ? 1 : 0,
++                        nativeWidth,
++                        nativeHeight);
+                     std::fflush(stderr);
+                 }
+                 if (samplerBinding.format == gl::SamplerFormat::Shadow)
+--- a/src/libANGLE/renderer/metal/TextureMtl.mm
++++ b/src/libANGLE/renderer/metal/TextureMtl.mm
+@@ -1538,18 +1538,22 @@
+ 
+     minLodClamp = std::max(minLodClamp, 0.f);
+ 
+-    if (meomeo_metal_probe::allow())
+-    {
+-        const bool hasNativeTexture       = mNativeTexture != nullptr;
+-        const bool hasSamplingView        = mNativeSwizzleSamplingView != nullptr;
+-        const uint32_t nativeWidth        =
+-            hasNativeTexture ? mNativeTexture->width(mtl::kZeroNativeMipLevel) : 0;
+-        const uint32_t nativeHeight       =
+-            hasNativeTexture ? mNativeTexture->height(mtl::kZeroNativeMipLevel) : 0;
+-        const uint32_t samplingWidth      =
+-            hasSamplingView ? mNativeSwizzleSamplingView->width(mtl::kZeroNativeMipLevel) : 0;
+-        const uint32_t samplingHeight     =
+-            hasSamplingView ? mNativeSwizzleSamplingView->height(mtl::kZeroNativeMipLevel) : 0;
++    const bool hasNativeTexture       = mNativeTexture != nullptr;
++    const bool hasSamplingView        = mNativeSwizzleSamplingView != nullptr;
++    const uint32_t nativeWidth        =
++        hasNativeTexture ? mNativeTexture->width(mtl::kZeroNativeMipLevel) : 0;
++    const uint32_t nativeHeight       =
++        hasNativeTexture ? mNativeTexture->height(mtl::kZeroNativeMipLevel) : 0;
++    const uint32_t samplingWidth      =
++        hasSamplingView ? mNativeSwizzleSamplingView->width(mtl::kZeroNativeMipLevel) : 0;
++    const uint32_t samplingHeight     =
++        hasSamplingView ? mNativeSwizzleSamplingView->height(mtl::kZeroNativeMipLevel) : 0;
++
++    if (meomeo_metal_probe::allowRelevantTexturePair(nativeWidth,
++                                                     nativeHeight,
++                                                     samplingWidth,
++                                                     samplingHeight))
++    {
+         std::fprintf(
+             stderr,
+             "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=texture_bind "
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.mm
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.mm
+@@ -65,6 +65,18 @@
+         state.perShaderStates[gl::ShaderType::Fragment];
+     const id<MTLTexture> fragmentTexture0 = fragment.textures[0];
+     const id<MTLTexture> fragmentTexture1 = fragment.textures[1];
++    const unsigned long fragment0Width =
++        fragmentTexture0 != nil ? static_cast<unsigned long>(fragmentTexture0.width) : 0ul;
++    const unsigned long fragment0Height =
++        fragmentTexture0 != nil ? static_cast<unsigned long>(fragmentTexture0.height) : 0ul;
++    const unsigned long fragment0Format =
++        fragmentTexture0 != nil ? static_cast<unsigned long>(fragmentTexture0.pixelFormat) : 0ul;
++    const unsigned long fragment1Width =
++        fragmentTexture1 != nil ? static_cast<unsigned long>(fragmentTexture1.width) : 0ul;
++    const unsigned long fragment1Height =
++        fragmentTexture1 != nil ? static_cast<unsigned long>(fragmentTexture1.height) : 0ul;
++    const unsigned long fragment1Format =
++        fragmentTexture1 != nil ? static_cast<unsigned long>(fragmentTexture1.pixelFormat) : 0ul;
+ 
+     std::fprintf(
+         stderr,
+@@ -72,7 +84,9 @@
+         "kind=%s primitive=%u first_or_index_count=%u vertex_or_index_count=%u "
+         "index_type=%u index_buffer_offset=%llu instances=%u viewport=%g,%g,%g,%g "
+         "encoder_wrapper=0x%llx encoder_native=0x%llx encoder_valid=%d "
+-        "pipeline=0x%llx pipeline_set=%d fragment0=0x%llx fragment1=0x%llx\n",
++        "pipeline=0x%llx pipeline_set=%d "
++        "fragment0=0x%llx fragment0_width=%lu fragment0_height=%lu fragment0_format=0x%lx "
++        "fragment1=0x%llx fragment1_width=%lu fragment1_height=%lu fragment1_format=0x%lx\n",
+         drawKind,
+         static_cast<unsigned int>(primitiveType),
+         firstOrIndexCount,
+@@ -90,7 +104,13 @@
+         meomeo_metal_probe::ptr(state.renderPipeline),
+         encoder.meomeoProbePipelineStateSet() ? 1 : 0,
+         meomeo_metal_probe::ptr(fragmentTexture0),
+-        meomeo_metal_probe::ptr(fragmentTexture1));
++        fragment0Width,
++        fragment0Height,
++        fragment0Format,
++        meomeo_metal_probe::ptr(fragmentTexture1),
++        fragment1Width,
++        fragment1Height,
++        fragment1Format);
+     std::fflush(stderr);
+ }
+ 
+@@ -304,7 +324,10 @@
+ {
+     id<MTLTexture> texture = stream->fetch<id<MTLTexture>>();
+     uint32_t index         = stream->fetch<uint32_t>();
+-    if (meomeo_metal_probe::allowCommand())
++    const unsigned long width = texture != nil ? static_cast<unsigned long>(texture.width) : 0ul;
++    const unsigned long height = texture != nil ? static_cast<unsigned long>(texture.height) : 0ul;
++    if (meomeo_metal_probe::allowRelevantCommandTexture(static_cast<uint32_t>(width),
++                                                        static_cast<uint32_t>(height)))
+     {
+         std::fprintf(
+             stderr,
+@@ -1713,22 +1736,30 @@
+     cmdBuffer().setReadDependency(texture);
+ 
+     id<MTLTexture> mtlTexture = (texture ? texture->get() : nil);
++    const uint32_t textureWidth =
++        mtlTexture != nil ? static_cast<uint32_t>(mtlTexture.width) : 0u;
++    const uint32_t textureHeight =
++        mtlTexture != nil ? static_cast<uint32_t>(mtlTexture.height) : 0u;
+ 
+     RenderCommandEncoderShaderStates &shaderStates = mStateCache.perShaderStates[shaderType];
+     const bool cacheHit = shaderStates.textures[index] == mtlTexture;
+-    if (shaderType == gl::ShaderType::Fragment && meomeo_metal_probe::allowQueue())
++    if (shaderType == gl::ShaderType::Fragment &&
++        meomeo_metal_probe::allowRelevantQueueTexture(textureWidth, textureHeight))
+     {
+         std::fprintf(
+             stderr,
+             "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=queue_fragment_texture "
+             "encoder_wrapper=0x%llx encoder_native=0x%llx texture_wrapper=0x%llx "
+-            "texture_native=0x%llx index=%u cache_hit=%d\n",
++            "texture_native=0x%llx index=%u cache_hit=%d width=%u height=%u format=0x%lx\n",
+             meomeo_metal_probe::ptr(this),
+             meomeo_metal_probe::ptr(get()),
+             texture ? meomeo_metal_probe::ptr(texture.get()) : 0ull,
+             meomeo_metal_probe::ptr(mtlTexture),
+             index,
+-            cacheHit ? 1 : 0);
++            cacheHit ? 1 : 0,
++            textureWidth,
++            textureHeight,
++            mtlTexture != nil ? static_cast<unsigned long>(mtlTexture.pixelFormat) : 0ul);
+         std::fflush(stderr);
+     }
+     if (cacheHit)
+--- a/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -1,7 +1,7 @@
+ // Copyright 2026 MeoMeoPlayer contributors.
+ //
+ // Opt-in, bounded diagnostics for the native Metal path.  This header is only
+-// used by the GPU0032 candidate and is intentionally inert unless the caller
++// used by the GPU0033 candidate and is intentionally inert unless the caller
+ // sets MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE=1.  It must never be used for
+ // production rendering or for a fallback path.
+ 
+@@ -93,6 +93,40 @@
+     return allowChannel<3>();
+ }
+ 
++// GPU0033 filters before consuming any per-stage budget. The blur diagnostic
++// has only two textures of interest: the 40x23 source attachment and the
++// 160x90 final attachment. Boot-time UI textures must not consume the bounded
++// fragment-binding observations needed for the target draw.
++inline bool isRelevantTextureSize(uint32_t width, uint32_t height)
++{
++    return (width == 40u && height == 23u) || (width == 160u && height == 90u);
++}
++
++inline bool allowRelevantTexture(uint32_t width, uint32_t height)
++{
++    return isRelevantTextureSize(width, height) && allowChannel<4>();
++}
++
++inline bool allowRelevantTexturePair(uint32_t widthA,
++                                     uint32_t heightA,
++                                     uint32_t widthB,
++                                     uint32_t heightB)
++{
++    return (isRelevantTextureSize(widthA, heightA) ||
++            isRelevantTextureSize(widthB, heightB)) &&
++           allowChannel<4>();
++}
++
++inline bool allowRelevantQueueTexture(uint32_t width, uint32_t height)
++{
++    return isRelevantTextureSize(width, height) && allowChannel<5>();
++}
++
++inline bool allowRelevantCommandTexture(uint32_t width, uint32_t height)
++{
++    return isRelevantTextureSize(width, height) && allowChannel<6>();
++}
++
+ inline unsigned long long ptr(const void *value)
+ {
+     return static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(value));
