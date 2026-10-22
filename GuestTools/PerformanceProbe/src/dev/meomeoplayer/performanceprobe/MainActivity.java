@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
         configureFullscreenProbeWindow();
         parseConfiguration(getIntent());
+        ResultProvider.authorizeRun(runId);
         finishEachFrame = getBooleanExtra(getIntent(), "finish_each_frame", true);
         metrics = new MetricsCollector(runId, mode.wireName, iterations, warmupMs, durationMs,
                 finishEachFrame, targetFpsProvided, targetFps);

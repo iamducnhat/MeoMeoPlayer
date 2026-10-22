@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.meomeoplayer.performanceprobe"
-    android:versionCode="2026101901"
-    android:versionName="1.0.0">
+    android:versionCode="2026102201"
+    android:versionName="1.1.0">
 
-    <!-- Deliberately permission-free: this is an ordinary, offline benchmark UID. -->
+    <uses-permission android:name="android.permission.DUMP" />
+
+    <!-- Ordinary offline benchmark UID; DUMP is only the read-only provider gate. -->
     <application
         android:allowBackup="false"
         android:label="MeoMeo Performance Probe"
@@ -23,5 +25,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".ResultProvider"
+            android:authorities="dev.meomeoplayer.performanceprobe.results"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:readPermission="android.permission.DUMP"
+            android:writePermission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -20,6 +20,92 @@ spec.loader.exec_module(module)
 
 
 class PerformanceWorkloadRunnerTests(unittest.TestCase):
+    @staticmethod
+    def _result(argv: tuple[str, ...], stdout: str = "", returncode: int = 0,
+                stderr: str = "") -> object:
+        return module.CommandResult(
+            argv, returncode, stdout, stderr, "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:01Z",
+        )
+
+    def test_nonroot_provider_preflight_selects_provider(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def run(self, argv: tuple[str, ...], **kwargs: object) -> object:
+                self.calls.append(argv)
+                return PerformanceWorkloadRunnerTests._result(
+                    argv,
+                    "Row: 0 capable=1, package=dev.meomeoplayer.performanceprobe, "
+                    "uid=2000, schema=meomeoplayer.performance-probe-provider.v1\n",
+                )
+
+        client = FakeClient()
+        reader, receipt = module.select_private_reader(client, 2000, module.CommandCapture())
+        self.assertEqual(reader, module.PRIVATE_READER_PROVIDER)
+        self.assertEqual(receipt["preflight"], "passed")
+        self.assertEqual(client.calls, [
+            ("shell", "content", "query", "--uri", module.PROBE_CAPABILITY_URI),
+        ])
+
+    def test_nonroot_provider_failure_falls_back_to_legacy_run_as(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def run(self, argv: tuple[str, ...], **kwargs: object) -> object:
+                self.calls.append(argv)
+                if argv[1] == "content":
+                    return PerformanceWorkloadRunnerTests._result(argv, "Permission Denial\n", 1)
+                return PerformanceWorkloadRunnerTests._result(argv, "uid=10000(u0_a123) gid=10000(u0_a123)\n")
+
+        client = FakeClient()
+        reader, receipt = module.select_private_reader(client, 2000, module.CommandCapture())
+        self.assertEqual(reader, module.PRIVATE_READER_RUN_AS)
+        self.assertEqual(receipt["preflight"], "passed_legacy_run_as")
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(client.calls[1][:3], ("exec-out", "run-as", module.PROBE_PACKAGE))
+
+    def test_nondebuggable_run_as_stdout_failure_is_rejected_before_polling(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def run(self, argv: tuple[str, ...], **kwargs: object) -> object:
+                self.calls.append(argv)
+                if argv[1] == "content":
+                    return PerformanceWorkloadRunnerTests._result(argv, "Unknown URI\n", 1)
+                return PerformanceWorkloadRunnerTests._result(
+                    argv, "run-as: package not debuggable\n", 0,
+                )
+
+        client = FakeClient()
+        with self.assertRaisesRegex(module.RunnerError, "preflight before workload"):
+            module.select_private_reader(client, 2000, module.CommandCapture())
+        self.assertEqual(len(client.calls), 2)
+        self.assertNotIn("files/results-", " ".join(" ".join(call) for call in client.calls))
+
+    def test_provider_file_reader_uses_only_allowlisted_content_uri(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.argv: tuple[str, ...] | None = None
+
+            def run(self, argv: tuple[str, ...], **kwargs: object) -> object:
+                self.argv = argv
+                return PerformanceWorkloadRunnerTests._result(argv, "{}\n")
+
+        client = FakeClient()
+        result = module.read_private_file(
+            client, "files/results-gpu-1.json", capture=module.CommandCapture(),
+            private_reader=module.PRIVATE_READER_PROVIDER, label="read result",
+        )
+        self.assertEqual(result.stdout, "{}\n")
+        self.assertEqual(client.argv, (
+            "shell", "content", "read", "--uri",
+            "content://dev.meomeoplayer.performanceprobe.results/files/results-gpu-1.json",
+        ))
+
     def test_explicit_player_bundle_is_absolute_app_and_exact_executable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

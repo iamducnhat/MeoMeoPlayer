@@ -41,6 +41,11 @@ import uuid
 SCHEMA = "meomeoplayer.android-performance-workloads.v1"
 PROBE_PACKAGE = "dev.meomeoplayer.performanceprobe"
 PROBE_COMPONENT = PROBE_PACKAGE + "/.MainActivity"
+PROBE_RESULT_AUTHORITY = PROBE_PACKAGE + ".results"
+PROBE_CAPABILITY_URI = "content://" + PROBE_RESULT_AUTHORITY + "/capability"
+PRIVATE_READER_ROOT = "root-exec-out"
+PRIVATE_READER_RUN_AS = "run-as"
+PRIVATE_READER_PROVIDER = "content-provider"
 DEFAULT_SESSION = Path(os.path.expanduser(
     "~/Library/Application Support/MeoMeoPlayer/Runtime/instances/"
     "D53B5E9D-2953-4C9F-AAB0-2B74824B9E73/runtime/session.json"
@@ -1439,34 +1444,126 @@ def guest_uid(client: ADBClient, capture: CommandCapture | None = None) -> int:
     return int(value)
 
 
+def _provider_capability(
+    client: ADBClient, expected_uid: int, capture: CommandCapture,
+) -> tuple[bool, str]:
+    """Check the read-only result provider before starting a measured run."""
+
+    result = client.run(
+        ("shell", "content", "query", "--uri", PROBE_CAPABILITY_URI),
+        label="preflight PerformanceProbe result ContentProvider",
+        timeout=20, capture=capture,
+    )
+    output = redact(result.stdout.strip() or result.stderr.strip())
+    if result.returncode:
+        return False, f"content query exited {result.returncode}: {output[:400]}"
+    if not re.search(r"(?:^|[ ,])capable=1(?:[ ,]|$)", result.stdout):
+        return False, f"content query did not report capable=1: {output[:400]}"
+    if not re.search(rf"(?:^|[ ,])package={re.escape(PROBE_PACKAGE)}(?:[ ,]|$)", result.stdout):
+        return False, f"content query package mismatch: {output[:400]}"
+    uid_match = re.search(r"(?:^|[ ,])uid=(\d+)(?:[ ,]|$)", result.stdout)
+    if uid_match is None:
+        return False, f"content query did not report caller UID: {output[:400]}"
+    if int(uid_match.group(1)) != expected_uid:
+        return False, f"content query UID mismatch (expected {expected_uid}): {output[:400]}"
+    return True, output
+
+
+def _run_as_capability(
+    client: ADBClient, capture: CommandCapture,
+) -> tuple[bool, str]:
+    """Check run-as once, avoiding a measured-window retry loop on failure."""
+
+    result = client.run(
+        ("exec-out", "run-as", PROBE_PACKAGE, "id"),
+        label="preflight PerformanceProbe run-as reader",
+        timeout=20, capture=capture,
+    )
+    output = redact(result.stdout.strip() or result.stderr.strip())
+    if result.returncode:
+        return False, f"run-as exited {result.returncode}: {output[:400]}"
+    if not re.search(r"\buid=\d+\b", result.stdout):
+        return False, f"run-as did not return an identity (often 'package not debuggable'): {output[:400]}"
+    return True, output
+
+
+def select_private_reader(
+    client: ADBClient, guest_adbd_uid: int, capture: CommandCapture,
+) -> tuple[str, dict[str, Any]]:
+    """Select a fenced private-file reader before the workload begins.
+
+    UID 0 retains the existing direct reader. Non-root ADB first tries the
+    explicit read-only ContentProvider, then the legacy run-as path for a
+    debuggable owned APK. A non-debuggable APK without provider capability is
+    rejected here instead of entering a result polling deadline.
+    """
+
+    if guest_adbd_uid == 0:
+        return PRIVATE_READER_ROOT, {
+            "reader": PRIVATE_READER_ROOT,
+            "preflight": "not_needed_for_root_adbd",
+            "guest_adbd_uid": guest_adbd_uid,
+        }
+    provider_ok, provider_detail = _provider_capability(client, guest_adbd_uid, capture)
+    if provider_ok:
+        return PRIVATE_READER_PROVIDER, {
+            "reader": PRIVATE_READER_PROVIDER,
+            "preflight": "passed",
+            "guest_adbd_uid": guest_adbd_uid,
+            "provider": provider_detail,
+        }
+    run_as_ok, run_as_detail = _run_as_capability(client, capture)
+    if run_as_ok:
+        return PRIVATE_READER_RUN_AS, {
+            "reader": PRIVATE_READER_RUN_AS,
+            "preflight": "passed_legacy_run_as",
+            "guest_adbd_uid": guest_adbd_uid,
+            "provider_failure": provider_detail,
+            "run_as": run_as_detail,
+        }
+    raise RunnerError(
+        "no private PerformanceProbe result reader passed preflight before workload: "
+        f"ContentProvider={provider_detail}; run-as={run_as_detail}"
+    )
+
+
 def read_private_file(
     client: ADBClient, relative: str, *, capture: CommandCapture,
-    allow_root_fallback: bool, label: str,
+    private_reader: str, label: str,
 ) -> CommandResult:
     if not re.fullmatch(r"files/(?:results|samples)-[A-Za-z0-9_.-]{1,96}\.(?:json|csv)", relative):
         raise RunnerError("worker private result path is invalid")
     absolute = "/data/user/0/" + PROBE_PACKAGE + "/" + relative
     if not REMOTE_PATH_RE.fullmatch(absolute):
         raise RunnerError("worker private absolute path is invalid")
-    if allow_root_fallback:
+    if private_reader == PRIVATE_READER_ROOT:
         # The production benchmark APK is deliberately non-debuggable, so
-        # run-as is expected to fail. The selected MeoMeoPlayer ADB daemon is
-        # UID 0 and the path is fenced to this probe's own private directory.
-        # Prefer the direct root reader to avoid turning every poll into a
-        # noisy, redundant run-as attempt.
+        # the selected MeoMeoPlayer ADB daemon is UID 0 and the path is fenced
+        # to this probe's own private directory.
         return client.run(
             ("exec-out", "cat", absolute),
             label=label + " via root-owned path", timeout=30, capture=capture,
         )
-    return client.run(
-        ("exec-out", "run-as", PROBE_PACKAGE, "cat", relative),
-        label=label + " via run-as", timeout=30, capture=capture,
-    )
+    if private_reader == PRIVATE_READER_RUN_AS:
+        return client.run(
+            ("exec-out", "run-as", PROBE_PACKAGE, "cat", relative),
+            label=label + " via run-as", timeout=30, capture=capture,
+        )
+    if private_reader == PRIVATE_READER_PROVIDER:
+        filename = relative.removeprefix("files/")
+        if not re.fullmatch(r"(?:results|samples)-[A-Za-z0-9_.-]{1,96}\.(?:json|csv)", filename):
+            raise RunnerError("worker provider result filename is invalid")
+        uri = f"content://{PROBE_RESULT_AUTHORITY}/files/{filename}"
+        return client.run(
+            ("shell", "content", "read", "--uri", uri),
+            label=label + " via result ContentProvider", timeout=30, capture=capture,
+        )
+    raise RunnerError(f"unknown private result reader: {private_reader}")
 
 
 def read_complete_private_file(
     client: ADBClient, relative: str, *, capture: CommandCapture,
-    allow_root_fallback: bool, label: str, validator: Any,
+    private_reader: str, label: str, validator: Any,
     timeout: float = PRIVATE_FILE_GRACE,
 ) -> CommandResult:
     """Read a private file after its writer has finished it.
@@ -1482,7 +1579,7 @@ def read_complete_private_file(
     while time.monotonic() < deadline:
         result = read_private_file(
             client, relative, capture=capture,
-            allow_root_fallback=allow_root_fallback, label=label,
+            private_reader=private_reader, label=label,
         )
         last = result
         if result.returncode == 0 and validator(result.stdout):
@@ -1521,7 +1618,7 @@ def _valid_samples_csv(text: str, run_id: str) -> bool:
 def run_one(
     client: ADBClient, spec: Mapping[str, Any], args: argparse.Namespace,
     run_directory: Path, display_size: tuple[int, int], boot_id: str,
-    root_reader: bool, expected_player: PlayerIdentity | None,
+    private_reader: str, expected_player: PlayerIdentity | None,
 ) -> dict[str, Any]:
     run_id = f"{spec['mode']}-{spec['iterations']}-{spec['repeat']}-{uuid.uuid4().hex[:12]}"
     if not RUN_ID_RE.fullmatch(run_id):
@@ -1610,7 +1707,10 @@ def run_one(
         deadline = time.monotonic() + 0.5 + POLL_GRACE
         payload, raw = None, ""
         while time.monotonic() < deadline:
-            result = read_private_file(client, f"files/results-{run_id}.json", capture=capture, allow_root_fallback=root_reader, label="poll PerformanceProbe result")
+            result = read_private_file(
+                client, f"files/results-{run_id}.json", capture=capture,
+                private_reader=private_reader, label="poll PerformanceProbe result",
+            )
             if result.returncode == 0 and result.stdout.strip():
                 raw = result.stdout
                 try:
@@ -1634,7 +1734,7 @@ def run_one(
 
         samples_json = read_complete_private_file(
             client, f"files/samples-{run_id}.json", capture=capture,
-            allow_root_fallback=root_reader,
+            private_reader=private_reader,
             label="pull PerformanceProbe raw JSON samples",
             validator=lambda text: _valid_samples_json(text, run_id),
         )
@@ -1643,7 +1743,7 @@ def run_one(
         atomic_write(run_directory / f"samples-{run_id}.json", samples_json.stdout.encode())
         samples_csv = read_complete_private_file(
             client, f"files/samples-{run_id}.csv", capture=capture,
-            allow_root_fallback=root_reader,
+            private_reader=private_reader,
             label="pull PerformanceProbe raw CSV samples",
             validator=lambda text: _valid_samples_csv(text, run_id),
         )
@@ -1778,16 +1878,14 @@ def run_live(args: argparse.Namespace) -> int:
         })
         package, installed_here, receipt = install_or_reuse(client, apk, args, output, top_capture)
         root_uid = guest_uid(client, top_capture)
-        if root_uid != 0:
-            # Non-debuggable APKs must use run-as. A root fallback is allowed
-            # only for this exact ordinary-UID package and explicit hash proof.
-            root_reader = False
-        else:
-            root_reader = True
+        private_reader, reader_preflight = select_private_reader(
+            client, root_uid, top_capture,
+        )
         report["probe"] = {
             "package": package, "receipt_path": str(receipt),
             "installed_by_this_runner": installed_here, "guest_adbd_uid": root_uid,
-            "private_reader": "root-exec-out" if root_reader else "run-as",
+            "private_reader": private_reader,
+            "private_reader_preflight": reader_preflight,
             "cleanup_requested": bool(args.cleanup_probe),
         }
         write_json(output, report)
@@ -1799,7 +1897,7 @@ def run_live(args: argparse.Namespace) -> int:
             hint = f"{spec['mode']}-{spec['iterations']}-{spec['repeat']}"
             run_dir = run_root / f"{index:03d}-{hint}-{uuid.uuid4().hex[:8]}"
             report["runs"].append(
-                run_one(client, spec, args, run_dir, display_size, boot_id, root_reader, expected_player)
+                run_one(client, spec, args, run_dir, display_size, boot_id, private_reader, expected_player)
             )
             report["progress"] = {"completed": index, "total": len(specs)}
             write_json(output, report)
@@ -1919,6 +2017,48 @@ def run_self_test() -> None:
             assert "resolves outside" in str(error)
         else:
             raise AssertionError("bundle with escaped executable was accepted")
+    class PreflightClient:
+        def __init__(self, provider: CommandResult, run_as: CommandResult) -> None:
+            self.provider = provider
+            self.run_as = run_as
+            self.calls: list[tuple[str, ...]] = []
+
+        def run(self, argv: tuple[str, ...], **kwargs: Any) -> CommandResult:
+            self.calls.append(argv)
+            return self.provider if argv[1] == "content" else self.run_as
+
+    provider_probe = PreflightClient(
+        CommandResult(
+            ("shell", "content", "query"), 0,
+            "Row: 0 capable=1, package=" + PROBE_PACKAGE
+            + ", uid=2000, schema=meomeoplayer.performance-probe-provider.v1\n",
+            "", utc_now(), utc_now(),
+        ),
+        CommandResult(("exec-out", "run-as"), 0, "uid=10000(u0_a123)\n", "", utc_now(), utc_now()),
+    )
+    selected_reader, _ = select_private_reader(
+        provider_probe, 2000, CommandCapture()
+    )
+    assert selected_reader == PRIVATE_READER_PROVIDER
+    fallback_probe = PreflightClient(
+        CommandResult(("shell", "content", "query"), 1, "", "Unknown URI\n", utc_now(), utc_now()),
+        CommandResult(("exec-out", "run-as"), 0, "uid=10000(u0_a123)\n", "", utc_now(), utc_now()),
+    )
+    selected_reader, _ = select_private_reader(
+        fallback_probe, 2000, CommandCapture()
+    )
+    assert selected_reader == PRIVATE_READER_RUN_AS
+    failed_probe = PreflightClient(
+        CommandResult(("shell", "content", "query"), 1, "", "Unknown URI\n", utc_now(), utc_now()),
+        CommandResult(("exec-out", "run-as"), 0, "run-as: package not debuggable\n", "", utc_now(), utc_now()),
+    )
+    try:
+        select_private_reader(failed_probe, 2000, CommandCapture())
+    except RunnerError as error:
+        assert "preflight before workload" in str(error)
+        assert "files/results-" not in " ".join(" ".join(call) for call in failed_probe.calls)
+    else:
+        raise AssertionError("non-debuggable run-as failure reached workload reader")
     player_executable = Path(
         "/Users/test/Library/Application Support/MeoMeoPlayer/Instances/"
         "d53b5e9d-2953-4c9f-aab0-2b74824b9e73/MeoMeo Android Device.app/"

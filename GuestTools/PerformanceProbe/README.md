@@ -1,9 +1,12 @@
 # MeoMeo Performance Probe
 
-`dev.meomeoplayer.performanceprobe` is a permission-free, offline Android
-workload used to exercise the guest display path. It is an ordinary app UID:
-there is no root helper, account access, network permission, runtime permission,
-Gradle dependency, or emulator start in this directory.
+`dev.meomeoplayer.performanceprobe` is an offline Android workload used to
+exercise the guest display path. It is an ordinary app UID: there is no root
+helper, account access, network permission, runtime permission, Gradle
+dependency, or emulator start in this directory. Its exported result bridge is
+read-only, protected by `android.permission.DUMP`, and additionally accepts
+only shell UID, root UID, or its own UID. The bridge exposes the current run's
+exact result/sample filenames and never accepts an arbitrary private path.
 
 Build it with the repository's local Android SDK 36 tools:
 
@@ -166,8 +169,16 @@ files/samples-<run_id>.json
 ```
 
 `run-as` can read these files only when the APK is built debuggable. The
-benchmark APK above is deliberately non-debuggable. The fenced root-owned
-runner can read this probe's private files directly with UID 0:
+benchmark APK above is deliberately non-debuggable. With a non-root ADB
+daemon, the runner first verifies the read-only result ContentProvider using:
+
+```text
+content://dev.meomeoplayer.performanceprobe.results/capability
+```
+
+It then reads only the authorized run's three exact filenames through that
+provider. A root-owned runner can still read this probe's private files
+directly with UID 0, preserving the original root path:
 
 ```sh
 adb shell su 0 ls -l /data/user/0/dev.meomeoplayer.performanceprobe/files/
@@ -178,7 +189,10 @@ adb logcat -s MeoPerf:I '*:S'
 The exact path is `/data/user/0/dev.meomeoplayer.performanceprobe/files/` for
 the current artifact; substitute the requested run ID in the file name. This
 root reader is for this benchmark's own private files only and is not an app
-permission or production launcher path.
+permission or production launcher path. The host runner performs the provider
+or `run-as` capability check before starting a workload; a non-debuggable APK
+without either reader fails at preflight instead of waiting for a result poll
+deadline.
 
 The result JSON includes timing boundaries, effective mode and iterations,
 sample counts and min/p50/p95/max/mean statistics, actual drawable/view and
