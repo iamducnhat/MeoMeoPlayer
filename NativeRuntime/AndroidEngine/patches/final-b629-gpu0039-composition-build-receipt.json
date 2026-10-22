@@ -1,6 +1,6 @@
 {
   "schema": "meomeoplayer.final-b629-gpu0039-composition-build-receipt.v1",
-  "created_at_utc": "2026-10-22T13:52:22Z",
+  "created_at_utc": "2026-10-22T13:53:47Z",
   "status": "candidate_composed_and_stopped_fixture_ready",
   "scope": {
     "filesystem_only": true,
@@ -90,13 +90,13 @@
   "fixture": {
     "receipt": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-gpu0039-fixture-receipt.json",
-      "sha256": "dd09cb59d9f0d36f9ae420b8fb26d5c85319c87dc31228bb6b99f70a6e62d5d0",
-      "size": 7839
+      "sha256": "1b745484fa40bb3f9ee3c464845d1834f7b9d7277a8535cd5692fa5ed5ec3756",
+      "size": 8076
     },
     "handoff": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/final-b629-parent-handoff.json",
-      "sha256": "c7b8399335bccfe919e4d3d9056d7522b48bb55f281cf7470534c4e97acfa31a",
-      "size": 5756
+      "sha256": "7501090c6ac1433bec755796884e85a44b57f8771a70d2306bf472772a9aa156",
+      "size": 5757
     },
     "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
     "system_clone": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Systems/MeoMeoAndroid.meomeosystem",
@@ -122,7 +122,7 @@
       "keyMappings": [],
       "launchAtLogin": false,
       "locale": "en-US",
-      "maxFPS": 60,
+      "maxFPS": 240,
       "memoryMB": 4096,
       "microphoneEnabled": false,
       "networkLatency": "none",
@@ -153,8 +153,8 @@
     },
     "preparation_script": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/prepare-final-b629-gpu0039-fixture.py",
-      "sha256": "6324890ec9a3a35a430869ee0978aae89133faa93c24cfb83cd5a182e0755e1a",
-      "size": 14446
+      "sha256": "116fa91d3f773c367fc128b209482c5434111f23f5e4a60cee2d63a86245200f",
+      "size": 14447
     },
     "preparation_log": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/build-prepare-final-b629-gpu0039-fixture-rerun-2.log",

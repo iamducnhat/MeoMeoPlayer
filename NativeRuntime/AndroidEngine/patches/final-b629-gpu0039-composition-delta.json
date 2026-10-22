@@ -1,6 +1,6 @@
 {
   "schema": "meomeoplayer.final-b629-gpu0039-composition-delta.v1",
-  "created_at_utc": "2026-10-22T13:52:24Z",
+  "created_at_utc": "2026-10-22T13:53:48Z",
   "release_id": "meomeo-final-b629-gpu0039-composition-candidate-20261022",
   "base_host_gpu": "GPU0039 lifecycle-refresh exact signed ANGLE/backend",
   "guest_input": "b629 full-mode guest package",

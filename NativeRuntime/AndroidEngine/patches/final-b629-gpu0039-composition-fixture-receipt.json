@@ -44,7 +44,7 @@
       "keyMappings": [],
       "launchAtLogin": false,
       "locale": "en-US",
-      "maxFPS": 60,
+      "maxFPS": 240,
       "memoryMB": 4096,
       "microphoneEnabled": false,
       "networkLatency": "none",
@@ -106,7 +106,9 @@
     "root_enabled": true,
     "play_store_guest_image_is_b629_baked": true,
     "play_integrity_runtime_verified": false,
-    "play_store_runtime_verified": false
+    "play_store_runtime_verified": false,
+    "engine_frame_rate_target_fps": 240,
+    "panel_presentation_is_host_limited": true
   },
   "verification": {
     "candidate_system_verify": {
@@ -145,6 +147,7 @@
   },
   "limitations": [
     "This receipt proves composition, package integrity, child signing and stopped fixture preparation only. It does not claim a VM boot, ADB, root, Play Store, Play Integrity or visual runtime result.",
-    "The packaged guest userdata.img is the b629 guest-system artifact; no prior per-device AVD/userdata directory was seeded into this fixture."
+    "The packaged guest userdata.img is the b629 guest-system artifact; no prior per-device AVD/userdata directory was seeded into this fixture.",
+    "The 240 FPS value is the configured engine target; no final b629 runtime frame-rate measurement has been performed in this stopped fixture."
   ]
 }
