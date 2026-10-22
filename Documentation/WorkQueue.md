@@ -423,3 +423,53 @@ no copy change has been adopted. The 0024 diagnostic query was prepared but
 has not run. The existing 900×1600 portrait/presentation failure remains
 open, primary rollout remains blocked, Host GPU acceptance is incomplete, and
 there is no 240 FPS claim.
+
+## Host012 actual controls and window QA — 22 October 2026
+
+The Host012 candidate was built from the recovery source chain
+`a2f6afc` → `4d6c404` → `0fe2b0f`. Its focused suite recorded **114/114
+tests passing**, including the 20 `ControlModelsTests` cases and the updated
+key-release path. The actual QA fixture was a disposable b629 Host0021
+instance with a fresh UUID; it was stopped and quit through native controls
+after the checks. The verdict is retained at the external fixture path
+`azure-run-b629d4e8-2497-40b9-9e9f-97f67dec4887/b629d4e8-host012-ui-qa-20261022/parent-host012-ui-verdict.json`.
+
+The native SwiftUI editor was checked in empty, populated and recording-focus
+states. At the **940 × 705 pt** sheet size, Cancel and Apply were fully visible
+without clipping. The native file importer accepted an advanced four-marker
+profile. Recording `w` followed by Escape retained the binding and kept the
+editor open; Apply returned to the player and persisted the fixture profile.
+The Phosphor pinch hint now renders the `arrows-in` glyph instead of a missing
+asset. The retained captures are `parent-host012-editor-empty.jpeg`,
+`parent-host012-editor-populated.jpeg` and
+`parent-host012-editor-record-focus.jpeg` in that fixture directory.
+
+Native keyboard input also passed the bounded checks. A short Space press
+produced exactly one `key_down` and one `key_up`. A one-second Space hold
+ended with `key_up`, and the delayed event export matched the immediate export
+without requiring a focus change. Android's ordinary key-repeat events while
+the physical key remains held are expected. The corresponding evidence is in
+`parent-inputprobe-space-short.json`, `parent-inputprobe-space-after-release.json`
+and `parent-inputprobe-space-delayed.json`.
+
+This QA did not establish simultaneous native `W+J` acceptance because of the
+Skylimit automation API boundary. It also did not establish 240 FPS, a long
+Host-GPU stability run, or the 900-second GPU gate. A stale-frame warning was
+visible in the populated editor capture and is retained as an observation.
+The run is an isolated QA fixture and is not canonical D53 adoption. These
+limits keep INPUT-003 and the Host-GPU rollout open even though the tested
+editor, key-release, file-import and bounded keyboard paths passed.
+
+The separate Root 0.5.8 b629 acceptance report is recorded at
+`qa/root058-b629-full-image-acceptance-20261022/acceptance-report.json`.
+It is a completed-with-observations report for the Host011 UI fixture, not the
+Host012 control fixture. App-facing RootProbe returned UID 0 and read its own
+32-byte canary after Allow once, was denied after revoke, and returned UID 0
+with the canary again after reboot; the probe was removed afterward. The Play
+Store sign-in surface was visible, but no account was signed in. The report's
+`image_sha256` is the ordered image-inventory digest
+`83aaf1f649d16559e139cc92629ba8dd229fdadb75ddd5f2a8a3f96d6ef0f9a1`, not a
+`system.img` byte hash. The identity clarification records the separate
+`system.img` digest `4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9`
+and the managed system manifest digest
+`5e71e2d021b6a5588354af861b1fa1efe58e9a9d18a145066f996ea8416f6a80`.
