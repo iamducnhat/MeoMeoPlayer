@@ -19,6 +19,10 @@ import Foundation
 ///   https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/om/OverlayManagerShellCommand.java
 public struct GuestPhysicalNavigationPolicy: Sendable {
     static let threeButtonOverlayPackage = "com.android.internal.systemui.navbar.threebutton"
+    /// The AOSP gestural RRO is a separate overlay from the effective resource
+    /// lookup. An enabled stale package is conflicting mutable navigation state
+    /// even when the product resource currently resolves to mode 0.
+    static let gesturalOverlayPackage = "com.android.internal.systemui.navbar.gestural"
     static let navigationModeResource = "android:integer/config_navBarInteractionMode"
     static let showNavigationBarResource = "android:bool/config_showNavigationBar"
 
@@ -80,8 +84,33 @@ public struct GuestPhysicalNavigationPolicy: Sendable {
                 throw OrbitError.message("Android did not advertise qemu.hw.mainkeys=1; physical host navigation is unavailable.")
             }
 
-            if mode != 0 {
-                guard Self.hasAvailableOverlay(named: Self.threeButtonOverlayPackage, in: overlayList) else {
+            let hasThreeButtonOverlay = Self.hasAvailableOverlay(
+                named: Self.threeButtonOverlayPackage,
+                in: overlayList
+            )
+            let threeButtonEnabled = Self.isEnabledOverlay(
+                named: Self.threeButtonOverlayPackage,
+                in: overlayList
+            )
+            let gesturalEnabled = Self.isEnabledOverlay(
+                named: Self.gesturalOverlayPackage,
+                in: overlayList
+            )
+
+            // Do not trust the scalar resource alone. An old userdata image
+            // can retain an enabled gestural RRO alongside a mode-0 lookup.
+            // Select the exact AOSP three-button RRO whenever related gesture
+            // overlay state is active or the known package is available but
+            // not selected. A clean mode-0 base configuration remains valid
+            // when no related gesture overlay is active.
+            let needsThreeButtonSelection = mode != 0
+                || gesturalEnabled
+                || (hasThreeButtonOverlay && !threeButtonEnabled)
+            if needsThreeButtonSelection {
+                guard hasThreeButtonOverlay else {
+                    if gesturalEnabled {
+                        throw OrbitError.message("Android has an active AOSP gestural navigation overlay, but its AOSP three-button navigation overlay is unavailable. Rebuild the managed guest with NavigationBarMode3ButtonOverlay; startup stopped before changing navigation.")
+                    }
                     throw OrbitError.message("Android is using navigation mode \(mode), but its AOSP three-button navigation overlay is unavailable. Rebuild the managed guest with NavigationBarMode3ButtonOverlay; startup stopped before changing navigation.")
                 }
 
@@ -100,6 +129,9 @@ public struct GuestPhysicalNavigationPolicy: Sendable {
                 try Self.validateOverlayList(verifiedList)
                 guard Self.isEnabledOverlay(named: Self.threeButtonOverlayPackage, in: verifiedList) else {
                     throw OrbitError.message("Android did not enable its AOSP three-button navigation overlay for user \(user).")
+                }
+                guard !Self.isEnabledOverlay(named: Self.gesturalOverlayPackage, in: verifiedList) else {
+                    throw OrbitError.message("Android kept its AOSP gestural navigation overlay enabled for user \(user) after selecting physical navigation.")
                 }
 
                 let verifiedModeOutput = try await client.shell([

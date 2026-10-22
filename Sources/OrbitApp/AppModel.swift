@@ -220,6 +220,7 @@ final class AppModel: ObservableObject {
             let id = previous.deviceID
             guard id == ownedID else { continue }
             guard let instance = device(id), sessions[id] == nil, !phase(id).isActive else { continue }
+            var recoveryNavigationPolicyFailed = false
             do {
                 let sessionSDK: SDKInstallation
                 var hasVerifiedManagedBinding = false
@@ -293,6 +294,27 @@ final class AppModel: ObservableObject {
                 observations[id] = observation
                 await client.setSessionFence(.init(runtimeSession: session, bootID: observation.bootID, configRevision: 1))
                 guard self.runtime.activeSessions[id]?.epoch == session.epoch else { throw ADBClientError.sessionChanged }
+                if hasVerifiedManagedBinding {
+                    progress[id] = "Verifying physical Android navigation…"
+                    do {
+                        let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
+                        if result.usersChanged.isEmpty {
+                            log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
+                        } else {
+                            log(id, "Physical Android navigation enabled for \(result.usersChanged.count) user(s)")
+                        }
+                    } catch ADBClientError.sessionChanged {
+                        throw ADBClientError.sessionChanged
+                    } catch {
+                        // Do not expose a recovered managed guest while its
+                        // navigation overlay state is unverified. Keep the
+                        // adopted session stoppable, but leave the player
+                        // failed until the next bounded recovery.
+                        recoveryNavigationPolicyFailed = true
+                        log(id, "Physical Android navigation verification stopped recovery: \(error.localizedDescription)", level: "error")
+                        throw error
+                    }
+                }
                 progress[id] = "Applying Android accessibility settings…"
                 let appliedFontScale = try await client.applySystemFontScale(launchConfiguration.fontScale)
                 log(id, "Android font scale applied and read back: \(DeviceConfiguration.fontScaleLabel(appliedFontScale))")
@@ -325,7 +347,7 @@ final class AppModel: ObservableObject {
                     resolvedSDKByDevice[id] = nil
                     verifiedManagedBindingByDevice.remove(id)
                 }
-                phases[id] = sessions[id] == nil ? .failed : .running
+                phases[id] = sessions[id] == nil || recoveryNavigationPolicyFailed ? .failed : .running
                 progress[id] = error.localizedDescription
                 report(error, id: id)
             }
@@ -1532,6 +1554,23 @@ final class AppModel: ObservableObject {
                 guard self.runtime.activeSessions[id]?.epoch == session.epoch else {
                     throw ADBClientError.sessionChanged
                 }
+                do {
+                    let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
+                    if result.usersChanged.isEmpty {
+                        self.log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
+                    } else {
+                        self.log(id, "Physical Android navigation enabled for \(result.usersChanged.count) user(s)")
+                    }
+                } catch ADBClientError.sessionChanged {
+                    throw ADBClientError.sessionChanged
+                } catch {
+                    // A non-zero effective navigation mode can intercept the
+                    // bottom edge even while the software bar is hidden. Do
+                    // not connect the display until the host Back/Home/Recent
+                    // contract has been verified.
+                    self.log(id, "Physical Android navigation setup stopped startup: \(error.localizedDescription)", level: "error")
+                    throw error
+                }
                 self.progress[id] = "Applying Android accessibility settings…"
                 let appliedFontScale = try await client.applySystemFontScale(launchInstance.configuration.fontScale)
                 self.log(id, "Android font scale applied and read back: \(DeviceConfiguration.fontScaleLabel(appliedFontScale))")
@@ -1574,23 +1613,6 @@ final class AppModel: ObservableObject {
                     // not expose the overlay command, while preserving an
                     // actionable diagnostic in the activity log.
                     self.log(id, "Rectangular display setup could not finish: \(error.localizedDescription)", level: "warning")
-                }
-                do {
-                    let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
-                    if result.usersChanged.isEmpty {
-                        self.log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
-                    } else {
-                        self.log(id, "Physical Android navigation enabled for \(result.usersChanged.count) user(s)")
-                    }
-                } catch ADBClientError.sessionChanged {
-                    throw ADBClientError.sessionChanged
-                } catch {
-                    // A non-zero effective navigation mode can intercept the
-                    // bottom edge even while the software bar is hidden. Do
-                    // not continue with a guest whose host Back/Home/Recent
-                    // contract was not verified.
-                    self.log(id, "Physical Android navigation setup stopped startup: \(error.localizedDescription)", level: "error")
-                    throw error
                 }
                 if let rootAPK = self.bundledGuestResource("MeoMeoRoot", extension: "apk") {
                     self.progress[id] = "Updating managed root controls…"

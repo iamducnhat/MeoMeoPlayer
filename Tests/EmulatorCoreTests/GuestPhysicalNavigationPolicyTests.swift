@@ -7,12 +7,19 @@ private actor PhysicalNavigationFixtureRunner: ADBProcessRunner {
     private var mode: Int
     private var threeButtonEnabled: Bool
     private let threeButtonAvailable: Bool
+    private var gesturalEnabled: Bool
     private var commands: [String] = []
 
-    init(mode: Int, threeButtonEnabled: Bool, threeButtonAvailable: Bool = true) {
+    init(
+        mode: Int,
+        threeButtonEnabled: Bool,
+        threeButtonAvailable: Bool = true,
+        gesturalEnabled: Bool = true
+    ) {
         self.mode = mode
         self.threeButtonEnabled = threeButtonEnabled
         self.threeButtonAvailable = threeButtonAvailable
+        self.gesturalEnabled = gesturalEnabled
     }
 
     func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
@@ -38,7 +45,8 @@ private actor PhysicalNavigationFixtureRunner: ADBProcessRunner {
         }
         if command.contains("'cmd' 'overlay' 'list'") {
             let status = threeButtonEnabled ? "[x]" : "[ ]"
-            var output = "android\n[x] com.android.internal.systemui.navbar.gestural\n"
+            let gesturalStatus = gesturalEnabled ? "[x]" : "[ ]"
+            var output = "android\n\(gesturalStatus) com.android.internal.systemui.navbar.gestural\n"
             if threeButtonAvailable {
                 output += "\(status) com.android.internal.systemui.navbar.threebutton\n"
             }
@@ -46,6 +54,7 @@ private actor PhysicalNavigationFixtureRunner: ADBProcessRunner {
         }
         if command.contains("'cmd' 'overlay' 'enable-exclusive'") {
             threeButtonEnabled = true
+            gesturalEnabled = false
             mode = 0
             return ADBProcessResult(exitCode: 0, stdout: Data("\n".utf8))
         }
@@ -116,8 +125,12 @@ final class GuestPhysicalNavigationPolicyTests: XCTestCase {
         })
     }
 
-    func testModeZeroDoesNotIssueOverlayMutation() async throws {
-        let runner = PhysicalNavigationFixtureRunner(mode: 0, threeButtonEnabled: true)
+    func testModeZeroWithCleanBaseConfigurationDoesNotIssueOverlayMutation() async throws {
+        let runner = PhysicalNavigationFixtureRunner(
+            mode: 0,
+            threeButtonEnabled: true,
+            gesturalEnabled: false
+        )
         let client = ADBClient(
             adb: URL(fileURLWithPath: "/fixture/adb"),
             serial: "emulator-physical-navigation",
@@ -136,6 +149,85 @@ final class GuestPhysicalNavigationPolicyTests: XCTestCase {
         XCTAssertEqual(result.usersChanged, [])
         let commands = await runner.recordedCommands()
         XCTAssertFalse(commands.contains { $0.contains("'cmd' 'overlay' 'enable-exclusive'") })
+    }
+
+    func testModeZeroWithStaleGesturalOverlaySelectsThreeButton() async throws {
+        let runner = PhysicalNavigationFixtureRunner(
+            mode: 0,
+            threeButtonEnabled: true,
+            gesturalEnabled: true
+        )
+        let client = ADBClient(
+            adb: URL(fileURLWithPath: "/fixture/adb"),
+            serial: "emulator-physical-navigation",
+            runner: runner,
+            serverPort: 5057
+        )
+        await client.setSessionFence(MemorySessionFence(
+            instanceID: instanceID,
+            sessionEpoch: sessionEpoch,
+            bootID: "physical-navigation-fixture",
+            configRevision: 1
+        ))
+
+        let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: instanceID)
+        XCTAssertEqual(result.usersChanged, [0])
+        let commands = await runner.recordedCommands()
+        XCTAssertTrue(commands.contains {
+            $0.contains("'cmd' 'overlay' 'enable-exclusive' '--user' '0' '--category' 'com.android.internal.systemui.navbar.threebutton'")
+        })
+    }
+
+    func testModeZeroWithAvailableButUnselectedThreeButtonSelectsIt() async throws {
+        let runner = PhysicalNavigationFixtureRunner(
+            mode: 0,
+            threeButtonEnabled: false,
+            gesturalEnabled: false
+        )
+        let client = ADBClient(
+            adb: URL(fileURLWithPath: "/fixture/adb"),
+            serial: "emulator-physical-navigation",
+            runner: runner,
+            serverPort: 5057
+        )
+        await client.setSessionFence(MemorySessionFence(
+            instanceID: instanceID,
+            sessionEpoch: sessionEpoch,
+            bootID: "physical-navigation-fixture",
+            configRevision: 1
+        ))
+
+        let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: instanceID)
+        XCTAssertEqual(result.usersChanged, [0])
+    }
+
+    func testModeZeroWithStaleGesturalOverlayBlocksWithoutThreeButtonPackage() async throws {
+        let runner = PhysicalNavigationFixtureRunner(
+            mode: 0,
+            threeButtonEnabled: false,
+            threeButtonAvailable: false,
+            gesturalEnabled: true
+        )
+        let client = ADBClient(
+            adb: URL(fileURLWithPath: "/fixture/adb"),
+            serial: "emulator-physical-navigation",
+            runner: runner,
+            serverPort: 5057
+        )
+        await client.setSessionFence(MemorySessionFence(
+            instanceID: instanceID,
+            sessionEpoch: sessionEpoch,
+            bootID: "physical-navigation-fixture",
+            configRevision: 1
+        ))
+
+        do {
+            _ = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: instanceID)
+            XCTFail("An active gestural overlay without the known physical-navigation overlay must block startup.")
+        } catch let OrbitError.message(message) {
+            XCTAssertTrue(message.contains("active AOSP gestural navigation overlay"))
+            XCTAssertTrue(message.contains("three-button navigation overlay is unavailable"))
+        }
     }
 
     func testMissingThreeButtonOverlayBlocksNonZeroModeWithoutGuessing() async throws {
