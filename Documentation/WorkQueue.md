@@ -1033,3 +1033,50 @@ Root, Play Store, Play Integrity or full-game acceptance result.
   still incomplete.
 - Run a real frame-rate benchmark before making any 240 FPS claim; presentation
   counters from a checkpoint are not an FPS measurement.
+
+## Checkpoint — 22 October 2026, 13:20 UTC
+
+This checkpoint supersedes earlier scheduling statements, not their historical
+observations. The canonical D53 instance was observed running during the later
+diagnostics. Its activation was not attributed to an agent action. Owned QA
+shutdowns left its engine alive and its device-store hash unchanged at
+`648de37c49a177737d2e20dc8fc0d44f7c2f0ee66aa0c1fc7f92476f6f5d4a20`.
+Do not stop it or install a candidate over it to complete a diagnostic gate.
+
+- GPU0036's exact-magenta input rewrite was observed, but the native pixel
+  assertion still failed. The log contains pre-override MSL; it does not prove
+  which rewritten shader was actually compiled into the final Metal pipeline.
+- GPU0037 observed the actual final Metal draw into native texture
+  `0x74a4ef6f80`, while later readbacks used `0x74a4c0e080` and another
+  framebuffer implementation. Different native pointers alone do not establish
+  different backing storage. Parent/view/IOSurface identity must be checked
+  before choosing a repair. Its single native correctness case failed.
+- GPU0038 passed five native Metal positive controls, but the Android case
+  timed out without XML. Its new logger inspected an old non-owning render
+  target pointer during cache replacement; the sampled stack entered
+  `std::weak_ptr::lock` from that logger. Treat this as an incomplete diagnostic
+  with a probe-lifetime defect, not a production pixel assertion. QA38 stopped
+  and its engine/session were verified absent. GPU0038r1 removes the old-pointer
+  dereference; its runtime result was pending at this checkpoint.
+- Host015's early storage failure was inspected in a real native window.
+  The short message identified the 4 GB request and recommended 8 GB or more.
+  Retry returned the same early rejection, with no runtime instance, AVD home
+  or session created. Tab did not establish an AX focus transition, so keyboard
+  and Full Keyboard Access acceptance remain open. Evidence and limits are in
+  `Host015StorageFailureQA-20261022.md`.
+- The RAM contract now rejects values below 1024 MB instead of accepting
+  512 MB and silently writing 1024 MB to AVD configuration. Accepted memory
+  values are written unchanged. The focused identity/runtime group passed
+  34 tests, including a 1536 MB AVD fixture and both lower/upper error bounds.
+  This is a source/test result; a packaged runtime rollout is separate.
+- Physical byte-range inspection of the complete b629 system image verified
+  the baked, platform-signed Home 0.9.4 and Root 0.5.8 APKs. See
+  `PrivateRecovery/AndroidImageMembership-20261022.json`. This proves those APK
+  memberships, not an image-wide package inventory or a Play Integrity verdict.
+
+Still required: a real blur repair; all eight strict native blur cases;
+normal-blur SystemUI visual acceptance; at least 900 seconds of stable visible
+Host GPU workload; integrated Root/Store checks on the final image; orientation
+metadata and matching display/input transforms; and the remaining accessibility,
+keyboard, IME, simultaneous-input and animation checks. A normal Home frame,
+an offline native positive control or a build exit code cannot replace them.
