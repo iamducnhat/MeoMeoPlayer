@@ -72,6 +72,40 @@ tokens remain owned by the AOSP Android 16 SystemUI implementation.  This
 keeps the overlay compatible with density/font-scale changes and avoids a
 static mock or a hard-coded Pixel-only palette.
 
+### Short logical-height landscape profile
+
+The rectangular guest can be as small as `400x225dp` when the host selects a
+high density.  In Android 16 r4, `values-land/config.xml` enables the
+large-screen shade header, whose default `large_screen_shade_header_height`
+is only `status_bar_height` (24dp).  The date text still follows the user's
+font scale, so the stock header clips it at `fontScale=2`.  The compact
+landscape overlay uses `32sp` for the large header, the QS header, and the
+non-clickable date slot.  These are layout allocations that grow with the
+user's text scale; they do not clamp `fontScale` or replace application text.
+
+The same compact landscape profile sets the non-interactive
+`qs_header_system_icons_area_height` and `qs_brightness_margin_top` gaps to
+zero.  This leaves the expressive QS tile's 56dp toggle target and the 48dp
+footer action target unchanged.  `values-h300dp-land/` restores only the
+non-interactive landscape spacing for regular-height displays while retaining
+the font-scale-aware header.  `values-h300dp/` restores the Android 16 r4
+portrait spacing.
+
+The QS panel remains scrollable.  On a 225dp-high surface it is mathematically
+impossible to show the expanded header, a 48dp brightness control, a 72dp
+tile, and the 60dp footer all at once.  The intended behavior is therefore a
+bounded vertical scroll with a fixed footer; QA must verify that a swipe and
+accessibility scroll expose the lower tiles without the footer intercepting
+them.  This source policy does not claim that rendered gesture behavior has
+already been verified.
+
+The source contract is checked by:
+
+```sh
+python3 GuestOS/systemui/validate-overlay.py --aosp-root /path/to/aosp-android-16
+python3 -m unittest Tests/GuestOS/test_systemui_compact_height_policy.py
+```
+
 ## Phosphor system glyph layer
 
 Static SystemUI controls and the separate media, ringer and system volume

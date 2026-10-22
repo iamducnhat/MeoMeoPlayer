@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Keep the landscape header font-scale aware at every logical height.
+
+     Android 16 r4 sizes this header from status_bar_height (24dp).  That
+     clips the date when fontScale is larger than one, even on a regular
+     height display.  The common values-land profile supplies a 32sp slot;
+     repeat the two header values here so this more-specific qualifier cannot
+     regress the accessibility fix.  Only the non-interactive spacing returns
+     to the regular-height r4 values.
+-->
+<resources>
+    <dimen name="large_screen_shade_header_height">32sp</dimen>
+    <dimen name="qs_header_height">32sp</dimen>
+    <dimen name="new_qs_header_non_clickable_element_height">24sp</dimen>
+    <dimen name="qs_header_system_icons_area_height">@*android:dimen/quick_qs_offset_height</dimen>
+    <dimen name="qs_brightness_margin_top">8dp</dimen>
+</resources>

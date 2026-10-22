@@ -52,6 +52,103 @@ def overlay_resource_names(root: Path) -> set[str]:
     return names
 
 
+def parse_values(path: Path) -> dict[str, str]:
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as exc:
+        fail(f"invalid XML in {path}: {exc}")
+    if root.tag != "resources":
+        fail(f"{path} does not have a resources root")
+
+    values: dict[str, str] = {}
+    for child in root:
+        name = child.attrib.get("name")
+        if not name:
+            continue
+        text = "" if child.text is None else " ".join(child.text.split())
+        values[name] = text
+    return values
+
+
+def validate_compact_height_policy(overlay: Path) -> None:
+    """Keep the short logical-height profile explicit and reversible.
+
+    Landscape Android 16 enables the large-screen shade header.  At h<300dp
+    the product needs an adaptive header slot and less empty QS spacing.  At
+    h>=300dp the landscape qualifier keeps that font-scale-aware header while
+    restoring the Android 16 r4 non-interactive spacing.  This is a source
+    contract only; it does not prove a rendered shade or a successful scroll
+    gesture.
+    """
+
+    base = overlay / "res/values/dimens.xml"
+    compact = overlay / "res/values-land/dimens.xml"
+    regular = overlay / "res/values-h300dp-land/dimens.xml"
+    regular_portrait = overlay / "res/values-h300dp/dimens.xml"
+    if (
+        not base.is_file()
+        or not compact.is_file()
+        or not regular.is_file()
+        or not regular_portrait.is_file()
+    ):
+        fail(
+            "compact height policy requires values/dimens.xml, "
+            "values-land/dimens.xml, values-h300dp-land/dimens.xml, and "
+            "values-h300dp/dimens.xml"
+        )
+
+    base_values = parse_values(base)
+    compact_values = parse_values(compact)
+    regular_values = parse_values(regular)
+    regular_portrait_values = parse_values(regular_portrait)
+    compact_expected = {
+        "large_screen_shade_header_height": "32sp",
+        "qs_header_height": "32sp",
+        "new_qs_header_non_clickable_element_height": "32sp",
+        "qs_header_system_icons_area_height": "0dp",
+        "qs_brightness_margin_top": "0dp",
+    }
+    regular_expected = {
+        # Keep the header allocation font-scale aware in all landscape
+        # qualifiers.  h300dp-land may tighten non-interactive gaps, but it
+        # must not restore the 24dp r4 header and clip a scaled date.
+        "large_screen_shade_header_height": "32sp",
+        "qs_header_height": "32sp",
+        "new_qs_header_non_clickable_element_height": "24sp",
+        "qs_header_system_icons_area_height": "@*android:dimen/quick_qs_offset_height",
+        "qs_brightness_margin_top": "8dp",
+    }
+    regular_portrait_expected = {
+        "qs_header_height": "@dimen/status_bar_height",
+        "new_qs_header_non_clickable_element_height": "24sp",
+        "qs_header_system_icons_area_height": "@*android:dimen/quick_qs_offset_height",
+        "qs_brightness_margin_top": "8dp",
+    }
+    for name, expected in compact_expected.items():
+        if compact_values.get(name) != expected:
+            fail(
+                f"compact landscape h<300dp value {name}={compact_values.get(name)!r}; "
+                f"expected {expected!r}"
+            )
+    for name, expected in regular_expected.items():
+        if regular_values.get(name) != expected:
+            fail(
+                f"regular landscape h>=300dp value {name}={regular_values.get(name)!r}; "
+                f"expected {expected!r}"
+            )
+        if name in regular_portrait_expected and regular_portrait_values.get(name) != regular_portrait_expected[name]:
+            fail(
+                f"regular portrait h>=300dp value {name}={regular_portrait_values.get(name)!r}; "
+                f"expected {regular_portrait_expected[name]!r}"
+            )
+
+    # These are the interaction bounds that must not be traded for compactness.
+    if base_values.get("notification_min_interaction_height") != "48dp":
+        fail("compact profile must retain the 48dp notification interaction target")
+    if base_values.get("volume_dialog_tap_target_size") != "48dp":
+        fail("compact profile must retain the 48dp volume interaction target")
+
+
 def declared_flags(aconfig_dir: Path) -> set[str]:
     names: set[str] = set()
     for path in sorted(aconfig_dir.rglob("*.aconfig")):
@@ -98,11 +195,14 @@ def main() -> int:
     if missing_resources:
         fail("overlay contains resources absent from AOSP SystemUI: " + ", ".join(missing_resources))
 
+    validate_compact_height_policy(overlay)
+
     declared = declared_flags(aconfig_dir)
     for path in sorted(releaseflags.glob("*_flag_values.textproto")):
         validate_flag_file(path, declared)
 
     print(f"SystemUI overlay resources: PASS ({len(overlaid_resources)} names)")
+    print("SystemUI compact height policy: PASS (h<300dp / h>=300dp)")
     print(f"SystemUI release flags: PASS ({len(list(releaseflags.glob('*_flag_values.textproto')))} values)")
     return 0
 

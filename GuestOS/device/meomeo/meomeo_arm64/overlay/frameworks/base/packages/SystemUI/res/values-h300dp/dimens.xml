@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Restore the Android 16 r4 regular-height SystemUI geometry.  The base
+     values/dimens.xml file is intentionally the compact profile for logical
+     displays below h300dp; this qualifier keeps normal phones and tablets on
+     the upstream header and QS spacing.
+-->
+<resources>
+    <dimen name="qs_header_height">@dimen/status_bar_height</dimen>
+    <dimen name="new_qs_header_non_clickable_element_height">24sp</dimen>
+    <dimen name="qs_header_system_icons_area_height">@*android:dimen/quick_qs_offset_height</dimen>
+    <dimen name="qs_brightness_margin_top">8dp</dimen>
+</resources>
