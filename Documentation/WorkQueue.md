@@ -1235,3 +1235,60 @@ field. Saving width 0 showed the revised error and did not change the persisted
 This closes those host UI/profile checks only; it does not validate applying
 font scale inside Android. The isolated apps quit with no Runtime, system image
 or userdata created. The main instance was not changed.
+
+
+### Follow-up: remove bottom-edge system navigation capture
+
+The product must have neither a guest navigation indicator nor a hidden
+Home/Overview gesture receiver at the bottom edge. The Home-only favorites
+dock is a separate launcher surface and remains part of the product contract.
+
+Host022, built from 3b5c82e, reconciles the exact AOSP navigation overlays at
+new startup and verified managed-session recovery, before the display bridge.
+It selects the known three-button overlay when a stale gestural RRO is active,
+even if the scalar mode already resolves to zero, and verifies the result.
+Eight focused policy tests passed. The macOS policy check passed for 27 host
+Swift files. The complete signed manager and stopped disposable child were
+updated with preserved UUID, nonce, device profile and authored icons. Neither
+bundle was launched for this follow-up; the canonical app was not replaced.
+
+The pinned Android 16 r4 Quickstep source still creates a swipe-up InputMonitor
+in button mode when trackpad/assistant exceptions apply. Source 86a2413 adds a
+guard immediately after disposing the previous monitor: if the framework
+navigation bar is hidden, no new swipe-up monitor is installed. The guard is
+independent of gesture mode. Overview IPC and key-driven Recents are unchanged.
+The build helper pins the Launcher3 commit, source blob, before/after hashes,
+and patch hash, applies with zero fuzz, and exports a source receipt.
+
+Three focused Quickstep patch/idempotency tests, four rectangular-profile tests,
+five compact-height SystemUI tests, shell syntax and Python compilation passed.
+The first cloud attempt, 31bd853c-fb1c-45d1-b041-1ac864dea9de, stopped at the
+revision check before Ninja because the helper confused the annotated r4 tag
+object with its peeled commit. The actual source blob and file hash matched.
+The corrected helper preserves both identities separately; the guard was not
+weakened. Retry 6e35402b-9ced-4b3d-aa6f-2ac333677c1d completed with exit 0
+at 19:09:22 UTC on 22 October, from immutable source 86a2413. Its terminal state
+is succeeded_build_not_boot_verified. The applied patch receipt has the expected
+source-after hash. Launcher3QuickStep passed compilation, R8, signing and product
+installation; framework wallpaper, Home/Root resources and platform signatures
+passed the build checks. Compiling is not proof of runtime input behavior.
+
+The completed product was preserved on Azure with 97 source/destination hash
+pairs verified and no hardlinks. Sixty-seven metadata files were retrieved to
+local storage with matching tree hashes; large images and the Quickstep APK
+remain remote. Independent DEX inspection of the preserved APK located the
+actual initInputMonitor method. After disposeEventHandlers, it reads framework
+resource 0x01110254 through Resources.getBoolean. The false branch jumps to
+return-void before the assistant/trackpad tests and either monitor constructor.
+The matching compiled framework resource is config_showNavigationBar=false.
+The compiled-guard receipt passes all seven observations and binds APK SHA-256
+226737ab48d68e86623f20d25ab5d1525c33e9a92a39bf77d0b43c1c7a90272c.
+This verifies the built bytecode/resource combination, not a running guest.
+
+Runtime acceptance remains open. Local storage is insufficient to retrieve
+and boot the new full image. No old QA userdata was deleted without the pending
+storage decision. The next run must verify the absence of the indicator and
+bottom-edge task transitions from both Home and a foreground app; ordinary
+in-app scrolling and actual host Back/Home/Recent must still work. ADB touch
+swipes and physical trackpad events are separate gates. Source, compile and
+resource checks do not substitute for those runtime observations.
