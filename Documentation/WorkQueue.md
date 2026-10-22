@@ -641,14 +641,71 @@ Evidence is `final44-gpu0029-final-gl-error-probe-20261022/parent-clean-stop-ver
 GPU0029 changed no production path and does not establish a root cause, a blur
 fix, a 900-second stability pass or a 240 FPS result.
 
-## Remaining acceptance queue after GPU0029
+## GPU0030 ANGLE/Metal encoder probe — 22 October 2026
 
-- Run the next Metal encoder-identity probe against the isolated Host GPU
-  candidate; this is pending and must remain separate from the production path.
+GPU0030 ran the isolated ANGLE/Metal encoder-probe candidate on session epoch
+`F235E12B-2A31-4AE2-A00C-C56E794B0F00`, engine PID `14164` and boot ID
+`86080f5d-226f-41a1-ad87-39d6a965c730`. The binding remained stable on the same
+device, session and boot. The targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` test produced one
+failure, zero skips and a duration of **352 ms**: the final sample stayed a
+sharp red/green edge (`255,0,0` and `0,255,0`) instead of satisfying the
+mixed-edge assertion. This is a bounded correctness probe, not a performance
+result. The run did not request software rendering, did not add CPU readback,
+and removed the guest probe after the test.
+
+`runtime-angle-images.txt` proves that the expected ANGLE runtime images were
+mapped, including `lib64/gles_angle/libEGL.dylib`,
+`lib64/gles_angle/libGLESv2.dylib` and `lib64/libgfxstream_backend.dylib`.
+That proves the selected 0030 ANGLE libraries were loaded; it does **not** prove
+which Metal command encoder was active. No encoder-identity line was emitted
+by `engine-test-window.log`, and the selected unified-log artifact
+`metal-unified-log.ndjson` contains `count: 0`. The guest log's renderer
+description (`ANGLE Metal Renderer: Apple M3 Pro`) is only a requested/runtime
+description and is not an encoder-identity acceptance result.
+
+The current source-level diagnosis for the missing probe telemetry is that the
+release ANGLE `common/debug.cpp` path leaves `ShouldCreateLogMessage` false
+when TRACE/ASSERTS are unavailable, so WARN output is discarded. GPU0031 is
+addressing this with direct stderr output and separate actual-active versus
+requested-renderer descriptions. This diagnosis and the 0030 library mapping
+must not be reported as proof of active encoder identity. The complete fixture
+and raw artifacts remain under
+`final44-gpu0030-angle-metal-encoder-probe-20261022/parent-radius51-metal-encoder/`.
+
+The parent issued native Stop after the probe. The clean-stop verdict at
+`2026-10-22T10:14:46.981955Z` confirms engine PID `14164` absent, the session
+removed and the canonical devices store unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is `final44-gpu0030-angle-metal-encoder-probe-20261022/parent-clean-stop-verdict.json`.
+
+A separate Host014 normal-window capture at
+`2026-10-22T10:14:29.355380Z` is explicitly **not accepted** as normal guest
+presentation. The screenshot showed a black Android canvas with an inactive
+window; the presentation metrics reported 85 received, 0 presented, 85 frames
+skipped for occlusion and 0 CPU pixel copies. The window was application-visible
+but `occlusionVisible: false`, so this capture cannot establish a normal frame
+or animation result. Evidence is
+`final44-gpu0030-angle-metal-encoder-probe-20261022/parent-host014-normal-unverified.json`
+and `parent-host014-normal-current.jpeg`. It does not replace or weaken the
+separate Host014 broken-backend failure-path pass documented above.
+
+GPU0030 changed no production path and does not establish encoder identity, a
+blur fix, normal presentation, a 900-second stability pass or a 240 FPS result.
+
+## Remaining acceptance queue after GPU0030
+
+- Run GPU0031's direct-stderr Metal encoder-identity probe against the isolated
+  Host GPU candidate, recording both the actual active encoder description and
+  the requested renderer description; GPU0030 did not produce valid identity
+  telemetry. Keep this separate from the production path.
 - Identify and repair the final-blur correctness failure without enabling
   software rendering or reintroducing CPU readback into the production path.
 - Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
   gate on the repaired candidate.
+- Re-run Host014 normal presentation with an active, unoccluded window and
+  accept it only after a real guest frame is visible; the black occluded capture
+  above is not a normal-rendering result.
 - Capture a normal active-window transition and measure animation smoothness;
   the visible Home checkpoint alone does not prove it.
 - Establish an actual keyboard-focus and FKA result, including a successful
