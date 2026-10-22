@@ -1,0 +1,100 @@
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -67,6 +67,17 @@
+            renderTarget->getTexture() != nullptr;
+ }
+ 
++// A depth/stencil attachment is consumed directly by the blit and clear paths.  Keep the
++// validation identical to the color read-target contract, but do not use it to turn an absent
++// optional attachment into an error: the caller still decides whether the requested mask should
++// be treated as a no-op.  This catches a released RenderTargetMtl record before any format or
++// Metal texture dereference.
++bool IsUsableDepthStencilRenderTarget(const RenderTargetMtl *renderTarget)
++{
++    return renderTarget != nullptr && renderTarget->getFormat() != nullptr &&
++           renderTarget->getTexture() != nullptr;
++}
++
+ void RecordIdentityFramebufferEvent(const char *event,
+                                     const FramebufferMtl *framebuffer,
+                                     const gl::Context *context,
+@@ -547,6 +558,17 @@
+ 
+     FramebufferMtl *srcFrameBuffer = mtl::GetImpl(glSrcFramebuffer);
+ 
++    // Blit does not pass through ContextMtl::setupDraw(), so a read framebuffer whose texture
++    // storage was refreshed (for example after a legal base-level change) would otherwise retain
++    // a stale depth/stencil RenderTargetMtl record.  Refresh both sides at this direct entrypoint;
++    // the destination is the current draw framebuffer and the source is refreshed lazily without
++    // starting an encoder.
++    ANGLE_TRY(refreshRenderPassIfAttachmentChanged(context));
++    if (srcFrameBuffer != this)
++    {
++        ANGLE_TRY(srcFrameBuffer->refreshRenderPassIfAttachmentChanged(context));
++    }
++
+     if (blitColorBuffer)
+     {
+         MeoMeoAngleGpuDiagnostics::record(MeoMeoAngleGpuDiagnostics::Event::kReadTarget);
+@@ -578,8 +600,24 @@
+                             GL_INVALID_FRAMEBUFFER_OPERATION);
+         }
+     }
+-    blitDepthBuffer   = blitDepthBuffer && srcFrameBuffer->getDepthRenderTarget() != nullptr;
+-    blitStencilBuffer = blitStencilBuffer && srcFrameBuffer->getStencilRenderTarget() != nullptr;
++    RenderTargetMtl *srcDepthRenderTarget   = srcFrameBuffer->getDepthRenderTarget();
++    RenderTargetMtl *srcStencilRenderTarget = srcFrameBuffer->getStencilRenderTarget();
++    if (blitDepthBuffer && srcDepthRenderTarget != nullptr)
++    {
++        ANGLE_MTL_CHECK(mtl::GetImpl(context),
++                        IsUsableDepthStencilRenderTarget(srcDepthRenderTarget),
++                        GL_INVALID_FRAMEBUFFER_OPERATION);
++    }
++    if (blitStencilBuffer && srcStencilRenderTarget != nullptr)
++    {
++        ANGLE_MTL_CHECK(mtl::GetImpl(context),
++                        IsUsableDepthStencilRenderTarget(srcStencilRenderTarget),
++                        GL_INVALID_FRAMEBUFFER_OPERATION);
++    }
++    // Preserve the existing no-op behavior when the optional source attachment is absent.  A
++    // present but unusable attachment took the explicit GL error path above.
++    blitDepthBuffer   = blitDepthBuffer && srcDepthRenderTarget != nullptr;
++    blitStencilBuffer = blitStencilBuffer && srcStencilRenderTarget != nullptr;
+ 
+     if (!blitColorBuffer && !blitDepthBuffer && !blitStencilBuffer)
+     {
+@@ -666,6 +704,22 @@
+         RenderTargetMtl *srcDepthRt   = srcFrameBuffer->getDepthRenderTarget();
+         RenderTargetMtl *srcStencilRt = srcFrameBuffer->getStencilRenderTarget();
+ 
++        // The destination pointers are cached attachment records too.  Validate them before the
++        // packed depth/stencil format query below; refreshRenderPassIfAttachmentChanged() has
++        // already re-resolved any changed generation at the blit entrypoint.
++        if (blitDepthBuffer && mDepthRenderTarget != nullptr)
++        {
++            ANGLE_MTL_CHECK(contextMtl,
++                            IsUsableDepthStencilRenderTarget(mDepthRenderTarget),
++                            GL_INVALID_FRAMEBUFFER_OPERATION);
++        }
++        if (blitStencilBuffer && mStencilRenderTarget != nullptr)
++        {
++            ANGLE_MTL_CHECK(contextMtl,
++                            IsUsableDepthStencilRenderTarget(mStencilRenderTarget),
++                            GL_INVALID_FRAMEBUFFER_OPERATION);
++        }
++
+         if (blitDepthBuffer)
+         {
+             dsBlitParams.src      = srcDepthRt->getTexture();
+@@ -1643,6 +1697,11 @@
+         return angle::Result::Continue;
+     }
+ 
++    // Clear reaches this implementation directly and does not necessarily pass through
++    // ContextMtl::setupDraw().  Re-resolve attachment generations before using the cached render
++    // pass descriptor, including after a legal texture base-level/storage refresh.
++    ANGLE_TRY(refreshRenderPassIfAttachmentChanged(context));
++
+     ContextMtl *contextMtl = mtl::GetImpl(context);
+     const gl::Rectangle renderArea(0, 0, mState.getDimensions().width,
+                                    mState.getDimensions().height);

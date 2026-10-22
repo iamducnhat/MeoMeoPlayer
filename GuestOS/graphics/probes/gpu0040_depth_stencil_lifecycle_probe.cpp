@@ -250,8 +250,7 @@ bool CompileShader(GLenum type, const char *source, const char *caseName, const 
 bool MakeFullscreenProgram(FullscreenProgram *program, const char *caseName)
 {
     // gl_VertexID avoids a VBO/VAO path that could add an unrelated resource lifecycle variable.
-    static constexpr const char *vertexSource = R"GLES(
-#version 300 es
+    static constexpr const char *vertexSource = R"GLES(#version 300 es
 precision highp float;
 uniform float uClipZ;
 const vec2 kPositions[3] = vec2[3](
@@ -263,8 +262,7 @@ void main() {
     gl_Position = vec4(kPositions[gl_VertexID], uClipZ, 1.0);
 }
 )GLES";
-    static constexpr const char *fragmentSource = R"GLES(
-#version 300 es
+    static constexpr const char *fragmentSource = R"GLES(#version 300 es
 precision mediump float;
 uniform vec4 uColor;
 out vec4 fragColor;
