@@ -108,6 +108,48 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
             1,
         )
 
+    def test_home_scroll_gesture_stays_inside_a_32dp_edge_guard(self) -> None:
+        gesture = self.module.interior_scroll_gesture(
+            (0, 0, 1600, 900),
+            (0, 0, 1600, 900),
+            640,
+        )
+        self.assertEqual(gesture["raw_start_y"], 720)
+        self.assertEqual(gesture["raw_end_y"], 225)
+        self.assertEqual(gesture["start"], {"x": 800, "y": 720})
+        self.assertEqual(gesture["end"], {"x": 800, "y": 225})
+        self.assertEqual(gesture["edge_guard_dp"], 32)
+        self.assertEqual(gesture["edge_guard_px"], 128)
+        self.assertEqual(gesture["safe_bounds"], (128, 128, 1472, 772))
+
+    def test_favorite_dock_rejects_clamped_or_small_button_bounds(self) -> None:
+        valid_xml = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node content-desc="Favorite apps" bounds="[300,600][1300,900]">
+              <node class="android.widget.ImageButton" content-desc="Open Settings"
+                    clickable="true" bounds="[400,650][600,842]" />
+              <node class="android.widget.ImageButton" content-desc="Open Files"
+                    clickable="true" bounds="[700,650][900,842]" />
+            </node>
+          </node>
+        </hierarchy>"""
+        clipped_xml = valid_xml.replace(
+            b"[400,650][600,842]",
+            b"[400,650][600,900]",
+        )
+        small_xml = valid_xml.replace(
+            b"[400,650][600,842]",
+            b"[400,650][600,806]",
+        )
+        valid = self.module.favorite_dock_button_evidence(valid_xml, (0, 0, 1600, 900), 640)
+        clipped = self.module.favorite_dock_button_evidence(clipped_xml, (0, 0, 1600, 900), 640)
+        small = self.module.favorite_dock_button_evidence(small_xml, (0, 0, 1600, 900), 640)
+        self.assertTrue(valid["fully_in_screen"])
+        self.assertFalse(clipped["fully_in_screen"])
+        self.assertTrue(clipped["edge_clipped_suspected"])
+        self.assertFalse(small["fully_in_screen"])
+        self.assertFalse(small["buttons_have_min_touch_target"])
+
     def test_empty_search_field_uses_hint_aware_query(self) -> None:
         empty = self.module.ET.fromstring(
             '<node class="android.widget.EditText" text="Search apps" hint="Search apps" />'
@@ -272,6 +314,10 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("logical_height_dp < 360.0", source)
         self.assertIn("night_mode_backing_command", source)
         self.assertIn("state_stable", source)
+        self.assertIn("interior_scroll_gesture", source)
+        self.assertIn("edge_guard_dp", source)
+        self.assertIn("favorite_dock_button_evidence", source)
+        self.assertIn("edge_clipped_suspected", source)
 
 
 if __name__ == "__main__":

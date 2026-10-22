@@ -97,6 +97,9 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
                 self.assertEqual(case["surfaces"], expected)
         self.assertEqual(set(self.plan["surfaces"]), set(expected))
         self.assertIn("ScrollView", self.plan["surfaces"]["home"]["analysis"])
+        self.assertIn("80%-to-25%", self.plan["surfaces"]["home"]["analysis"])
+        self.assertIn("density-scaled 32dp edge guard", self.plan["surfaces"]["home"]["analysis"])
+        self.assertIn("edge-clamped evidence remains incomplete", self.plan["surfaces"]["home"]["analysis"])
 
     def test_dynamic_color_is_captured_without_test_palette_mutation(self) -> None:
         dynamic = self.plan["dynamic_color"]

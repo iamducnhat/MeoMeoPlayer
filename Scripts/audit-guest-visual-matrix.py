@@ -1093,6 +1093,193 @@ def labeled_clickable_nodes_within(
     return candidates
 
 
+def interior_scroll_gesture(
+    scroll_bounds: tuple[int, int, int, int],
+    root_bounds: tuple[int, int, int, int] | None,
+    density_dpi: int,
+) -> dict[str, Any]:
+    """Choose a content swipe away from status/navigation gesture edges."""
+    if density_dpi <= 0:
+        raise AuditError(f"invalid density for Home scroll gesture: {density_dpi!r}")
+    left, top, right, bottom = scroll_bounds
+    if root_bounds is not None:
+        left = max(left, root_bounds[0])
+        top = max(top, root_bounds[1])
+        right = min(right, root_bounds[2])
+        bottom = min(bottom, root_bounds[3])
+    if right <= left or bottom <= top:
+        raise AuditError(
+            f"Home scroll viewport does not intersect root bounds: "
+            f"scroll={scroll_bounds!r}, root={root_bounds!r}"
+        )
+    inset_px = max(1, math.ceil(32.0 * density_dpi / 160.0))
+    safe_left = left + inset_px
+    safe_top = top + inset_px
+    safe_right = right - inset_px
+    safe_bottom = bottom - inset_px
+    if safe_right <= safe_left or safe_bottom <= safe_top:
+        raise AuditError(
+            f"Home scroll viewport is smaller than the 32dp edge guard: "
+            f"bounds={(left, top, right, bottom)!r}, inset_px={inset_px}"
+        )
+    viewport_height = bottom - top
+    raw_start_y = round(top + viewport_height * 0.80)
+    raw_end_y = round(top + viewport_height * 0.25)
+    start_y = min(safe_bottom, max(safe_top, raw_start_y))
+    end_y = min(safe_bottom, max(safe_top, raw_end_y))
+    if start_y <= end_y:
+        raise AuditError(
+            f"Home interior scroll gesture has no downward travel: "
+            f"start={start_y}, end={end_y}, safe_bounds={(safe_left, safe_top, safe_right, safe_bottom)!r}"
+        )
+    x = (safe_left + safe_right) // 2
+    safe_bounds = (safe_left, safe_top, safe_right, safe_bottom)
+    return {
+        "start": {"x": x, "y": start_y},
+        "end": {"x": x, "y": end_y},
+        "raw_start_y": raw_start_y,
+        "raw_end_y": raw_end_y,
+        "start_fraction": 0.80,
+        "end_fraction": 0.25,
+        "root_bounds": root_bounds,
+        "scroll_bounds": scroll_bounds,
+        "safe_bounds": safe_bounds,
+        "edge_guard_dp": 32,
+        "edge_guard_px": inset_px,
+        "density_dpi": density_dpi,
+    }
+
+
+def favorite_dock_button_evidence(
+    xml_bytes: bytes,
+    screen_bounds: tuple[int, int, int, int],
+    density_dpi: int,
+) -> dict[str, Any]:
+    """Measure real Favorite apps children before trusting clamped bounds."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse Favorite apps hierarchy: {exc}") from exc
+    if density_dpi <= 0:
+        raise AuditError(f"invalid density for Favorite apps evidence: {density_dpi!r}")
+
+    containers: list[tuple[tuple[int, int, int, int], ET.Element]] = []
+
+    def collect_containers(element: ET.Element, ancestor_visible: bool) -> None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible and element.attrib.get("content-desc") == "Favorite apps":
+            bounds = parse_bounds(element.attrib.get("bounds"))
+            if bounds is not None:
+                containers.append((bounds, element))
+        for child in element:
+            collect_containers(child, visible)
+
+    collect_containers(root, True)
+    if not containers:
+        return {
+            "container_visible": False,
+            "container_count": 0,
+            "button_candidates": [],
+            "visible_button_count": 0,
+            "buttons_have_min_touch_target": False,
+            "children_fully_contained": False,
+            "edge_clipped_suspected": False,
+            "fully_in_screen": False,
+            "manual_visual_review_required": True,
+        }
+
+    container_bounds, container = max(
+        containers,
+        key=lambda item: max(0, item[0][2] - item[0][0]) * max(0, item[0][3] - item[0][1]),
+    )
+    screen_left, screen_top, screen_right, screen_bottom = screen_bounds
+    candidates: list[dict[str, Any]] = []
+    ordinal = 0
+
+    def collect_buttons(element: ET.Element, ancestor_visible: bool) -> None:
+        nonlocal ordinal
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        ordinal += 1
+        if visible and element.attrib.get("clickable") == "true":
+            bounds = parse_bounds(element.attrib.get("bounds"))
+            if bounds is not None:
+                labels = [
+                    value.strip()
+                    for child in element.iter()
+                    for value in (
+                        child.attrib.get("text", ""),
+                        child.attrib.get("content-desc", ""),
+                    )
+                    if value.strip()
+                ]
+                label = next((value for value in labels if value != "Favorite apps"), "")
+                width_px = max(0, bounds[2] - bounds[0])
+                height_px = max(0, bounds[3] - bounds[1])
+                within_container = (
+                    bounds[0] >= container_bounds[0]
+                    and bounds[1] >= container_bounds[1]
+                    and bounds[2] <= container_bounds[2]
+                    and bounds[3] <= container_bounds[3]
+                )
+                within_screen = (
+                    bounds[0] >= screen_left
+                    and bounds[1] >= screen_top
+                    and bounds[2] <= screen_right
+                    and bounds[3] <= screen_bottom
+                )
+                touching_screen_edge = (
+                    bounds[0] <= screen_left
+                    or bounds[1] <= screen_top
+                    or bounds[2] >= screen_right
+                    or bounds[3] >= screen_bottom
+                )
+                candidates.append(
+                    {
+                        "ordinal": ordinal,
+                        "label": label[:160],
+                        "bounds": bounds,
+                        "width_dp": round(width_px * 160.0 / density_dpi, 3),
+                        "height_dp": round(height_px * 160.0 / density_dpi, 3),
+                        "within_container": within_container,
+                        "within_screen": within_screen,
+                        "touching_screen_edge": touching_screen_edge,
+                        "has_label": bool(label),
+                    }
+                )
+        for child in element:
+            collect_buttons(child, visible)
+
+    for child in container:
+        collect_buttons(child, True)
+
+    # A container with an unlabeled clickable descendant is evidence of an
+    # incomplete accessibility surface, so it cannot satisfy this gate.
+    has_min_target = bool(candidates) and all(
+        candidate["width_dp"] >= 48.0 and candidate["height_dp"] >= 48.0
+        for candidate in candidates
+    )
+    children_fully_contained = bool(candidates) and all(
+        candidate["within_container"] and candidate["within_screen"] and candidate["has_label"]
+        for candidate in candidates
+    )
+    edge_clipped_suspected = any(
+        candidate["touching_screen_edge"] for candidate in candidates
+    )
+    fully_in_screen = bool(candidates) and has_min_target and children_fully_contained and not edge_clipped_suspected
+    return {
+        "container_visible": True,
+        "container_count": len(containers),
+        "container_bounds": container_bounds,
+        "button_candidates": candidates,
+        "visible_button_count": len(candidates),
+        "buttons_have_min_touch_target": has_min_target,
+        "children_fully_contained": children_fully_contained,
+        "edge_clipped_suspected": edge_clipped_suspected,
+        "fully_in_screen": fully_in_screen,
+        "manual_visual_review_required": True,
+    }
+
+
 def hierarchy_root_bounds(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
     """Return the largest top-level node bounds from a UIAutomator hierarchy."""
     try:
@@ -1183,9 +1370,21 @@ def capture_home_scroll(
             "root_bounds": root_bounds,
             "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
         }
-    x = (left + right) // 2
-    down_y = max(top + 24, bottom - 24)
-    up_y = min(bottom - 24, top + 24)
+    try:
+        gesture = interior_scroll_gesture(scroll_bounds, root_bounds, density_dpi)
+    except AuditError as exc:
+        return {
+            "status": "incomplete",
+            "reason": str(exc),
+            "scroll_view_bounds": scroll_bounds,
+            "initial_hierarchy": initial_dump,
+            "home_state_assertion": home_state,
+            "root_bounds": root_bounds,
+            "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
+        }
+    x = gesture["start"]["x"]
+    down_y = gesture["start"]["y"]
+    up_y = gesture["end"]["y"]
     scroll_down = adb.shell(
         ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
         check=False,
@@ -1204,13 +1403,18 @@ def capture_home_scroll(
     dock_nodes = visible_nodes(scrolled_xml, content_desc="Favorite apps")
     full_cells = labeled_clickable_nodes_within(scrolled_xml, scroll_bounds)
     dock_bounds = dock_nodes[0][0] if dock_nodes else None
-    dock_in_screen = bool(
-        dock_bounds
-        and dock_bounds[0] >= 0
-        and dock_bounds[1] >= 0
-        and dock_bounds[2] <= scrolled["bounds"]["screen"]["width_px"]
-        and dock_bounds[3] <= scrolled["bounds"]["screen"]["height_px"]
+    screen_bounds = (
+        0,
+        0,
+        scrolled["bounds"]["screen"]["width_px"],
+        scrolled["bounds"]["screen"]["height_px"],
     )
+    dock_evidence = favorite_dock_button_evidence(
+        scrolled_xml,
+        screen_bounds,
+        density_dpi,
+    )
+    dock_in_screen = dock_evidence["fully_in_screen"]
     scroll_down_ok = scroll_down.returncode == 0
     restore_top = adb.shell(
         ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
@@ -1241,6 +1445,7 @@ def capture_home_scroll(
         "automatic_visual_pass": False,
         "manual_visual_review_required": True,
         "scroll_view_bounds": scroll_bounds,
+        "scroll_gesture": gesture,
         "home_state_assertion": home_state,
         "root_bounds": root_bounds,
         "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
@@ -1251,6 +1456,7 @@ def capture_home_scroll(
             "visible_after_scroll": bool(dock_nodes),
             "bounds": dock_bounds,
             "fully_in_screen": dock_in_screen,
+            "button_evidence": dock_evidence,
         },
         "full_cell_candidates": full_cells,
         "full_cell_not_clipped": bool(full_cells),
