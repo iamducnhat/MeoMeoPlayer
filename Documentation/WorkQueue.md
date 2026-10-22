@@ -516,3 +516,56 @@ GPU0027 failures are retained
 in the separate original fixture. The primary device remains unchanged. No
 normal-blur visual acceptance, 900-second stability pass, 240 FPS result or
 production GPU adoption is claimed.
+
+## Host013 failure handling and Host014 build status — 22 October 2026
+
+The Host013 disposable failure fixture used the intentionally invalid
+`libgfxstream_backend-3141e39c.dylib`. The native log reached the terminal
+markers `Could not initialize Opengl ES Emulation! (Error: -1)` and `Could not
+start renderer`. The actual failure surface showed the failed state with
+**Try Again** and **Open Runtime Log**; the engine process was gone and the
+session file was removed after teardown. Evidence is retained in
+`host013-startup-failure-qa-20261022/parent-fatal-engine.log`,
+`parent-actual-failure.jpeg`, `parent-failure-active-window.jpeg` and
+`parent-failure-session-observations.json`. This is a completed failure-path
+acceptance for Host013. It does not establish normal guest rendering.
+
+The Host013 normal boot path did complete with the Host GPU enabled, but the
+rendered UI gate remains pending. The normal-boot capture was black while the
+player had not been activated and allowed to receive a frame; occlusion was
+therefore not ruled out. The captures
+`final44-gpu0028-final-raster-state-probe-20261022/parent-host013-normal-boot.jpeg`,
+`parent-host013-after-home-action.jpeg` and `parent-host013-after-raise.jpeg`
+must not be described as proof that the Home UI rendered. Host GPU acceptance,
+long-run stability, and normal-blur visual acceptance remain open.
+
+Host014 was built from source commit `5b26631` with the inactive-placeholder
+contrast fix and concise Host GPU startup copy. Its receipt records 122/122
+focused tests, macOS 27 policy pass, SDK 27.0, and deep strict codesign at
+`AppBuild-finalhost014-20261022/finalhost014-receipt.json`. The artifact has
+not completed runtime QA yet. The stopped failure fixture was repointed to the
+Host014 executable while keeping the failed backend and guest package
+unchanged; `host013-startup-failure-qa-20261022/parent-host014-override.json`
+records that preparation. Do not call it an actual Host014 failure result
+until that fixture is launched and observed.
+
+The GPU0028 final-raster probe ran the native Host GPU path with one test,
+zero skips, one failure and a 0.233-second duration. The binding remained
+stable, the guest probe was removed, and software rendering was not requested.
+The final pixel probe still observed a sharp red/green edge (`255,0,0` and
+`0,255,0`), so this run is a correctness failure for the blur assertion, not
+a performance result or a production root-cause finding. Raw VBO bounds and
+the corrected clip-space corner set were valid. The evidence is
+`final44-gpu0028-final-raster-state-probe-20261022/parent-radius51-final-raster/final-raster-verdict.json`.
+
+The derived `rt_pos` lines in that JSON are explicitly invalid evidence. The
+probe used `x*RTAdjust.x+RTAdjust.z` and `y*RTAdjust.y+RTAdjust.w`, while the
+shader uses `x*RTAdjust.x+RTAdjust.y` and `y*RTAdjust.z+RTAdjust.w`. Any
+diagnosis based on the invalid derived positions is excluded. The corrected
+raw VBO positions and clip vertices are the basis for this observation.
+
+The Host012 keyboard checks proved bounded key-down/key-up export, but they did
+not prove actual window keyboard focus or FKA behavior. In the relevant check,
+Tab remained focused on the window. Do not claim a focus transition or full
+keyboard-navigation acceptance until a fresh active-window interaction proves
+it.
