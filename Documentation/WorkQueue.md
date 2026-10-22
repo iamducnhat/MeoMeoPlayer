@@ -830,21 +830,90 @@ native candidate preflight only and does not establish production VM, ADB, GUI,
 source or final-pixel behavior. Evidence is under
 `E/native-first21-flat-repro-20261022/active-flat-arrays-warmup-20261022/`.
 
-Any later GPU0033 filtered retry remains a separate acceptance item. This entry
-records only the initial startup rejection and does not promote that retry or
-the native preflight to a GPU0033 production verdict.
+The initial-startup entry above remains separate from the later filtered retry
+and native preflight. The completed retry is recorded below; neither result is
+promoted to a GPU0033 production verdict.
 
-## Remaining acceptance queue after GPU0033 startup attempt
+## GPU0033 filtered fragment-binding retry — 22 October 2026
 
-- Complete and explicitly adjudicate the GPU0033 filtered retry; keep the
-  startup disk-space rejection separate from any native pixel result. Before
-  future retries, run the storage preflight without deleting apps, guest data,
-  source archives, logs or candidate ANGLE trees.
-- Broaden the isolated probe across the setup-draw guard and texture binding.
-  GPU0032 captured an indexed final-draw checkpoint, but replay exhaustion
-  leaves the full binding chain, final texture dimensions and GL-to-native view
-  mapping unresolved. Keep this separate from the production path and preserve
-  the observed deferred nil-encoder state.
+The later GPU0033 retry completed on session epoch
+`20CD9391-B8D4-4CC8-97CE-426F7F56CF31`, engine PID `24481`, boot ID
+`5d5959ab-13b0-4dc9-8a29-309107587e3a` and native test PID `3502`. It kept the
+Host GPU path and did not request software rendering. The targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` case completed
+one test with one failure, zero skips and a duration of **211 ms**. The edge
+remained unmixed (`255,0,0` and `0,255,0`), so this is still a bounded blur
+correctness failure rather than a performance or stability result.
+
+This retry observed the targeted binding chain. The final source GL texture
+was `0x121`, mapped to native sampling view `0x7b5bd7fc00` at `40x23`; the
+queue event recorded a cache miss followed by deferred replay using the same
+native view. The final attachment was native `0x7b5bd7d900` at `160x90`,
+distinct from the sampled view, and the pipeline was set. The converted
+indexed draw generated exactly `[23, 21, 22, 24, 23, 22]` at index-buffer
+offset `96`; the final draw checkpoint recorded `first=0`, `count=6` and
+`mode=4`. These are candidate diagnostic observations, not a production
+rendering fix or final shader/vertex-buffer correctness proof.
+
+The retry recorded no CPU pixel copy and no software-rendering fallback. It
+does not establish a 900-second Host GPU stability result or an FPS result.
+Evidence is retained under
+`final44-gpu0033-angle-metal-fragment-binding-dimension-filter-20261022/parent-radius51-metal-targeted-binding-retry/`,
+including `targeted-metal-verdict.json`, `targeted-metal-lines.txt`,
+`binding-verdict.json`, `result.xml` and `engine-test-window.log`.
+
+The first clean-stop check at `2026-10-22T11:11:15.847319Z` correctly found
+engine PID `24481` and its session still present. After the parent issued the
+native quit/stop confirmation, the final verdict at
+`2026-10-22T11:13:41.042399Z` confirmed PID `24481` absent and the session
+removed. A subsequent GUI QA action opened a secondary epoch with engine PID
+`25998`; that process was also stopped and confirmed absent. The receipt
+explicitly classifies this as parent QA activity, not a spontaneous crash or
+restart, and keeps the retry evidence bound to epoch
+`20CD9391-B8D4-4CC8-97CE-426F7F56CF31`. The canonical devices store remained
+unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is `parent-clean-stop-first-check.json` and
+`parent-clean-stop-verdict.json` in the GPU0033 fixture root.
+
+The separate active-flat producer preflight still passes at offset `96` after
+three same-context warmups, but it remains a native candidate fixture only;
+it does not change this retry's failed blur assertion. An additional bounded
+cleanup removed only generated Python dependencies from completed finalhost006
+through finalhost010 temporary source copies, reclaiming `392,130,560` bytes.
+Implementation source, `head.tar`, logs/receipts, top-level executables,
+application bundles, guest images and guest data were preserved. Evidence is
+`cloud/completed-old-host-generated-python-cleanup-20261022.json`.
+
+GPU0033 changed no production path and does not establish a blur fix, normal
+SystemUI blur acceptance, 900-second stability, a 240 FPS result or complete
+runtime readiness.
+
+## GPU0034 setup-range A/B fixture prepared — 22 October 2026
+
+GPU0034's upstream setup-range A/B candidate has been built and assembled as
+a fresh stopped fixture named `MeoMeo Shader QA 34`. Its managed system files
+and candidate hashes verified, with Host GPU required and software rendering
+not requested. Preparation performed no VM boot, ADB call or GUI launch, so it
+has no runtime, root, Play Store or GPU correctness result yet. The fixture and
+parent handoff are under
+`final44-gpu0034-angle-metal-original-setup-range-20261022/`, with the
+preparation receipt at
+`gpu0034-angle-metal-original-setup-range-fixture-receipt.json`.
+
+## Remaining acceptance queue after GPU0033 retry
+
+- Preserve the GPU0033 filtered retry as a bounded failed-correctness result;
+  keep the startup disk-space rejection separate from its completed native
+  pixel failure. The retry observed the targeted binding chain but still failed
+  the red/green mixing assertion and has no 900-second acceptance.
+- Preserve the GPU0032/0033 isolated probe evidence separately from the
+  production path. GPU0033 observed the targeted source-texture to native-view
+  replay and final draw, while native vertex contents and exact MSL/pipeline
+  identity remain unresolved; preserve the observed deferred nil-encoder state.
+- Run the prepared GPU0034 setup-range A/B fixture. If it still fails, advance
+  to GPU0035 with exact MSL, native-vertex and pipeline observations before
+  changing the production path.
 - Replace the disk-startup canvas/banner raw-header dump with short,
   actionable storage copy and a Runtime Log/recovery link; validate the normal,
   failure and keyboard-focus states after the host copy is implemented.
