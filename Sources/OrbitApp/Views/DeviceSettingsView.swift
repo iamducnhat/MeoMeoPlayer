@@ -216,7 +216,9 @@ struct DeviceSettingsView: View {
                 InfoRow(title: "GPU name", value: "Actual host GPU")
             }
         } footer: {
-            Text("Changes the GPU name seen by OpenGL ES apps. Rendering still uses your Mac’s GPU, with the same available features. Applies on next start.")
+            Text(draft.configuration.graphics == "host"
+                ? "Changes the GPU name seen by OpenGL ES apps. Rendering still uses your Mac’s GPU, with the same available features. Applies on next start."
+                : "GPU model profiles require Host GPU. Choose Host GPU in Performance to apply a model on the next start.")
         }
     }
 
