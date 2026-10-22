@@ -80,11 +80,18 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("refreshCompactHomeGridHeight()", self.source)
         self.assertIn("if (compactHomeScrollable || appsGrid == null", self.source)
 
-        # The 400 x 225dp high-density case cannot display every required
-        # Home surface as fixed siblings. The compact policy must therefore
-        # opt into a scroll flow instead of accepting a clipped first row.
-        required_compact_dp = 66 + 12 + 76 + 24 + 56 + 12 + 8 + 24
-        self.assertGreater(required_compact_dp, 225)
+        # The 400 x 225dp high-density case uses the compact content rhythm.
+        # At the normal font scale the first row and every Home affordance fit;
+        # the larger measured row below proves that accessibility text keeps
+        # the same flow and becomes scrollable instead of clipping.
+        compact_normal_dp = 24 + 4 + 48 + 4 + 2 + 76 + 2 + 56 + 4 + 4
+        compact_large_text_dp = 24 + 4 + 48 + 4 + 2 + 98 + 2 + 56 + 4 + 4
+        self.assertLessEqual(compact_normal_dp, 225)
+        self.assertGreater(compact_large_text_dp, 225)
+        self.assertIn("compactHomeSearchMinHeightDp", self.source)
+        self.assertIn("compactHomeGridEdgePaddingTopDp", self.source)
+        self.assertIn("ultraCompactLauncher() || heightDp <= requiredDp", self.source)
+        self.assertIn("ViewGroup.LayoutParams.WRAP_CONTENT", self.source)
         self.assertIn("heightDp <= requiredDp", self.source)
 
     def test_compact_flow_order_is_search_grid_then_home_dock(self) -> None:
@@ -112,8 +119,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.7"', self.manifest)
-        self.assertIn('android:versionCode="2026102211"', self.manifest)
+        self.assertIn('android:versionName="0.9.8"', self.manifest)
+        self.assertIn('android:versionCode="2026102212"', self.manifest)
 
     def test_home_navigation_intent_and_back_keep_home_task_root(self) -> None:
         self.assertIn("protected void onNewIntent(Intent intent)", self.source)

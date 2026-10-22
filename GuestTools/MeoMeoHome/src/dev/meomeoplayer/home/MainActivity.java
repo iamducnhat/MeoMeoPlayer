@@ -1104,10 +1104,13 @@ public final class MainActivity extends Activity {
         appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         appsGrid.setHorizontalSpacing(dp(8));
         appsGrid.setVerticalSpacing(dp(ultraCompactLauncher() ? 8 : 16));
-        // Insets are added from WindowInsets below. The 28dp rhythm keeps the
-        // first row away from the transparent status-bar edge without adding a
-        // fake title bar.
-        appsGrid.setPadding(dp(24), dp(homeGridTopPaddingDp()), dp(24), dp(24));
+        // Insets are added from WindowInsets below. The regular composition
+        // keeps its 18dp first-row rhythm; the compact content flow reduces
+        // only its edge padding to 2dp without adding a fake title bar.
+        appsGrid.setPadding(dp(24), compactHomeScrollable
+                ? dp(compactHomeGridEdgePaddingTopDp()) : dp(homeGridTopPaddingDp()),
+                dp(24), compactHomeScrollable
+                        ? dp(compactHomeGridEdgePaddingBottomDp()) : dp(24));
         // The grid has its own viewport above the fixed HOME controls. Clip
         // child drawing to that viewport so a scrolled tile can never paint
         // under the dock or the search affordance.
@@ -1172,7 +1175,8 @@ public final class MainActivity extends Activity {
         favoriteDockLayout = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(dockHeightDp()),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp());
+        favoriteDockLayout.bottomMargin = dp(compactHomeScrollable
+                ? compactHomeDockBottomMarginDp() : dockBottomMarginDp());
         frostedFavoriteDock = buildFrostedChrome(
                 wallpaper,
                 darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242),
@@ -1186,7 +1190,8 @@ public final class MainActivity extends Activity {
                 compactHomeScrollable
                         ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
                         : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
-        searchPillLayout.topMargin = compactHomeScrollable ? dp(8) : 0;
+        searchPillLayout.topMargin = compactHomeScrollable
+                ? dp(compactHomeSearchTopMarginDp()) : 0;
         searchPillLayout.bottomMargin = compactHomeScrollable ? 0 : dp(106);
         frostedSearchPill = buildFrostedChrome(
                 wallpaper,
@@ -1246,8 +1251,8 @@ public final class MainActivity extends Activity {
                     compactHomeScroll.setPadding(leftInset, wallpaperInsetTop,
                             rightInset, bottomInset);
                 }
-                appsGrid.setPadding(dp(24), dp(homeGridTopPaddingDp()),
-                        dp(24), dp(24));
+                appsGrid.setPadding(dp(24), dp(compactHomeGridEdgePaddingTopDp()),
+                        dp(24), dp(compactHomeGridEdgePaddingBottomDp()));
             } else {
                 appsGrid.setPadding(dp(24) + leftInset,
                         dp(homeGridTopPaddingDp()) + wallpaperInsetTop,
@@ -1288,10 +1293,10 @@ public final class MainActivity extends Activity {
 
     /**
      * Builds the overflow Home as one native vertical scroll surface. A
-     * 400 x 225dp guest cannot display the Search affordance, one complete
-     * five-column cell row, and the Home-only dock as fixed siblings. Keeping
-     * the three controls in one flow makes each one reachable and prevents a
-     * GridView viewport from clipping the label halfway through a row.
+     * 400 x 225dp guest uses one measured flow for Search, the complete
+     * five-column cell rows, and the Home-only dock. Keeping the three
+     * controls in one flow makes each one reachable and prevents a GridView
+     * viewport from clipping a label halfway through a row.
      */
     private void buildCompactHomeScroll(FrameLayout root) {
         compactHomeScroll = new ScrollView(this);
@@ -1313,14 +1318,16 @@ public final class MainActivity extends Activity {
         compactHomeContent = new LinearLayout(this);
         compactHomeContent.setOrientation(LinearLayout.VERTICAL);
         compactHomeContent.setGravity(Gravity.CENTER_HORIZONTAL);
-        compactHomeContent.setPadding(0, 0, 0, dp(8));
+        compactHomeContent.setPadding(0, 0, 0, dp(compactHomeContentBottomPaddingDp()));
 
         compactSearchSlot = new FrameLayout(this);
         compactSearchSlot.setClipChildren(false);
         compactSearchSlot.addView(frostedSearchPill, frostedPlaceholderLayout());
         compactSearchSlot.addView(searchPill, searchPillLayout);
-        compactHomeContent.addView(compactSearchSlot, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
+        LinearLayout.LayoutParams compactSearchSlotParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        compactSearchSlotParams.bottomMargin = dp(compactHomeFlowGapDp());
+        compactHomeContent.addView(compactSearchSlot, compactSearchSlotParams);
 
         compactGridLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, compactHomeGridHeightPx());
@@ -1330,9 +1337,8 @@ public final class MainActivity extends Activity {
         compactDockSlot.setClipChildren(false);
         compactDockSlot.addView(frostedFavoriteDock, frostedPlaceholderLayout());
         compactDockSlot.addView(favoriteDock, favoriteDockLayout);
-        int dockFlowHeight = dockHeightDp() + dockBottomMarginDp() + 8;
         compactHomeContent.addView(compactDockSlot, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(dockFlowHeight)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         compactHomeScroll.addView(compactHomeContent, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1345,10 +1351,11 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Returns true only for a short logical viewport where the fixed desktop
-     * composition cannot show Search, one complete app row, and the dock.
-     * The estimate includes the platform status-bar space and the measured
-     * scaled label line box; it never changes density or font scale.
+     * Returns true for the ultra-compact logical viewport so its controls stay
+     * in one measured content flow even when the normal-font minimum happens
+     * to fit. Larger text metrics then add only their actual overflow. The
+     * estimate includes the platform status-bar space and measured scaled
+     * label line box; it never changes density or font scale.
      */
     private boolean compactHomeUsesScrollContent() {
         float heightDp = currentWindowHeightDp();
@@ -1360,15 +1367,17 @@ public final class MainActivity extends Activity {
             return false;
         }
         float rowHeightDp = measuredLauncherTileHeightPx() / density;
-        float requiredDp = 66f
-                + homeGridTopPaddingDp()
+        float requiredDp = statusBarInsetEstimateDp()
+                + compactHomeSearchTopMarginDp()
+                + compactHomeSearchMinHeightDp()
+                + compactHomeFlowGapDp()
+                + compactHomeGridEdgePaddingTopDp()
                 + rowHeightDp
-                + 24f
+                + compactHomeGridEdgePaddingBottomDp()
                 + dockHeightDp()
-                + dockBottomMarginDp()
-                + 8f
-                + statusBarInsetEstimateDp();
-        return heightDp <= requiredDp;
+                + compactHomeDockBottomMarginDp()
+                + compactHomeContentBottomPaddingDp();
+        return ultraCompactLauncher() || heightDp <= requiredDp;
     }
 
     private int statusBarInsetEstimateDp() {
@@ -2598,6 +2607,34 @@ public final class MainActivity extends Activity {
      */
     private boolean ultraCompactLauncher() {
         return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) <= 240f;
+    }
+
+    private int compactHomeSearchTopMarginDp() {
+        return 4;
+    }
+
+    private int compactHomeSearchMinHeightDp() {
+        return 48;
+    }
+
+    private int compactHomeFlowGapDp() {
+        return 4;
+    }
+
+    private int compactHomeGridEdgePaddingTopDp() {
+        return 2;
+    }
+
+    private int compactHomeGridEdgePaddingBottomDp() {
+        return 2;
+    }
+
+    private int compactHomeDockBottomMarginDp() {
+        return 4;
+    }
+
+    private int compactHomeContentBottomPaddingDp() {
+        return 4;
     }
 
     private int homeGridTopPaddingDp() {

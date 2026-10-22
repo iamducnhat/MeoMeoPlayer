@@ -47,12 +47,12 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.7, version code
-2026102211. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.8, version code
+2026102212. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
-the tile, the first-row rhythm uses a 12dp top inset, and the Home-only dock
-is 56dp high with a 12dp bottom margin. Search remains a separate
+the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
+is 56dp high with a 4dp bottom margin. Search remains a separate
 launchpad-style pill; it is never inserted as a sixth dock item. The pill's
 visual title is the concise `Search` label while its accessibility description
 remains `Search apps`; its native content height is at least 48dp and expands
@@ -75,6 +75,13 @@ adaptation for the available viewport, not a forced density or font-scale
 change. Production installation still requires the platform certificate
 belonging to the managed Android image; the local build script defaults to a
 developer signature when no platform key is supplied.
+
+The compact flow uses measured, content-sized slots rather than a fixed search
+surface. Its minimum rhythm is a 48dp Search target with 4dp breathing room, a
+2dp grid edge around the measured tile row, a 56dp dock with a 4dp bottom
+margin, and 4dp content padding. This keeps the normal-font 400 x 225dp case
+within the viewport while larger native text metrics expand the same flow and
+make only the actual overflow scrollable.
 
 Home navigation follows the platform task model. A new `MAIN` + `HOME` intent
 closes the transient app drawer, dismisses its IME, clears the transient query,
