@@ -38,6 +38,108 @@ public struct GuestPhysicalNavigationPolicy: Sendable {
 
     public init() {}
 
+    /// Verifies physical navigation with the temporary ADB authority required
+    /// by the managed guest's protected `qemu.hw.mainkeys` property.
+    ///
+    /// The existing `apply(to:instanceID:)` operation remains the policy's
+    /// unprivileged, fence-aware implementation. This wrapper owns only the
+    /// short-lived ADB identity transition around it. A caller that already
+    /// owns a root ADB session may pass `restoringADBIdentity: false` to keep
+    /// that authority for the remainder of its boot handshake.
+    public func applyWithSystemAccess(
+        to client: ADBClient,
+        instanceID: UUID,
+        restoringADBIdentity: Bool = true
+    ) async throws -> Result {
+        let fence = await client.managedRootReadinessFenceSnapshot()
+        guard let session = fence.fence, session.instanceID == instanceID else {
+            throw OrbitError.message("The Android session changed before physical navigation setup.")
+        }
+        try await client.verifyManagedRootReadinessFence(fence)
+
+        var temporaryRootMayBeActive = false
+        var temporaryRootWasConfirmed = false
+
+        do {
+            let initialADB = try await client.rootStatus()
+            try await client.verifyManagedRootReadinessFence(fence)
+
+            let initiallyRoot = initialADB.uid == 0 && initialADB.isRoot
+            if !initiallyRoot {
+                // Set this before issuing `adb root`: if the transport drops
+                // after the request, failure cleanup must still probe the
+                // exact fenced guest before deciding whether to unroot it.
+                temporaryRootMayBeActive = true
+                let elevatedADB = try await client.root()
+                try await client.verifyManagedRootReadinessFence(fence)
+                guard elevatedADB.uid == 0, elevatedADB.isRoot else {
+                    throw OrbitError.message("ADB did not report UID 0 after requesting temporary root access.")
+                }
+                temporaryRootWasConfirmed = true
+            }
+
+            try await client.verifyManagedRootReadinessFence(fence)
+            let result = try await apply(to: client, instanceID: instanceID)
+            try await client.verifyManagedRootReadinessFence(fence)
+
+            if restoringADBIdentity, temporaryRootWasConfirmed {
+                try await client.verifyManagedRootReadinessFence(fence)
+                let restoredADB = try await client.unroot()
+                try await client.verifyManagedRootReadinessFence(fence)
+                guard let uid = restoredADB.uid,
+                      uid != 0,
+                      !restoredADB.isRoot else {
+                    throw OrbitError.message("ADB did not restore its initial non-root identity after physical navigation setup.")
+                }
+                temporaryRootMayBeActive = false
+                temporaryRootWasConfirmed = false
+            }
+
+            return result
+        } catch {
+            if temporaryRootMayBeActive {
+                await Self.restoreTemporaryADBIdentityIfSafe(client: client, fence: fence)
+            }
+            throw error
+        }
+    }
+
+    /// Failure cleanup is deliberately unstructured so cancellation of the
+    /// navigation operation cannot strand a temporary root session. Every
+    /// guest-changing step is fenced immediately before it; a replacement
+    /// session therefore causes cleanup to stop without issuing `unroot`.
+    private static func restoreTemporaryADBIdentityIfSafe(
+        client: ADBClient,
+        fence: ADBSessionFenceSnapshot
+    ) async {
+        let cleanupTask = Task.detached(priority: .utility) {
+            guard (try? await client.verifyManagedRootReadinessFence(fence)) != nil else {
+                return
+            }
+            guard let currentADB = try? await client.rootStatus(),
+                  currentADB.uid == 0,
+                  currentADB.isRoot else {
+                return
+            }
+            guard (try? await client.verifyManagedRootReadinessFence(fence)) != nil else {
+                return
+            }
+
+            guard let restoredADB = try? await client.unroot(),
+                  let uid = restoredADB.uid,
+                  uid != 0,
+                  !restoredADB.isRoot else {
+                return
+            }
+            // Keep the cleanup receipt fenced as well. A changed session is
+            // surfaced to the caller through its original operation error,
+            // while this final check prevents claiming cleanup for a guest we
+            // no longer own.
+            _ = try? await client.verifyManagedRootReadinessFence(fence)
+        }
+        await cleanupTask.value
+    }
+
     /// Verifies and, when needed, migrates the effective navigation RRO for
     /// user 0 and the current Android user. A missing three-button overlay is
     /// a blocking product-image error; silently guessing another package
