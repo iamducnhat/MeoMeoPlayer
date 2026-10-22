@@ -510,8 +510,9 @@ package-migration refusal was respected and a new UUID was used for GPU0027B.
 
 Evidence is retained under
 `final44-gpu0027b-intermediate-raster-probe-20261022/parent-radius51-intermediate-pixels/`,
-including `binding-verdict.json`, `intermediate-verdict.json`, the test XML,
-native log window and actual player screenshot. GPU0027 failures are retained
+including `binding-verdict.json`, `intermediate-verdict.json`, the test XML and
+native log window. The fixture root also contains an actual player screenshot.
+GPU0027 failures are retained
 in the separate original fixture. The primary device remains unchanged. No
 normal-blur visual acceptance, 900-second stability pass, 240 FPS result or
 production GPU adoption is claimed.
