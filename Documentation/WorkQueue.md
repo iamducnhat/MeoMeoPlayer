@@ -604,3 +604,54 @@ counters, not a 240 FPS benchmark. Normal-blur SystemUI acceptance, the
 900-second stability gate and full GPU rollout acceptance remain open. The
 keyboard focus/FKA limitation also remains unchanged: no successful Tab focus
 transition was observed.
+
+## GPU0029 minimal GL-error probe — 22 October 2026
+
+GPU0029 ran the minimal native Host GPU GL-error candidate on session epoch
+`607D207C-13A8-4F9C-B906-8574514E99BE`, engine PID `10369` and boot ID
+`7bb653fb-8273-4ba7-9447-4fc98da5e53b`. The binding stayed on the same
+device/session/boot. The targeted `radius51_colorSource/Kawase` test produced
+one failure, zero skips and a duration of **542 ms** because the final sample
+remained a sharp red/green edge (`255,0,0` and `0,255,0`) instead of satisfying
+the mixed-edge assertion. This is a correctness observation, not a
+performance result.
+
+The bounded GL-error trace reported `before=0x0` and `after=0x0`. The run kept
+the older state, raster and pixel/VBO readback probes disabled; the minimal
+candidate used only the GL-error and shader-trace guards and did not add CPU
+readback, per-frame CPU copies or software rendering. The guest probe was
+removed after the test. Evidence is retained under
+`final44-gpu0029-final-gl-error-probe-20261022/parent-radius51-final-gl-error/`,
+especially `binding-verdict.json`, `result.xml`, `stdout.txt` and
+`engine-test-window.log`.
+
+The prepared artifact passed its offline `dlopen(RTLD_NOW | RTLD_LOCAL)` and
+codesign/system-integrity checks. Its Host GPU backend SHA-256 is
+`87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b`; the
+unchanged guest system image and managed-system manifest are
+`46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3` and
+`52aaab84e8b47ae904dab8faa971b125d7f460016dd32decd946716437473b6a`.
+These are artifact-integrity results and do not establish a runtime fix.
+
+The parent issued native Stop at approximately `09:57` UTC. Process and
+session-removal verification was still pending when this entry was written;
+no cleanup pass is claimed here. GPU0029 changed no production path and does
+not establish a root cause, a blur fix, a 900-second stability pass or a 240
+FPS result.
+
+## Remaining acceptance queue after GPU0029
+
+- Verify GPU0029 process/session teardown after the native Stop action.
+- Identify and repair the final-blur correctness failure without enabling
+  software rendering or reintroducing CPU readback into the production path.
+- Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
+  gate on the repaired candidate.
+- Capture a normal active-window transition and measure animation smoothness;
+  the visible Home checkpoint alone does not prove it.
+- Establish an actual keyboard-focus and FKA result, including a successful
+  Tab focus transition; the bounded key-down/key-up export remains separate.
+- Recheck the integrated Root, Play Store and device-attestation path in one
+  normal guest session. Existing Play Store sign-in/attestation evidence is
+  still incomplete.
+- Run a real frame-rate benchmark before making any 240 FPS claim; presentation
+  counters from a checkpoint are not an FPS measurement.
