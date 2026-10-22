@@ -273,6 +273,9 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
     public var errorDescription: String? {
         switch self {
         case let .invalidValue(field, value, allowed):
+            if field == .memoryMB {
+                return "Android needs at least 1 GB of memory to start. The current setting is \(value) MB; choose \(DeviceConfiguration.minimumMemoryMB) MB or more, then try again."
+            }
             return "Invalid \(field.rawValue)=\(value); allowed \(allowed)."
         case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP):
             let width = String(format: "%.1f", widthDP)
@@ -300,7 +303,11 @@ public enum KeyMappingValidationIssue: Equatable, Sendable {
 
 public extension DeviceConfiguration {
     static var cpuCountRange: ClosedRange<Int> { 1...32 }
-    static var memoryMBRange: ClosedRange<Int> { 512...131_072 }
+    /// Android's common AVD configuration floor. Keep this explicit so a
+    /// value accepted by validation is the same value written to config.ini;
+    /// the runtime must not silently increase an accepted request.
+    static var minimumMemoryMB: Int { 1_024 }
+    static var memoryMBRange: ClosedRange<Int> { minimumMemoryMB...131_072 }
     static var diskGBRange: ClosedRange<Int> { 4...2_048 }
     static var displayWidthRange: ClosedRange<Int> { 320...7_680 }
     static var displayHeightRange: ClosedRange<Int> { 240...4_320 }

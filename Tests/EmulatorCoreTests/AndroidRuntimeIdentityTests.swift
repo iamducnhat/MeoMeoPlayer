@@ -435,6 +435,30 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedPrepareWritesTheAcceptedMemoryConfigurationWithoutNormalization() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        var instance = fixture.instance
+        instance.configuration.memoryMB = 1_536
+        try await fixture.runtime.prepare(
+            instance: instance,
+            sdk: fixture.sdk,
+            image: fixture.image,
+            distribution: fixture.identity()
+        )
+
+        let avdName = "orbit_" + instance.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let configURL = fixture.runtime.dataDirectory(for: instance)
+            .appendingPathComponent("avd-home/\(avdName).avd/config.ini")
+        let config = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(
+            config.contains("hw.ramSize=1536\n"),
+            "The AVD must preserve the validated memory setting instead of silently normalizing it."
+        )
+    }
+
+    @MainActor
     func testManagedPrepareRejectsBelowUpstreamUserdataFloorBeforeCreatingAVD() async throws {
         let fixture = try ManagedPrepareFixture()
         defer { fixture.remove() }

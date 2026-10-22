@@ -223,6 +223,28 @@ final class IdentityStoreTests: XCTestCase {
         XCTAssertTrue(DeviceConfigurationField.maxFPS.requiresStopped)
     }
 
+    func testMemoryMinimumIsExplicitAndRejectsTheFormer512MBValue() throws {
+        XCTAssertEqual(DeviceConfiguration.minimumMemoryMB, 1_024)
+
+        var tooSmall = DeviceConfiguration()
+        tooSmall.memoryMB = 512
+        let errors = tooSmall.validationErrors()
+        guard case let .invalidValue(field, value, allowed) = errors.first else {
+            return XCTFail("Expected a memory validation error, got \(errors)")
+        }
+        XCTAssertEqual(field, .memoryMB)
+        XCTAssertEqual(value, "512")
+        XCTAssertEqual(allowed, "1024...131072")
+        XCTAssertEqual(
+            errors.first?.localizedDescription,
+            "Android needs at least 1 GB of memory to start. The current setting is 512 MB; choose 1024 MB or more, then try again."
+        )
+
+        var minimum = DeviceConfiguration()
+        minimum.memoryMB = DeviceConfiguration.minimumMemoryMB
+        XCTAssertNoThrow(try minimum.validate())
+    }
+
     func testLogicalWorkspacePolicyPreservesSupportedDensityEnvelope() throws {
         let supported: [(width: Int, height: Int, dpi: Int)] = [
             (320, 240, 72),       // Low physical resolution, large logical workspace.

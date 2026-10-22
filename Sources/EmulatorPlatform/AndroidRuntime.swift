@@ -4675,7 +4675,7 @@ public final class AndroidRuntime: ObservableObject {
             // Android target; host capture limits belong to DisplayBridge.
             "hw.lcd.vsync=\(DisplayFrameRatePolicy.normalizedAndroidTargetFPS(requested: configuration.maxFPS))",
             "hw.mainKeys=\(image.package == ManagedAndroidSystem.packageID ? "yes" : "no")",
-            "hw.ramSize=\(max(1024, configuration.memoryMB))",
+            "hw.ramSize=\(configuration.memoryMB)",
             "hw.sdCard=yes",
             "image.sysdir.1=\(imageDirectory)/",
             "runtime.network.latency=\(configuration.networkLatency)",
