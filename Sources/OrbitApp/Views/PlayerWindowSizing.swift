@@ -25,6 +25,108 @@ struct PlayerWindowChromeMeasurementKey: PreferenceKey {
     }
 }
 
+/// A bounded, opt-in snapshot of the native/player geometry contract.
+///
+/// The writer replaces one JSON file instead of appending a stream. This
+/// keeps diagnostics useful during a host run without making window resize
+/// callbacks an unbounded log or a per-frame CPU readback path.
+struct PlayerWindowGeometryDiagnosticRect: Codable, Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init(_ rect: NSRect) {
+        x = Double(rect.minX)
+        y = Double(rect.minY)
+        width = Double(rect.width)
+        height = Double(rect.height)
+    }
+}
+
+struct PlayerWindowGeometryDiagnosticSize: Codable, Equatable {
+    let width: Double
+    let height: Double
+
+    init(_ size: PlayerWindowSize) {
+        width = size.width
+        height = size.height
+    }
+
+    init(_ size: NSSize) {
+        width = Double(size.width)
+        height = Double(size.height)
+    }
+}
+
+struct PlayerWindowGeometryDiagnosticChrome: Codable, Equatable {
+    let top: Double
+    let bottom: Double
+    let leading: Double
+    let trailing: Double
+
+    init(_ chrome: PlayerWindowChrome) {
+        top = chrome.top
+        bottom = chrome.bottom
+        leading = chrome.leading
+        trailing = chrome.trailing
+    }
+}
+
+struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
+    let schemaVersion: Int
+    let actualFrameScreen: PlayerWindowGeometryDiagnosticRect
+    let contentRectScreen: PlayerWindowGeometryDiagnosticRect
+    let contentRectWindow: PlayerWindowGeometryDiagnosticRect
+    let contentLayoutRectWindow: PlayerWindowGeometryDiagnosticRect
+    let nativeInsets: PlayerWindowGeometryDiagnosticChrome
+    let swiftUIChrome: PlayerWindowGeometryDiagnosticChrome
+    let combinedChrome: PlayerWindowGeometryDiagnosticChrome
+    let guestSize: PlayerWindowGeometryDiagnosticSize
+    let actualContentSize: PlayerWindowGeometryDiagnosticSize
+    let fittedCanvasSize: PlayerWindowGeometryDiagnosticSize
+    let desiredContentSize: PlayerWindowGeometryDiagnosticSize
+    let desiredFrameSize: PlayerWindowGeometryDiagnosticSize
+    let minimumContentSize: PlayerWindowGeometryDiagnosticSize
+    let actualContentMinSize: PlayerWindowGeometryDiagnosticSize
+    let maximumCanvasSize: PlayerWindowGeometryDiagnosticSize?
+}
+
+/// Writes the latest geometry payload only when the payload changes.
+///
+/// `ORBIT_PLAYER_GEOMETRY_LOG_PATH` is intentionally read from the process
+/// environment at construction time. The production path is therefore
+/// inert unless the parent explicitly injects this child-only helper env.
+final class PlayerWindowGeometryDiagnosticWriter {
+    private static let environmentKey = "ORBIT_PLAYER_GEOMETRY_LOG_PATH"
+    private let url: URL?
+    private var lastPayload: PlayerWindowGeometryDiagnosticPayload?
+
+    var isEnabled: Bool { url != nil }
+
+    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        guard let rawPath = environment[Self.environmentKey], !rawPath.isEmpty else {
+            url = nil
+            return
+        }
+        url = URL(fileURLWithPath: rawPath)
+    }
+
+    func write(_ payload: PlayerWindowGeometryDiagnosticPayload) {
+        guard let url, payload != lastPayload else { return }
+
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(payload)
+            try data.write(to: url, options: [.atomic])
+            lastPayload = payload
+        } catch {
+            // Diagnostics must never affect window sizing or app startup.
+        }
+    }
+}
+
 /// A zero-sized SwiftUI bridge that installs the player-specific window
 /// resize policy. The bridge is deliberately separate from the Metal/input
 /// bridge: it only adapts native window geometry and never touches guest
@@ -77,6 +179,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var guestSize = PlayerWindowSize(width: 1, height: 1)
         private var chrome = PlayerWindowChrome()
         private var isApplyingFrame = false
+        private let geometryDiagnosticWriter = PlayerWindowGeometryDiagnosticWriter()
 
         func update(view: AnchorView, guestSize: PlayerWindowSize, chrome: PlayerWindowChrome) {
             self.view = view
@@ -166,45 +269,106 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         private func makePolicy(for window: NSWindow? = nil) -> PlayerWindowGeometryPolicy {
-            let measuredChrome = chrome.adding(nativeChrome(for: window))
-            return PlayerWindowGeometryPolicy(
+            let nativeGeometry = nativeGeometry(for: window)
+            let measuredChrome = chrome.adding(nativeGeometry?.insets ?? PlayerWindowChrome())
+            let policy = PlayerWindowGeometryPolicy(
                 guestSize: guestSize,
                 chrome: measuredChrome,
                 minimumCanvasSize: PlayerWindowSize(width: 320, height: 180),
                 maximumCanvasSize: maximumCanvasSize(for: window, chrome: measuredChrome)
             )
+            recordGeometryDiagnostic(
+                for: window,
+                nativeGeometry: nativeGeometry,
+                policy: policy
+            )
+            return policy
         }
 
-        /// Returns the portion of the AppKit content rectangle covered by the
-        /// native title-bar/toolbar area. A full-size content window lets its
-        /// content view extend underneath that area, while SwiftUI lays out
-        /// the player inside `contentLayoutRect`. Measuring the two AppKit
-        /// rectangles keeps native chrome separate from the SwiftUI status and
-        /// error regions without baking in a toolbar height.
-        private func nativeChrome(for window: NSWindow?) -> PlayerWindowChrome {
-            guard let window else { return PlayerWindowChrome() }
+        private struct NativeGeometry {
+            let contentRectScreen: NSRect
+            let contentRectWindow: NSRect
+            let contentLayoutRectWindow: NSRect
+            let insets: PlayerWindowChrome
+        }
+
+        private func nativeGeometry(for window: NSWindow?) -> NativeGeometry? {
+            guard let window else { return nil }
             // `contentRect(forFrameRect:)` returns a screen-space rectangle,
             // while `contentLayoutRect` is in window coordinates. Normalize
             // the former before comparing their edges; otherwise the window's
             // screen placement is incorrectly counted as chrome.
-            let contentRect = window.convertFromScreen(
-                window.contentRect(forFrameRect: window.frame)
-            )
-            let layoutRect = window.contentLayoutRect
-            return PlayerWindowChrome.measured(
+            let contentRectScreen = window.contentRect(forFrameRect: window.frame)
+            let contentRectWindow = window.convertFromScreen(contentRectScreen)
+            let contentLayoutRectWindow = window.contentLayoutRect
+            let insets = PlayerWindowChrome.measured(
                 contentRect: PlayerWindowRect(
-                    minX: contentRect.minX,
-                    minY: contentRect.minY,
-                    width: contentRect.width,
-                    height: contentRect.height
+                    minX: contentRectWindow.minX,
+                    minY: contentRectWindow.minY,
+                    width: contentRectWindow.width,
+                    height: contentRectWindow.height
                 ),
                 layoutRect: PlayerWindowRect(
-                    minX: layoutRect.minX,
-                    minY: layoutRect.minY,
-                    width: layoutRect.width,
-                    height: layoutRect.height
+                    minX: contentLayoutRectWindow.minX,
+                    minY: contentLayoutRectWindow.minY,
+                    width: contentLayoutRectWindow.width,
+                    height: contentLayoutRectWindow.height
                 )
             )
+            return NativeGeometry(
+                contentRectScreen: contentRectScreen,
+                contentRectWindow: contentRectWindow,
+                contentLayoutRectWindow: contentLayoutRectWindow,
+                insets: insets
+            )
+        }
+
+        private func recordGeometryDiagnostic(
+            for window: NSWindow?,
+            nativeGeometry: NativeGeometry?,
+            policy: PlayerWindowGeometryPolicy
+        ) {
+            guard geometryDiagnosticWriter.isEnabled,
+                  let window,
+                  let nativeGeometry
+            else { return }
+
+            let actualContentSize = PlayerWindowSize(
+                width: nativeGeometry.contentRectScreen.width,
+                height: nativeGeometry.contentRectScreen.height
+            )
+            let fittedCanvasSize = policy.fittedCanvasSize(
+                policy.canvasSize(forWindowFrameSize: actualContentSize)
+            )
+            let desiredContentSize = policy.frameSizeFittingCanvas(actualContentSize)
+            let desiredFrameSize = window.frameRect(
+                forContentRect: NSRect(
+                    origin: .zero,
+                    size: NSSize(
+                        width: desiredContentSize.width,
+                        height: desiredContentSize.height
+                    )
+                )
+            ).size
+            let payload = PlayerWindowGeometryDiagnosticPayload(
+                schemaVersion: 1,
+                actualFrameScreen: PlayerWindowGeometryDiagnosticRect(window.frame),
+                contentRectScreen: PlayerWindowGeometryDiagnosticRect(nativeGeometry.contentRectScreen),
+                contentRectWindow: PlayerWindowGeometryDiagnosticRect(nativeGeometry.contentRectWindow),
+                contentLayoutRectWindow: PlayerWindowGeometryDiagnosticRect(nativeGeometry.contentLayoutRectWindow),
+                nativeInsets: PlayerWindowGeometryDiagnosticChrome(nativeGeometry.insets),
+                swiftUIChrome: PlayerWindowGeometryDiagnosticChrome(chrome),
+                combinedChrome: PlayerWindowGeometryDiagnosticChrome(policy.chrome),
+                guestSize: PlayerWindowGeometryDiagnosticSize(guestSize),
+                actualContentSize: PlayerWindowGeometryDiagnosticSize(actualContentSize),
+                fittedCanvasSize: PlayerWindowGeometryDiagnosticSize(fittedCanvasSize),
+                desiredContentSize: PlayerWindowGeometryDiagnosticSize(desiredContentSize),
+                desiredFrameSize: PlayerWindowGeometryDiagnosticSize(desiredFrameSize),
+                minimumContentSize: PlayerWindowGeometryDiagnosticSize(policy.minimumContentSize),
+                actualContentMinSize: PlayerWindowGeometryDiagnosticSize(window.contentMinSize),
+                maximumCanvasSize: policy.maximumCanvasSize.map { PlayerWindowGeometryDiagnosticSize($0) }
+            )
+            geometryDiagnosticWriter.write(payload)
         }
 
         /// Bounds the guest canvas by the screen's usable frame while keeping
