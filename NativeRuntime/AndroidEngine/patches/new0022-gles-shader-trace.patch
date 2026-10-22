@@ -1,0 +1,398 @@
+--- a/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -27,6 +27,9 @@
+ #include <GLES3/gl31.h>
+ #include <math.h>
+ #include <stdio.h>
++#include <cstdlib>
++#include <string.h>
++#include <stdarg.h>
+ 
+ #include <numeric>
+ #include <unordered_map>
+@@ -263,6 +266,261 @@
+ 
+ static bool shaderParserInitialized = false;
+ static bool sDebugPrintShaders = false;
++
++// 0022 candidate-only diagnostic. This is intentionally opt-in and bounded:
++// it observes the exact Kawase shader identified by its source marker, without
++// changing GL state, forcing synchronization, or reading pixels back.
++static const GLuint kMeoMeoShaderTraceMaxObjects = 4096;
++static const GLuint kMeoMeoShaderTraceMaxTextureUnits = 32;
++static const unsigned kMeoMeoShaderTraceMaxLines = 192;
++static const unsigned kMeoMeoShaderTraceMaxDraws = 4;
++static const char* const kMeoMeoShaderTraceEnv = "MEOMEOPLAYER_SHADER_TRACE";
++static const char* const kMeoMeoShaderTraceMarker = "uin_blurOffset_S1_c0";
++
++struct MeoMeoShaderTraceProgramInfo {
++    bool target = false;
++    GLint offsetGuest = -1;
++    GLint offsetHost = -1;
++    GLint matrixCornerGuest = -1;
++    GLint matrixCornerHost = -1;
++    GLint matrixGuest = -1;
++    GLint matrixHost = -1;
++    GLint samplerGuest = -1;
++    GLint samplerHost = -1;
++};
++
++struct MeoMeoShaderTraceThreadState {
++    GLuint currentProgram = 0;
++    GLuint activeTextureUnit = 0;
++    GLuint boundTexture2D[kMeoMeoShaderTraceMaxTextureUnits] = {};
++    GLint samplerUnit = -1;
++    GLfloat offset = 0.0f;
++    bool hasOffset = false;
++    GLfloat matrixCorner[9] = {};
++    bool hasMatrixCorner = false;
++    GLfloat matrix[9] = {};
++    bool hasMatrix = false;
++    unsigned drawCount = 0;
++    unsigned lines = 0;
++};
++
++static bool sMeoMeoShaderTraceShaders[kMeoMeoShaderTraceMaxObjects] = {};
++static MeoMeoShaderTraceProgramInfo sMeoMeoShaderTracePrograms[kMeoMeoShaderTraceMaxObjects] = {};
++static thread_local MeoMeoShaderTraceThreadState sMeoMeoShaderTraceThread;
++
++static bool meomeoShaderTraceEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoShaderTraceEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
++static bool meomeoShaderTraceContains(const GLchar* source, GLsizei length) {
++    if (!source) return false;
++    const size_t markerLength = strlen(kMeoMeoShaderTraceMarker);
++    size_t sourceLength = length < 0 ? strlen(source) : static_cast<size_t>(length);
++    if (sourceLength < markerLength) return false;
++    for (size_t i = 0; i + markerLength <= sourceLength; ++i) {
++        if (memcmp(source + i, kMeoMeoShaderTraceMarker, markerLength) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void meomeoShaderTraceLog(const char* format, ...) {
++    if (!meomeoShaderTraceEnabled() || sMeoMeoShaderTraceThread.lines >= kMeoMeoShaderTraceMaxLines) {
++        return;
++    }
++    ++sMeoMeoShaderTraceThread.lines;
++    fprintf(stderr, "MEOMEOPLAYER_SHADER_TRACE ");
++    va_list args;
++    va_start(args, format);
++    vfprintf(stderr, format, args);
++    va_end(args);
++    fputc('\n', stderr);
++    fflush(stderr);
++}
++
++static MeoMeoShaderTraceProgramInfo* meomeoShaderTraceProgram(GLuint program) {
++    if (!program || program >= kMeoMeoShaderTraceMaxObjects) return nullptr;
++    return &sMeoMeoShaderTracePrograms[program];
++}
++
++static void meomeoShaderTraceMarkShader(GLuint shader) {
++    if (shader && shader < kMeoMeoShaderTraceMaxObjects) {
++        sMeoMeoShaderTraceShaders[shader] = true;
++        meomeoShaderTraceLog("shader=%u marker=%s", shader, kMeoMeoShaderTraceMarker);
++    }
++}
++
++static void meomeoShaderTraceAttach(GLuint program, GLuint shader) {
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || shader >= kMeoMeoShaderTraceMaxObjects || !sMeoMeoShaderTraceShaders[shader]) {
++        return;
++    }
++    info->target = true;
++    meomeoShaderTraceLog("attach program=%u shader=%u target=blur", program, shader);
++}
++
++static void meomeoShaderTraceUniformLookup(GLuint program, const GLchar* name,
++                                           GLint guest, GLint host) {
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target || !name) return;
++    if (strcmp(name, "uin_blurOffset_S1_c0") == 0) {
++        info->offsetGuest = guest;
++        info->offsetHost = host;
++    } else if (strcmp(name, "umatrix_S1_c0_c0") == 0) {
++        info->matrixCornerGuest = guest;
++        info->matrixCornerHost = host;
++    } else if (strcmp(name, "umatrix_S1") == 0) {
++        info->matrixGuest = guest;
++        info->matrixHost = host;
++    } else if (strcmp(name, "uTextureSampler_0_S1") == 0) {
++        info->samplerGuest = guest;
++        info->samplerHost = host;
++    }
++    meomeoShaderTraceLog("uniform program=%u name=%s guest=%d host=%d",
++                         program, name, guest, host);
++}
++
++static void meomeoShaderTraceRecordOffset(GLESv2Context* ctx, GLint location,
++                                           GLint host, GLfloat value) {
++    if (!ctx) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target || location != info->offsetGuest) return;
++    sMeoMeoShaderTraceThread.offset = value;
++    sMeoMeoShaderTraceThread.hasOffset = true;
++    meomeoShaderTraceLog("offset program=%u guest=%d host=%d value=%.9g",
++                         program, location, host, value);
++}
++
++static void meomeoShaderTraceRecordSampler(GLESv2Context* ctx, GLint location,
++                                            GLint host, GLint unit) {
++    if (!ctx) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target || location != info->samplerGuest) return;
++    sMeoMeoShaderTraceThread.samplerUnit = unit;
++    meomeoShaderTraceLog("sampler program=%u guest=%d host=%d unit=%d",
++                         program, location, host, unit);
++}
++
++static void meomeoShaderTraceRecordMatrix(GLESv2Context* ctx, GLint location,
++                                           GLint host, GLsizei count,
++                                           GLboolean transpose, const GLfloat* value) {
++    if (!ctx || !value || count <= 0) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target) return;
++    GLfloat* destination = nullptr;
++    bool* present = nullptr;
++    const char* name = nullptr;
++    if (location == info->matrixCornerGuest) {
++        destination = sMeoMeoShaderTraceThread.matrixCorner;
++        present = &sMeoMeoShaderTraceThread.hasMatrixCorner;
++        name = "umatrix_S1_c0_c0";
++    } else if (location == info->matrixGuest) {
++        destination = sMeoMeoShaderTraceThread.matrix;
++        present = &sMeoMeoShaderTraceThread.hasMatrix;
++        name = "umatrix_S1";
++    }
++    if (!destination || !present) return;
++    memcpy(destination, value, sizeof(GLfloat) * 9);
++    *present = true;
++    meomeoShaderTraceLog(
++            "matrix3fv program=%u name=%s guest=%d host=%d count=%d transpose=%d values="
++            "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
++            program, name, location, host, count, transpose ? 1 : 0,
++            destination[0], destination[1], destination[2], destination[3],
++            destination[4], destination[5], destination[6], destination[7],
++            destination[8]);
++}
++
++static void meomeoShaderTraceActiveTexture(GLenum texture) {
++    if (!meomeoShaderTraceEnabled() || texture < GL_TEXTURE0) return;
++    const GLuint unit = static_cast<GLuint>(texture - GL_TEXTURE0);
++    if (unit < kMeoMeoShaderTraceMaxTextureUnits) {
++        sMeoMeoShaderTraceThread.activeTextureUnit = unit;
++    }
++}
++
++static void meomeoShaderTraceBindTexture(GLenum target, GLuint texture) {
++    if (!meomeoShaderTraceEnabled() || target != GL_TEXTURE_2D) return;
++    const GLuint unit = sMeoMeoShaderTraceThread.activeTextureUnit;
++    if (unit < kMeoMeoShaderTraceMaxTextureUnits) {
++        sMeoMeoShaderTraceThread.boundTexture2D[unit] = texture;
++    }
++}
++
++static void meomeoShaderTraceUseProgram(GLuint program) {
++    if (!meomeoShaderTraceEnabled()) return;
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target) {
++        sMeoMeoShaderTraceThread.currentProgram = program;
++        return;
++    }
++    if (sMeoMeoShaderTraceThread.currentProgram != program) {
++        sMeoMeoShaderTraceThread.drawCount = 0;
++    }
++    sMeoMeoShaderTraceThread.currentProgram = program;
++    meomeoShaderTraceLog("use program=%u target=blur", program);
++}
++
++static void meomeoShaderTraceDraw(GLESv2Context* ctx) {
++    if (!ctx || !meomeoShaderTraceEnabled()) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target || sMeoMeoShaderTraceThread.drawCount >= kMeoMeoShaderTraceMaxDraws) {
++        return;
++    }
++    ++sMeoMeoShaderTraceThread.drawCount;
++
++    GLint samplerUnit = sMeoMeoShaderTraceThread.samplerUnit;
++    GLuint localTexture = 0;
++    GLuint globalTexture = 0;
++    unsigned textureWidth = 0;
++    unsigned textureHeight = 0;
++    if (samplerUnit >= 0 && static_cast<GLuint>(samplerUnit) < kMeoMeoShaderTraceMaxTextureUnits) {
++        localTexture = sMeoMeoShaderTraceThread.boundTexture2D[samplerUnit];
++        if (localTexture && ctx->shareGroup().get()) {
++            globalTexture = ctx->shareGroup()->getGlobalName(NamedObjectType::TEXTURE, localTexture);
++            auto textureData = ctx->shareGroup()->getObjectData(
++                    NamedObjectType::TEXTURE, localTexture);
++            if (textureData && textureData->getDataType() == TEXTURE_DATA) {
++                const TextureData* data = static_cast<const TextureData*>(textureData);
++                textureWidth = data->width;
++                textureHeight = data->height;
++            }
++        }
++    }
++
++    const GLuint drawFramebuffer = ctx->getFramebufferBinding(GL_DRAW_FRAMEBUFFER);
++    const GLuint readFramebuffer = ctx->getFramebufferBinding(GL_READ_FRAMEBUFFER);
++    const GLuint drawFramebufferGlobal = ctx->getFBOGlobalName(drawFramebuffer);
++    const GLuint readFramebufferGlobal = ctx->getFBOGlobalName(readFramebuffer);
++    GLint framebufferWidth = ctx->getDefaultFBOWidth();
++    GLint framebufferHeight = ctx->getDefaultFBOHeight();
++    if (!ctx->isDefaultFBOBound(GL_DRAW_FRAMEBUFFER)) {
++        if (FramebufferData* data = ctx->getFBOData(drawFramebuffer)) {
++            data->getAttachmentDimensions(ctx, GL_COLOR_ATTACHMENT0,
++                                          &framebufferWidth, &framebufferHeight);
++        }
++    }
++
++    meomeoShaderTraceLog(
++            "draw=%u program=%u offset=%.9g offset_present=%d sampler_guest=%d sampler_host=%d "
++            "sampler_unit=%d active_unit=%u texture_local=%u texture_global=%u texture_size=%ux%u "
++            "draw_fbo_local=%u draw_fbo_global=%u read_fbo_local=%u read_fbo_global=%u fbo_size=%dx%d",
++            sMeoMeoShaderTraceThread.drawCount, program,
++            sMeoMeoShaderTraceThread.offset, sMeoMeoShaderTraceThread.hasOffset ? 1 : 0,
++            info->samplerGuest, info->samplerHost, samplerUnit,
++            sMeoMeoShaderTraceThread.activeTextureUnit, localTexture, globalTexture,
++            textureWidth, textureHeight, drawFramebuffer, drawFramebufferGlobal,
++            readFramebuffer, readFramebufferGlobal, framebufferWidth, framebufferHeight);
++}
+ 
+ #define SHADER_DEBUG_PRINT(fmt,...) \
+     if (sDebugPrintShaders) { \
+@@ -483,6 +741,7 @@
+     GET_CTX_V2();
+     SET_ERROR_IF (!GLESv2Validate::textureEnum(texture,ctx->getMaxCombinedTexUnits()),GL_INVALID_ENUM);
+     ctx->setActiveTexture(texture);
++    meomeoShaderTraceActiveTexture(texture);
+     ctx->dispatcher().glActiveTexture(texture);
+ }
+ 
+@@ -512,6 +771,7 @@
+ 
+         SHADER_DEBUG_PRINT(
+             "attach shader %u to program %u", shader, program);
++        meomeoShaderTraceAttach(program, shader);
+         ctx->dispatcher().glAttachShader(globalProgramName,globalShaderName);
+     }
+ }
+@@ -765,6 +1025,7 @@
+     }
+ 
+     ctx->setBindedTexture(target,texture);
++    meomeoShaderTraceBindTexture(target, texture);
+     ctx->dispatcher().glBindTexture(target,globalTextureName);
+ 
+     if (ctx->getMajorVersion() < 3) return;
+@@ -1447,6 +1708,9 @@
+         s_detachShader(ctx, program, pData->getAttachedComputeShader());
+ 
+         ctx->shareGroup()->deleteName(NamedObjectType::SHADER_OR_PROGRAM, program);
++        if (program < kMeoMeoShaderTraceMaxObjects) {
++            sMeoMeoShaderTracePrograms[program] = MeoMeoShaderTraceProgramInfo{};
++        }
+     }
+ }
+ 
+@@ -1551,6 +1815,7 @@
+ static void s_glDrawPre(GLESv2Context* ctx, GLenum mode, GLenum type = 0) {
+ 
+     SHADER_DEBUG_PRINT("draw with program %u", ctx->getCurrentProgram());
++    meomeoShaderTraceDraw(ctx);
+ 
+     if (isGles2Gles()) {
+         return;
+@@ -2998,7 +3263,12 @@
+ #if !defined(TOLERATE_PROGRAM_LINK_ERROR) || !TOLERATE_PROGRAM_LINK_ERROR
+         RET_AND_SET_ERROR_IF(!pData->getLinkStatus(), GL_INVALID_OPERATION, -1);
+ #endif
+-        return pData->getGuestUniformLocation(name);
++        const GLint guestLocation = pData->getGuestUniformLocation(name);
++        const GLint hostLocation = guestLocation >= 0
++                ? pData->getHostUniformLocation(guestLocation)
++                : -1;
++        meomeoShaderTraceUniformLookup(program, name, guestLocation, hostLocation);
++        return guestLocation;
+     }
+     return -1;
+ }
+@@ -3451,6 +3721,15 @@
+                      GL_INVALID_OPERATION);
+         ShaderParser* sp = (ShaderParser*)objData;
+         sp->setSrc(count, string, length);
++        if (meomeoShaderTraceEnabled() && sp->getType() == GL_FRAGMENT_SHADER) {
++            for (GLsizei i = 0; i < count; ++i) {
++                const GLsizei sourceLength = length ? length[i] : -1;
++                if (meomeoShaderTraceContains(string[i], sourceLength)) {
++                    meomeoShaderTraceMarkShader(shader);
++                    break;
++                }
++            }
++        }
+         if (isGles2Gles()) {
+             if (sDebugPrintShaders) { // save repeated checks
+                 for (GLsizei i = 0; i < count; ++i) {
+@@ -3900,6 +4179,7 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordOffset(ctx, location, hostLoc, x);
+     ctx->dispatcher().glUniform1f(hostLoc,x);
+ }
+ 
+@@ -3907,6 +4187,9 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    if (count > 0 && v) {
++        meomeoShaderTraceRecordOffset(ctx, location, hostLoc, v[0]);
++    }
+     ctx->dispatcher().glUniform1fv(hostLoc,count,v);
+ }
+ 
+@@ -3914,6 +4197,7 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordSampler(ctx, location, hostLoc, x);
+     ctx->dispatcher().glUniform1i(hostLoc, x);
+ }
+ 
+@@ -3921,6 +4205,9 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    if (count > 0 && v) {
++        meomeoShaderTraceRecordSampler(ctx, location, hostLoc, v[0]);
++    }
+     ctx->dispatcher().glUniform1iv(hostLoc, count,v);
+ }
+ 
+@@ -4023,6 +4310,7 @@
+                  transpose != GL_FALSE,GL_INVALID_VALUE);
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordMatrix(ctx, location, hostLoc, count, transpose, value);
+     ctx->dispatcher().glUniformMatrix3fv(hostLoc,count,transpose,value);
+ }
+ 
+@@ -4075,6 +4363,7 @@
+ 
+         ctx->setUseProgram(program, objData);
+         SHADER_DEBUG_PRINT("use program %u", program);
++        meomeoShaderTraceUseProgram(program);
+ 
+         ctx->dispatcher().glUseProgram(globalProgramName);
+     }
