@@ -1226,3 +1226,12 @@ native pixel repair, not Android composition, IOSurface presentation, a
 900-second stability result, or gameplay performance. Neither run used a
 software renderer. The final integrated guest and visible workload checks
 remain required.
+
+Host021 subsequently passed the actual no-system Display form check: native
+font-menu keyboard selection saved 200%, persisted fontScale=2, and reopening
+Settings retained 200%. Width-to-height Tab traversal selected the expected
+field. Saving width 0 showed the revised error and did not change the persisted
+1600-pixel width. Normal, menu, keyboard and error screenshots were captured.
+This closes those host UI/profile checks only; it does not validate applying
+font scale inside Android. The isolated apps quit with no Runtime, system image
+or userdata created. The main instance was not changed.
