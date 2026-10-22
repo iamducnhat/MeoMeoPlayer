@@ -1,0 +1,60 @@
+{
+  "schema": "meomeoplayer.gpu-angle-metal-original-setup-range-build-receipt.v1",
+  "candidate": "new0034-angle-metal-original-setup-range-20261022",
+  "created_at_utc": "2026-10-22T11:04:13Z",
+  "source": {
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0034-angle-metal-original-setup-range-20261022/source/angle",
+    "pinned_angle_commit": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "baseline_candidate": "new0032-angle-metal-final-draw-fragment-binding-20261022",
+    "patch": "build/new0034-angle-metal-original-setup-range.patch",
+    "patch_sha256": "6ea79e484e4bf125d6549e79c38d4af8bb5220b36832c4d56c07e3cdf0a2a33e",
+    "semantic_change": "In the non-transform-feedback branch of ContextMtl::drawArraysProvokingVertexImpl, setupDraw receives the original GL mode/first/count and non-indexed setup arguments. Generated indices, mapReadOnly/unmap, and the final indexed Metal draw are unchanged.",
+    "production_guard": "No software-rendering fallback, CPU pixel readback, per-frame CPU copy, or runtime diagnostic guard was added by this A/B change."
+  },
+  "build": {
+    "command": "ninja -C source/angle/out/arm64-metal libGLESv2.dylib",
+    "toolchain": "Existing source/xcode-clang-shim wrappers; Xcode.app stable clang with the generated MacOSX27 SDK flags",
+    "log": "build/ninja-angle-0034.log",
+    "exit_code": 0,
+    "artifact": "source/angle/out/arm64-metal/libGLESv2.dylib",
+    "artifact_sha256": "cb86b4794ff2768f9c71d605dc952ef97a5b0688148ab701ea397a8a3fcad490",
+    "artifact_size": 13475424,
+    "target": "arm64 macOS dylib",
+    "warnings": "Existing ANGLE/Abseil deprecation and unused-command-line warnings; no build errors."
+  },
+  "package": {
+    "path": "package-final44-gpu0034-angle-metal-original-setup-range-20261022",
+    "release_id": "meomeo-final44-gpu0034-angle-metal-original-setup-range-candidate-20261022",
+    "manifest": "package-final44-gpu0034-angle-metal-original-setup-range-20261022/system.json",
+    "manifest_sha256": "11b0b6dc3ee333572362523fc41cbcef69463d7a3ff3cc46e50b160c7ccf3d60",
+    "manifest_file_count": 303,
+    "angle_dylib": "package-final44-gpu0034-angle-metal-original-setup-range-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "angle_dylib_sha256": "cb86b4794ff2768f9c71d605dc952ef97a5b0688148ab701ea397a8a3fcad490",
+    "angle_dylib_size": 13475424,
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "guest_image_changes": false,
+    "base_package": "new0032-angle-metal-final-draw-fragment-binding-20261022",
+    "package_provenance": "APFS clone of GPU0032 package with only lib64/gles_angle/libGLESv2.dylib and its manifest entry/release id changed."
+  },
+  "offline_gates": {
+    "source_codesign": "passed",
+    "package_codesign": "passed",
+    "source_dlopen": "passed",
+    "package_dlopen": "passed",
+    "dlopen_mode": "RTLD_NOW|RTLD_LOCAL",
+    "manifest_hash_and_size_verification": "passed",
+    "manifest_verification": "build/manifest-0034-verification.json",
+    "fixture_launch": false,
+    "adb_called": false,
+    "vm_touched": false,
+    "runtime_result": "pending parent-owned fixture run"
+  },
+  "scope": {
+    "gpu_path": "Host GPU / ANGLE Metal",
+    "software_rendering_fallback": false,
+    "per_frame_cpu_copy": false,
+    "production_target_install": false,
+    "fixture_or_userdata_created": false
+  }
+}
