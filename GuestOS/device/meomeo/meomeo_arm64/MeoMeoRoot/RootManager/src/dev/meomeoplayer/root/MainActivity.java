@@ -84,6 +84,8 @@ public final class MainActivity extends Activity {
     private TextView testOutput;
     private TextView appsSummary;
     private TextView rootAccessDetail;
+    private TextView statusDetail;
+    private TextView uidPolicySummary;
     private LinearLayout appsContainer;
     private View statusIndicator;
     private TextView statusEyebrow;
@@ -178,22 +180,30 @@ public final class MainActivity extends Activity {
 
         root.addView(buildTopBar());
 
+        // At a short viewport with large text, keep the global root switch and
+        // the app search in the first measured screen. Verbose status copy is
+        // rendered as a secondary detail below the search instead of pushing
+        // the primary controls below several wrapped paragraphs.
+        boolean denseLargeText = compactLayout && largeTextLayout;
+        boolean stackStatus = largeTextLayout && !denseLargeText;
+        boolean deferVerboseStatus = denseLargeText;
+
         LinearLayout statusCard = surfaceCard();
         statusCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
                 dp(compactLayout ? 11 : 16),
                 dp(compactLayout ? 12 : 14),
                 dp(compactLayout ? 11 : 14));
-        LinearLayout statusHeader = largeTextLayout ? verticalColumn() : horizontalRow();
-        statusHeader.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
+        LinearLayout statusHeader = stackStatus ? verticalColumn() : horizontalRow();
+        statusHeader.setGravity(stackStatus ? Gravity.START : Gravity.CENTER_VERTICAL);
         statusIndicator = new View(this);
         statusIndicator.setBackground(round(palette.neutralIndicator, dp(99)));
         LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(dp(10), dp(10));
         indicatorParams.gravity = Gravity.TOP;
-        indicatorParams.topMargin = dp(largeTextLayout ? 2 : 4);
-        if (largeTextLayout) indicatorParams.bottomMargin = dp(8);
+        indicatorParams.topMargin = dp(stackStatus ? 2 : 4);
+        if (stackStatus) indicatorParams.bottomMargin = dp(8);
         statusHeader.addView(statusIndicator, indicatorParams);
         LinearLayout statusCopy = verticalColumn();
-        statusCopy.setPaddingRelative(dp(largeTextLayout ? 0 : 10), 0, 0, 0);
+        statusCopy.setPaddingRelative(dp(stackStatus ? 0 : 10), 0, 0, 0);
         statusEyebrow = text("ROOT SERVICE", 11, palette.secondaryText);
         statusEyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         statusEyebrow.setLetterSpacing(0.08f);
@@ -202,14 +212,14 @@ public final class MainActivity extends Activity {
         state.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         state.setPaddingRelative(0, dp(compactLayout ? 2 : 3), 0, 0);
         statusCopy.addView(state);
-        statusHeader.addView(statusCopy, largeTextLayout
+        statusHeader.addView(statusCopy, stackStatus
                 ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(statusHeader);
 
-        LinearLayout switchRow = largeTextLayout ? verticalColumn() : horizontalRow();
-        switchRow.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
+        LinearLayout switchRow = stackStatus ? verticalColumn() : horizontalRow();
+        switchRow.setGravity(stackStatus ? Gravity.START : Gravity.CENTER_VERTICAL);
         switchRow.setPaddingRelative(0, dp(compactLayout ? 5 : 14), 0, 0);
         LinearLayout switchCopy = verticalColumn();
         TextView switchTitle = text("Root access for apps", 15, palette.primaryText);
@@ -218,7 +228,7 @@ public final class MainActivity extends Activity {
         rootAccessDetail = text("Root access is off by default.", 12,
                 palette.secondaryText);
         switchCopy.addView(rootAccessDetail);
-        switchRow.addView(switchCopy, largeTextLayout
+        switchRow.addView(switchCopy, stackStatus
                 ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -232,7 +242,7 @@ public final class MainActivity extends Activity {
             if (!updating && !busy) updateRoot(checked);
         });
         LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(dp(56), dp(48));
-        if (largeTextLayout) {
+        if (stackStatus) {
             switchParams.gravity = Gravity.START;
             switchParams.topMargin = dp(8);
         }
@@ -244,8 +254,9 @@ public final class MainActivity extends Activity {
         // longer reserve a readable width for both controls. Stack the
         // overflow action below the heading so the title and its summary keep
         // their start edge and never sit underneath the button in RTL.
-        LinearLayout appHeader = largeTextLayout ? verticalColumn() : horizontalRow();
-        appHeader.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
+        boolean stackAppHeader = largeTextLayout && !denseLargeText;
+        LinearLayout appHeader = stackAppHeader ? verticalColumn() : horizontalRow();
+        appHeader.setGravity(stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout appHeaderCopy = verticalColumn();
         TextView appTitle = text("App access", compactLayout ? 20 : 22, palette.primaryText);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -253,12 +264,12 @@ public final class MainActivity extends Activity {
         appsSummary = text("Loading apps…", 13, palette.secondaryText);
         appsSummary.setPaddingRelative(0, dp(compactLayout ? 2 : 4), 0, 0);
         appHeaderCopy.addView(appsSummary);
-        TextView uidPolicySummary = text(
+        uidPolicySummary = text(
                 "Apps that share a UID share its grant. Unlisted UIDs stay denied.",
                 12, palette.tertiaryText);
         uidPolicySummary.setPaddingRelative(0, dp(compactLayout ? 3 : 5), 0, 0);
-        appHeaderCopy.addView(uidPolicySummary);
-        if (largeTextLayout) {
+        if (!deferVerboseStatus) appHeaderCopy.addView(uidPolicySummary);
+        if (stackAppHeader) {
             appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -275,8 +286,8 @@ public final class MainActivity extends Activity {
         appMenu.setOnClickListener(view -> showAppMenu());
         LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        menuParams.gravity = largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL;
-        if (largeTextLayout) menuParams.topMargin = dp(8);
+        menuParams.gravity = stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL;
+        if (stackAppHeader) menuParams.topMargin = dp(8);
         appHeader.addView(appMenu, menuParams);
         root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
 
@@ -310,6 +321,17 @@ public final class MainActivity extends Activity {
         // the baseline or its clear/search affordances.
         searchParams.height = dp(largeTextLayout ? 76 : (compactLayout ? 52 : 56));
         root.addView(appSearch, searchParams);
+
+        statusDetail = text("", 12, palette.secondaryText);
+        statusDetail.setPaddingRelative(0, dp(2), 0, 0);
+        statusDetail.setVisibility(View.GONE);
+        statusDetail.setContentDescription("Root service details");
+        root.addView(statusDetail, sectionParams(deferVerboseStatus ? 3 : 0));
+        if (deferVerboseStatus) {
+            // Keep the UID policy available after the prominent search field,
+            // where it cannot displace keyboard focus or the app accessor.
+            root.addView(uidPolicySummary, sectionParams(2));
+        }
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -493,6 +515,10 @@ public final class MainActivity extends Activity {
         return getResources().getConfiguration().fontScale >= 1.3f;
     }
 
+    private boolean shouldDeferVerboseStatus() {
+        return compactLayout && largeTextLayout;
+    }
+
     private LinearLayout.LayoutParams sectionParams(int topMargin) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -625,12 +651,21 @@ public final class MainActivity extends Activity {
         statusIndicator.setBackground(round(status.enabled
                 ? (visible ? palette.success : palette.warning)
                 : palette.neutralIndicator, dp(99)));
-        statusEyebrow.setText(status.enabled ? (visible ? "Service ready" : "Root unavailable")
-                : "Service off");
-        state.setText(status.enabled
+        String statusMessage = status.enabled
                 ? (status.rootVisible ? "Root commands are available to granted apps." :
                 "The service is enabled, but apps cannot run root commands.")
-                : "Apps cannot run root commands while the service is off.");
+                : "Apps cannot run root commands while the service is off.";
+        boolean deferDetails = shouldDeferVerboseStatus() && visible;
+        statusEyebrow.setText(deferDetails ? "ROOT SERVICE"
+                : (status.enabled ? (visible ? "Service ready" : "Root unavailable")
+                : "Service off"));
+        state.setText(deferDetails ? "Service ready" : statusMessage);
+        state.setContentDescription((visible ? "Service ready. " : "") + statusMessage);
+        if (statusDetail != null) {
+            statusDetail.setText(statusMessage);
+            statusDetail.setVisibility(deferDetails ? View.VISIBLE : View.GONE);
+            statusDetail.setContentDescription("Root service details. " + statusMessage);
+        }
         if (rootAccessDetail != null) {
             rootAccessDetail.setText(status.enabled
                     ? "Requests still require approval."
@@ -954,7 +989,13 @@ public final class MainActivity extends Activity {
     }
 
     private void applyFailure(String message) {
+        statusEyebrow.setText("Root unavailable");
         state.setText(message);
+        state.setContentDescription(message);
+        if (statusDetail != null) {
+            statusDetail.setText("");
+            statusDetail.setVisibility(View.GONE);
+        }
         appsContainer.removeAllViews();
         appsSummary.setText("Root service unavailable");
         renderEmptyState("Couldn’t reach the root service", message,
