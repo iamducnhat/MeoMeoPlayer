@@ -29,7 +29,6 @@ internal struct AndroidRuntimeStartupFailureEvidence: Equatable, Sendable {
     internal enum Kind: String, Sendable {
         case openglInitialization
         case rendererStart
-        case rendererLibrary
     }
 
     internal let kind: Kind
@@ -48,8 +47,6 @@ internal struct AndroidRuntimeStartupFailureEvidence: Equatable, Sendable {
             return "OpenGL ES emulation could not be initialized"
         case .rendererStart:
             return "the Android renderer could not be started"
-        case .rendererLibrary:
-            return "the Host GPU renderer library could not be loaded"
         }
     }
 
@@ -129,20 +126,11 @@ internal struct AndroidRuntimeStartupLogCursor: Equatable, Sendable {
     private static func detect(in lines: [String]) -> AndroidRuntimeStartupFailureEvidence? {
         let normalized = lines.map { $0.lowercased() }
         let marker: (Int, AndroidRuntimeStartupFailureEvidence.Kind)? = normalized.enumerated().compactMap { index, line in
-            if line.contains("could not load gfxstream backend library") &&
-                line.contains("__ztv11samplerdata") {
-                return (index, .rendererLibrary)
-            }
             if line.contains("could not initialize opengl es emulation") {
                 return (index, .openglInitialization)
             }
             if line.contains("could not start renderer") {
                 return (index, .rendererStart)
-            }
-            if line.contains("could not load") &&
-                line.contains("renderer") &&
-                line.contains("__ztv11samplerdata") {
-                return (index, .rendererLibrary)
             }
             return nil
         }.first

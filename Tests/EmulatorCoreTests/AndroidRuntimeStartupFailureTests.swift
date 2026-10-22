@@ -19,12 +19,28 @@ final class AndroidRuntimeStartupFailureTests: XCTestCase {
 
         let evidence = cursor.scan(output)
 
-        XCTAssertEqual(evidence?.kind, .rendererLibrary)
+        XCTAssertEqual(evidence?.kind, .openglInitialization)
         XCTAssertTrue(evidence?.rawText.contains("__ZTV11SamplerData") == true)
         XCTAssertTrue(evidence?.rawText.contains("Could not start renderer") == true)
         XCTAssertTrue(evidence?.userMessage.contains("without switching to software rendering") == true)
         XCTAssertTrue(evidence?.userMessage.contains("Open Runtime Log") == true)
         XCTAssertFalse(evidence?.userMessage.contains("libgfxstream") == true)
+    }
+
+    func testLibraryLoadFailureAloneDoesNotStopARecoverableRetry() {
+        let output = ProcessResult(
+            stdout: Data(
+                """
+                ERROR | Could not load gfxstream backend library: dlopen failed with symbol __ZTV11SamplerData
+                INFO | SharedLibrary::open for fallback renderer library succeeded
+                INFO | Graphics Adapter Android Emulator OpenGL ES Translator
+                """.utf8
+            ),
+            status: -1
+        )
+        var cursor = AndroidRuntimeStartupLogCursor()
+
+        XCTAssertNil(cursor.scan(output))
     }
 
     func testOpenGLInitializationMarkerIsDetectedWithoutLibraryContext() {
