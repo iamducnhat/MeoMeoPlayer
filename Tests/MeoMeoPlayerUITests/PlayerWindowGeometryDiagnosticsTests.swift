@@ -3,6 +3,7 @@ import XCTest
 @testable import OrbitApp
 import EmulatorCore
 
+@MainActor
 final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
     func testWriterIsInertWithoutOptInEnvironment() throws {
         let url = temporaryURL()
@@ -35,9 +36,91 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(frame["x"] as? Double), 20)
     }
 
+    func testCoordinatorRecordsMinimumAfterAssignmentAndFrameAfterResize() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let coordinator = PlayerWindowSizingView.Coordinator(
+            environment: ["ORBIT_PLAYER_GEOMETRY_LOG_PATH": url.path]
+        )
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(top: 0, bottom: 37)
+        )
+        drainMainQueue()
+
+        let initial = try readPayload(from: url)
+        let initialMinimum = try size(in: initial, key: "minimumContentSize")
+        let initialActualMinimum = try size(in: initial, key: "actualContentMinSize")
+        XCTAssertGreaterThanOrEqual(initialActualMinimum.width, initialMinimum.width)
+        XCTAssertGreaterThanOrEqual(initialActualMinimum.height, initialMinimum.height)
+
+        let zoomedFrame = NSRect(x: 0, y: 0, width: 1800, height: 1200)
+        window.setFrame(zoomedFrame, display: false)
+        coordinator.windowDidResize(
+            Notification(name: NSWindow.didResizeNotification, object: window)
+        )
+        drainMainQueue()
+
+        let zoomed = try readPayload(from: url)
+        let actualFrame = try rect(in: zoomed, key: "actualFrameScreen")
+        XCTAssertEqual(actualFrame.width, zoomedFrame.width, accuracy: 0.5)
+        XCTAssertEqual(actualFrame.height, zoomedFrame.height, accuracy: 0.5)
+    }
+
     private func temporaryURL() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("player-geometry-\(UUID().uuidString).json")
+    }
+
+    private func drainMainQueue() {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+
+    private func readPayload(from url: URL) throws -> [String: Any] {
+        try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        )
+    }
+
+    private func rect(in object: [String: Any], key: String) throws -> PlayerWindowGeometryDiagnosticRect {
+        let value = try XCTUnwrap(object[key] as? [String: Any])
+        return PlayerWindowGeometryDiagnosticRect(
+            NSRect(
+                x: try XCTUnwrap(value["x"] as? Double),
+                y: try XCTUnwrap(value["y"] as? Double),
+                width: try XCTUnwrap(value["width"] as? Double),
+                height: try XCTUnwrap(value["height"] as? Double)
+            )
+        )
+    }
+
+    private func size(in object: [String: Any], key: String) throws -> PlayerWindowGeometryDiagnosticSize {
+        let value = try XCTUnwrap(object[key] as? [String: Any])
+        return PlayerWindowGeometryDiagnosticSize(
+            PlayerWindowSize(
+                width: try XCTUnwrap(value["width"] as? Double),
+                height: try XCTUnwrap(value["height"] as? Double)
+            )
+        )
     }
 
     private func payload(frameOriginX: Double = 10) -> PlayerWindowGeometryDiagnosticPayload {

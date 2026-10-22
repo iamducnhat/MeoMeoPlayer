@@ -179,7 +179,13 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var guestSize = PlayerWindowSize(width: 1, height: 1)
         private var chrome = PlayerWindowChrome()
         private var isApplyingFrame = false
-        private let geometryDiagnosticWriter = PlayerWindowGeometryDiagnosticWriter()
+        private var geometryRefreshScheduled = false
+        private var geometryRefreshGeneration: UInt = 0
+        private let geometryDiagnosticWriter: PlayerWindowGeometryDiagnosticWriter
+
+        init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+            geometryDiagnosticWriter = PlayerWindowGeometryDiagnosticWriter(environment: environment)
+        }
 
         func update(view: AnchorView, guestSize: PlayerWindowSize, chrome: PlayerWindowChrome) {
             self.view = view
@@ -210,6 +216,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         func detach() {
+            invalidateGeometryRefresh()
             if let window { detach(from: window) }
             view = nil
         }
@@ -232,6 +239,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         private func detach(from window: NSWindow) {
+            invalidateGeometryRefresh()
             if let proxy, window.delegate === proxy {
                 window.delegate = proxy.upstream
                 if let originalContentMinSize {
@@ -247,7 +255,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
 
         private func applyMinimumSize(on window: NSWindow) {
             guard guestSize.isFinite, guestSize.isPositive else { return }
-            let policy = makePolicy(for: window)
+            let policy = makePolicy(for: window, recordDiagnostic: false)
             let policyMinimum = policy.minimumContentSize
             let nativeMinimum = originalContentMinSize ?? window.contentMinSize
             var minimum = NSSize(
@@ -265,10 +273,23 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 minimum.width = min(minimum.width, maximumContent.width)
                 minimum.height = min(minimum.height, maximumContent.height)
             }
-            window.contentMinSize = minimum
+            if window.contentMinSize != minimum {
+                window.contentMinSize = minimum
+            }
+            // Record after the setter so the diagnostic describes the minimum
+            // AppKit will enforce, rather than the SwiftUI/native value that
+            // was present before this coordinator applied its policy.
+            recordGeometryDiagnostic(
+                for: window,
+                nativeGeometry: nativeGeometry(for: window),
+                policy: policy
+            )
         }
 
-        private func makePolicy(for window: NSWindow? = nil) -> PlayerWindowGeometryPolicy {
+        private func makePolicy(
+            for window: NSWindow? = nil,
+            recordDiagnostic: Bool = true
+        ) -> PlayerWindowGeometryPolicy {
             let nativeGeometry = nativeGeometry(for: window)
             let measuredChrome = chrome.adding(nativeGeometry?.insets ?? PlayerWindowChrome())
             let policy = PlayerWindowGeometryPolicy(
@@ -277,12 +298,51 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 minimumCanvasSize: PlayerWindowSize(width: 320, height: 180),
                 maximumCanvasSize: maximumCanvasSize(for: window, chrome: measuredChrome)
             )
-            recordGeometryDiagnostic(
-                for: window,
-                nativeGeometry: nativeGeometry,
-                policy: policy
-            )
+            if recordDiagnostic {
+                recordGeometryDiagnostic(
+                    for: window,
+                    nativeGeometry: nativeGeometry,
+                    policy: policy
+                )
+            }
             return policy
+        }
+
+        func windowDidResize(_ notification: Notification) {
+            guard let window,
+                  let notificationWindow = notification.object as? NSWindow,
+                  notificationWindow === window,
+                  !window.inLiveResize
+            else { return }
+            scheduleGeometryRefresh(for: window)
+        }
+
+        func windowDidEndLiveResize(_ notification: Notification) {
+            guard let window,
+                  let notificationWindow = notification.object as? NSWindow,
+                  notificationWindow === window
+            else { return }
+            scheduleGeometryRefresh(for: window)
+        }
+
+        private func scheduleGeometryRefresh(for window: NSWindow) {
+            guard !geometryRefreshScheduled else { return }
+            geometryRefreshScheduled = true
+            let generation = geometryRefreshGeneration
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self,
+                      self.geometryRefreshScheduled,
+                      self.geometryRefreshGeneration == generation
+                else { return }
+                self.geometryRefreshScheduled = false
+                guard let window, self.window === window else { return }
+                self.applyMinimumSize(on: window)
+            }
+        }
+
+        private func invalidateGeometryRefresh() {
+            geometryRefreshGeneration &+= 1
+            geometryRefreshScheduled = false
         }
 
         private struct NativeGeometry {
@@ -540,10 +600,22 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
         owner?.reconcileAfterFullScreenExit()
     }
 
+    func windowDidResize(_ notification: Notification) {
+        upstream?.windowDidResize?(notification)
+        owner?.windowDidResize(notification)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        upstream?.windowDidEndLiveResize?(notification)
+        owner?.windowDidEndLiveResize(notification)
+    }
+
     override func responds(to selector: Selector!) -> Bool {
         if selector == Self.windowWillResizeSelector
             || selector == Self.windowWillUseStandardFrameSelector
-            || selector == Self.windowDidExitFullScreenSelector {
+            || selector == Self.windowDidExitFullScreenSelector
+            || selector == Self.windowDidResizeSelector
+            || selector == Self.windowDidEndLiveResizeSelector {
             return true
         }
         return upstream?.responds(to: selector) == true || super.responds(to: selector)
@@ -552,7 +624,9 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
     override func forwardingTarget(for selector: Selector!) -> Any? {
         if selector == Self.windowWillResizeSelector
             || selector == Self.windowWillUseStandardFrameSelector
-            || selector == Self.windowDidExitFullScreenSelector {
+            || selector == Self.windowDidExitFullScreenSelector
+            || selector == Self.windowDidResizeSelector
+            || selector == Self.windowDidEndLiveResizeSelector {
             return nil
         }
         return upstream
@@ -561,4 +635,6 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
     private static let windowWillResizeSelector = #selector(NSWindowDelegate.windowWillResize(_:to:))
     private static let windowWillUseStandardFrameSelector = #selector(NSWindowDelegate.windowWillUseStandardFrame(_:defaultFrame:))
     private static let windowDidExitFullScreenSelector = #selector(NSWindowDelegate.windowDidExitFullScreen(_:))
+    private static let windowDidResizeSelector = #selector(NSWindowDelegate.windowDidResize(_:))
+    private static let windowDidEndLiveResizeSelector = #selector(NSWindowDelegate.windowDidEndLiveResize(_:))
 }
