@@ -4,7 +4,7 @@
   "candidate": "new0027-intermediate-raster-probe-20261022",
   "component": "gfxstream_gles_v2_translator",
   "created_at_utc": "2026-10-22T08:34:33Z",
-  "status": "built_candidate_external_incremental",
+  "status": "built_candidate_external_incremental_repaired_link",
   "scope_status": "candidate_only_not_installed",
   "target": "darwin_aarch64",
   "build": {
@@ -36,7 +36,7 @@
     "link_command": "build/gfxstream-backend-link.0027.command",
     "link_exit_code": 0,
     "link_log": {
-      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/gfxstream-link.0027.rerun.log",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/gfxstream-link.0027.fixed.log",
       "sha256": "e4cf69c76fd45f28d61020794a3509f5d6a5e0e25ef5451d6983851aaaf331ea",
       "size": 65774,
       "warning_count": 263
@@ -45,15 +45,88 @@
     "sdk_path": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
     "staged_artifact": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/libgfxstream_backend.dylib",
-      "sha256": "3141e39cba01b63bf8f5ebc5db203e844dc06fd205343525a4216202ed52088e",
-      "size": 16541040,
+      "sha256": "473caaa114cfa7fc0380f6a3cc897f5b09220d4a8036eeeeeb9bb65bf53bdcc4",
+      "size": 16689728,
       "mach_o": "arm64",
-      "uuid": "4C4C44E7-5555-3144-A1CB-8D3B2B8F722D"
+      "uuid": "4C4C44EF-5555-3144-A19C-ADEF72E05958"
     },
     "translator_archive": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/archives/libGLES_V2_translator_static.a",
-      "sha256": "407ee4811bcc86a1b87ee36f79359e4757b8d7df57d4ce30b47d0d135ac3b6a6",
-      "size": 3402792
+      "sha256": "e3d0594c5bde388a7e07e3fccee366e8caed8906ebb4c5a06b8c746e14b0d6f9",
+      "size": 12733424,
+      "members": [
+        "__.SYMDEF",
+        "angle_shader_parser.cpp.o",
+        "gles_v2_context.cpp.o",
+        "gles_v2_validate.cpp.o",
+        "program_data.cpp.o",
+        "sampler_data.cpp.o",
+        "shader_parser.cpp.o",
+        "shader_validator.cpp.o",
+        "transform_feedback_data.cpp.o",
+        "gles_v2_imp.cpp.o"
+      ]
+    },
+    "archive_parent": "new0026-raster-contract-20261022/build/archives/libGLES_V2_translator_static.a",
+    "archive_replaced_member": "gles_v2_imp.cpp.o",
+    "archive_members": [
+      "__.SYMDEF",
+      "angle_shader_parser.cpp.o",
+      "gles_v2_context.cpp.o",
+      "gles_v2_validate.cpp.o",
+      "program_data.cpp.o",
+      "sampler_data.cpp.o",
+      "shader_parser.cpp.o",
+      "shader_validator.cpp.o",
+      "transform_feedback_data.cpp.o",
+      "gles_v2_imp.cpp.o"
+    ],
+    "link_repair": {
+      "cause": "The original GPU0027 incremental archive contained only gles_v2_imp.cpp.o; sampler_data.cpp.o and the other translator members were absent, so the permissive flat-namespace link left SamplerData definitions unresolved until runtime.",
+      "before": {
+        "backend_sha256": "3141e39cba01b63bf8f5ebc5db203e844dc06fd205343525a4216202ed52088e",
+        "backend_size": 16541040,
+        "translator_archive_sha256": "407ee4811bcc86a1b87ee36f79359e4757b8d7df57d4ce30b47d0d135ac3b6a6",
+        "translator_archive_size": 3402792,
+        "translator_archive_members": [
+          "__.SYMDEF SORTED",
+          "gles_v2_imp.cpp.o"
+        ],
+        "runtime_log_sha256": "91804dcd97a2766c46a78a0d45fd68a4cdb7da437bd37fb5dd2d4d68e079f6d1",
+        "runtime_error": "dlopen(libgfxstream_backend.dylib): symbol not found in flat namespace '__ZTV11SamplerData'",
+        "unresolved_sampler_symbols": [
+          "SamplerData::setParamf(unsigned int, float)",
+          "SamplerData::setParami(unsigned int, int)",
+          "vtable for SamplerData"
+        ]
+      },
+      "after": {
+        "backend_sha256": "473caaa114cfa7fc0380f6a3cc897f5b09220d4a8036eeeeeb9bb65bf53bdcc4",
+        "backend_size": 16689728,
+        "translator_archive_sha256": "e3d0594c5bde388a7e07e3fccee366e8caed8906ebb4c5a06b8c746e14b0d6f9",
+        "translator_archive_size": 12733424,
+        "translator_archive_members": [
+          "__.SYMDEF",
+          "angle_shader_parser.cpp.o",
+          "gles_v2_context.cpp.o",
+          "gles_v2_validate.cpp.o",
+          "program_data.cpp.o",
+          "sampler_data.cpp.o",
+          "shader_parser.cpp.o",
+          "shader_validator.cpp.o",
+          "transform_feedback_data.cpp.o",
+          "gles_v2_imp.cpp.o"
+        ],
+        "unresolved_sampler_symbols": []
+      },
+      "repair_commands": [
+        "cp ../new0026-raster-contract-20261022/build/archives/libGLES_V2_translator_static.a build/archives/libGLES_V2_translator_static.a",
+        "/usr/bin/ar -r build/archives/libGLES_V2_translator_static.a build/objects/gles_v2_imp.cpp.o",
+        "/usr/bin/ranlib build/archives/libGLES_V2_translator_static.a",
+        "zsh build/gfxstream-backend-link.0027.command"
+      ],
+      "abi_source": "The matching sampler_data.cpp.o member from the 0026 translator archive was preserved; no stub vtable, symbol suppression, or probe removal was used.",
+      "source_unchanged": true
     }
   },
   "diagnostic_contract": {
@@ -139,6 +212,51 @@
     "Candidate-only diagnostic; it does not repair the radius-51 blur failure.",
     "The opt-in native readback is bounded to 2x1 RGBA8 pixels per exact blur draw and is intentionally excluded from production display transport.",
     "No VM, ADB, GUI, runtime install, or production promotion was performed.",
-    "The result still requires the parent VM one-case run with both diagnostic environment variables enabled."
-  ]
+    "The result still requires the parent VM one-case run with both diagnostic environment variables enabled.",
+    "The first 0027 runtime attempt failed before guest boot because the archive omitted sampler_data.cpp.o; the failed artifact/log are preserved under build/failure-0027-link and the repaired candidate passed offline RTLD_NOW dlopen.",
+    "A parent-owned runtime one-case probe is still required after this repaired package is staged; no runtime launch was performed by this subtask."
+  ],
+  "repaired_at_utc": "2026-10-22T09:02:58Z",
+  "validation": {
+    "archive_members": [
+      "__.SYMDEF",
+      "angle_shader_parser.cpp.o",
+      "gles_v2_context.cpp.o",
+      "gles_v2_validate.cpp.o",
+      "program_data.cpp.o",
+      "sampler_data.cpp.o",
+      "shader_parser.cpp.o",
+      "shader_validator.cpp.o",
+      "transform_feedback_data.cpp.o",
+      "gles_v2_imp.cpp.o"
+    ],
+    "sampler_data_link_resolution": {
+      "before_failed_runtime_symbol": "__ZTV11SamplerData",
+      "after_backend_undefined_sampler_symbols": [],
+      "after_backend_defined_symbols": [
+        "SamplerData::SamplerData(gfxstream::Stream*)",
+        "SamplerData::setParami(unsigned int, int)",
+        "SamplerData::setParamf(unsigned int, float)",
+        "vtable for SamplerData"
+      ],
+      "sampler_data_member": "sampler_data.cpp.o"
+    },
+    "undefined_symbol_diff_vs_gpu0026": {
+      "new_count": 0,
+      "removed_count": 0,
+      "new_symbols": [],
+      "removed_symbols": []
+    },
+    "dlopen_rtld_now": {
+      "mode": "RTLD_NOW|RTLD_LOCAL",
+      "source_package_backend": "passed",
+      "fixture_backend": "passed",
+      "note": "Offline host-process dlopen only; no VM, guest, ADB, or GUI operation."
+    },
+    "backend_codesign": {
+      "identity": "adhoc",
+      "verification": "codesign --verify --strict passed",
+      "signature_kind": "linker-signed ad hoc"
+    }
+  }
 }
