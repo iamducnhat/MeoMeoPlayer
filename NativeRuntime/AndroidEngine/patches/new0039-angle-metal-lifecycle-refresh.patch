@@ -1,0 +1,382 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -2676,12 +2676,22 @@
+         else
+         {
+             invalidateRenderPipeline();
+         }
+     }
+
++    // Texture storage can be released and lazily recreated without a frontend
++    // framebuffer dirty bit.  Refresh the retained Metal attachment at the draw
++    // boundary before accepting the cached render-pass descriptor.  The normal
++    // path is a scalar generation comparison; only a real storage transition
++    // ends and rebuilds the encoder.
++    if (mDrawFramebuffer)
++    {
++        ANGLE_TRY(mDrawFramebuffer->refreshRenderPassIfAttachmentChanged(context));
++    }
++
+     if (!mRenderEncoder.valid())
+     {
+         // re-apply everything
+         invalidateState(context);
+     }
+
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.h
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.h
+@@ -8,12 +8,15 @@
+ //
+
+ #ifndef LIBANGLE_RENDERER_METAL_FRAMEBUFFERMTL_H_
+ #define LIBANGLE_RENDERER_METAL_FRAMEBUFFERMTL_H_
+
+ #import <Metal/Metal.h>
++
++#include <array>
++#include <cstdint>
+
+ #include "libANGLE/renderer/FramebufferImpl.h"
+ #include "libANGLE/renderer/metal/RenderTargetMtl.h"
+ #include "libANGLE/renderer/metal/mtl_render_utils.h"
+
+ namespace rx
+@@ -101,12 +104,18 @@
+     int getSamples() const;
+     WindowSurfaceMtl *getAttachedBackbuffer() const { return mBackbuffer; }
+
+     bool renderPassHasStarted(ContextMtl *contextMtl) const;
+     mtl::RenderCommandEncoder *ensureRenderPassStarted(const gl::Context *context);
+
++    // Refresh the retained render-pass attachment descriptors after a texture's
++    // native storage has been released and lazily recreated.  This is a cheap
++    // generation check on the normal path and only rebuilds the pass when a
++    // retained RenderTargetMtl record changed.
++    angle::Result refreshRenderPassIfAttachmentChanged(const gl::Context *context);
++
+     // Call this to notify FramebufferMtl whenever its render pass has started.
+     void onStartedDrawingToFrameBuffer(const gl::Context *context);
+     void onFrameEnd(const gl::Context *context);
+
+     // The actual area will be adjusted based on framebuffer flipping property.
+     gl::Rectangle getCorrectFlippedReadArea(const gl::Context *context,
+@@ -209,12 +218,15 @@
+     // depth & stencil attachments as of now. Separate depth & stencil could be useful to
+     // save spaces on iOS devices. See doc/PackedDepthStencilSupport.md.
+     std::array<RenderTargetMtl *, mtl::kMaxRenderTargets> mColorRenderTargets;
+     RenderTargetMtl *mDepthRenderTarget   = nullptr;
+     RenderTargetMtl *mStencilRenderTarget = nullptr;
+     mtl::RenderPassDesc mRenderPassDesc;
++    std::array<uint64_t, mtl::kMaxRenderTargets> mRenderPassColorGenerations{};
++    uint64_t mRenderPassDepthGeneration   = 0;
++    uint64_t mRenderPassStencilGeneration = 0;
+
+     const mtl::Format *mRenderPassFirstColorAttachmentFormat = nullptr;
+     bool mRenderPassAttachmentsSameColorType                 = false;
+
+     // Flag indicating the render pass start is a clean start or a resume from interruption such
+     // as by a compute pass.
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -72,12 +72,19 @@
+                                     const gl::Context *context,
+                                     const RenderTargetMtl *cachedTarget,
+                                     const RenderTargetMtl *resolvedTarget,
+                                     bool cacheUsable,
+                                     size_t readIndex)
+ {
++    // The callback is diagnostic-only.  Keep the production path free of weak
++    // reference locks, Metal property reads, and framebuffer metadata queries.
++    if (!meomeo_metal_probe::identityProbeEnabled())
++    {
++        return;
++    }
++
+     // The previous cached target is a raw implementation-cache pointer.  It may have
+     // been invalidated by attachment destruction before this observational callback runs;
+     // never dereference it here.  The resolved target is returned by the normal attachment
+     // path in this call and is safe to inspect.
+     const mtl::TextureRef resolvedRef =
+         resolvedTarget != nullptr ? resolvedTarget->getTexture() : nullptr;
+@@ -221,12 +228,15 @@
+ {
+     for (auto &rt : mColorRenderTargets)
+     {
+         rt = nullptr;
+     }
+     mDepthRenderTarget = mStencilRenderTarget = nullptr;
++    mRenderPassColorGenerations.fill(0);
++    mRenderPassDepthGeneration   = 0;
++    mRenderPassStencilGeneration = 0;
+
+     mRenderPassFirstColorAttachmentFormat = nullptr;
+
+     mReadPixelBuffer = nullptr;
+ }
+
+@@ -1019,12 +1029,87 @@
+
+ mtl::RenderCommandEncoder *FramebufferMtl::ensureRenderPassStarted(const gl::Context *context)
+ {
+     return ensureRenderPassStarted(context, mRenderPassDesc);
+ }
+
++angle::Result FramebufferMtl::refreshRenderPassIfAttachmentChanged(
++    const gl::Context *context)
++{
++    bool attachmentGenerationChanged = false;
++
++    for (size_t colorIndexGL = 0; colorIndexGL < mColorRenderTargets.size(); ++colorIndexGL)
++    {
++        const uint64_t generation = mColorRenderTargets[colorIndexGL]
++                                        ? mColorRenderTargets[colorIndexGL]->getGeneration()
++                                        : 0;
++        if (generation != mRenderPassColorGenerations[colorIndexGL])
++        {
++            attachmentGenerationChanged = true;
++            break;
++        }
++    }
++
++    const uint64_t depthGeneration =
++        mDepthRenderTarget ? mDepthRenderTarget->getGeneration() : 0;
++    const uint64_t stencilGeneration =
++        mStencilRenderTarget ? mStencilRenderTarget->getGeneration() : 0;
++    attachmentGenerationChanged = attachmentGenerationChanged ||
++                                  depthGeneration != mRenderPassDepthGeneration ||
++                                  stencilGeneration != mRenderPassStencilGeneration;
++
++    if (!attachmentGenerationChanged)
++    {
++        return angle::Result::Continue;
++    }
++
++    // The RenderTargetMtl record is retained by the texture and remains the
++    // authoritative attachment cache after storage release.  Re-resolve only
++    // the records whose generation changed, then rebuild the normal ANGLE pass
++    // descriptor.  No readback, wait, or copy is introduced here.
++    for (size_t colorIndexGL = 0; colorIndexGL < mColorRenderTargets.size(); ++colorIndexGL)
++    {
++        const uint64_t generation = mColorRenderTargets[colorIndexGL]
++                                        ? mColorRenderTargets[colorIndexGL]->getGeneration()
++                                        : 0;
++        if (generation != mRenderPassColorGenerations[colorIndexGL])
++        {
++            ANGLE_TRY(updateColorRenderTarget(context, colorIndexGL));
++        }
++    }
++
++    if (depthGeneration != mRenderPassDepthGeneration)
++    {
++        ANGLE_TRY(updateDepthRenderTarget(context));
++    }
++    if (stencilGeneration != mRenderPassStencilGeneration)
++    {
++        ANGLE_TRY(updateStencilRenderTarget(context));
++    }
++
++    mtl::RenderPassDesc oldRenderPassDesc = mRenderPassDesc;
++    ANGLE_TRY(prepareRenderPass(context, &mRenderPassDesc));
++    const bool renderPassChanged =
++        !oldRenderPassDesc.equalIgnoreLoadStoreOptions(mRenderPassDesc);
++
++    if (renderPassChanged)
++    {
++        ContextMtl *contextMtl = mtl::GetImpl(context);
++        FramebufferMtl *currentDrawFramebuffer =
++            mtl::GetImpl(context->getState().getDrawFramebuffer());
++        if (currentDrawFramebuffer == this)
++        {
++            // End the encoder that still points at the released native texture
++            // before setupDraw starts the rebuilt pass.
++            contextMtl->onDrawFrameBufferChangedState(context, this, true);
++        }
++    }
++
++    return angle::Result::Continue;
++}
++
+ mtl::RenderCommandEncoder *FramebufferMtl::ensureRenderPassStarted(const gl::Context *context,
+                                                                    const mtl::RenderPassDesc &desc)
+ {
+     ContextMtl *contextMtl = mtl::GetImpl(context);
+
+     if (mBackbuffer)
+@@ -1350,12 +1435,28 @@
+         desc.sampleCount = std::max(desc.sampleCount, mStencilRenderTarget->getRenderSamples());
+     }
+     else
+     {
+         desc.stencilAttachment.reset();
+     }
++
++    // Keep the scalar snapshot alongside the descriptor.  A texture storage
++    // replacement updates the retained RenderTargetMtl record without causing
++    // the usual frontend framebuffer dirty bit; the draw-boundary refresh uses
++    // these values to detect that narrow transition.
++    for (size_t colorIndexGL = 0; colorIndexGL < mColorRenderTargets.size(); ++colorIndexGL)
++    {
++        mRenderPassColorGenerations[colorIndexGL] =
++            mColorRenderTargets[colorIndexGL]
++                ? mColorRenderTargets[colorIndexGL]->getGeneration()
++                : 0;
++    }
++    mRenderPassDepthGeneration =
++        mDepthRenderTarget ? mDepthRenderTarget->getGeneration() : 0;
++    mRenderPassStencilGeneration =
++        mStencilRenderTarget ? mStencilRenderTarget->getGeneration() : 0;
+
+     return angle::Result::Continue;
+ }
+
+ angle::Result FramebufferMtl::clearWithLoadOp(const gl::Context *context,
+                                               gl::DrawBufferMask clearColorBuffers,
+--- a/src/libANGLE/renderer/metal/RenderTargetMtl.h
++++ b/src/libANGLE/renderer/metal/RenderTargetMtl.h
+@@ -8,12 +8,14 @@
+ //
+
+ #ifndef LIBANGLE_RENDERER_METAL_RENDERTARGETMTL_H_
+ #define LIBANGLE_RENDERER_METAL_RENDERTARGETMTL_H_
+
+ #import <Metal/Metal.h>
++
++#include <cstdint>
+
+ #include "libANGLE/FramebufferAttachment.h"
+ #include "libANGLE/renderer/metal/mtl_format_utils.h"
+ #include "libANGLE/renderer/metal/mtl_resources.h"
+ #include "libANGLE/renderer/metal/mtl_state_cache.h"
+
+@@ -47,21 +49,27 @@
+     void reset();
+
+     mtl::TextureRef getTexture() const { return mTexture.lock(); }
+     mtl::TextureRef getImplicitMSTexture() const { return mImplicitMSTexture.lock(); }
+     const mtl::MipmapNativeLevel &getLevelIndex() const { return mLevelIndex; }
+     uint32_t getLayerIndex() const { return mLayerIndex; }
++    // Changes whenever the native storage or attachment view represented by this
++    // retained render-target record changes.  Framebuffers use this scalar to
++    // notice storage replacement without locking the weak texture reference on
++    // every draw.
++    uint64_t getGeneration() const { return mGeneration; }
+     uint32_t getRenderSamples() const;
+     const mtl::Format *getFormat() const { return mFormat; }
+
+     void toRenderPassAttachmentDesc(mtl::RenderPassAttachmentDesc *rpaDescOut) const;
+
+   private:
+     mtl::TextureWeakRef mTexture;
+     mtl::TextureWeakRef mImplicitMSTexture;
+     mtl::MipmapNativeLevel mLevelIndex = mtl::kZeroNativeMipLevel;
+     uint32_t mLayerIndex               = 0;
+     const mtl::Format *mFormat         = nullptr;
++    uint64_t mGeneration               = 0;
+ };
+ }  // namespace rx
+
+ #endif /* LIBANGLE_RENDERER_METAL_RENDERTARGETMTL_H */
+--- a/src/libANGLE/renderer/metal/RenderTargetMtl.mm
++++ b/src/libANGLE/renderer/metal/RenderTargetMtl.mm
+@@ -20,12 +20,17 @@
+                                      const mtl::TextureRef &newTexture,
+                                      const mtl::TextureRef &oldImplicit,
+                                      const mtl::TextureRef &newImplicit,
+                                      const mtl::MipmapNativeLevel &level,
+                                      uint32_t layer)
+ {
++    if (!meomeo_metal_probe::identityProbeEnabled())
++    {
++        return;
++    }
++
+     id<MTLTexture> oldNative = oldTexture != nullptr ? oldTexture->get() : nil;
+     id<MTLTexture> newNative = newTexture != nullptr ? newTexture->get() : nil;
+     uint64_t sequence = 0;
+     if (!meomeo_metal_probe::allowIdentityEvent(oldNative, newNative, 0, 0, &sequence))
+     {
+         return;
+@@ -65,14 +70,17 @@
+
+ RenderTargetMtl::RenderTargetMtl(RenderTargetMtl &&other)
+     : mTexture(std::move(other.mTexture)),
+       mImplicitMSTexture(std::move(other.mImplicitMSTexture)),
+       mLevelIndex(other.mLevelIndex),
+       mLayerIndex(other.mLayerIndex),
+-      mFormat(other.mFormat)
+-{}
++      mFormat(other.mFormat),
++      mGeneration(other.mGeneration)
++{
++    other.mGeneration = 0;
++}
+
+ void RenderTargetMtl::set(const mtl::TextureRef &texture,
+                           const mtl::MipmapNativeLevel &level,
+                           uint32_t layer,
+                           const mtl::Format &format)
+ {
+@@ -91,26 +99,29 @@
+                                     oldImplicitMSTexture, implicitMSTexture, level, layer);
+     mTexture           = texture;
+     mImplicitMSTexture = implicitMSTexture;
+     mLevelIndex        = level;
+     mLayerIndex        = layer;
+     mFormat            = &format;
++    ++mGeneration;
+ }
+
+ void RenderTargetMtl::setTexture(const mtl::TextureRef &texture)
+ {
+     const mtl::TextureRef oldTexture = mTexture.lock();
+     RecordIdentityRenderTargetEvent("render_target_set_texture", this, oldTexture, texture,
+                                     mImplicitMSTexture.lock(), mImplicitMSTexture.lock(),
+                                     mLevelIndex, mLayerIndex);
+     mTexture = texture;
++    ++mGeneration;
+ }
+
+ void RenderTargetMtl::setImplicitMSTexture(const mtl::TextureRef &implicitMSTexture)
+ {
+     mImplicitMSTexture = implicitMSTexture;
++    ++mGeneration;
+ }
+
+ void RenderTargetMtl::duplicateFrom(const RenderTargetMtl &src)
+ {
+     setWithImplicitMSTexture(src.getTexture(), src.getImplicitMSTexture(), src.getLevelIndex(),
+                              src.getLayerIndex(), *src.getFormat());
+@@ -124,12 +135,13 @@
+                                     oldImplicitMSTexture, nullptr, mLevelIndex, mLayerIndex);
+     mTexture.reset();
+     mImplicitMSTexture.reset();
+     mLevelIndex = mtl::kZeroNativeMipLevel;
+     mLayerIndex = 0;
+     mFormat     = nullptr;
++    ++mGeneration;
+ }
+
+ uint32_t RenderTargetMtl::getRenderSamples() const
+ {
+     mtl::TextureRef implicitMSTex = getImplicitMSTexture();
+     mtl::TextureRef tex           = getTexture();
+--- a/src/libANGLE/renderer/metal/TextureMtl.mm
++++ b/src/libANGLE/renderer/metal/TextureMtl.mm
+@@ -42,12 +42,17 @@
+                                 const mtl::TextureRef &newRef,
+                                 uint32_t knownWidth = 0,
+                                 uint32_t knownHeight = 0,
+                                 const RenderTargetMtl *oldTarget = nullptr,
+                                 const RenderTargetMtl *newTarget = nullptr)
+ {
++    if (!meomeo_metal_probe::identityProbeEnabled())
++    {
++        return;
++    }
++
+     id<MTLTexture> oldTexture = oldRef != nullptr ? oldRef->get() : nil;
+     id<MTLTexture> newTexture = newRef != nullptr ? newRef->get() : nil;
+     uint64_t sequence = 0;
+     if (!meomeo_metal_probe::allowIdentityEvent(oldTexture, newTexture, knownWidth, knownHeight,
+                                                 &sequence))
+     {

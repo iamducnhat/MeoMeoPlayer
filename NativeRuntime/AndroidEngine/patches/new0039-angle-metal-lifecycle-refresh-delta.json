@@ -1,0 +1,123 @@
+{
+  "schema": "meomeoplayer.angle-metal-lifecycle-refresh-0039-delta.v1",
+  "candidate": "new0039-angle-metal-lifecycle-refresh-20261022",
+  "release_id": "meomeo-final44-gpu0039-angle-metal-lifecycle-refresh-candidate-20261022",
+  "created_at_utc": "2026-10-22T13:43:14Z",
+  "status": "candidate_only_parent_runtime_pending",
+  "base": {
+    "candidate": "new0038r1-angle-metal-identity-lifecycle-observation-20261022",
+    "release_id": "meomeo-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-candidate-20261022",
+    "artifact_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "fe214b2f9f13c485a1dfd526447669edb1b3f92dde61068d45eee9a187303d19",
+    "manifest_sha256": "680f12d196729d64aaf3c8a11fcf5889845cf304651e3841569c12f292bdc03e",
+    "host_provenance_sha256": "a033e33f1829ba0fb50ce0a4f916a7faf02c930457fe4863c2ba117b7c22413d"
+  },
+  "derived": {
+    "artifact_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/package-final44-gpu0039-angle-metal-lifecycle-refresh-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "manifest_sha256": "88e7cdf247740131912e7f1761015943f98d82e75b3f743659e42fcb6b4d1e13",
+    "host_provenance_sha256": "5843ab3b461cd7518681eae6926dd9812be155c502ece52809b8040347f1ada9",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b"
+  },
+  "changed_paths": [
+    "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "provenance/host/managed-host-provenance.json",
+    "system.json"
+  ],
+  "source": {
+    "base_source_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/source/angle",
+    "derived_source_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/source/angle",
+    "git_head": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "patch": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/build-new0039-angle-metal-lifecycle-refresh.patch",
+      "sha256": "630da39fa8af08265624c21b5646ab3aa8d9d9b39ad3458d17a37110722515ae",
+      "size": 15057
+    },
+    "changed_files": [
+      {
+        "path": "src/libANGLE/renderer/metal/ContextMtl.mm",
+        "before_sha256": "3eb46ebb708b7a13f22f114b50cc2b51548bfa6e1c18dbb4f0321b50318f1d3f",
+        "before_size": 123071,
+        "after_sha256": "fc39743a58ea356cf1e1a6f3f149cdd5b4db3e212271e15cb51b75801b37cfa6",
+        "after_size": 123550
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/FrameBufferMtl.h",
+        "before_sha256": "22770a40f70962fb505796e3ac8eb8890940c5e51663f567aea403f7fbba73c3",
+        "before_size": 11701,
+        "after_sha256": "3762bc468cd71cf52f391bfe6be5736e301ffbb7f61e1f390c3a0691600481e4",
+        "after_size": 12282
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+        "before_sha256": "435545a30fdad08ee4b94bd9538db044b3352c3e5c221abc2f2659f32ffdd3a2",
+        "before_size": 77180,
+        "after_sha256": "5fd1528c155fcf84bc4c00a67f0c425342df6014fe8809fb57b799a1dff2d567",
+        "after_size": 81281
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/RenderTargetMtl.h",
+        "before_sha256": "671321b02009cfb57e728f4e32ef05d16f3643932055b01d6dbb98065e30ff81",
+        "before_size": 2532,
+        "after_sha256": "88c6b0f2528882b2f76c0eee5929bfbed1c3d2a26ff8091568aec1d1df941f21",
+        "after_size": 2915
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/RenderTargetMtl.mm",
+        "before_sha256": "07e3839ed1b4471882429020b0e9534132c48e0354e3e4d85309f3891774ddaa",
+        "before_size": 6062,
+        "after_sha256": "cdaa279a2eb192f31d6e51f2797e6540051987d75e9ed550cc4abf6b5bd7a958",
+        "after_size": 6286
+      },
+      {
+        "path": "src/libANGLE/renderer/metal/TextureMtl.mm",
+        "before_sha256": "a7d9125348af0fcd483fa5a11e0d36eaa71766a6d235c22e1e85d175c8d8f162",
+        "before_size": 105331,
+        "after_sha256": "32595a674112870bf2382944eb4fa42a45c534a524f36951e0ea6c18deb2c7de",
+        "after_size": 105413
+      }
+    ],
+    "repair": "At setupDraw, compare retained RenderTargetMtl generation scalars against the render-pass snapshots. On a mismatch, update the changed retained targets, rebuild the existing pass descriptor, and invoke the normal framebuffer-change path only when the descriptor changed; this removes the observed old-draw-view/new-read-view split after storage replacement.",
+    "diagnostic_safety": "Inherited identity callbacks remain opt-in and return before weak references, Metal properties, or framebuffer metadata when disabled."
+  },
+  "policy": {
+    "angle_glesv2_only_runtime_artifact_changed": true,
+    "host_gpu_required": true,
+    "software_rendering_fallback": false,
+    "guest_preserved": true,
+    "default_diagnostic_enabled": false,
+    "production_cpu_copy": false,
+    "readback_added": false,
+    "gl_finish_or_wait_added": false,
+    "installation_performed": false,
+    "production_rollout_accepted": false
+  },
+  "fixture": {
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022",
+    "fixture_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/gpu0039-angle-metal-lifecycle-refresh-fixture-receipt.json",
+      "sha256": "432bcd156da4fac2b4957692708a977c8d33c1f3e7d59db5a2a4b24727837257",
+      "size": 17399
+    },
+    "parent_handoff": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/gpu0039-parent-handoff.json",
+      "sha256": "ee5caf52ac19f450c21d07abbe517f1c6ca317f01094cffdcb74f40a363261eb",
+      "size": 2917
+    },
+    "display_name": "MeoMeo Shader QA 39",
+    "instance_id": "DF3D5C54-8275-4110-8C5D-D7F131F3C866",
+    "requested_data_disk_gb": 6,
+    "launch_attempted_by_subtask": false,
+    "runtime_result": "pending parent-owned QA"
+  },
+  "build_receipt": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/build-new0039-angle-metal-lifecycle-refresh-build-receipt.json",
+    "sha256": "dd1995e0c1e2a7534fc0481ac7e5f58d2853b9d314bdb5733613504b83ab6b27",
+    "size": 17735
+  },
+  "limitations": [
+    "This delta does not claim the pending runtime radius-51 result.",
+    "A production rollout requires parent runtime evidence on the sealed fixture."
+  ]
+}
