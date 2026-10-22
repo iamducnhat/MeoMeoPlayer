@@ -1,0 +1,638 @@
+{
+  "schema": "meomeoplayer.final-b629-root-store-acceptance-runtime-verdict.v1",
+  "fixture": {
+    "display_name": "MeoMeo Final b629 GPU0039",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+    "graphics": "host",
+    "root_enabled": true,
+    "angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "gfxstream_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "fixture_receipt": {
+      "role": "sealed fixture receipt",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-gpu0039-fixture-receipt.json",
+      "bytes": 8076,
+      "sha256": "1b745484fa40bb3f9ee3c464845d1834f7b9d7277a8535cd5692fa5ed5ec3756"
+    },
+    "parent_handoff": {
+      "role": "parent handoff",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-parent-handoff.json",
+      "bytes": 5757,
+      "sha256": "7501090c6ac1433bec755796884e85a44b57f8771a70d2306bf472772a9aa156"
+    }
+  },
+  "generated_at_utc": "2026-10-22T14:14:20.131423Z",
+  "scope": {
+    "root": "ordinary app-facing su through the real MeoMeoRoot consent manager",
+    "memory": "fixed own 32-byte native canary read through the same app-facing su connection after consent",
+    "store": "com.android.vending sign-in surface visibility in the same guest boot",
+    "excluded": [
+      "Google account login",
+      "Store download/install",
+      "Play Integrity request/verdict",
+      "arbitrary third-party process memory read"
+    ]
+  },
+  "session": {
+    "device_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "epoch": "365213FC-F9FD-482B-84E3-BC2645EC945A",
+    "adb_serial": "emulator-5554",
+    "adb_server_port": 5041,
+    "console_port": 5554,
+    "grpc_port": 8554,
+    "engine_process_id": 46096,
+    "surface_service_name": "dev.meomeoplayer.surface.netsim-a35a4124-4397-43de-af7a-a1bde2663823",
+    "same_engine_identity_across_phases": true,
+    "boot_before_reboot": "8d00c4ca-b700-47e0-9df6-46e802ab0ad1",
+    "boot_after_reboot": "503633d8-128d-426d-a222-c150de2aa5d8"
+  },
+  "phases": {
+    "wrong_probe_partial": {
+      "result": "partial_wrong_probe_artifact",
+      "boot_id": "8d00c4ca-b700-47e0-9df6-46e802ab0ad1",
+      "probe_apk": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/MeoMeoRootProbe-consent.apk",
+      "probe_apk_sha256": "d134cfccc8b86bf0dac472a977fc1554dfe52ccaf8c38c94aa2b1c0e27521d9e",
+      "observed": {
+        "play_store_sign_in_visible": true,
+        "native_allow_once_dialog_seen_and_tapped_from_XML": true,
+        "app_facing_su_uid": 0,
+        "su_exit": 0
+      },
+      "limitation": "This older consent-only APK contains no native canary library and ignores the own-canary extra. The runner stopped on missing memory_target_self. No memory-read result is claimed. The owned probe was uninstalled in finally and Home restored.",
+      "corrected_probe": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/RootProbe/MeoMeoRootProbe-own-canary-20261022.apk",
+      "evidence": [
+        {
+          "role": "wrong-probe report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance/acceptance-report.json",
+          "bytes": 1601,
+          "sha256": "798bc562b0cb604b20d1a6681f4211f78d057b13b26b97e7e0d8b92a39335a6e"
+        },
+        {
+          "role": "wrong-probe clarification",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance/wrong-probe-clarification.json",
+          "bytes": 939,
+          "sha256": "8972362d2a15a0ef4d53b778c16b7361a3d88412ce5981327c39c2d3c290e5c3"
+        },
+        {
+          "role": "early screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance/allow-once-prompt.png",
+          "bytes": 45761,
+          "sha256": "05488908051f7460ccc83848a61197079048c147270df37306085e4756582f2b",
+          "note": "Early capture before XML wait; retained for hash/provenance only and not used as consent-dialog proof.",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        }
+      ]
+    },
+    "corrected_same_boot": {
+      "result": "pass_for_root_and_own_canary",
+      "boot_id": "8d00c4ca-b700-47e0-9df6-46e802ab0ad1",
+      "allow_once": {
+        "nonce": "allow-once-cb59f26f116e4c0883901cc602db8a4f",
+        "package": "dev.meomeoplayer.rootprobe",
+        "caller_uid": 10151,
+        "caller_context": "u:r:untrusted_app:s0:c151,c256,c512,c768",
+        "status": "root",
+        "decision": "Allow once",
+        "su_exit": 0,
+        "su_uid": 0,
+        "su_output": "uid=0;canary=matched",
+        "memory_mode": "own-canary",
+        "memory_status": "complete",
+        "memory_read_via": "app-facing-su",
+        "memory_target_self": true,
+        "memory_bytes": 32,
+        "memory_native_intact": true,
+        "memory_marker_match": true,
+        "memory_marker_sha256": "a739ffb248f1510abb33d8472b5f73d5f82403ce1beba6711d47368d9aa56ae5",
+        "memory_timed_out": false,
+        "boot_id": "8d00c4ca-b700-47e0-9df6-46e802ab0ad1"
+      },
+      "deny_after_once": {
+        "nonce": "deny-after-once-87881fa8f8ab41a5ae8f1edb222e00b1",
+        "package": "dev.meomeoplayer.rootprobe",
+        "caller_uid": 10151,
+        "caller_context": "u:r:untrusted_app:s0:c151,c256,c512,c768",
+        "status": "denied",
+        "decision": "Deny",
+        "su_exit": 125,
+        "su_uid": null,
+        "su_output": "root access was denied by the MeoMeoRoot manager\n",
+        "memory_mode": "own-canary",
+        "memory_status": "not_attempted",
+        "memory_read_via": "app-facing-su",
+        "memory_target_self": true,
+        "memory_bytes": 32,
+        "memory_native_intact": true,
+        "memory_marker_match": false,
+        "memory_marker_sha256": "a739ffb248f1510abb33d8472b5f73d5f82403ce1beba6711d47368d9aa56ae5",
+        "memory_timed_out": false,
+        "boot_id": "8d00c4ca-b700-47e0-9df6-46e802ab0ad1"
+      },
+      "store": {
+        "component": "com.android.vending/.AssetBrowserActivity",
+        "sign_in_visible_before": true,
+        "sign_in_visible_after": true,
+        "signed_in": false
+      },
+      "evidence": [
+        {
+          "role": "corrected own-canary report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/acceptance-report.json",
+          "bytes": 3440,
+          "sha256": "b28b1d39fd3ad9330e360d76a1f38a652f3e2175ad3b2843dba0b818422d1c4b"
+        },
+        {
+          "role": "Allow once own-canary logcat",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/allow-once-logcat.txt",
+          "bytes": 1129,
+          "sha256": "5860026eac2458ab7c1af78611f40c410b8b9d3920349167d3c026acddb31016"
+        },
+        {
+          "role": "Deny logcat",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/deny-after-once-logcat.txt",
+          "bytes": 1991,
+          "sha256": "2bd3f7b5687d9c04f1212cee17590a5d30ed9bd0e1926697f85638018f047986"
+        },
+        {
+          "role": "Allow once result UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/allow-once-result.xml",
+          "bytes": 2620,
+          "sha256": "338a53c39f731eb85889883c7b774f139872705de0ce56154f9241043f771313"
+        },
+        {
+          "role": "Deny result UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/deny-after-once-result.xml",
+          "bytes": 2641,
+          "sha256": "3bed9c7634ba5f6d224dfe716d0c8c33a9e79c9889b0d2cad667e87d07a2e3db"
+        },
+        {
+          "role": "root service before manager",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/root-service-before-manager.txt",
+          "bytes": 2325,
+          "sha256": "f70f3f85608ca24e95650eb96bb1d665a4871677f87e1d77fc918d5949a5ad69"
+        },
+        {
+          "role": "delayed watcher service",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/root-service-delayed.txt",
+          "bytes": 2327,
+          "sha256": "6b42c5825057b5300c6cae304d6a6ed785534bdfd42e3a4f7e8070a14fa11ff9"
+        },
+        {
+          "role": "boot log",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/root-boot-log.txt",
+          "bytes": 4559,
+          "sha256": "620803cf598136ff3e88ec401d927111307eba381cc20cfc1d0e9019a20d901f"
+        },
+        {
+          "role": "early consent screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/allow-once-prompt.png",
+          "bytes": 45438,
+          "sha256": "9fee22ef10872554b0692499b2738026ad1318046d141f66bb42a6a6cdac1d6e",
+          "note": "Early capture before XML wait; retained for hash/provenance only and not used as consent-dialog proof.",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "Allow once result screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/allow-once-result.png",
+          "bytes": 60116,
+          "sha256": "c8b8c0fbacba9a500f6de0698c58433884decb2f1316e3e18197f1c89f3c33ac",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "early deny screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/deny-after-once-prompt.png",
+          "bytes": 20923,
+          "sha256": "9ba13cbd5fb46b95ca849a2975df7ce16ece4c10216a2266132717dcc7ec892a",
+          "note": "Early capture before XML wait; retained for hash/provenance only and not used as consent-dialog proof.",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "Deny result screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/deny-after-once-result.png",
+          "bytes": 61695,
+          "sha256": "52cab596cb3084d17d1c783510e9ad83a082d19c97a8676cbca5c1e6e7e681d0",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "same-boot Store screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/store-after.png",
+          "bytes": 32817,
+          "sha256": "029c4ed8452c2ee2d70ea98ae5db95a300e82f2c36c6a0a85acc89f4da9ead6c",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "same-boot Store UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/store-after.xml",
+          "bytes": 5537,
+          "sha256": "ae503ec07fd4cea73139ab8e4da50558adbdfdbe7a58aba22e616342121a11fd"
+        }
+      ]
+    },
+    "reboot_readiness": {
+      "immediate_boot_completed_service_query": {
+        "result": "empty",
+        "evidence": {
+          "role": "immediate post-reboot service query",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/root-service-after-android-only-reboot.txt",
+          "bytes": 66,
+          "sha256": "e9990d2b9ce9e862271712ca1ecd0c280ac8cd7a2fd48fc18fb69623521c33b0"
+        }
+      },
+      "delayed_watcher": {
+        "result": "RootConsentService observed before manager interaction",
+        "component": "dev.meomeoplayer.root/.RootConsentService",
+        "evidence": {
+          "role": "delayed watcher service query",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/root-service-delayed.txt",
+          "bytes": 2327,
+          "sha256": "6b42c5825057b5300c6cae304d6a6ed785534bdfd42e3a4f7e8070a14fa11ff9"
+        }
+      },
+      "post_reboot_before_manager": {
+        "result": "RootConsentService observed before manager interaction",
+        "component": "dev.meomeoplayer.root/.RootConsentService",
+        "evidence": {
+          "role": "post-reboot service before manager query",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/root-service-before-manager.txt",
+          "bytes": 2333,
+          "sha256": "d470b8ee7ef3ccc92a9907030359f8f1b54b275dae4bf2a4d91ec84809a2f229"
+        }
+      },
+      "readiness_note": "Immediate boot_completed query in prior phase was empty; later query observed foreground watcher before Root Manager was opened."
+    },
+    "post_reboot_same_boot": {
+      "result": "pass_for_root_and_own_canary",
+      "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8",
+      "allow_once": {
+        "nonce": "allow-after-reboot-4a2ddd4068474bb8a0f75fb6abbba783",
+        "package": "dev.meomeoplayer.rootprobe",
+        "caller_uid": 10150,
+        "caller_context": "u:r:untrusted_app:s0:c150,c256,c512,c768",
+        "status": "root",
+        "decision": "Allow once",
+        "su_exit": 0,
+        "su_uid": 0,
+        "su_output": "uid=0;canary=matched",
+        "memory_mode": "own-canary",
+        "memory_status": "complete",
+        "memory_read_via": "app-facing-su",
+        "memory_target_self": true,
+        "memory_bytes": 32,
+        "memory_native_intact": true,
+        "memory_marker_match": true,
+        "memory_marker_sha256": "a739ffb248f1510abb33d8472b5f73d5f82403ce1beba6711d47368d9aa56ae5",
+        "memory_timed_out": false,
+        "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8"
+      },
+      "store": {
+        "component": "com.android.vending/.AssetBrowserActivity",
+        "sign_in_visible": true,
+        "signed_in": false
+      },
+      "evidence": [
+        {
+          "role": "post-reboot report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/acceptance-report.json",
+          "bytes": 2402,
+          "sha256": "cca43e0c211132a2d23d8fb1ccae77623334a13fdbb136f080a92a67da63ac56"
+        },
+        {
+          "role": "post-reboot Allow once logcat",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/allow-after-reboot-logcat.txt",
+          "bytes": 785,
+          "sha256": "83cc0f96195fff9e81b9727fca37951894c10f25871a813cbf0c4ce88eb273ee"
+        },
+        {
+          "role": "post-reboot result UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/allow-after-reboot-result.xml",
+          "bytes": 2628,
+          "sha256": "a0dac6f8aa8a882b02a45029f82782db7ad24741ef045d4428a70c481f05e059"
+        },
+        {
+          "role": "post-reboot service before manager",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/root-service-before-manager.txt",
+          "bytes": 2333,
+          "sha256": "d470b8ee7ef3ccc92a9907030359f8f1b54b275dae4bf2a4d91ec84809a2f229"
+        },
+        {
+          "role": "early post-reboot screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/allow-after-reboot-prompt.png",
+          "bytes": 37637,
+          "sha256": "2de2ef54914ed17d59ef868ee4816664913b890c87e67f0a40045a715d4e12a6",
+          "note": "Early capture before XML wait; retained for hash/provenance only and not used as consent-dialog proof.",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "post-reboot result screenshot artifact",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/allow-after-reboot-result.png",
+          "bytes": 59594,
+          "sha256": "58dd64d74e315ec2ce99342853dbe41c2072272d5375e4c729275f6d5e28c095",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "post-reboot Store screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/store-after-reboot.png",
+          "bytes": 32513,
+          "sha256": "23c244f5290c4dd5d374130a183b915261f8722386641560929a3b3667f207f7",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "post-reboot Store UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/store-after-reboot.xml",
+          "bytes": 5537,
+          "sha256": "ae503ec07fd4cea73139ab8e4da50558adbdfdbe7a58aba22e616342121a11fd"
+        },
+        {
+          "role": "post-reboot host window capture",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/actual-window-post-reboot.jpeg",
+          "bytes": 82060,
+          "sha256": "596f1303e0c9c6b62aedcae4f8c63eed9dc6eef249a90de0ca51f725ae0be883",
+          "format": "JPEG",
+          "width": 2064,
+          "height": 1338
+        },
+        {
+          "role": "raised host window capture",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/actual-window-raised.jpeg",
+          "bytes": 82060,
+          "sha256": "596f1303e0c9c6b62aedcae4f8c63eed9dc6eef249a90de0ca51f725ae0be883",
+          "format": "JPEG",
+          "width": 2064,
+          "height": 1338
+        }
+      ]
+    },
+    "visual_recheck": {
+      "result": "pass_with_actual_dialog_and_store_screenshots",
+      "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8",
+      "allow_once": {
+        "nonce": "allow-visual-recheck-cea6f991e3a34b098b26c10d610d9344",
+        "package": "dev.meomeoplayer.rootprobe",
+        "caller_uid": 10151,
+        "caller_context": "u:r:untrusted_app:s0:c151,c256,c512,c768",
+        "status": "root",
+        "decision": "Allow once",
+        "su_exit": 0,
+        "su_uid": 0,
+        "su_output": "uid=0;canary=matched",
+        "memory_mode": "own-canary",
+        "memory_status": "complete",
+        "memory_read_via": "app-facing-su",
+        "memory_target_self": true,
+        "memory_bytes": 32,
+        "memory_native_intact": true,
+        "memory_marker_match": true,
+        "memory_marker_sha256": "a739ffb248f1510abb33d8472b5f73d5f82403ce1beba6711d47368d9aa56ae5",
+        "memory_timed_out": false,
+        "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8"
+      },
+      "deny_after_once": {
+        "nonce": "deny-visual-recheck-3efd9151452e4f9cb5cbf3d6097d5533",
+        "package": "dev.meomeoplayer.rootprobe",
+        "caller_uid": 10151,
+        "caller_context": "u:r:untrusted_app:s0:c151,c256,c512,c768",
+        "status": "denied",
+        "decision": "Deny",
+        "su_exit": 125,
+        "su_uid": null,
+        "su_output": "root access was denied by the MeoMeoRoot manager\n",
+        "memory_mode": "own-canary",
+        "memory_status": "not_attempted",
+        "memory_read_via": "app-facing-su",
+        "memory_target_self": true,
+        "memory_bytes": 32,
+        "memory_native_intact": true,
+        "memory_marker_match": false,
+        "memory_marker_sha256": "a739ffb248f1510abb33d8472b5f73d5f82403ce1beba6711d47368d9aa56ae5",
+        "memory_timed_out": false,
+        "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8"
+      },
+      "store": {
+        "component": "com.android.vending/.AssetBrowserActivity",
+        "sign_in_visible": true,
+        "boot_id": "503633d8-128d-426d-a222-c150de2aa5d8",
+        "signed_in": false
+      },
+      "visual_observation": "Parent viewed the consent prompt PNG as the full native Root access request dialog and the Store PNG as the sign-in surface.",
+      "evidence": [
+        {
+          "role": "visual recheck report",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/acceptance-report.json",
+          "bytes": 3488,
+          "sha256": "47e2ee0da0eedc31424e327a89638b5b1b2e36b263b60dc3ab86761ea35c76a0"
+        },
+        {
+          "role": "actual Allow once consent UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/allow-visual-recheck-prompt.xml",
+          "bytes": 8798,
+          "sha256": "d2fd201aee799685ebdeff4d6896bf2167a54f427101c00b2bd19146e25ab186"
+        },
+        {
+          "role": "actual Allow once result UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/allow-visual-recheck-result.xml",
+          "bytes": 2630,
+          "sha256": "9f400ee6368ce1be26cadd9659ff5ff1115bde95bffe364d4e2aa0c9f7642375"
+        },
+        {
+          "role": "actual Deny consent UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/deny-visual-recheck-prompt.xml",
+          "bytes": 8798,
+          "sha256": "d2fd201aee799685ebdeff4d6896bf2167a54f427101c00b2bd19146e25ab186"
+        },
+        {
+          "role": "actual Deny result UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/deny-visual-recheck-result.xml",
+          "bytes": 2645,
+          "sha256": "5ff1977621f7d4e6001d7a45fcbc6c6cf4582dbac6b05c31d2b4e991caa4c59f"
+        },
+        {
+          "role": "visual recheck Allow logcat",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/allow-visual-recheck-logcat.txt",
+          "bytes": 1544,
+          "sha256": "0ec8e526339f182856468e683b3effbd29a9680563771418dd21d7a71a0d06ab"
+        },
+        {
+          "role": "visual recheck Deny logcat",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/deny-visual-recheck-logcat.txt",
+          "bytes": 2410,
+          "sha256": "aa2d708a7199a7ba0421355441005882374ec034b3198ce2c7bde88604d4a332"
+        },
+        {
+          "role": "actual Allow once consent prompt screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/allow-visual-recheck-prompt.png",
+          "bytes": 81965,
+          "sha256": "7a5d34d89122bdf0493b24b0643d3cbe3713a321e37585cbfc4d56a92d2d6f73",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "Allow once result screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/allow-visual-recheck-result.png",
+          "bytes": 60943,
+          "sha256": "86e6fee5df1679b902fb527722f46d5eaf5d005cb0f0b6d14172d07534d18a43",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "actual Deny consent prompt screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/deny-visual-recheck-prompt.png",
+          "bytes": 82021,
+          "sha256": "45388c6ea395c1b11e40c37b8f29cbe65e60c71605e392427f250d657709722c",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "Deny result screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/deny-visual-recheck-result.png",
+          "bytes": 63647,
+          "sha256": "a7a90bd1f8392b0669add3e544234ff8b87ad5de2b18993f6f7b6fc98ea51400",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "actual Store sign-in screenshot",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/store-visual-recheck.png",
+          "bytes": 32570,
+          "sha256": "1e510ce7906904a59a78258ee21b4d3e59528f9041ebd3933236fe4be7098c8f",
+          "format": "PNG",
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "role": "Store sign-in UI hierarchy",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/store-visual-recheck.xml",
+          "bytes": 5537,
+          "sha256": "ae503ec07fd4cea73139ab8e4da50558adbdfdbe7a58aba22e616342121a11fd"
+        },
+        {
+          "role": "visual recheck service before manager",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/root-service-before-manager.txt",
+          "bytes": 2327,
+          "sha256": "2e06c32074963ce52c3e1643295d0fffe1665a9c9026f886bda63b6b0b8b5b60"
+        }
+      ]
+    }
+  },
+  "root_verdict": {
+    "initial_wrong_probe": "partial_only",
+    "allow_once_root": true,
+    "allow_once_own_canary_memory": true,
+    "memory_bytes": 32,
+    "memory_marker_match": true,
+    "deny_after_once": true,
+    "deny_memory_not_attempted": true,
+    "post_reboot_allow_once_root": true,
+    "post_reboot_own_canary_memory": true,
+    "visual_recheck_allow_once_root": true,
+    "visual_recheck_own_canary_memory": true,
+    "visual_recheck_deny_after_once": true,
+    "overall": "pass_for_bounded_ordinary_app_consent_and_own_canary_cases"
+  },
+  "play_store_verdict": {
+    "package": "com.android.vending",
+    "resolved_component": "com.android.vending/.AssetBrowserActivity",
+    "sign_in_surface_visible_same_boot": true,
+    "signed_in": false,
+    "download_performed": false,
+    "play_integrity_requested": false,
+    "overall": "surface_visible_only; account_and_service_acceptance_unverified",
+    "evidence": [
+      {
+        "role": "Store start same boot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/store-before-start.txt",
+        "bytes": 243,
+        "sha256": "9fe79d81698656f99b4ed5d89a69c036ff5aa81c0edbf705caf035c8dd090e57"
+      },
+      {
+        "role": "Store start after root",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-acceptance-own-canary/store-after-start.txt",
+        "bytes": 241,
+        "sha256": "b8ee4ca772533d9931a27997f58e5ce165a58f95a5f1647c5d5e2b93c7efb116"
+      },
+      {
+        "role": "Store start after reboot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-post-reboot-resume/store-after-reboot-start.txt",
+        "bytes": 243,
+        "sha256": "66d018ae339e1599ab54a8b90d693459a3795a478ec4f7bfaf07c710ff329eaa"
+      },
+      {
+        "role": "Store start visual recheck",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/store-visual-recheck-start.txt",
+        "bytes": 243,
+        "sha256": "bed2749850303773776411820c35e5400204b76283a19836b3af4ce364bd21b6"
+      },
+      {
+        "role": "Store resolved activity",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/store-visual-recheck-resolve.txt",
+        "bytes": 117,
+        "sha256": "34f472fed46cded8b90643f308d3db644506b4e809c241af7cdc37f17109477c"
+      },
+      {
+        "role": "Store sign-in hierarchy",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-root-store-consent-visual-recheck/store-visual-recheck.xml",
+        "bytes": 5537,
+        "sha256": "ae503ec07fd4cea73139ab8e4da50558adbdfdbe7a58aba22e616342121a11fd"
+      }
+    ]
+  },
+  "acceptance_boundaries": {
+    "accepted": [
+      "Allow once is reachable for an ordinary untrusted app",
+      "Allow once returns UID 0 through app-facing su",
+      "fixed own-canary 32-byte read passes after Allow once",
+      "Deny returns denial and skips the memory read",
+      "delayed watcher is observed before Root Manager interaction",
+      "Store sign-in surface launches in the same guest boot",
+      "actual native consent and Store screenshots were rechecked after XML wait"
+    ],
+    "not_claimed": [
+      "wrong APK memory result",
+      "Google account login",
+      "Store download/install",
+      "Play Integrity verdict",
+      "arbitrary third-party memory read"
+    ]
+  },
+  "source_contract_evidence": [
+    {
+      "role": "RootProbe contract",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/GuestTools/RootProbe/README.md",
+      "bytes": 11204,
+      "sha256": "ce5cbf1e33d13d7f7b0c70ed57afcb18605b63711fb95dc93dc13c267533a319"
+    },
+    {
+      "role": "MeoMeoRoot contract",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/GuestTools/MeoMeoRoot/README.md",
+      "bytes": 2823,
+      "sha256": "dfff3b6c3f94463bbc205466c19594687215913a1c273138fa3fa8456d49799f"
+    },
+    {
+      "role": "Play Store runtime boundary",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Documentation/PlayStoreBringup.md",
+      "bytes": 7435,
+      "sha256": "22f22fb71ba97f74278ccda720fa123a838322ebbd6d158372ffc3285639f724"
+    }
+  ]
+}
