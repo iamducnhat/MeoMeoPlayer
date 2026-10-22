@@ -297,7 +297,9 @@ final class AppModel: ObservableObject {
                 if hasVerifiedManagedBinding {
                     progress[id] = "Verifying physical Android navigation…"
                     do {
-                        let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
+                        let result = try await GuestPhysicalNavigationPolicy().applyWithSystemAccess(
+                            to: client, instanceID: id
+                        )
                         if result.usersChanged.isEmpty {
                             log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
                         } else {
@@ -1555,7 +1557,13 @@ final class AppModel: ObservableObject {
                     throw ADBClientError.sessionChanged
                 }
                 do {
-                    let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
+                    // The managed guest restricts this hardware property to
+                    // privileged callers. Startup already requires root ADB
+                    // for its system setup below; establish that authority
+                    // before verifying navigation, without changing app grants.
+                    let result = try await GuestPhysicalNavigationPolicy().applyWithSystemAccess(
+                        to: client, instanceID: id, restoringADBIdentity: false
+                    )
                     if result.usersChanged.isEmpty {
                         self.log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
                     } else {
