@@ -403,6 +403,9 @@ GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
 ROOT_MANAGER_SRC="${OVERLAY_SRC}/MeoMeoRoot/RootManager"
+QUICKSTEP_NAVIGATION_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-quickstep-hidden-navigation.py"
+QUICKSTEP_NAVIGATION_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-hidden-navigation.patch"
+QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256="bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -420,6 +423,12 @@ GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2="15152d032e682feddbbac103cc824fe8e619af3fc6
 [[ -f "${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h" ]] || die "missing root protocol: ${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h"
 [[ -f "${ROOT_MANAGER_SRC}/AndroidManifest.xml" ]] || die "missing root manager manifest: ${ROOT_MANAGER_SRC}/AndroidManifest.xml"
 [[ -f "$SAFETY_CENTER_PATCH_SCRIPT" && ! -L "$SAFETY_CENTER_PATCH_SCRIPT" ]] || die "missing guest Safety Center patch helper: ${SAFETY_CENTER_PATCH_SCRIPT}"
+[[ -f "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" && ! -L "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" ]] || die "missing Quickstep navigation patch helper: ${QUICKSTEP_NAVIGATION_PATCH_SCRIPT}"
+[[ -f "$QUICKSTEP_NAVIGATION_PATCH" && ! -L "$QUICKSTEP_NAVIGATION_PATCH" ]] || die "missing Quickstep navigation source patch: ${QUICKSTEP_NAVIGATION_PATCH}"
+QUICKSTEP_NAVIGATION_PATCH_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH" | awk '{print $1}')"
+[[ "$QUICKSTEP_NAVIGATION_PATCH_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256" ]] || die "Quickstep navigation patch hash changed: ${QUICKSTEP_NAVIGATION_PATCH_SHA256}"
+QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep navigation patch helper"
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
@@ -451,6 +460,20 @@ if ((NO_SYNC == 0)); then
     log "syncing only the pinned manifest at bounded source-sync parallelism ${SYNC_JOBS} (build parallelism ${JOBS})"
     repo sync -c --no-clone-bundle --no-tags -j"$SYNC_JOBS"
 fi
+
+# Keep Quickstep's bottom-edge InputMonitor out of the physical-navigation
+# product. The helper validates the exact Launcher3 r4 revision and source
+# hashes, applies the patch with --fuzz=0, and is idempotent on a resumed
+# build. It runs after repo sync and before any Ninja target.
+QUICKSTEP_NAVIGATION_PATCH_REPORT="${PWD}/.meomeoplayer-quickstep-hidden-navigation-patch.json"
+log "applying the pinned Quickstep hidden-navigation source guard"
+python3 "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" \
+    --aosp-root "$PWD" \
+    --report "$QUICKSTEP_NAVIGATION_PATCH_REPORT" \
+    >/dev/null
+[[ -s "$QUICKSTEP_NAVIGATION_PATCH_REPORT" ]] || die "Quickstep navigation patch helper returned without a receipt: ${QUICKSTEP_NAVIGATION_PATCH_REPORT}"
+QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_REPORT" | awk '{print $1}')"
+[[ "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep navigation patch receipt"
 
 # Keep the Safety Center registration in the pinned AOSP module source. The
 # helper only accepts the exact Android 16 r4 raw-v36 config and strings, and
@@ -849,6 +872,13 @@ cp -- "$SAFETY_CENTER_PATCH_REPORT" "$SAFETY_CENTER_PATCH_EXPORT"
 SAFETY_CENTER_PATCH_EXPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_EXPORT_SHA256" == "$SAFETY_CENTER_PATCH_REPORT_SHA256" ]] || die "Safety Center patch export receipt does not match the checkout receipt"
 
+QUICKSTEP_NAVIGATION_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-quickstep-hidden-navigation-patch.json"
+[[ -f "$QUICKSTEP_NAVIGATION_PATCH_REPORT" && ! -L "$QUICKSTEP_NAVIGATION_PATCH_REPORT" ]] || die "Quickstep navigation patch receipt is missing or a symlink: ${QUICKSTEP_NAVIGATION_PATCH_REPORT}"
+[[ ! -L "$QUICKSTEP_NAVIGATION_PATCH_EXPORT" ]] || die "refusing a symlink at the Quickstep navigation patch export path: ${QUICKSTEP_NAVIGATION_PATCH_EXPORT}"
+cp -- "$QUICKSTEP_NAVIGATION_PATCH_REPORT" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
+QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" ]] || die "Quickstep navigation patch export receipt does not match the checkout receipt"
+
 if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
     [[ -f "$GFXSTREAM_BIND_SYNC_REPORT" && ! -L "$GFXSTREAM_BIND_SYNC_REPORT" ]] || die "gfxstream ColorBuffer patch receipt is missing or a symlink: ${GFXSTREAM_BIND_SYNC_REPORT}"
@@ -975,9 +1005,14 @@ hash_tree() {
     printf 'guest-home %s  %s\n' "$(hash_tree "$GUEST_HOME_SRC")" "$GUEST_HOME_SRC"
     printf 'guest-root %s  %s\n' "$(hash_tree "$GUEST_ROOT_SRC")" "$GUEST_ROOT_SRC"
     printf 'systemui %s  %s\n' "$(hash_tree "${REPO_ROOT}/GuestOS/systemui")" "${REPO_ROOT}/GuestOS/systemui"
+    printf 'navigation %s  %s\n' "$(hash_tree "${REPO_ROOT}/GuestOS/navigation")" "${REPO_ROOT}/GuestOS/navigation"
     printf 'safety-center-patch-script %s  %s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" "$SAFETY_CENTER_PATCH_SCRIPT"
     printf 'safety-center-patch-report %s  %s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256" "$SAFETY_CENTER_PATCH_REPORT"
     printf 'safety-center-patch-report-export %s  %s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256" "$SAFETY_CENTER_PATCH_EXPORT"
+    printf 'quickstep-navigation-patch-script %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT"
+    printf 'quickstep-navigation-patch %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SHA256" "$QUICKSTEP_NAVIGATION_PATCH"
+    printf 'quickstep-navigation-patch-report %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_REPORT"
+    printf 'quickstep-navigation-patch-report-export %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
@@ -996,6 +1031,7 @@ done) > "$EMULATOR_INPUT_HASHES"
 : > "$ARTIFACT_HASHES"
 for artifact in \
     meomeoplayer-safety-center-patch.json \
+    meomeoplayer-quickstep-hidden-navigation-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     boot.img \
     ramdisk.img \
@@ -1036,6 +1072,14 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'safety_center_patch_report_sha256=%s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256"
     printf 'safety_center_patch_report_export=%s\n' "$SAFETY_CENTER_PATCH_EXPORT"
     printf 'safety_center_patch_report_export_sha256=%s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256"
+    printf 'quickstep_navigation_patch_script=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT"
+    printf 'quickstep_navigation_patch_script_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256"
+    printf 'quickstep_navigation_patch=%s\n' "$QUICKSTEP_NAVIGATION_PATCH"
+    printf 'quickstep_navigation_patch_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_SHA256"
+    printf 'quickstep_navigation_patch_report=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT"
+    printf 'quickstep_navigation_patch_report_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256"
+    printf 'quickstep_navigation_patch_report_export=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
+    printf 'quickstep_navigation_patch_report_export_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256"
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
     printf 'gfxstream_bind_sync_patch=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH"
