@@ -758,6 +758,215 @@ def visible_nodes(
     return matches
 
 
+def _is_quick_settings_scroll_container(element: ET.Element) -> bool:
+    """Recognize only the SystemUI QS overflow container.
+
+    A generic ``scrollable=true`` node is not sufficient evidence here.  The
+    shade also exposes scrollable-looking pager and notification nodes, and a
+    broad match could send an input gesture to the wrong surface.  The
+    resource id is the AOSP ``expanded_qs_scroll_view`` contract; the class
+    suffix covers the corresponding ``NonInterceptingScrollView`` used by
+    some SystemUI builds.
+    """
+    resource_id = element.attrib.get("resource-id", "")
+    class_name = element.attrib.get("class", "")
+    return resource_id.endswith("expanded_qs_scroll_view") or class_name.endswith(
+        "NonInterceptingScrollView"
+    )
+
+
+def quick_settings_scroll_target(
+    xml_bytes: bytes,
+    screen_bounds: tuple[int, int, int, int],
+) -> dict[str, Any]:
+    """Find a safe, exposed Quick Settings overflow viewport.
+
+    This helper intentionally returns a blocked result when SystemUI does not
+    expose the known viewport or mark it scrollable.  Callers must not replace
+    that result with a whole-screen swipe or a guessed coordinate.
+    """
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse Quick Settings hierarchy: {exc}") from exc
+
+    candidates: list[dict[str, Any]] = []
+
+    def visit(element: ET.Element, ancestor_visible: bool) -> None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible and _is_quick_settings_scroll_container(element):
+            bounds = parse_bounds(element.attrib.get("bounds"))
+            if bounds is not None:
+                width_px = max(0, bounds[2] - bounds[0])
+                height_px = max(0, bounds[3] - bounds[1])
+                within_screen = (
+                    bounds[0] >= screen_bounds[0]
+                    and bounds[1] >= screen_bounds[1]
+                    and bounds[2] <= screen_bounds[2]
+                    and bounds[3] <= screen_bounds[3]
+                )
+                candidates.append(
+                    {
+                        "class": element.attrib.get("class", ""),
+                        "resource_id": element.attrib.get("resource-id", ""),
+                        "bounds": bounds,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "scrollable": element.attrib.get("scrollable") == "true",
+                        "within_screen": within_screen,
+                        "visible_to_user": True,
+                    }
+                )
+        for child in element:
+            visit(child, visible)
+
+    visit(root, True)
+    usable = [
+        candidate
+        for candidate in candidates
+        if candidate["scrollable"]
+        and candidate["within_screen"]
+        and candidate["width_px"] >= 20
+        and candidate["height_px"] >= 96
+    ]
+    if usable:
+        selected = max(
+            usable,
+            key=lambda candidate: candidate["width_px"] * candidate["height_px"],
+        )
+        return {
+            "status": "ready",
+            "selected": selected,
+            "candidates": candidates,
+            "known_container_exposed": True,
+            "scrollable_node_exposed": True,
+        }
+    if candidates:
+        reasons: list[str] = []
+        if not any(candidate["scrollable"] for candidate in candidates):
+            reasons.append("known container is not marked scrollable")
+        if not any(candidate["within_screen"] for candidate in candidates):
+            reasons.append("known container bounds are outside the screenshot")
+        if not any(
+            candidate["width_px"] >= 20 and candidate["height_px"] >= 96
+            for candidate in candidates
+        ):
+            reasons.append("known container is too small for a bounded interior swipe")
+        return {
+            "status": "blocked",
+            "reason": "; ".join(reasons) or "known container cannot be targeted safely",
+            "selected": None,
+            "candidates": candidates,
+            "known_container_exposed": True,
+            "scrollable_node_exposed": any(candidate["scrollable"] for candidate in candidates),
+        }
+    return {
+        "status": "blocked",
+        "reason": (
+            "SystemUI did not expose expanded_qs_scroll_view or "
+            "NonInterceptingScrollView in the current hierarchy"
+        ),
+        "selected": None,
+        "candidates": [],
+        "known_container_exposed": False,
+        "scrollable_node_exposed": False,
+    }
+
+
+def quick_settings_scroll_content_fingerprint(
+    xml_bytes: bytes,
+    target: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Hash visible descendants of the selected QS viewport.
+
+    The fingerprint is scoped to the selected SystemUI subtree, so a changing
+    clock or host status bar cannot masquerade as scroll movement.  It is
+    evidence that the bounded gesture changed the exposed hierarchy; it does
+    not establish that every tile is reachable.
+    """
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse Quick Settings fingerprint hierarchy: {exc}") from exc
+    target_bounds = tuple(target["bounds"])
+    target_class = str(target.get("class", ""))
+    target_resource_id = str(target.get("resource_id", ""))
+    records: list[dict[str, Any]] = []
+
+    def find_target(element: ET.Element, ancestor_visible: bool) -> ET.Element | None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if not visible:
+            return None
+        bounds = parse_bounds(element.attrib.get("bounds"))
+        if bounds is None:
+            for child in element:
+                found = find_target(child, visible)
+                if found is not None:
+                    return found
+            return None
+        if (
+            _is_quick_settings_scroll_container(element)
+            and bounds == target_bounds
+            and element.attrib.get("class", "") == target_class
+            and element.attrib.get("resource-id", "") == target_resource_id
+        ):
+            return element
+        for child in element:
+            found = find_target(child, visible)
+            if found is not None:
+                return found
+        return None
+
+    selected_element = find_target(root, True)
+    if selected_element is None:
+        return {"sha256": None, "node_count": 0, "target_found": False}
+
+    def collect(element: ET.Element, ancestor_visible: bool) -> None:
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if not visible:
+            return
+        bounds = parse_bounds(element.attrib.get("bounds"))
+        if bounds is not None and intersection_area(bounds, target_bounds) > 0:
+            records.append(
+                {
+                    "class": element.attrib.get("class", ""),
+                    "resource_id": element.attrib.get("resource-id", ""),
+                    "text": element.attrib.get("text", ""),
+                    "content_desc": element.attrib.get("content-desc", ""),
+                    "bounds": bounds,
+                    "clickable": element.attrib.get("clickable") == "true",
+                    "scrollable": element.attrib.get("scrollable") == "true",
+                }
+            )
+        for child in element:
+            collect(child, visible)
+
+    collect(selected_element, True)
+    encoded = json.dumps(records, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return {
+        "sha256": sha256_bytes(encoded),
+        "node_count": len(records),
+        "target_found": True,
+    }
+
+
+def quick_settings_container_is_interior(
+    target_bounds: tuple[int, int, int, int],
+    root_bounds: tuple[int, int, int, int] | None,
+) -> bool:
+    """Require visible separation from the hierarchy's header/footer edges."""
+    if root_bounds is None:
+        return False
+    return (
+        target_bounds[0] >= root_bounds[0]
+        and target_bounds[1] > root_bounds[1]
+        and target_bounds[2] <= root_bounds[2]
+        and target_bounds[3] < root_bounds[3]
+    )
+
+
 def exact_text_nodes(
     xml_bytes: bytes,
     text: str,
@@ -1471,6 +1680,220 @@ def capture_home_scroll(
     }
 
 
+def capture_quick_settings_scroll(
+    adb: ADB,
+    case_dir: Path,
+    *,
+    identity_before: Mapping[str, Any],
+    density_dpi: int,
+    font_scale: float,
+) -> dict[str, Any]:
+    """Capture bounded QS overflow evidence without guessing a swipe target.
+
+    The regular Quick Settings capture remains the required surface.  This
+    optional probe adds a pair of full hierarchy/screenshot captures only when
+    SystemUI exposes the AOSP ``expanded_qs_scroll_view`` (or its
+    ``NonInterceptingScrollView`` equivalent) as a visible, scrollable node.
+    A successful probe demonstrates scoped hierarchy movement and leaves tile
+    reachability for manual review; it never claims that all tiles are
+    reachable.
+    """
+    before = capture_surface(
+        adb,
+        case_dir,
+        "quick-settings-scroll-before",
+        identity_before=identity_before,
+        density_dpi=density_dpi,
+        font_scale=font_scale,
+        hierarchy_compressed=False,
+    )
+    before_xml = (case_dir / "quick-settings-scroll-before.xml").read_bytes()
+    screen = before.get("bounds", {}).get("screen", {})
+    try:
+        screen_bounds = (
+            0,
+            0,
+            int(screen["width_px"]),
+            int(screen["height_px"]),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "status": "blocked_qs_scroll_container",
+            "automatic_visual_pass": False,
+            "manual_visual_review_required": True,
+            "reason": f"Quick Settings screenshot has no safe screen bounds: {exc}",
+            "before_capture": before,
+            "before_hierarchy": {
+                "path": str(case_dir / "quick-settings-scroll-before.xml"),
+                "sha256": sha256_file(case_dir / "quick-settings-scroll-before.xml"),
+            },
+            "tile_reachability_claim": "none",
+        }
+    target_info = quick_settings_scroll_target(before_xml, screen_bounds)
+    base_result: dict[str, Any] = {
+        "automatic_visual_pass": False,
+        "manual_visual_review_required": True,
+        "before_capture": before,
+        "before_target": target_info,
+        "screen_bounds": screen_bounds,
+        "tile_reachability_claim": (
+            "bounded content-change evidence only; all-tile reachability is not claimed"
+        ),
+    }
+    if target_info["status"] != "ready":
+        base_result.update(
+            {
+                "status": "blocked_qs_scroll_container",
+                "reason": target_info.get("reason", "QS scroll container is not safely exposed"),
+                "gesture": None,
+            }
+        )
+        return base_result
+
+    selected = target_info["selected"]
+    assert isinstance(selected, Mapping)
+    root_bounds = hierarchy_root_bounds(before_xml)
+    target_bounds = tuple(selected["bounds"])
+    container_is_interior = quick_settings_container_is_interior(target_bounds, root_bounds)
+    if not container_is_interior:
+        base_result.update(
+            {
+                "status": "blocked_qs_scroll_bounds",
+                "reason": (
+                    "exposed Quick Settings scroll container touches the hierarchy "
+                    "root edge; header/footer separation is not safely observable"
+                ),
+                "gesture": None,
+                "root_bounds": root_bounds,
+            }
+        )
+        return base_result
+    try:
+        gesture = interior_scroll_gesture(target_bounds, root_bounds, density_dpi)
+    except (AuditError, KeyError, TypeError, ValueError) as exc:
+        base_result.update(
+            {
+                "status": "blocked_qs_scroll_bounds",
+                "reason": str(exc),
+                "gesture": None,
+                "root_bounds": root_bounds,
+            }
+        )
+        return base_result
+
+    # The target is the exposed scroll viewport itself.  Its 32dp interior
+    # guard keeps the gesture clear of the shade's header/footer and the guest
+    # system edges; a whole-screen or pager swipe is never substituted.
+    base_result.update(
+        {
+            "root_bounds": root_bounds,
+            "gesture": gesture,
+            "target_scope": {
+                "resource_id": selected.get("resource_id"),
+                "class": selected.get("class"),
+                "bounds": target_bounds,
+                "header_footer_excluded_by_container_bounds": container_is_interior,
+                "system_edges_excluded_by_edge_guard": True,
+            },
+        }
+    )
+    x = gesture["start"]["x"]
+    down_y = gesture["start"]["y"]
+    up_y = gesture["end"]["y"]
+    scroll_down = adb.shell(
+        ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
+        check=False,
+    )
+    time.sleep(0.35)
+    after = capture_surface(
+        adb,
+        case_dir,
+        "quick-settings-scroll-after",
+        identity_before=identity_before,
+        density_dpi=density_dpi,
+        font_scale=font_scale,
+        hierarchy_compressed=False,
+    )
+    after_xml = (case_dir / "quick-settings-scroll-after.xml").read_bytes()
+    after_target_info = quick_settings_scroll_target(after_xml, screen_bounds)
+    before_fingerprint = quick_settings_scroll_content_fingerprint(before_xml, selected)
+    after_fingerprint: dict[str, Any]
+    if after_target_info["status"] == "ready":
+        after_selected = after_target_info["selected"]
+        assert isinstance(after_selected, Mapping)
+        after_fingerprint = quick_settings_scroll_content_fingerprint(after_xml, after_selected)
+    else:
+        after_fingerprint = {
+            "sha256": None,
+            "node_count": 0,
+            "target_found": False,
+        }
+    content_changed = (
+        before_fingerprint["target_found"]
+        and after_fingerprint["target_found"]
+        and before_fingerprint["sha256"] != after_fingerprint["sha256"]
+    )
+
+    # Always issue the inverse bounded gesture after the after-capture.  This
+    # keeps the shade at its initial surface for the caller's collapse/finally
+    # path even when the evidence is incomplete.
+    restore_top = adb.shell(
+        ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
+        check=False,
+    )
+    time.sleep(0.35)
+    restored_xml, restored_dump = dump_hierarchy(adb, compressed=False)
+    restored_target_info = quick_settings_scroll_target(restored_xml, screen_bounds)
+    restored_to_container = restored_target_info["status"] == "ready"
+    before_capture_ok = before.get("uiautomator_dump_returncode") == 0 and before.get("screenshot") and before.get("hierarchy")
+    after_capture_ok = after.get("uiautomator_dump_returncode") == 0 and after.get("screenshot") and after.get("hierarchy")
+    evidence_ok = (
+        scroll_down.returncode == 0
+        and bool(before_capture_ok)
+        and bool(after_capture_ok)
+        and after_target_info["status"] == "ready"
+        and content_changed
+        and restore_top.returncode == 0
+        and restored_to_container
+    )
+    base_result.update(
+        {
+            "status": "captured_pending_visual_review" if evidence_ok else "incomplete",
+            "scroll_down": result_record(scroll_down),
+            "after_capture": after,
+            "after_target": after_target_info,
+            "content_fingerprint": {
+                "before": before_fingerprint,
+                "after": after_fingerprint,
+                "changed_within_selected_container": content_changed,
+            },
+            "scrollable_node_evidence": {
+                "before": selected,
+                "after": after_target_info.get("selected"),
+                "bounded_gesture_returncode": scroll_down.returncode,
+                "content_changed": content_changed,
+            },
+            "restore_to_initial_container": {
+                "gesture": result_record(restore_top),
+                "hierarchy": restored_dump,
+                "target": restored_target_info,
+                "container_reexposed": restored_to_container,
+                "position_note": (
+                    "UIAutomator exposes the scroll container but not scrollY; the inverse "
+                    "gesture and re-exposed target are recorded, while exact tile position "
+                    "remains a manual review item."
+                ),
+            },
+        }
+    )
+    if not evidence_ok:
+        base_result["reason"] = (
+            "bounded Quick Settings swipe did not produce complete scoped evidence; "
+            "tile reachability remains unproven"
+        )
+    return base_result
+
+
 def resolve_root_activity(adb: ADB) -> str:
     result = adb.shell(("cmd", "package", "resolve-activity", "--brief", "dev.meomeoplayer.root"), check=False)
     lines = [line.strip() for line in result.stdout_text.splitlines() if line.strip()]
@@ -1609,6 +2032,18 @@ def run_case(
                     )
                     if surface_result["home_scroll"]["status"] == "incomplete":
                         surface_result["status"] = "incomplete"
+                elif surface == "quick_settings":
+                    # This is an optional overflow probe.  A blocked probe is
+                    # an honest accessibility finding and does not invalidate
+                    # the required shade screenshot; no guessed swipe is ever
+                    # issued when SystemUI omits the known viewport.
+                    surface_result["quick_settings_scroll"] = capture_quick_settings_scroll(
+                        adb,
+                        case_dir,
+                        identity_before=identity_before,
+                        density_dpi=density_dpi,
+                        font_scale=font_scale,
+                    )
                 surface_result["setup_actions"] = setup_actions
                 result["surfaces"].append(surface_result)
             finally:

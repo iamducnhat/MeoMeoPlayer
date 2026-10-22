@@ -100,6 +100,18 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
         self.assertIn("80%-to-25%", self.plan["surfaces"]["home"]["analysis"])
         self.assertIn("density-scaled 32dp edge guard", self.plan["surfaces"]["home"]["analysis"])
         self.assertIn("edge-clamped evidence remains incomplete", self.plan["surfaces"]["home"]["analysis"])
+        quick_settings_analysis = self.plan["surfaces"]["quick_settings"]["analysis"]
+        self.assertIn("expanded_qs_scroll_view", quick_settings_analysis)
+        self.assertIn("NonInterceptingScrollView", quick_settings_analysis)
+        self.assertIn("32dp guard", quick_settings_analysis)
+        self.assertIn("never infer that all tiles are reachable", quick_settings_analysis)
+
+    def test_quick_settings_overflow_evidence_stays_bounded_and_manual(self) -> None:
+        evidence = " ".join(self.plan["evidence_contract"]["surface"])
+        self.assertIn("Optional Quick Settings overflow before/after PNG and XML", evidence)
+        gates = " ".join(self.plan["acceptance_gates"])
+        self.assertIn("bounded to an exposed SystemUI scroll container", gates)
+        self.assertIn("never claims all-tile reachability", gates)
 
     def test_dynamic_color_is_captured_without_test_palette_mutation(self) -> None:
         dynamic = self.plan["dynamic_color"]

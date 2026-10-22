@@ -415,7 +415,14 @@ def _surfaces() -> dict[str, Any]:
         "quick_settings": {
             "launch": "cmd statusbar expand-settings",
             "capture": "screenshot and uiautomator hierarchy while the shade is expanded",
-            "analysis": "bounds clipping, interactive tile/control overlap, 48dp touch targets and measured labels",
+            "analysis": (
+                "bounds clipping, interactive tile/control overlap, 48dp touch targets and measured labels; "
+                "optionally inspect overflow only when full SystemUI hierarchy exposes "
+                "expanded_qs_scroll_view or NonInterceptingScrollView as a visible scrollable node, "
+                "capture before/after PNG and XML, and use a bounded interior swipe with a density-scaled "
+                "32dp guard that excludes shade header/footer and system edges; blocked when the target is "
+                "not safely exposed, and never infer that all tiles are reachable"
+            ),
         },
     }
 
@@ -659,6 +666,7 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
                 "Home app drawer filtered-result screenshot plus uiautomator hierarchy",
                 "Root screenshot plus uiautomator hierarchy",
                 "Quick Settings screenshot plus uiautomator hierarchy",
+                "Optional Quick Settings overflow before/after PNG and XML plus scoped content-change and scrollable-node evidence; blocked target is recorded without a guessed swipe",
                 "PNG dimensions and SHA-256",
                 "bounds clipping, sibling interactive-overlap and 48dp touch-target analysis",
                 "measured text/content-desc bounds with a manual font-metrics review note",
@@ -671,6 +679,7 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             "Compact Home captures the bottom dock and returns to the top after a bounded interior "
             "scroll; dock children must meet the 48dp/full-containment gate and edge-clamped nodes "
             "remain incomplete; non-scrollable Home geometry is recorded as not applicable.",
+            "Quick Settings overflow evidence is bounded to an exposed SystemUI scroll container and remains pending manual visual review; it never claims all-tile reachability.",
             "Every hierarchy records 48dp target checks and measured label bounds; visual acceptance remains a manual review gate.",
             "Every case has pre/post state JSON and restore guards pass exactly.",
             "Every output records host config, image identity, package/APK versions, boot_id and session epoch.",

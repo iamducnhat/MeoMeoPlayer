@@ -122,6 +122,91 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(gesture["edge_guard_px"], 128)
         self.assertEqual(gesture["safe_bounds"], (128, 128, 1472, 772))
 
+    def test_quick_settings_target_requires_the_known_scroll_container(self) -> None:
+        xml = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node resource-id="com.android.systemui:id/expanded_qs_scroll_view"
+                  class="android.widget.ScrollView" scrollable="true"
+                  bounds="[0,96][1600,660]">
+              <node resource-id="com.android.systemui:id/quick_settings_panel"
+                    class="android.view.View" bounds="[0,128][1600,660]" />
+            </node>
+            <node resource-id="com.android.systemui:id/qs_pager"
+                  class="android.view.View" scrollable="true"
+                  bounds="[64,512][1536,660]" />
+          </node>
+        </hierarchy>"""
+        result = self.module.quick_settings_scroll_target(xml, (0, 0, 1600, 900))
+        self.assertEqual(result["status"], "ready")
+        selected = result["selected"]
+        self.assertEqual(selected["resource_id"], "com.android.systemui:id/expanded_qs_scroll_view")
+        self.assertTrue(selected["scrollable"])
+        self.assertEqual(len(result["candidates"]), 1)
+
+    def test_quick_settings_target_blocks_unknown_or_non_scrollable_viewports(self) -> None:
+        xml = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node resource-id="com.android.systemui:id/expanded_qs_scroll_view"
+                  class="android.widget.ScrollView" scrollable="false"
+                  bounds="[0,96][1600,660]" />
+            <node resource-id="com.android.systemui:id/qs_pager"
+                  class="android.view.View" scrollable="true"
+                  bounds="[64,512][1536,660]" />
+          </node>
+        </hierarchy>"""
+        result = self.module.quick_settings_scroll_target(xml, (0, 0, 1600, 900))
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("not marked scrollable", result["reason"])
+        self.assertIsNone(result["selected"])
+        # A generic scrollable pager cannot be promoted to the QS overflow
+        # target merely because it happens to have a large bounds rectangle.
+        self.assertEqual(len(result["candidates"]), 1)
+
+    def test_quick_settings_fingerprint_is_scoped_and_detects_content_shift(self) -> None:
+        before = b"""<hierarchy>
+          <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
+            <node resource-id="com.android.systemui:id/expanded_qs_scroll_view"
+                  class="android.widget.ScrollView" scrollable="true"
+                  bounds="[0,96][1600,660]">
+              <node class="android.widget.TextView" text="Wi-Fi"
+                    bounds="[80,160][260,220]" />
+            </node>
+            <node class="android.widget.TextView" text="12:00"
+                  bounds="[1400,0][1550,60]" />
+          </node>
+        </hierarchy>"""
+        after = before.replace(b"[80,160][260,220]", b"[80,100][260,160]").replace(
+            b"12:00", b"12:01"
+        )
+        target = self.module.quick_settings_scroll_target(before, (0, 0, 1600, 900))["selected"]
+        self.assertIsNotNone(target)
+        first = self.module.quick_settings_scroll_content_fingerprint(before, target)
+        second = self.module.quick_settings_scroll_content_fingerprint(after, target)
+        self.assertTrue(first["target_found"])
+        self.assertTrue(second["target_found"])
+        self.assertNotEqual(first["sha256"], second["sha256"])
+        self.assertEqual(first["node_count"], second["node_count"])
+
+    def test_quick_settings_gesture_geometry_has_an_interior_container_contract(self) -> None:
+        # A viewport that fills the whole hierarchy does not expose enough
+        # evidence to separate the shade header/footer from scroll content.
+        # The live worker must block rather than guess a whole-screen swipe;
+        # this source-level geometry contract is enforced in the runner before
+        # input is issued.
+        root = (0, 0, 1600, 900)
+        self.assertTrue(
+            self.module.quick_settings_container_is_interior((0, 96, 1600, 660), root)
+        )
+        self.assertFalse(
+            self.module.quick_settings_container_is_interior((0, 0, 1600, 900), root)
+        )
+        self.assertFalse(
+            self.module.quick_settings_container_is_interior((0, 96, 1600, 900), root)
+        )
+        self.assertFalse(
+            self.module.quick_settings_container_is_interior((0, 96, 1600, 660), None)
+        )
+
     def test_favorite_dock_rejects_clamped_or_small_button_bounds(self) -> None:
         valid_xml = b"""<hierarchy>
           <node class="android.view.ViewGroup" bounds="[0,0][1600,900]">
@@ -318,6 +403,14 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("edge_guard_dp", source)
         self.assertIn("favorite_dock_button_evidence", source)
         self.assertIn("edge_clipped_suspected", source)
+        self.assertIn("quick_settings_scroll_target", source)
+        self.assertIn("expanded_qs_scroll_view", source)
+        self.assertIn("NonInterceptingScrollView", source)
+        self.assertIn("tile_reachability_claim", source)
+        self.assertIn("quick-settings-scroll-before", source)
+        self.assertIn("quick-settings-scroll-after", source)
+        self.assertIn("system_edges_excluded_by_edge_guard", source)
+        self.assertIn("quick_settings_container_is_interior", source)
 
 
 if __name__ == "__main__":
