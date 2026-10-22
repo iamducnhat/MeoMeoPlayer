@@ -216,7 +216,12 @@ public final class MainActivity extends Activity {
                 ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        statusCard.addView(statusHeader);
+        // At the compact large-text configuration the app accessor must be
+        // reachable before the verbose service explanation.  Keep the
+        // service header alive, but attach it to the deferred details card
+        // below the app section (see below) instead of consuming the first
+        // viewport here.
+        if (!denseLargeText) statusCard.addView(statusHeader);
 
         LinearLayout switchRow = stackStatus ? verticalColumn() : horizontalRow();
         switchRow.setGravity(stackStatus ? Gravity.START : Gravity.CENTER_VERTICAL);
@@ -227,7 +232,7 @@ public final class MainActivity extends Activity {
         switchCopy.addView(switchTitle);
         rootAccessDetail = text("Root access is off by default.", 12,
                 palette.secondaryText);
-        switchCopy.addView(rootAccessDetail);
+        if (!denseLargeText) switchCopy.addView(rootAccessDetail);
         switchRow.addView(switchCopy, stackStatus
                 ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -248,7 +253,7 @@ public final class MainActivity extends Activity {
         }
         switchRow.addView(rootSwitch, switchParams);
         statusCard.addView(switchRow);
-        root.addView(statusCard, sectionParams(0));
+        if (!denseLargeText) root.addView(statusCard, sectionParams(0));
 
         // At large accessibility scales a horizontal title/action row can no
         // longer reserve a readable width for both controls. Stack the
@@ -289,7 +294,9 @@ public final class MainActivity extends Activity {
         menuParams.gravity = stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL;
         if (stackAppHeader) menuParams.topMargin = dp(8);
         appHeader.addView(appMenu, menuParams);
-        root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
+        if (!denseLargeText) {
+            root.addView(appHeader, sectionParams(dp(compactLayout ? 14 : 24)));
+        }
 
         appSearch = new SearchView(this);
         appSearch.setIconifiedByDefault(false);
@@ -319,18 +326,42 @@ public final class MainActivity extends Activity {
         // SearchView's text follows the user's font scale. Give the native
         // control enough vertical room for a two-times scale without clipping
         // the baseline or its clear/search affordances.
-        searchParams.height = dp(largeTextLayout ? 76 : (compactLayout ? 52 : 56));
+        // 64dp is enough for the native SearchView at 2x font scale while
+        // leaving the global switch reachable in the 225dp compact viewport.
+        // The text itself remains at the user's requested accessibility scale.
+        searchParams.height = dp(denseLargeText ? 64
+                : (largeTextLayout ? 76 : (compactLayout ? 52 : 56)));
         root.addView(appSearch, searchParams);
+
+        if (denseLargeText) {
+            // Dense accessibility layout: search first, then the global root
+            // switch, then the app heading.  The status explanation and
+            // policy copy follow in a dedicated card so they remain readable
+            // without hiding or shrinking the native controls.
+            root.addView(statusCard, sectionParams(dp(8)));
+            root.addView(appHeader, sectionParams(dp(10)));
+        }
 
         statusDetail = text("", 12, palette.secondaryText);
         statusDetail.setPaddingRelative(0, dp(2), 0, 0);
         statusDetail.setVisibility(View.GONE);
         statusDetail.setContentDescription("Root service details");
-        root.addView(statusDetail, sectionParams(deferVerboseStatus ? 3 : 0));
-        if (deferVerboseStatus) {
-            // Keep the UID policy available after the prominent search field,
-            // where it cannot displace keyboard focus or the app accessor.
-            root.addView(uidPolicySummary, sectionParams(2));
+        if (!denseLargeText) {
+            root.addView(statusDetail, sectionParams(deferVerboseStatus ? 3 : 0));
+            if (deferVerboseStatus) {
+                // Keep the UID policy available after the prominent search
+                // field, where it cannot displace keyboard focus or the app
+                // accessor.
+                root.addView(uidPolicySummary, sectionParams(2));
+            }
+        } else {
+            LinearLayout deferredStatusCard = surfaceCard();
+            deferredStatusCard.setPaddingRelative(dp(14), dp(11), dp(14), dp(11));
+            deferredStatusCard.addView(statusHeader);
+            deferredStatusCard.addView(rootAccessDetail, sectionParams(2));
+            deferredStatusCard.addView(statusDetail, sectionParams(2));
+            deferredStatusCard.addView(uidPolicySummary, sectionParams(2));
+            root.addView(deferredStatusCard, sectionParams(8));
         }
 
         appsContainer = new LinearLayout(this);
@@ -458,20 +489,31 @@ public final class MainActivity extends Activity {
     private View buildTopBar() {
         LinearLayout bar = horizontalRow();
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPaddingRelative(0, 0, 0, dp(compactLayout ? 8 : 14));
+        boolean denseLargeText = compactLayout && largeTextLayout;
+        bar.setPaddingRelative(0, 0, 0, dp(denseLargeText ? 4 : (compactLayout ? 8 : 14)));
         ImageView mark = new ImageView(this);
         mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         mark.setContentDescription("MeoMeo Root");
         mark.setFocusable(false);
-        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        markParams.setMarginEnd(dp(12));
+        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
+                dp(denseLargeText ? 32 : 48), dp(denseLargeText ? 32 : 48));
+        markParams.setMarginEnd(dp(denseLargeText ? 8 : 12));
         bar.addView(mark, markParams);
         LinearLayout copy = verticalColumn();
         TextView title = text("MeoMeo Root", compactLayout ? 20 : 22, palette.primaryText);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (denseLargeText) {
+            // The subtitle is useful in the regular layout, but at 2x text in
+            // a 225dp-high window it consumes the first viewport without
+            // adding information beyond the title and activity label.
+            title.setContentDescription("MeoMeo Root, App permissions");
+        }
         copy.addView(title);
-        copy.addView(text("App permissions", compactLayout ? 12 : 13, palette.secondaryText));
+        if (!denseLargeText) {
+            copy.addView(text("App permissions", compactLayout ? 12 : 13,
+                    palette.secondaryText));
+        }
         bar.addView(copy, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         return bar;
