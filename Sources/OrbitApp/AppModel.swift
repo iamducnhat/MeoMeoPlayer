@@ -293,6 +293,9 @@ final class AppModel: ObservableObject {
                 observations[id] = observation
                 await client.setSessionFence(.init(runtimeSession: session, bootID: observation.bootID, configRevision: 1))
                 guard self.runtime.activeSessions[id]?.epoch == session.epoch else { throw ADBClientError.sessionChanged }
+                progress[id] = "Applying Android accessibility settings…"
+                let appliedFontScale = try await client.applySystemFontScale(launchConfiguration.fontScale)
+                log(id, "Android font scale applied and read back: \(DeviceConfiguration.fontScaleLabel(appliedFontScale))")
                 log(id, "Android boot identity verified; connecting display")
                 let bridge = DisplayBridge(); bridges[id] = bridge
                 let bridgeResources = try displayBridgeResources()
@@ -1529,6 +1532,9 @@ final class AppModel: ObservableObject {
                 guard self.runtime.activeSessions[id]?.epoch == session.epoch else {
                     throw ADBClientError.sessionChanged
                 }
+                self.progress[id] = "Applying Android accessibility settings…"
+                let appliedFontScale = try await client.applySystemFontScale(launchInstance.configuration.fontScale)
+                self.log(id, "Android font scale applied and read back: \(DeviceConfiguration.fontScaleLabel(appliedFontScale))")
                 self.log(id, "Android boot identity verified; connecting display")
                 let bridge = DisplayBridge()
                 self.bridges[id] = bridge

@@ -250,6 +250,7 @@ public enum ADBClientError: LocalizedError, Equatable, Sendable {
     case commandFailed(arguments: [String], exitCode: Int32, stderr: String)
     case outputLimitExceeded
     case invalidOutput
+    case fontScaleReadbackMismatch(requested: Double, observed: String)
     case sessionNotReady
     case sessionChanged
     case processChanged
@@ -268,6 +269,10 @@ public enum ADBClientError: LocalizedError, Equatable, Sendable {
             return detail.isEmpty ? "adb command failed (\(code)): \(command)" : "adb command failed (\(code)): \(detail)"
         case .outputLimitExceeded: return "The adb command output exceeded its safety limit."
         case .invalidOutput: return "The adb command returned invalid output."
+        case let .fontScaleReadbackMismatch(requested, observed):
+            let requestedText = DeviceConfiguration.serializedFontScale(requested)
+            let observedText = observed.isEmpty ? "no value" : observed
+            return "Android reported font scale \(observedText) after requesting \(requestedText). Restart the device and try again."
         case .sessionNotReady: return "The guest session has no non-empty boot id yet."
         case .sessionChanged: return "The guest session changed while the operation was being fenced."
         case .processChanged: return "The process exited or its PID was reused."
@@ -578,6 +583,37 @@ public actor ADBClient {
     public func shell(_ arguments: [String], maxOutputBytes: Int = 1_048_576) async throws -> String {
         guard !arguments.isEmpty else { throw ADBClientError.invalidArgument(name: "shell arguments") }
         return try await executeText(shellCommand(arguments), maxOutputBytes: maxOutputBytes)
+    }
+
+    /// Apply the persisted accessibility scale through this instance's
+    /// private ADB endpoint and verify the Settings provider accepted it.
+    /// Keeping the write and readback here prevents callers from accidentally
+    /// using an unscoped global adb command or treating a successful transport
+    /// exit code as proof that Android applied the value.
+    @discardableResult
+    public func applySystemFontScale(_ value: Double) async throws -> Double {
+        guard value.isFinite, DeviceConfiguration.fontScaleRange.contains(value) else {
+            throw ADBClientError.invalidArgument(name: "fontScale")
+        }
+        let serialized = DeviceConfiguration.serializedFontScale(value)
+        // This product owns one Android profile and deliberately applies the
+        // setting to user 0. The settings CLI otherwise defaults to the
+        // system user, which is easy to confuse with the active user when a
+        // guest later exposes multi-user state.
+        _ = try await shell([
+            "settings", "--user", "0", "put", "system", "font_scale", serialized
+        ], maxOutputBytes: 64 * 1024)
+        let rawReadback = try await shell([
+            "settings", "--user", "0", "get", "system", "font_scale"
+        ], maxOutputBytes: 64 * 1024)
+        let observedText = rawReadback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let observed = Double(observedText),
+              observed.isFinite,
+              DeviceConfiguration.fontScaleRange.contains(observed),
+              abs(observed - value) <= 0.001 else {
+            throw ADBClientError.fontScaleReadbackMismatch(requested: value, observed: observedText)
+        }
+        return observed
     }
 
     public func keyEvent(_ keyCode: Int) async throws {

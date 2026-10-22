@@ -241,7 +241,7 @@ public extension DeviceIdentity {
 
 public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
     case cpuCount, memoryMB, diskGB, imagePackage, devicePreset
-    case displayWidth, displayHeight, displayDPI, maxFPS, graphics
+    case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics
     case rootEnabled, writableSystem, quickBoot
     case audioEnabled, microphoneEnabled, cameraEnabled, clipboardEnabled
     case keepAwake, showDeviceFrame, launchAtLogin, openPlayerOnStart
@@ -251,7 +251,7 @@ public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
     public var requiresStopped: Bool {
         switch self {
         case .cpuCount, .memoryMB, .diskGB, .imagePackage, .devicePreset,
-             .displayWidth, .displayHeight, .displayDPI, .maxFPS, .graphics,
+             .displayWidth, .displayHeight, .displayDPI, .fontScale, .maxFPS, .graphics,
              .rootEnabled, .writableSystem, .quickBoot, .locale, .timeZone,
              .networkSpeed, .networkLatency, .advanced:
             return true
@@ -307,6 +307,24 @@ public enum KeyMappingValidationIssue: Equatable, Sendable {
 }
 
 public extension DeviceConfiguration {
+    /// Android's supported user-facing font scale envelope. Values outside it
+    /// are rejected so a profile cannot silently turn an accessibility choice
+    /// into a different runtime value.
+    static var defaultFontScale: Double { 1.0 }
+    static var fontScaleRange: ClosedRange<Double> { 0.85...2.0 }
+    static var fontScaleOptions: [Double] { [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0] }
+
+    static func fontScaleLabel(_ value: Double) -> String {
+        "\(Int((value * 100.0).rounded()))%"
+    }
+
+    /// The settings provider accepts a decimal value. Keep serialization
+    /// locale-independent so a comma-decimal locale cannot write an invalid
+    /// Android setting.
+    static func serializedFontScale(_ value: Double) -> String {
+        String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
+
     static var cpuCountRange: ClosedRange<Int> { 1...32 }
     /// Android's common AVD configuration floor. Keep this explicit so a
     /// value accepted by validation is the same value written to config.ini;
@@ -337,6 +355,13 @@ public extension DeviceConfiguration {
         check(.displayWidth, displayWidth, Self.displayWidthRange)
         check(.displayHeight, displayHeight, Self.displayHeightRange)
         check(.displayDPI, displayDPI, Self.displayDPIRange)
+        if fontScale.isFinite == false || Self.fontScaleRange.contains(fontScale) == false {
+            errors.append(.invalidValue(
+                field: .fontScale,
+                value: String(fontScale),
+                allowed: "0.85...2.0"
+            ))
+        }
         let displayValuesAreValid = Self.displayWidthRange.contains(displayWidth)
                 && Self.displayHeightRange.contains(displayHeight)
                 && Self.displayDPIRange.contains(displayDPI)
@@ -391,6 +416,7 @@ public extension DeviceConfiguration {
         if displayWidth != old.displayWidth { fields.append(.displayWidth) }
         if displayHeight != old.displayHeight { fields.append(.displayHeight) }
         if displayDPI != old.displayDPI { fields.append(.displayDPI) }
+        if fontScale != old.fontScale { fields.append(.fontScale) }
         if maxFPS != old.maxFPS { fields.append(.maxFPS) }
         if graphics != old.graphics { fields.append(.graphics) }
         if rootEnabled != old.rootEnabled { fields.append(.rootEnabled) }

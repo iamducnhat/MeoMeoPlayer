@@ -3656,22 +3656,22 @@
           "key": "ime_accessibility.font_scale",
           "group": "ime_accessibility",
           "title": "Font scale",
-          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "description": "Applied to Android when this device starts; MeoMeoPlayer reads the value back before the device is reported ready.",
           "default": 1,
           "options": null,
           "range": {
             "min": 0.85,
-            "max": 1.3,
+            "max": 2.0,
             "step": "coarse_supported_values",
             "unit": "scale"
           },
           "mutability": "editable",
           "valueType": "number",
-          "applicationCapability": "configOnly",
-          "applyPhase": "runtime",
-          "implementationBasis": "guest_configuration_or_custom_service",
+          "applicationCapability": "implemented",
+          "applyPhase": "startup",
+          "implementationBasis": "DeviceConfiguration.fontScale_privateADB_startup_readback",
           "editorEnabled": true,
-          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+          "notes": "The saved value is applied without silent clamping. Startup fails with an actionable error if Android does not report the requested value."
         },
         {
           "id": "talkback_audio",

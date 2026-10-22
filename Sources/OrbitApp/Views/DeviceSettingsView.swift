@@ -57,7 +57,11 @@ struct DeviceSettingsView: View {
                 VStack(spacing: 0) {
                     if let error { ErrorBanner(message: error, dismiss: { self.error = nil }).padding([.horizontal, .top]) }
                     if section == .advanced {
-                        AdvancedSettingsView(catalog: catalog, values: $draft.configuration.advanced)
+                        AdvancedSettingsView(
+                            catalog: catalog,
+                            values: $draft.configuration.advanced,
+                            fontScale: $draft.configuration.fontScale
+                        )
                     } else {
                         Form {
                             switch section ?? .device {
@@ -185,6 +189,14 @@ struct DeviceSettingsView: View {
                 Picker("Pixel density", selection: $draft.configuration.displayDPI) {
                     ForEach([160, 200, 240, 280, 320, 400, 480, 640], id: \.self) { Text("\($0) DPI").tag($0) }
                 }
+            }
+            Section("Accessibility") {
+                Picker("Font scale", selection: $draft.configuration.fontScale) {
+                    ForEach(DeviceConfiguration.fontScaleOptions, id: \.self) { value in
+                        Text(DeviceConfiguration.fontScaleLabel(value)).tag(value)
+                    }
+                }
+                SectionCaption(text: "Applied to Android when this device starts. MeoMeoPlayer reads the value back before the device is reported ready.")
             }
             Section("Player") {
                 Toggle("Open player when the device starts", isOn: $draft.configuration.openPlayerOnStart)
@@ -384,6 +396,7 @@ struct DeviceSettingsView: View {
 struct AdvancedSettingsView: View {
     let catalog: SettingsCatalog?
     @Binding var values: [String: JSONValue]
+    @Binding var fontScale: Double
     @State private var search = ""
     @State private var showUnavailable = false
     private static let repeatedConfigurationOnlyDescription = "Stored in the device configuration. This version cannot apply it to Android."
@@ -411,7 +424,7 @@ struct AdvancedSettingsView: View {
                                             HStack(alignment: .firstTextBaseline) {
                                                 Text(s.title)
                                                 Spacer()
-                                                Text((values[s.key] ?? s.defaultValue).displayValue)
+                                                Text(displayValue(for: s))
                                                     .font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
                                                     .lineLimit(2).frame(maxWidth: 250, alignment: .trailing)
                                             }
@@ -452,6 +465,13 @@ struct AdvancedSettingsView: View {
 
     private func rowDescription(for setting: SettingDescriptor) -> String? {
         setting.applicationCapability == .configOnly && setting.description == Self.repeatedConfigurationOnlyDescription ? nil : setting.description
+    }
+
+    private func displayValue(for setting: SettingDescriptor) -> String {
+        if setting.id == "font_scale" {
+            return DeviceConfiguration.fontScaleLabel(fontScale)
+        }
+        return (values[setting.key] ?? setting.defaultValue).displayValue
     }
 
     private func capabilityLabel(_ capability: SettingApplicationCapability) -> String {

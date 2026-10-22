@@ -34,6 +34,10 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
     public var displayWidth = 1600
     public var displayHeight = 900
     public var displayDPI = 240
+    /// Android's user-facing system font scale. This is applied through the
+    /// private, session-bound ADB client after boot and read back before the
+    /// device is reported ready.
+    public var fontScale = 1.0
     public var maxFPS = 60
     #if os(macOS) && arch(arm64)
     public var graphics = "host"
@@ -62,6 +66,93 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
     public var keyMappings: [KeyMapping] = []
     public var advanced: [String: JSONValue] = [:]
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case cpuCount, memoryMB, diskGB, imagePackage, devicePreset
+        case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics
+        case rootEnabled, writableSystem, quickBoot
+        case audioEnabled, microphoneEnabled, cameraEnabled, clipboardEnabled
+        case keepAwake, showDeviceFrame, launchAtLogin, openPlayerOnStart
+        case proxy, dnsServers, locale, timeZone, networkSpeed, networkLatency
+        case windowScale, keyMappingEnabled, keyMappings, advanced
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cpuCount = try container.decode(Int.self, forKey: .cpuCount)
+        memoryMB = try container.decode(Int.self, forKey: .memoryMB)
+        diskGB = try container.decode(Int.self, forKey: .diskGB)
+        imagePackage = try container.decode(String.self, forKey: .imagePackage)
+        devicePreset = try container.decode(String.self, forKey: .devicePreset)
+        displayWidth = try container.decode(Int.self, forKey: .displayWidth)
+        displayHeight = try container.decode(Int.self, forKey: .displayHeight)
+        displayDPI = try container.decode(Int.self, forKey: .displayDPI)
+        // Profiles written before the font-scale contract deliberately retain
+        // the previous effective behavior: Android used its default 1.0 scale.
+        // A stale advanced-catalog value is not migrated because that value was
+        // configOnly and was never applied to Android.
+        fontScale = try container.decodeIfPresent(Double.self, forKey: .fontScale) ?? Self.defaultFontScale
+        maxFPS = try container.decode(Int.self, forKey: .maxFPS)
+        graphics = try container.decode(String.self, forKey: .graphics)
+        rootEnabled = try container.decode(Bool.self, forKey: .rootEnabled)
+        writableSystem = try container.decode(Bool.self, forKey: .writableSystem)
+        quickBoot = try container.decode(Bool.self, forKey: .quickBoot)
+        audioEnabled = try container.decode(Bool.self, forKey: .audioEnabled)
+        microphoneEnabled = try container.decode(Bool.self, forKey: .microphoneEnabled)
+        cameraEnabled = try container.decode(Bool.self, forKey: .cameraEnabled)
+        clipboardEnabled = try container.decode(Bool.self, forKey: .clipboardEnabled)
+        keepAwake = try container.decode(Bool.self, forKey: .keepAwake)
+        showDeviceFrame = try container.decode(Bool.self, forKey: .showDeviceFrame)
+        launchAtLogin = try container.decode(Bool.self, forKey: .launchAtLogin)
+        openPlayerOnStart = try container.decode(Bool.self, forKey: .openPlayerOnStart)
+        proxy = try container.decode(String.self, forKey: .proxy)
+        dnsServers = try container.decode(String.self, forKey: .dnsServers)
+        locale = try container.decode(String.self, forKey: .locale)
+        timeZone = try container.decode(String.self, forKey: .timeZone)
+        networkSpeed = try container.decode(String.self, forKey: .networkSpeed)
+        networkLatency = try container.decode(String.self, forKey: .networkLatency)
+        windowScale = try container.decode(Double.self, forKey: .windowScale)
+        keyMappingEnabled = try container.decode(Bool.self, forKey: .keyMappingEnabled)
+        keyMappings = try container.decode([KeyMapping].self, forKey: .keyMappings)
+        advanced = try container.decode([String: JSONValue].self, forKey: .advanced)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(cpuCount, forKey: .cpuCount)
+        try container.encode(memoryMB, forKey: .memoryMB)
+        try container.encode(diskGB, forKey: .diskGB)
+        try container.encode(imagePackage, forKey: .imagePackage)
+        try container.encode(devicePreset, forKey: .devicePreset)
+        try container.encode(displayWidth, forKey: .displayWidth)
+        try container.encode(displayHeight, forKey: .displayHeight)
+        try container.encode(displayDPI, forKey: .displayDPI)
+        try container.encode(fontScale, forKey: .fontScale)
+        try container.encode(maxFPS, forKey: .maxFPS)
+        try container.encode(graphics, forKey: .graphics)
+        try container.encode(rootEnabled, forKey: .rootEnabled)
+        try container.encode(writableSystem, forKey: .writableSystem)
+        try container.encode(quickBoot, forKey: .quickBoot)
+        try container.encode(audioEnabled, forKey: .audioEnabled)
+        try container.encode(microphoneEnabled, forKey: .microphoneEnabled)
+        try container.encode(cameraEnabled, forKey: .cameraEnabled)
+        try container.encode(clipboardEnabled, forKey: .clipboardEnabled)
+        try container.encode(keepAwake, forKey: .keepAwake)
+        try container.encode(showDeviceFrame, forKey: .showDeviceFrame)
+        try container.encode(launchAtLogin, forKey: .launchAtLogin)
+        try container.encode(openPlayerOnStart, forKey: .openPlayerOnStart)
+        try container.encode(proxy, forKey: .proxy)
+        try container.encode(dnsServers, forKey: .dnsServers)
+        try container.encode(locale, forKey: .locale)
+        try container.encode(timeZone, forKey: .timeZone)
+        try container.encode(networkSpeed, forKey: .networkSpeed)
+        try container.encode(networkLatency, forKey: .networkLatency)
+        try container.encode(windowScale, forKey: .windowScale)
+        try container.encode(keyMappingEnabled, forKey: .keyMappingEnabled)
+        try container.encode(keyMappings, forKey: .keyMappings)
+        try container.encode(advanced, forKey: .advanced)
+    }
 }
 
 public struct DeviceIdentity: Codable, Equatable, Sendable {

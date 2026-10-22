@@ -79,6 +79,18 @@ final class SettingsCatalogTests: XCTestCase {
         }
     }
 
+    func testFontScaleDescriptorMatchesTheStartupReadbackContract() throws {
+        let catalog = try SettingsCatalog.load(from: catalogURL())
+        let fontScale = try XCTUnwrap(catalog.setting(id: "font_scale"))
+        let range = try XCTUnwrap(fontScale.range)
+        XCTAssertEqual(fontScale.applicationCapability, .implemented)
+        XCTAssertEqual(fontScale.applyPhase, "startup")
+        XCTAssertEqual(range.min ?? .null, .number(0.85))
+        XCTAssertEqual(range.max ?? .null, .number(2.0))
+        XCTAssertTrue(fontScale.description.contains("reads the value back"))
+        XCTAssertTrue(fontScale.notes?.contains("without silent clamping") == true)
+    }
+
     func testLoadDataIsIndependentOfBundleLocation() throws {
         let data = try Data(contentsOf: catalogURL())
         let catalog = try SettingsCatalog.load(data: data)

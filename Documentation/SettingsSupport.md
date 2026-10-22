@@ -47,6 +47,7 @@ The `default` field is decoded as `JSONValue`, so booleans, numbers, strings, `n
 | Android guest ABI, page size, SELinux and verified boot | `configOnly` for requested metadata; `providerObservation` for effective state | Verified package manifest/guest metadata and observed guest boot evidence; this is not an external SDK/image chooser |
 | Root and same-session memory reading | `configOnly` for policy; `providerObservation` for health/status | Same-guest root-capable package, guest permissions, bounded read-only `/proc` path and session fencing |
 | ADB/logcat and display diagnostics | `configOnly` for requested modes; `providerObservation` for status | Package-provided platform-tools/ADB, authenticated runtime transport, and guest permissions |
+| Per-device Android font scale | `implemented` for `0.85...2.0` saved profile values | Native Display settings picker, private session-bound ADB `settings` write, and startup readback; a mismatch fails startup instead of silently clamping |
 | Model and identity profiles | `configOnly` for `IdentityBundleSpec` inputs | ProfileCompiler and Android framework/HAL integration; no stock property-spoof claim |
 | GAID, App Set ID, GSF ID, SSAID and Play verdicts | `providerObservation` | Actual provider/caller context; absent providers report unavailable/unknown |
 | Memory writes, injection, combo automation and FPS unlock | `unavailable` | No application path is exposed by this catalog |
@@ -56,6 +57,12 @@ editable in the catalog while remaining `configOnly`; a `readOnly` descriptor
 may still have `providerObservation` capability. The generic view should
 disable editing when `editorEnabled` is false and should show the capability
 and notes beside controls that need integration.
+
+Font-scale migration is deliberate. Profiles written before the font-scale
+field was added retain Android's effective default of `1.0`; the older
+`ime_accessibility.font_scale` catalog value is not copied into the profile
+because it was `configOnly` and had no Android application path. New values
+are written and read back explicitly for Android user `0` during startup.
 
 ## Display refresh rate
 
