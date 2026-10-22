@@ -86,6 +86,45 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(actualFrame.height, zoomedFrame.height, accuracy: 0.5)
     }
 
+    func testWindowWillResizeDoesNotWriteGeometryDiagnosticInCriticalCallback() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let coordinator = PlayerWindowSizingView.Coordinator(
+            environment: ["ORBIT_PLAYER_GEOMETRY_LOG_PATH": url.path]
+        )
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(top: 0, bottom: 37)
+        )
+        drainMainQueue()
+        try? FileManager.default.removeItem(at: url)
+
+        _ = window.delegate?.windowWillResize?(
+            window,
+            to: NSSize(width: 1400, height: 900)
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testFullscreenExitRefreshReappliesMinimumAfterDeferredNativeReset() throws {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -134,6 +173,77 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(actualMinimum.height, minimum.height)
         XCTAssertGreaterThan(window.contentMinSize.width, 104)
         XCTAssertGreaterThan(window.contentMinSize.height, 83)
+    }
+
+    func testCoordinatorSkipsUnchangedUpdatesAndDefersLiveResizeUntilOneEndTurn() {
+        let coordinator = PlayerWindowSizingView.Coordinator(environment: [:])
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = TrackingWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        let initialChrome = PlayerWindowChrome(top: 0, bottom: 37)
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: initialChrome
+        )
+        drainMainQueue()
+
+        let initialFrame = window.frame
+        let initialMinimum = window.contentMinSize
+        let initialSetFrameCount = window.setFrameCallCount
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: initialChrome
+        )
+        drainMainQueue()
+
+        XCTAssertEqual(window.frame, initialFrame)
+        XCTAssertEqual(window.contentMinSize, initialMinimum)
+        XCTAssertEqual(window.setFrameCallCount, initialSetFrameCount)
+
+        window.forcedLiveResize = true
+        let resizeNotification = Notification(
+            name: NSWindow.willStartLiveResizeNotification,
+            object: window
+        )
+        coordinator.windowWillStartLiveResize(resizeNotification)
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(top: 0, bottom: 120)
+        )
+
+        XCTAssertEqual(window.frame, initialFrame)
+        XCTAssertEqual(window.contentMinSize, initialMinimum)
+        XCTAssertEqual(window.setFrameCallCount, initialSetFrameCount)
+
+        window.forcedLiveResize = false
+        let endNotification = Notification(
+            name: NSWindow.didEndLiveResizeNotification,
+            object: window
+        )
+        coordinator.windowDidEndLiveResize(endNotification)
+        coordinator.windowDidEndLiveResize(endNotification)
+        drainMainQueue()
+
+        XCTAssertLessThanOrEqual(window.setFrameCallCount, initialSetFrameCount + 1)
+        XCTAssertGreaterThan(window.contentMinSize.height, initialMinimum.height)
     }
 
     private func temporaryURL() -> URL {
@@ -204,5 +314,19 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
             actualContentMinSize: size,
             maximumCanvasSize: size
         )
+    }
+}
+
+private final class TrackingWindow: NSWindow {
+    var forcedLiveResize = false
+    private(set) var setFrameCallCount = 0
+
+    override var inLiveResize: Bool {
+        forcedLiveResize || super.inLiveResize
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) {
+        setFrameCallCount += 1
+        super.setFrame(frameRect, display: flag, animate: animateFlag)
     }
 }

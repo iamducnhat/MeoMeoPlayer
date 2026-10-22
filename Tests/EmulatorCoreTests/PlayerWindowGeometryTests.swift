@@ -79,6 +79,158 @@ final class PlayerWindowGeometryTests: XCTestCase {
         XCTAssertEqual(canvas.width / canvas.height, policy.guestAspectRatio, accuracy: 0.0001)
     }
 
+    func testResizeAxisUsesTheInitialProposalReference() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let current = policy.windowFrameSize(forCanvasSize: guest)
+        let widthFirst = PlayerWindowSize(width: current.width + 120, height: current.height + 20)
+        let heightFirst = PlayerWindowSize(width: current.width + 20, height: current.height + 120)
+
+        XCTAssertEqual(
+            policy.resizeAxis(proposedFrameSize: widthFirst, currentFrameSize: current),
+            .width
+        )
+        XCTAssertEqual(
+            policy.resizeAxis(proposedFrameSize: heightFirst, currentFrameSize: current),
+            .height
+        )
+    }
+
+    func testResizeAxisWaitsForMeaningfulMovementAfterAnUnchangedProposal() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let current = policy.windowFrameSize(forCanvasSize: guest)
+
+        XCTAssertNil(
+            policy.resizeAxisIfMeaningful(
+                proposedFrameSize: current,
+                currentFrameSize: current
+            )
+        )
+        XCTAssertNil(
+            policy.resizeAxisIfMeaningful(
+                proposedFrameSize: PlayerWindowSize(
+                    width: current.width + 0.25,
+                    height: current.height + 0.25
+                ),
+                currentFrameSize: current
+            )
+        )
+        XCTAssertEqual(
+            policy.resizeAxisIfMeaningful(
+                proposedFrameSize: PlayerWindowSize(
+                    width: current.width + 0.75,
+                    height: current.height + 0.25
+                ),
+                currentFrameSize: current
+            ),
+            .width
+        )
+    }
+
+    func testLockedResizeAxisDoesNotFlipWhenLaterDiagonalProposalCrossesRatio() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let current = policy.windowFrameSize(forCanvasSize: guest)
+        let widthAxis = policy.resizeAxis(
+            proposedFrameSize: PlayerWindowSize(width: current.width + 120, height: current.height + 20),
+            currentFrameSize: current
+        )
+        let laterProposal = PlayerWindowSize(width: current.width + 24, height: current.height + 220)
+
+        let locked = policy.resizedFrameSize(
+            proposedFrameSize: laterProposal,
+            currentFrameSize: current,
+            drivenBy: widthAxis
+        )
+        let unlocked = policy.resizedFrameSize(
+            proposedFrameSize: laterProposal,
+            currentFrameSize: current
+        )
+
+        XCTAssertEqual(widthAxis, .width)
+        XCTAssertEqual(locked.width, laterProposal.width, accuracy: 0.0001)
+        XCTAssertNotEqual(locked.width, unlocked.width, accuracy: 0.0001)
+        XCTAssertEqual(
+            policy.canvasSize(forWindowFrameSize: locked).width
+                / policy.canvasSize(forWindowFrameSize: locked).height,
+            policy.guestAspectRatio,
+            accuracy: 0.0001
+        )
+    }
+
+    func testLockedAxesStayMonotonicAcrossEightDiagonalResizeDirections() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let current = policy.windowFrameSize(forCanvasSize: guest)
+        let widthDrivenProposals = [
+            PlayerWindowSize(width: current.width + 8, height: current.height + 160),
+            PlayerWindowSize(width: current.width + 24, height: current.height + 40),
+            PlayerWindowSize(width: current.width + 40, height: current.height + 180),
+            PlayerWindowSize(width: current.width + 56, height: current.height + 60),
+            PlayerWindowSize(width: current.width + 72, height: current.height + 200),
+            PlayerWindowSize(width: current.width + 88, height: current.height + 80),
+            PlayerWindowSize(width: current.width + 104, height: current.height + 220),
+            PlayerWindowSize(width: current.width + 120, height: current.height + 100)
+        ]
+        let heightDrivenProposals = [
+            PlayerWindowSize(width: current.width + 160, height: current.height + 8),
+            PlayerWindowSize(width: current.width + 40, height: current.height + 24),
+            PlayerWindowSize(width: current.width + 180, height: current.height + 40),
+            PlayerWindowSize(width: current.width + 60, height: current.height + 56),
+            PlayerWindowSize(width: current.width + 200, height: current.height + 72),
+            PlayerWindowSize(width: current.width + 80, height: current.height + 88),
+            PlayerWindowSize(width: current.width + 220, height: current.height + 104),
+            PlayerWindowSize(width: current.width + 100, height: current.height + 120)
+        ]
+
+        let widthResults = widthDrivenProposals.map {
+            policy.resizedFrameSize(
+                proposedFrameSize: $0,
+                currentFrameSize: current,
+                drivenBy: .width
+            ).width
+        }
+        let heightResults = heightDrivenProposals.map {
+            policy.resizedFrameSize(
+                proposedFrameSize: $0,
+                currentFrameSize: current,
+                drivenBy: .height
+            ).height
+        }
+
+        zip(widthResults, widthResults.dropFirst()).forEach {
+            XCTAssertLessThanOrEqual($0.0, $0.1)
+        }
+        zip(heightResults, heightResults.dropFirst()).forEach {
+            XCTAssertLessThanOrEqual($0.0, $0.1)
+        }
+    }
+
+    func testLockedAxisFollowsBacktrackingWithoutChangingIntent() {
+        let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
+        let current = policy.windowFrameSize(forCanvasSize: guest)
+        let proposals = [
+            PlayerWindowSize(width: current.width + 120, height: current.height + 30),
+            PlayerWindowSize(width: current.width + 64, height: current.height + 180),
+            PlayerWindowSize(width: current.width + 92, height: current.height + 12)
+        ]
+
+        let results = proposals.map {
+            policy.resizedFrameSize(
+                proposedFrameSize: $0,
+                currentFrameSize: current,
+                drivenBy: .width
+            )
+        }
+
+        zip(proposals, results).forEach { proposal, result in
+            XCTAssertEqual(result.width, proposal.width, accuracy: 0.0001)
+            XCTAssertEqual(
+                policy.canvasSize(forWindowFrameSize: result).width
+                    / policy.canvasSize(forWindowFrameSize: result).height,
+                policy.guestAspectRatio,
+                accuracy: 0.0001
+            )
+        }
+    }
+
     func testChangingStatusChromeOnlyChangesWindowHeight() {
         let compact = PlayerWindowGeometryPolicy(
             guestSize: guest,

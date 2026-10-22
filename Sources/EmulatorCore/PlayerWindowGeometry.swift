@@ -116,6 +116,11 @@ public struct PlayerWindowChrome: Equatable, Sendable {
 /// AppKit delegate in the guest display or locking the total window to the
 /// guest's aspect ratio.
 public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
+    public enum ResizeAxis: Equatable, Sendable {
+        case width
+        case height
+    }
+
     public let guestSize: PlayerWindowSize
     public let chrome: PlayerWindowChrome
     public let minimumCanvasSize: PlayerWindowSize
@@ -203,25 +208,60 @@ public struct PlayerWindowGeometryPolicy: Equatable, Sendable {
     /// corner drag choose the dimension that changed farther.
     public func resizedFrameSize(
         proposedFrameSize: PlayerWindowSize,
-        currentFrameSize: PlayerWindowSize
+        currentFrameSize: PlayerWindowSize,
+        drivenBy axis: ResizeAxis? = nil
     ) -> PlayerWindowSize {
         let proposedCanvas = canvasSize(forWindowFrameSize: proposedFrameSize)
-        let currentCanvas = canvasSize(forWindowFrameSize: currentFrameSize)
-        let widthDelta = abs(proposedCanvas.width - currentCanvas.width)
-        let heightDelta = abs(proposedCanvas.height - currentCanvas.height)
+        let resizeAxis = axis ?? resizeAxis(
+            proposedFrameSize: proposedFrameSize,
+            currentFrameSize: currentFrameSize
+        )
 
-        let requestedWidth: Double
-        if widthDelta == 0 && heightDelta == 0 {
-            requestedWidth = currentCanvas.width
-        } else if widthDelta >= heightDelta {
-            requestedWidth = proposedCanvas.width
-        } else {
-            requestedWidth = proposedCanvas.height * guestAspectRatio
+        let requestedWidth: Double = switch resizeAxis {
+        case .width:
+            proposedCanvas.width
+        case .height:
+            proposedCanvas.height * guestAspectRatio
         }
         return windowFrameSize(forCanvasSize: boundedCanvasSize(Self.aspectSize(
             width: requestedWidth,
             ratio: guestAspectRatio
         )))
+    }
+
+    /// Selects the axis represented by the first live-resize proposal.
+    ///
+    /// The result is intentionally independent of any later proposal. A
+    /// caller can retain it for the duration of a drag so a diagonal resize
+    /// does not change behavior as the pointer crosses the aspect-ratio line.
+    public func resizeAxis(
+        proposedFrameSize: PlayerWindowSize,
+        currentFrameSize: PlayerWindowSize
+    ) -> ResizeAxis {
+        resizeAxisIfMeaningful(
+            proposedFrameSize: proposedFrameSize,
+            currentFrameSize: currentFrameSize,
+            minimumDelta: 0
+        ) ?? .width
+    }
+
+    /// Returns the initial live-resize axis only after the proposal has moved
+    /// far enough to represent user intent. AppKit can send a first callback
+    /// with an unchanged or sub-point frame; locking that callback would make
+    /// the eventual drag direction depend on event ordering.
+    public func resizeAxisIfMeaningful(
+        proposedFrameSize: PlayerWindowSize,
+        currentFrameSize: PlayerWindowSize,
+        minimumDelta: Double = 0.5
+    ) -> ResizeAxis? {
+        guard minimumDelta.isFinite, minimumDelta >= 0 else { return nil }
+        let proposedCanvas = canvasSize(forWindowFrameSize: proposedFrameSize)
+        let currentCanvas = canvasSize(forWindowFrameSize: currentFrameSize)
+        let widthDelta = abs(proposedCanvas.width - currentCanvas.width)
+        let heightDelta = abs(proposedCanvas.height - currentCanvas.height)
+
+        guard max(widthDelta, heightDelta) >= minimumDelta else { return nil }
+        return heightDelta > widthDelta ? .height : .width
     }
 
     /// Reconciles a current frame after a toolbar/status/error-banner height

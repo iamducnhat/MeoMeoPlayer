@@ -179,6 +179,8 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var guestSize = PlayerWindowSize(width: 1, height: 1)
         private var chrome = PlayerWindowChrome()
         private var isApplyingFrame = false
+        private var liveResizeAxis: PlayerWindowGeometryPolicy.ResizeAxis?
+        private var geometryReconciliationPending = false
         private var geometryRefreshScheduled = false
         private var geometryRefreshGeneration: UInt = 0
         private var fullScreenRefreshGeneration: UInt = 0
@@ -189,10 +191,24 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         func update(view: AnchorView, guestSize: PlayerWindowSize, chrome: PlayerWindowChrome) {
+            let previousWindow = window
+            let guestSizeChanged = self.guestSize != guestSize
+            let chromeChanged = self.chrome != chrome
+
             self.view = view
             self.guestSize = guestSize
             self.chrome = chrome
-            windowDidChange(for: view)
+
+            let nextWindow = view.window
+            let attachmentChanged = previousWindow !== nextWindow
+                || nextWindow.map { $0.delegate !== proxy } == true
+            if attachmentChanged {
+                windowDidChange(for: view)
+                return
+            }
+
+            guard let nextWindow, guestSizeChanged || chromeChanged else { return }
+            applyMinimumSize(on: nextWindow)
             reconcileFrameIfNeeded()
         }
 
@@ -251,11 +267,17 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 self.window = nil
                 self.proxy = nil
                 self.originalContentMinSize = nil
+                liveResizeAxis = nil
+                geometryReconciliationPending = false
             }
         }
 
         private func applyMinimumSize(on window: NSWindow) {
             guard guestSize.isFinite, guestSize.isPositive else { return }
+            guard !window.inLiveResize else {
+                geometryReconciliationPending = true
+                return
+            }
             let policy = makePolicy(for: window, recordDiagnostic: false)
             let policyMinimum = policy.minimumContentSize
             let nativeMinimum = originalContentMinSize ?? window.contentMinSize
@@ -318,11 +340,23 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             scheduleGeometryRefresh(for: window)
         }
 
+        func windowWillStartLiveResize(_ notification: Notification) {
+            guard let window,
+                  let notificationWindow = notification.object as? NSWindow,
+                  notificationWindow === window
+            else { return }
+            cancelGeometryRefresh()
+            liveResizeAxis = nil
+            geometryReconciliationPending = false
+        }
+
         func windowDidEndLiveResize(_ notification: Notification) {
             guard let window,
                   let notificationWindow = notification.object as? NSWindow,
                   notificationWindow === window
             else { return }
+            liveResizeAxis = nil
+            geometryReconciliationPending = true
             scheduleGeometryRefresh(for: window)
         }
 
@@ -337,13 +371,24 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 else { return }
                 self.geometryRefreshScheduled = false
                 guard let window, self.window === window else { return }
+                let shouldReconcile = self.geometryReconciliationPending
+                self.geometryReconciliationPending = false
                 self.applyMinimumSize(on: window)
+                if shouldReconcile {
+                    self.reconcileFrameIfNeeded()
+                }
             }
         }
 
         private func invalidateGeometryRefresh() {
-            geometryRefreshGeneration &+= 1
+            cancelGeometryRefresh()
+            geometryReconciliationPending = false
+            liveResizeAxis = nil
             fullScreenRefreshGeneration &+= 1
+        }
+
+        private func cancelGeometryRefresh() {
+            geometryRefreshGeneration &+= 1
             geometryRefreshScheduled = false
         }
 
@@ -468,20 +513,40 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                   guestSize.isPositive
             else { return proposedFrameSize }
 
-            let policy = makePolicy(for: window)
+            let policy = makePolicy(for: window, recordDiagnostic: false)
             let proposedContentRect = window.contentRect(
                 forFrameRect: NSRect(origin: .zero, size: proposedFrameSize)
             )
             let currentContentRect = window.contentRect(forFrameRect: window.frame)
+            let proposedContentSize = PlayerWindowSize(
+                width: proposedContentRect.width,
+                height: proposedContentRect.height
+            )
+            let currentContentSize = PlayerWindowSize(
+                width: currentContentRect.width,
+                height: currentContentRect.height
+            )
+            let resizeAxis: PlayerWindowGeometryPolicy.ResizeAxis?
+            if window.inLiveResize {
+                if let liveResizeAxis {
+                    resizeAxis = liveResizeAxis
+                } else {
+                    let selectedAxis = policy.resizeAxisIfMeaningful(
+                        proposedFrameSize: proposedContentSize,
+                        currentFrameSize: currentContentSize,
+                        minimumDelta: 0.5
+                    )
+                    liveResizeAxis = selectedAxis
+                    resizeAxis = selectedAxis
+                }
+            } else {
+                liveResizeAxis = nil
+                resizeAxis = nil
+            }
             let adjustedContent = policy.resizedFrameSize(
-                proposedFrameSize: PlayerWindowSize(
-                    width: proposedContentRect.width,
-                    height: proposedContentRect.height
-                ),
-                currentFrameSize: PlayerWindowSize(
-                    width: currentContentRect.width,
-                    height: currentContentRect.height
-                )
+                proposedFrameSize: proposedContentSize,
+                currentFrameSize: currentContentSize,
+                drivenBy: resizeAxis
             )
             return window.frameRect(
                 forContentRect: NSRect(
@@ -492,12 +557,16 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         }
 
         private func reconcileFrameIfNeeded() {
-            guard let window,
-                  !window.styleMask.contains(.fullScreen),
+            guard let window else { return }
+            guard !window.styleMask.contains(.fullScreen),
                   !isApplyingFrame,
                   guestSize.isFinite,
                   guestSize.isPositive
             else { return }
+            guard !window.inLiveResize else {
+                geometryReconciliationPending = true
+                return
+            }
 
             // Geometry preferences arrive after the first SwiftUI layout. Do
             // one native reconciliation so a restored/default frame cannot
@@ -624,6 +693,11 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
         owner?.windowDidResize(notification)
     }
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        upstream?.windowWillStartLiveResize?(notification)
+        owner?.windowWillStartLiveResize(notification)
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
         upstream?.windowDidEndLiveResize?(notification)
         owner?.windowDidEndLiveResize(notification)
@@ -634,6 +708,7 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
             || selector == Self.windowWillUseStandardFrameSelector
             || selector == Self.windowDidExitFullScreenSelector
             || selector == Self.windowDidResizeSelector
+            || selector == Self.windowWillStartLiveResizeSelector
             || selector == Self.windowDidEndLiveResizeSelector {
             return true
         }
@@ -645,6 +720,7 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
             || selector == Self.windowWillUseStandardFrameSelector
             || selector == Self.windowDidExitFullScreenSelector
             || selector == Self.windowDidResizeSelector
+            || selector == Self.windowWillStartLiveResizeSelector
             || selector == Self.windowDidEndLiveResizeSelector {
             return nil
         }
@@ -655,5 +731,6 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
     private static let windowWillUseStandardFrameSelector = #selector(NSWindowDelegate.windowWillUseStandardFrame(_:defaultFrame:))
     private static let windowDidExitFullScreenSelector = #selector(NSWindowDelegate.windowDidExitFullScreen(_:))
     private static let windowDidResizeSelector = #selector(NSWindowDelegate.windowDidResize(_:))
+    private static let windowWillStartLiveResizeSelector = #selector(NSWindowDelegate.windowWillStartLiveResize(_:))
     private static let windowDidEndLiveResizeSelector = #selector(NSWindowDelegate.windowDidEndLiveResize(_:))
 }
