@@ -8,18 +8,18 @@
         "verification": "passed"
       },
       "component": "gfxstream_gles_v2_translator_final_gl_error_probe_0029",
-      "derived_sha256": "d59e3cbd84452413b079b18ec0d484c5371adb5e2628cbd4155678df39f3bf29",
+      "derived_sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
       "path": "emulator/lib64/libgfxstream_backend.dylib",
       "receipt_path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
-      "receipt_sha256": "3d911a6ec81ac04560432365012b843f95b5f65268ffab9a8d90cc117e50e39f"
+      "receipt_sha256": "51a958c9472cc433062557334ca418edb57af95b59031140473d6e3d2fe91ad7"
     }
   ],
   "base_manifest_sha256": "6c06a450276119782d73a61003d57aacf1ee87eec37b557468ed052f1603d516",
   "base_release_id": "meomeo-final44-gpu0028-final-raster-state-probe-candidate-20261022",
   "candidate_receipt": {
     "path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
-    "sha256": "3d911a6ec81ac04560432365012b843f95b5f65268ffab9a8d90cc117e50e39f",
-    "size": 14074
+    "sha256": "51a958c9472cc433062557334ca418edb57af95b59031140473d6e3d2fe91ad7",
+    "size": 14267
   },
   "changed_paths": [
     "emulator/lib64/libgfxstream_backend.dylib",
@@ -60,8 +60,8 @@
   "patch": {
     "diagnostic_only": true,
     "external_patch_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
-    "external_patch_sha256": "8cdbd436444a4b761c6c8346452c3e532c779a96976c84f3b0ca49a04a3d9eb2",
-    "external_patch_size": 73347,
+    "external_patch_sha256": "46bc5afda6cab1cae8a2bae64572347362bf12c498ad03f920785b69be3b7572",
+    "external_patch_size": 73299,
     "path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json"
   },
   "policy": {

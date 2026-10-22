@@ -2,8 +2,8 @@
   "artifacts": {
     "archive": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/archives/libGLES_V2_translator_static.a",
-      "sha256": "4dd1be3963f7f0467f031d2f2a309841833222a142a86abfefc0875de374a2d6",
-      "size": 12756280
+      "sha256": "cd7c8954646435261b7df4707ff6413ce871ae5e2a4aebf6a73d261c4f89ff00",
+      "size": 12753984
     },
     "package_system_manifest_before_update": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/package-final44-gpu0029-final-gl-error-probe-20261022/system.json",
@@ -12,23 +12,21 @@
     },
     "packaged_backend": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/package-final44-gpu0029-final-gl-error-probe-20261022/emulator/lib64/libgfxstream_backend.dylib",
-      "sha256": "d59e3cbd84452413b079b18ec0d484c5371adb5e2628cbd4155678df39f3bf29",
+      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
       "size": 16689872
     },
     "patch": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
-      "sha256": "8cdbd436444a4b761c6c8346452c3e532c779a96976c84f3b0ca49a04a3d9eb2",
-      "size": 73347
+      "sha256": "46bc5afda6cab1cae8a2bae64572347362bf12c498ad03f920785b69be3b7572",
+      "size": 73299
     },
     "source_backend": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/libgfxstream_backend.dylib",
-      "sha256": "d59e3cbd84452413b079b18ec0d484c5371adb5e2628cbd4155678df39f3bf29",
+      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
       "size": 16689872
     },
     "system_verify_result": {
-      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/system-verify-result.json",
-      "sha256": "0bf26f292e375e045f03e48fa1a817f9069bd86720416e9917f4279e64c6f67a",
-      "size": 656
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/system-verify-result.json"
     }
   },
   "build": {
@@ -47,16 +45,16 @@
     },
     "compile_object": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/objects/gles_v2_imp.cpp.o",
-      "sha256": "db23401c7f78a91518748d74a72e8996669fe6a65451713ed2c52e22f2391758",
-      "size": 3387072
+      "sha256": "142d96590e24d30dc6ec71267bb8a4109b3bbc607a6b473e69153df709ae4409",
+      "size": 3384776
     },
     "compile_translation_unit_count": 1,
     "compile_translation_units": [
       {
         "exit_code": 0,
         "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/objects/gles_v2_imp.cpp.o",
-        "sha256": "db23401c7f78a91518748d74a72e8996669fe6a65451713ed2c52e22f2391758",
-        "size": 3387072,
+        "sha256": "142d96590e24d30dc6ec71267bb8a4109b3bbc607a6b473e69153df709ae4409",
+        "size": 3384776,
         "source": "gles_v2_imp.cpp"
       }
     ],
@@ -77,9 +75,9 @@
     "staged_artifact": {
       "mach_o": "arm64",
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/libgfxstream_backend.dylib",
-      "sha256": "d59e3cbd84452413b079b18ec0d484c5371adb5e2628cbd4155678df39f3bf29",
+      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
       "size": 16689872,
-      "uuid": "4C4C441F-5555-3144-A130-F14CA56514C3"
+      "uuid": "4C4C4458-5555-3144-A1FD-45B57762CFCF"
     },
     "translator_archive": {
       "members": [
@@ -95,8 +93,8 @@
         "gles_v2_imp.cpp.o"
       ],
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/archives/libGLES_V2_translator_static.a",
-      "sha256": "4dd1be3963f7f0467f031d2f2a309841833222a142a86abfefc0875de374a2d6",
-      "size": 12756280
+      "sha256": "cd7c8954646435261b7df4707ff6413ce871ae5e2a4aebf6a73d261c4f89ff00",
+      "size": 12753984
     }
   },
   "candidate": "new0029-final-gl-error-probe-20261022",
@@ -140,7 +138,7 @@
   ],
   "notes": [
     "Offline source/package RTLD_NOW|RTLD_LOCAL load passed in separate processes.",
-    "Swift managed package system-verify passed for the 303-entry candidate manifest.",
+    "Swift managed package system-verify passed for the 303-entry candidate manifest; its output is retained at system_verify_result.path and is intentionally not self-hashed because the receipt is itself listed by system.json.",
     "The package manifest digest is recorded by the system-verify result rather than recursively embedded in this self-listed receipt."
   ],
   "previous_runtime_observation": {
@@ -175,16 +173,17 @@
     "base_candidate_sha256": "179f049b6fc5270be68d3dc0e4013c7dfa1b2175c88feee271adc9203cb90782",
     "base_candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
     "candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
-    "candidate_source_sha256": "07210e7b728756055b817cbba5a3ba31eb7b409777397d09f96ea1d43096a06c",
+    "candidate_source_sha256": "59ab14463182948973905218022801df87b25460bce58165afc079c273818958",
     "canonical_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
     "canonical_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
     "canonical_source_modified": false,
     "changes": [
       "added opt-in final glGetError before/after diagnostic at exact final draw",
-      "corrected RTAdjust derived vertex logging to x*rtAdjust.x+rtAdjust.y and y*rtAdjust.z+rtAdjust.w"
+      "corrected RTAdjust derived vertex logging to x*rtAdjust.x+rtAdjust.y and y*rtAdjust.z+rtAdjust.w",
+      "minimal GL-error-only mode skips broad diagnostic state/attachment/VBO/pixel queries so the before/after reads remain adjacent to the final draw"
     ],
     "delta_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
-    "delta_patch_sha256": "8cdbd436444a4b761c6c8346452c3e532c779a96976c84f3b0ca49a04a3d9eb2",
+    "delta_patch_sha256": "46bc5afda6cab1cae8a2bae64572347362bf12c498ad03f920785b69be3b7572",
     "source_tree_read_only": true
   },
   "status": "built_candidate_external_incremental",
@@ -204,7 +203,7 @@
     ],
     "backend_undefined_sampler_symbols": [],
     "codesign": {
-      "cdhash": "6b8ddb4276c6c5a1a0c9cdc2f88cfe1ecf6dca2a",
+      "cdhash": "b82037cfe59d8d69372510c813435c2b42020872",
       "command": "codesign --verify --strict --verbose=2",
       "identity": "adhoc",
       "verification": "passed"

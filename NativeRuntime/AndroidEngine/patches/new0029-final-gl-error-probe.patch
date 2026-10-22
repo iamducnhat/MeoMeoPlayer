@@ -670,16 +670,16 @@
 +            sMeoMeoShaderTraceThread.activeTextureUnit, localTexture, globalTexture,
 +            textureWidth, textureHeight, drawFramebuffer, drawFramebufferGlobal,
 +            readFramebuffer, readFramebufferGlobal, framebufferWidth, framebufferHeight);
-+    // Keep the GL-error candidate immediately adjacent to the real host draw.
-+    // The minimal 0029 run intentionally suppresses the older state and
-+    // attachment queries here because diagnostic GL queries can themselves
-+    // set an error; the broad probes remain available when explicitly
-+    // requested alongside this candidate.
-+    const bool minimalFinalGLErrorProbe =
-+            sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate &&
++    // Keep the GL-error candidate isolated from the older state and
++    // attachment queries. Those diagnostic GL queries can themselves set an
++    // error, so the minimal 0029 run suppresses them for every traced draw;
++    // the broad probes remain available when explicitly requested alongside
++    // this candidate.
++    const bool minimalGLErrorProbe =
++            meomeoFinalGLErrorProbeEnabled() &&
 +            !meomeoFinalPixelProbeEnabled() &&
 +            !meomeoRasterContractProbeEnabled();
-+    if (!minimalFinalGLErrorProbe) {
++    if (!minimalGLErrorProbe) {
 +        meomeoShaderTraceNativeState(
 +                ctx, program, isBlur ? "blur_pre_draw" : "followup_pre_draw",
 +                isBlur ? sMeoMeoShaderTraceThread.drawCount
