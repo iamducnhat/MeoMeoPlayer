@@ -1,0 +1,154 @@
+{
+  "allocated_512_blocks_removed": 7729048,
+  "authoritative_3604_export": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee",
+  "candidate_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022",
+  "cleanup_receipt_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/cleanup-receipt-20261023.json",
+  "cleanup_receipt_sha256": "92109f99907a77ff3c0ead8059df42121a5ff453eede94401de1a40d40bf84fe",
+  "created_utc": "2026-10-22T17:14:45Z",
+  "deleted_generated_staging_payloads": [
+    {
+      "allocated_blocks_512": 6313984,
+      "authoritative_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/system-qemu.img",
+      "authoritative_source_sha256": "19758b9920feb7cfa9dc948d2cf95a9fa35b6dc99e7b27ca7ae8257dbc5479d4",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/emulator/arm64-v8a/system.img",
+      "relative_to_candidate": "guest-product-out/emulator/arm64-v8a/system.img",
+      "sha256": "19758b9920feb7cfa9dc948d2cf95a9fa35b6dc99e7b27ca7ae8257dbc5479d4",
+      "size_bytes": 3232759808
+    },
+    {
+      "allocated_blocks_512": 217088,
+      "authoritative_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/vendor-qemu.img",
+      "authoritative_source_sha256": "943fc102d79d5e4d617987162551a4ab3cba097fed6cdc0c767f64fb94261922",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/emulator/arm64-v8a/vendor.img",
+      "relative_to_candidate": "guest-product-out/emulator/arm64-v8a/vendor.img",
+      "sha256": "943fc102d79d5e4d617987162551a4ab3cba097fed6cdc0c767f64fb94261922",
+      "size_bytes": 111149056
+    },
+    {
+      "allocated_blocks_512": 31144,
+      "authoritative_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/kernel-ranchu",
+      "authoritative_source_sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/emulator/arm64-v8a/kernel-ranchu",
+      "relative_to_candidate": "guest-product-out/emulator/arm64-v8a/kernel-ranchu",
+      "sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "size_bytes": 15943962
+    },
+    {
+      "allocated_blocks_512": 3568,
+      "authoritative_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/ramdisk-qemu.img",
+      "authoritative_source_sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/emulator/arm64-v8a/ramdisk.img",
+      "relative_to_candidate": "guest-product-out/emulator/arm64-v8a/ramdisk.img",
+      "sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "size_bytes": 1823993
+    },
+    {
+      "allocated_blocks_512": 36864,
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/emulator/arm64-v8a/encryptionkey.img",
+      "relative_to_candidate": "guest-product-out/emulator/arm64-v8a/encryptionkey.img",
+      "sha256": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
+      "size_bytes": 18874368
+    },
+    {
+      "allocated_blocks_512": 1126400,
+      "authoritative_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/userdata.img",
+      "authoritative_source_sha256": "497da6f0ae2ba7c7aff71371f6902e4cda696f84e378595c9e3b35bc83049f93",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/userdata.img",
+      "relative_to_candidate": "guest-product-out/userdata.img",
+      "sha256": "497da6f0ae2ba7c7aff71371f6902e4cda696f84e378595c9e3b35bc83049f93",
+      "size_bytes": 576716800
+    }
+  ],
+  "final_package": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/package-meomeo-final3604-gpu0039-dpi-repaired-20261022",
+  "final_package_system_json_sha256": "b27aff76649cd999c0162f1db5ad756cd72e834fdfd5f54d14e2b92f646525eb",
+  "free_space_target": {
+    "met": false,
+    "note": "The deleted staging payloads were removed successfully; APFS available space remained below the requested target at observation time, so no claim is made that the target was reached.",
+    "observed_available_bytes_after": 2501005312,
+    "requested_minimum_bytes": 4294967296
+  },
+  "kept_staging_metadata": [
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-app-resources.json",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-artifacts.sha256",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-emulator-inputs.sha256",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-manifest.lock.xml",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-provenance.txt",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-safety-center-patch.json",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-source.sha256",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/guest-product-out/meomeoplayer-wallpaper-resources.json"
+  ],
+  "limitations": [
+    "This removes only generated staging payloads; the final package remains independently verified.",
+    "The authoritative cloud 3604 export remains the source of record for image recovery.",
+    "No runtime boot, root, Google Play, Play Integrity, or game QA was performed by this cleanup."
+  ],
+  "logical_bytes_removed": 3957267987,
+  "package_counterpart_checks": [
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/system.img",
+      "package_sha256": "19758b9920feb7cfa9dc948d2cf95a9fa35b6dc99e7b27ca7ae8257dbc5479d4",
+      "package_size_bytes": 3232759808,
+      "staging_relative_path": "emulator/arm64-v8a/system.img"
+    },
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/vendor.img",
+      "package_sha256": "943fc102d79d5e4d617987162551a4ab3cba097fed6cdc0c767f64fb94261922",
+      "package_size_bytes": 111149056,
+      "staging_relative_path": "emulator/arm64-v8a/vendor.img"
+    },
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/kernel-ranchu",
+      "package_sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "package_size_bytes": 15943962,
+      "staging_relative_path": "emulator/arm64-v8a/kernel-ranchu"
+    },
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/ramdisk.img",
+      "package_sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "package_size_bytes": 1823993,
+      "staging_relative_path": "emulator/arm64-v8a/ramdisk.img"
+    },
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/encryptionkey.img",
+      "package_sha256": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
+      "package_size_bytes": 18874368,
+      "staging_relative_path": "emulator/arm64-v8a/encryptionkey.img"
+    },
+    {
+      "package_relative_path": "system-images/android-36/meomeo/arm64-v8a/userdata.img",
+      "package_sha256": "497da6f0ae2ba7c7aff71371f6902e4cda696f84e378595c9e3b35bc83049f93",
+      "package_size_bytes": 576716800,
+      "staging_relative_path": "userdata.img"
+    }
+  ],
+  "policy": {
+    "active_fixture_mutated": false,
+    "adb_used": false,
+    "canonical_package_mutated": false,
+    "gui_used": false,
+    "user_backups_deleted": false,
+    "vm_launched": false
+  },
+  "post_cleanup_native_system_verify": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/post-cleanup-system-verify-20261023.json",
+    "scope": "Managed system file integrity and identity only; no boot or root/Google Play runtime result.",
+    "sha256": "2b4112abd3d75e9e2846cac320845989286c42536e62e15bbd74dd82ba717501",
+    "status": "files_verified"
+  },
+  "process_safety_check": {
+    "open_handles": false,
+    "tool": "lsof +D"
+  },
+  "protected_paths_untouched": [
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-20261022",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+    "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee"
+  ],
+  "schema": "meomeoplayer.android-dpi-repaired-staging-cleanup.v1",
+  "space_after_cleanup": {
+    "available_bytes_approx": 2501005312,
+    "blocks_1k_available": 2442388,
+    "df_filesystem": "/dev/disk3s5"
+  },
+  "status": "STAGING_PAYLOADS_REMOVED_FINAL_PACKAGE_PRESERVED"
+}
