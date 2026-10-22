@@ -1,6 +1,6 @@
 {
   "schema": "meomeoplayer.android-engine.gpu-model-0041.v1",
-  "status": "lineage_retained_candidate_signed_final_guest_validation_blocked_by_storage",
+  "status": "final_signed_candidate_default_custom_component_passed_product_acceptance_storage_blocked",
   "artifact": "NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.patch",
   "artifact_sha256": "10a8054b1a3c18fd941f8290c064750b73ddd1b374368126142153eb0d194477",
   "candidate": {
@@ -75,8 +75,10 @@
     "candidate_relocatable_load_commands": "pass; @loader_path only, no candidate/build absolute path",
     "candidate_codesign_final": "pass; strict ad-hoc ec156299 revision",
     "candidate_dlopen_rtld_now_final": "pass; exact27 baseline exports",
-    "guest_runtime_final_ec156299": "blocked; engine itself refuses boot because host disk is full",
-    "preliminary_guest_gl_identity": "pass on superseded30f8c48f revision only; default30sec andUltra120sec,51extensions,11limits,EGL unchanged,GLerrors0,cleanexit0"
+    "guest_runtime_final_ec156299": "pass; default30s andCustom30s withactualGLESresults; hostproductdisplayvalidationpending",
+    "preliminary_guest_gl_identity": "pass on superseded30f8c48f revision only; default30sec andUltra120sec,51extensions,11limits,EGL unchanged,GLerrors0,cleanexit0",
+    "custom_capability_comparison": "pass;51extensions,11limits,EGLconfigurationunchanged,0GLerrors",
+    "final_ultra_120s": "incomplete; driverstoppedwhenfreehostdiskfellbelow1GiB; enginecleanexit0,no completedprobe result"
   },
   "artifacts": {
     "render_control_object": {
@@ -218,8 +220,27 @@
     },
     {
       "sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
-      "result": "Retained GL layers,strictlink/sign/27exports passed; actualboot blocked by disk beforeGPU initialization"
+      "result": "Strictlink/sign/exact27exports/default30sec/Custom30seccomparisonpassed; Ultra120sec aborted bydiskguardwithcleanengineexit0; productrolloutpending"
     }
   ],
-  "updated_at": "2026-10-22T22:46:38.425762+00:00"
+  "updated_at": "2026-10-22T22:46:38.425762+00:00",
+  "runtime_evidence": {
+    "final_backend_sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
+    "default_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-054822-a82c996a",
+    "custom_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-055230-87f6baa6",
+    "comparison": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/final0041-custom-comparison.json",
+    "custom_renderer": "MeoMeo Custom GPU 2026",
+    "custom_vendor": "MeoMeo QA",
+    "scope": "DirectengineGLEScomponentQA; nohostdisplay, appUIapply, snapshotorperformancetargetacceptance",
+    "final_ultra_incomplete_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-055354-03578db5",
+    "host_installation": "stagedcopyonly; existingFSDKnotreplaced; hostUID/applyanddisplayacceptancepending"
+  },
+  "remaining_acceptance": [
+    "Sufficient host storage for uninterrupted test",
+    "Final Ultra120sec completion",
+    "Custom with empty vendor preserves actual vendor",
+    "Host Settings save -> actual Android GL readback",
+    "Native IOSurface display on final backend",
+    "Snapshot compatibility and longer stability soak"
+  ]
 }
