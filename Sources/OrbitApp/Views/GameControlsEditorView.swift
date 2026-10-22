@@ -63,10 +63,18 @@ struct GameControlsEditorView: View {
                 }
                 HSplitView {
                     preview
-                        .frame(minWidth: 460, idealWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
-                        .layoutPriority(1)
+                        // Keep the editor usable at its 940pt minimum window
+                        // size. The sidebar and inspector need room first;
+                        // ControlAnnotationCanvas already preserves the guest
+                        // aspect ratio as this pane gets narrower.
+                        .frame(minWidth: 320, idealWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
                     inspector
-                        .frame(minWidth: 360, idealWidth: 420, maxWidth: 500, maxHeight: .infinity)
+                        // Protect the native Form from being pushed beyond
+                        // the sheet when HSplitView negotiates a compact
+                        // width. Its controls remain keyboard and pointer
+                        // accessible while the preview absorbs compression.
+                        .frame(minWidth: 360, idealWidth: 400, maxWidth: 460, maxHeight: .infinity)
+                        .layoutPriority(1)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
