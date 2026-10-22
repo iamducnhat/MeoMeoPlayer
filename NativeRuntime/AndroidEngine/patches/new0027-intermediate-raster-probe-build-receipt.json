@@ -1,0 +1,144 @@
+{
+  "schema": "meomeoplayer.android-engine.intermediate-raster-probe-candidate-build.v2",
+  "product": "MeoMeoPlayer",
+  "candidate": "new0027-intermediate-raster-probe-20261022",
+  "component": "gfxstream_gles_v2_translator",
+  "created_at_utc": "2026-10-22T08:34:33Z",
+  "status": "built_candidate_external_incremental",
+  "scope_status": "candidate_only_not_installed",
+  "target": "darwin_aarch64",
+  "build": {
+    "architecture": "arm64",
+    "base_candidate": "new0026-raster-contract-20261022",
+    "compile_command": "build/gles_v2_imp.cpp.raster-probe.command",
+    "compile_exit_code": 0,
+    "compile_translation_unit_count": 1,
+    "compile_translation_units": [
+      {
+        "source": "gles_v2_imp.cpp",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/objects/gles_v2_imp.cpp.o",
+        "sha256": "5fba156a4717e1e05ec706bbde9fd4ecda7b2a5d4200c1516582cda89289d129",
+        "size": 3364216,
+        "exit_code": 0
+      }
+    ],
+    "compile_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/gles_v2_imp.cpp.raster-probe.rerun.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "compile_object": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/objects/gles_v2_imp.cpp.o",
+      "sha256": "5fba156a4717e1e05ec706bbde9fd4ecda7b2a5d4200c1516582cda89289d129",
+      "size": 3364216
+    },
+    "compiler": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/toolchain/g++",
+    "link_command": "build/gfxstream-backend-link.0027.command",
+    "link_exit_code": 0,
+    "link_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/gfxstream-link.0027.rerun.log",
+      "sha256": "e4cf69c76fd45f28d61020794a3509f5d6a5e0e25ef5451d6983851aaaf331ea",
+      "size": 65774,
+      "warning_count": 263
+    },
+    "link_working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs",
+    "sdk_path": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "staged_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/libgfxstream_backend.dylib",
+      "sha256": "3141e39cba01b63bf8f5ebc5db203e844dc06fd205343525a4216202ed52088e",
+      "size": 16541040,
+      "mach_o": "arm64",
+      "uuid": "4C4C44E7-5555-3144-A1CB-8D3B2B8F722D"
+    },
+    "translator_archive": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/archives/libGLES_V2_translator_static.a",
+      "sha256": "407ee4811bcc86a1b87ee36f79359e4757b8d7df57d4ce30b47d0d135ac3b6a6",
+      "size": 3402792
+    }
+  },
+  "diagnostic_contract": {
+    "candidate_only": true,
+    "default_enabled": false,
+    "production_enabled": false,
+    "environment": [
+      "MEOMEOPLAYER_SHADER_TRACE=1",
+      "MEOMEOPLAYER_INTERMEDIATE_PIXEL_PROBE=1"
+    ],
+    "scope": "one bounded 2x1 RGBA8 readback after each exact 40x23 blur draw in the existing four-draw shader trace",
+    "observations": [
+      "GL_DRAW_FRAMEBUFFER_BINDING",
+      "GL_READ_FRAMEBUFFER_BINDING",
+      "GL_VIEWPORT",
+      "GL_PACK_ALIGNMENT",
+      "GL_PACK_ROW_LENGTH",
+      "GL_PIXEL_PACK_BUFFER_BINDING",
+      "GL_SAMPLER_BINDING",
+      "GL_ACTIVE_TEXTURE",
+      "GL_TEXTURE_BINDING_2D",
+      "texture min/mag/wrap parameters",
+      "sampler min/mag/wrap parameters",
+      "GL_FRAMEBUFFER_COMPLETE",
+      "two RGBA8 pixels at x=19,20 and native y=11 in the 40x23 target"
+    ],
+    "cpu_readback": true,
+    "cpu_readback_bounded": "8 bytes per exact blur draw only when the candidate env is explicitly enabled; no production display readback or per-frame CPU copy",
+    "production_cpu_copy": false,
+    "fences_or_finish": false,
+    "state_changes": false,
+    "software_fallback": false,
+    "host_gpu_required": true,
+    "purpose": "separate sharp intermediate output from sharp final output and distinguish texture-object NEAREST from effective Ganesh sampler-object filtering"
+  },
+  "exported_abi": {
+    "added_count": 0,
+    "removed_count": 0,
+    "comparison_base": "43b2d37c48d15fb223747b8a27c448e0de31e0f96608c0334bd834520d64ecda",
+    "symbol_set_method": "nm -gUj | sort",
+    "symbol_set_sha256": "e80fb237f89a76807bf97f5deb3ef6bd345d2f7edb77586ca3cbeb4f84c8e3a4"
+  },
+  "patch": {
+    "diagnostic_only": true,
+    "path": "NativeRuntime/AndroidEngine/patches/new0027-intermediate-raster-probe.patch",
+    "sha256": "01016d32d29b882b32dbed734bf838d601555b0bd331fc5f91bc8ef5b219a689",
+    "size": 13164,
+    "parent_patch": "NativeRuntime/AndroidEngine/patches/new0026-raster-contract.patch",
+    "parent_patch_sha256": "a6b973b3e03b1148e6cb1759447e8352c7e854f27ae8cb6d378785970b8b3730",
+    "target_paths": [
+      "hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp"
+    ]
+  },
+  "source": {
+    "base_candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "base_candidate_sha256": "48c332b543cfdb284fc330ad7372b2106ee62b763e2ffdb020aa93dcc2f03e2b",
+    "candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "candidate_source_sha256": "c7143c58c2456a8911f6d7c3cd53bbd6cc41a2d37d5f1ebb48c07b2a2b337af2",
+    "canonical_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "canonical_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
+    "canonical_source_modified": false,
+    "source_tree_read_only": true,
+    "delta_patch": "NativeRuntime/AndroidEngine/patches/new0027-intermediate-raster-probe.patch",
+    "delta_patch_sha256": "01016d32d29b882b32dbed734bf838d601555b0bd331fc5f91bc8ef5b219a689"
+  },
+  "signing": {
+    "identity": "adhoc",
+    "verification": "passed",
+    "command": "codesign --verify --strict --verbose=2"
+  },
+  "runtime": {
+    "canonical_engine_modified": false,
+    "canonical_source_modified": false,
+    "host_gpu_runtime_qa": false,
+    "installed": false,
+    "launched": false,
+    "production_rollout_accepted": false,
+    "runtime_900_soak": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false
+  },
+  "limitations": [
+    "Candidate-only diagnostic; it does not repair the radius-51 blur failure.",
+    "The opt-in native readback is bounded to 2x1 RGBA8 pixels per exact blur draw and is intentionally excluded from production display transport.",
+    "No VM, ADB, GUI, runtime install, or production promotion was performed.",
+    "The result still requires the parent VM one-case run with both diagnostic environment variables enabled."
+  ]
+}

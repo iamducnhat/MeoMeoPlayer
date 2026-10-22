@@ -1,0 +1,127 @@
+{
+  "build": {
+    "architecture": "arm64",
+    "archive_parent": "new0025-final-pixel-probe-20261022/build/archives/libGLES_V2_translator_static.a",
+    "archive_replaced_member": "gles_v2_imp.cpp.o",
+    "compile_command": "build/gles_v2_imp.cpp.raster-contract.command",
+    "compile_exit_code": 0,
+    "compile_object": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/build/objects/gles_v2_imp.cpp.o",
+      "sha256": "641e673f8fea5f9a6494e4a1b7c5ff954dfdf3695e670143d6a0bee3529de6f4",
+      "size": 3357600
+    },
+    "compile_translation_unit_count": 1,
+    "compile_translation_units": [
+      {
+        "exit_code": 0,
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/build/objects/gles_v2_imp.cpp.o",
+        "sha256": "641e673f8fea5f9a6494e4a1b7c5ff954dfdf3695e670143d6a0bee3529de6f4",
+        "size": 3357600,
+        "source": "gles_v2_imp.cpp"
+      }
+    ],
+    "compiler": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/toolchain/g++",
+    "link_command": "build/gfxstream-backend-link.0026.command",
+    "link_exit_code": 0,
+    "link_stderr": "build/gfxstream-link.0026.stderr",
+    "link_working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs",
+    "sdk_path": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "staged_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/build/libgfxstream_backend.dylib",
+      "sha256": "43b2d37c48d15fb223747b8a27c448e0de31e0f96608c0334bd834520d64ecda",
+      "size": 16576112
+    },
+    "translator_archive": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/build/archives/libGLES_V2_translator_static.a",
+      "sha256": "1f197cbb0d9c6cd83b8fbd39f391a21424ff8cacf2c1b6d84042d9387f865d5d",
+      "size": 12726808
+    }
+  },
+  "candidate": "new0026-raster-contract-20261022",
+  "component": "gfxstream_gles_v2_translator",
+  "created_at_utc": "2026-10-22T02:50:42+00:00",
+  "diagnostic_contract": {
+    "candidate_only": true,
+    "cpu_readback": false,
+    "default_enabled": false,
+    "draw_call": "mode, first, count, indexed flag, index type",
+    "environment": [
+      "MEOMEOPLAYER_SHADER_TRACE=1",
+      "MEOMEOPLAYER_RASTER_CONTRACT_PROBE=1"
+    ],
+    "fences_or_finish": false,
+    "native_queries": [
+      "GL_CURRENT_PROGRAM",
+      "GL_DRAW_FRAMEBUFFER_BINDING",
+      "GL_READ_FRAMEBUFFER_BINDING",
+      "GL_VIEWPORT",
+      "GL_ARRAY_BUFFER_BINDING",
+      "GL_ELEMENT_ARRAY_BUFFER_BINDING",
+      "GL_VERTEX_ARRAY_BINDING",
+      "sk_RTAdjust via glGetUniformLocation/glGetUniformfv",
+      "attributes 0..2 enabled,size,type,normalized,stride,buffer,pointer",
+      "GL_TEXTURE_MIN_FILTER",
+      "GL_TEXTURE_MAG_FILTER",
+      "GL_TEXTURE_WRAP_S",
+      "GL_TEXTURE_WRAP_T"
+    ],
+    "optional_pixel_environment": "MEOMEOPLAYER_FINAL_PIXEL_PROBE=1",
+    "pixel_probe_preserved": "0025 two-pixel final native readback remains separate and requires MEOMEOPLAYER_FINAL_PIXEL_PROBE=1",
+    "purpose": "distinguish final pass raster/vertex contract from sharp intermediate blur output without changing native GL state",
+    "scope": "first pass-through draw after exactly four blur draws at 160x90",
+    "software_fallback": false,
+    "state_changes": false
+  },
+  "exported_abi": {
+    "added_count": 0,
+    "comparison_base": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0025-final-pixel-probe-20261022/build/libgfxstream_backend.dylib",
+    "removed_count": 0,
+    "symbol_set_sha256": "c898017238d52faa20b21026b653548ffeb2f20715d3af0c3c3d7a5fd07f6997"
+  },
+  "limitations": [
+    "Candidate-only diagnostic; it does not repair the radius-51 blur failure.",
+    "Native queries are bounded to one final pass-through draw and do not mutate GL state.",
+    "No VM/ADB/GUI/runtime install or production promotion was performed.",
+    "The optional 0025 two-pixel readback remains timing-sensitive and is not part of the raster-contract probe."
+  ],
+  "patch": {
+    "diagnostic_only": true,
+    "path": "NativeRuntime/AndroidEngine/patches/new0026-raster-contract.patch",
+    "sha256": "a6b973b3e03b1148e6cb1759447e8352c7e854f27ae8cb6d378785970b8b3730",
+    "target_paths": [
+      "hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp"
+    ]
+  },
+  "product": "MeoMeoPlayer",
+  "runtime": {
+    "canonical_engine_modified": false,
+    "canonical_source_modified": false,
+    "host_gpu_runtime_qa": false,
+    "installed": false,
+    "launched": false,
+    "production_rollout_accepted": false,
+    "runtime_900_soak": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false
+  },
+  "schema": "meomeoplayer.android-engine.raster-contract-candidate-build.v1",
+  "scope_status": "candidate_only_not_installed",
+  "signing": {
+    "identity": "adhoc",
+    "verification": "passed"
+  },
+  "source": {
+    "base_0025_backend": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0025-final-pixel-probe-20261022/build/libgfxstream_backend.dylib",
+    "base_0025_backend_sha256": "3bb2dcfbd23c3d01f70108c9713585a89b5812f3b08e130c31ffd1f9c9f2b137",
+    "base_0025_candidate_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0025-final-pixel-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "base_0025_candidate_sha256": "d4919b74a8de7187e4398fe032b5cf2147b493169077d7eac0df00a2c18d0ea9",
+    "candidate_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "candidate_sha256": "48c332b543cfdb284fc330ad7372b2106ee62b763e2ffdb020aa93dcc2f03e2b",
+    "canonical_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "canonical_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
+    "canonical_source_modified": false,
+    "source_tree_read_only": true
+  },
+  "status": "built_candidate_external_incremental",
+  "target": "darwin_aarch64"
+}
