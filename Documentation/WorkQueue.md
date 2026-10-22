@@ -792,14 +792,62 @@ GPU0032 changed no production path and does not establish a blur fix, normal
 SystemUI blur acceptance, GL-to-native binding completeness, a 900-second
 Host GPU stability pass or a 240 FPS result.
 
-## Remaining acceptance queue after GPU0032
+## GPU0033 first startup disk-space rejection — 22 October 2026
 
-- Run GPU0033 with filtering before the bounded replay budget is consumed,
-  then broaden the isolated probe across the setup-draw guard and texture
-  binding. GPU0032 captured an indexed final-draw checkpoint, but replay
-  exhaustion leaves the full binding chain, final texture dimensions and
-  GL-to-native view mapping unresolved. Keep this separate from the
-  production path and preserve the observed deferred nil-encoder state.
+The first GPU0033 startup attempt stopped before the native case. The startup
+clarification at `2026-10-22T11:04:52.403314Z` records
+`not_run_startup_disk_failure`, with **9,783.29 MB available** against
+**9,830.40 MB required**. The existing boot loop was terminated before a guest
+probe was created. This attempt therefore has no native test, XML result or
+pixel assertion, and must not be reported as a Host GPU or blur failure. The
+receipt is
+`final44-gpu0033-angle-metal-fragment-binding-dimension-filter-20261022/parent-radius51-metal-targeted-binding/startup-failure-clarification.json`.
+
+The captured startup-failure screenshot also exposed a host UX issue: the
+disk-space failure currently places an overlong raw runtime header directly in
+the canvas/banner. Keep the detailed diagnostic in Runtime Log and replace the
+canvas copy later with a short actionable storage message and a path to the
+relevant recovery surface. This is a queued host-copy fix; no host source or
+build change was made in this documentation update. Evidence is
+`final44-gpu0033-angle-metal-fragment-binding-dimension-filter-20261022/parent-startup-disk-failure.jpeg`.
+
+The storage recovery was bounded to completed, reproducible Swift build
+outputs. The cleanup receipts cover host module/index caches and rebuildable
+objects/modules/test products/dSYM, while the temporary-cache receipt records
+`635,568,128` reclaimed free bytes. App bundles, executables, source/head
+archives, test logs and receipts, guest data, and ANGLE build trees were
+preserved. Receipts are
+`cloud/completed-host-module-index-cache-cleanup-20261022.json`,
+`cloud/completed-host-rebuildable-object-cleanup-20261022.json` and
+`cloud/completed-tmp-host-module-index-cache-cleanup-20261022.json`.
+
+The separate candidate-only active-flat producer preflight passed after three
+same-context warmups. Its `glDrawArrays(GL_TRIANGLE_STRIP,0,4)` producer
+reached the observed indexed allocator offsets `0`, `24`, `48`, `72` and
+`96`; it verified the Host ANGLE/Metal path, observed no software renderer and
+did not call `glFinish`. It used no manual EBO or `glDrawElements`. This is a
+native candidate preflight only and does not establish production VM, ADB, GUI,
+source or final-pixel behavior. Evidence is under
+`E/native-first21-flat-repro-20261022/active-flat-arrays-warmup-20261022/`.
+
+Any later GPU0033 filtered retry remains a separate acceptance item. This entry
+records only the initial startup rejection and does not promote that retry or
+the native preflight to a GPU0033 production verdict.
+
+## Remaining acceptance queue after GPU0033 startup attempt
+
+- Complete and explicitly adjudicate the GPU0033 filtered retry; keep the
+  startup disk-space rejection separate from any native pixel result. Before
+  future retries, run the storage preflight without deleting apps, guest data,
+  source archives, logs or candidate ANGLE trees.
+- Broaden the isolated probe across the setup-draw guard and texture binding.
+  GPU0032 captured an indexed final-draw checkpoint, but replay exhaustion
+  leaves the full binding chain, final texture dimensions and GL-to-native view
+  mapping unresolved. Keep this separate from the production path and preserve
+  the observed deferred nil-encoder state.
+- Replace the disk-startup canvas/banner raw-header dump with short,
+  actionable storage copy and a Runtime Log/recovery link; validate the normal,
+  failure and keyboard-focus states after the host copy is implemented.
 - Identify and repair the final-blur correctness failure without enabling
   software rendering or reintroducing CPU readback into the production path.
 - Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
