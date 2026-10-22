@@ -35,15 +35,12 @@ struct DeviceSettingsView: View {
     @SceneStorage("meomeo.device-settings.section") private var restoredSection = "Device"
     @State private var error: String?
     @State private var search = ""
-    @State private var showingControlsEditor = false
-    @StateObject private var profileStore: ControlProfilesStore
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     init(device: DeviceInstance, phase: DevicePhase, observation: RuntimeObservation?, catalog: SettingsCatalog?, storeBaseURL: URL, save: @escaping (DeviceInstance) throws -> Void) {
         original = device; self.phase = phase; self.observation = observation; self.catalog = catalog; self.storeBaseURL = storeBaseURL; self.save = save
         _draft = State(initialValue: device)
-        _profileStore = StateObject(wrappedValue: ControlProfilesStore(deviceID: device.id, baseURL: storeBaseURL))
     }
 
     var body: some View {
@@ -91,20 +88,6 @@ struct DeviceSettingsView: View {
         }
         .onAppear { section = DeviceSettingsSection(rawValue: restoredSection) ?? .device }
         .onChange(of: section) { _, value in restoredSection = value?.rawValue ?? "Device" }
-        .sheet(isPresented: $showingControlsEditor) {
-            GameControlsEditorView(
-                deviceID: original.id,
-                deviceName: original.name,
-                store: profileStore,
-                frameSize: model.bridges[original.id]?.frameSize ?? CGSize(width: draft.configuration.displayWidth, height: draft.configuration.displayHeight),
-                frameStore: model.bridges[original.id]?.frameStore,
-                bridge: model.bridges[original.id]
-            ) { profile in
-                draft.configuration.keyMappings = profile.legacyKeyMappings
-                draft.configuration.keyMappingEnabled = profile.mappingEnabled
-            }
-            .environmentObject(model)
-        }
         .frame(minWidth: 780, idealWidth: 880, minHeight: 600, idealHeight: 700)
     }
 
@@ -392,7 +375,7 @@ struct DeviceSettingsView: View {
             }
             Section("Game Control Profiles") {
                 Button {
-                    showingControlsEditor = true
+                    model.openControlsEditor(original.id)
                 } label: {
                     MeoLabel("Open game controls editor…", icon: "game-controller")
                 }
@@ -503,6 +486,17 @@ struct DeviceSettingsView: View {
 
     private func saveChanges() {
         do {
+            // A separate controls window may have saved while this form was open.
+            // Merge only fields this form has not edited.
+            if let current = model.device(original.id) {
+                if draft.configuration.keyMappings == original.configuration.keyMappings {
+                    draft.configuration.keyMappings = current.configuration.keyMappings
+                }
+                if draft.configuration.keyMappingEnabled == original.configuration.keyMappingEnabled {
+                    draft.configuration.keyMappingEnabled = current.configuration.keyMappingEnabled
+                }
+            }
+
             draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !draft.name.isEmpty else { throw OrbitError.message("Enter a device name.") }
             try draft.configuration.validate()

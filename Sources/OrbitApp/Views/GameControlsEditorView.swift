@@ -1,135 +1,83 @@
 import Foundation
-import ImageIO
 import SwiftUI
-import EmulatorCore
-import EmulatorPlatform
+import UniformTypeIdentifiers
 
-/// Native profile editor for game controls. The preview annotates one
-/// authenticated IOSurface snapshot captured on open or by an explicit
-/// refresh, while keeping marker positions in the normalized coordinate space
-/// consumed by input. It does not create a second renderer or poll ADB.
+/// The native control-mapping workspace.
+///
+/// The Android display remains owned by `PlayerView`. This window is the
+/// palette and inspector only: its rows provide typed drag payloads, while
+/// the player accepts those payloads on the actual guest content rectangle.
+/// Keeping those two surfaces separate avoids the stale screenshot editor
+/// that previously made it impossible to place a control where it would run.
 struct GameControlsEditorView: View {
     let deviceID: UUID
     let deviceName: String
-    @ObservedObject var store: ControlProfilesStore
-    @ObservedObject private var frameStore: DisplayFrameStore
-    private let bridge: DisplayBridge?
-    let frameSize: CGSize
-    var onApply: (HostControlProfile) -> Void
+    @ObservedObject var workspace: ControlsEditorWorkspace
+    @ObservedObject private var store: ControlProfilesStore
+    let onApply: (HostControlProfile) -> Void
 
-    @State private var draft = HostControlProfile()
-    @State private var selectedBindingID: UUID?
+    @Environment(\.dismiss) private var dismiss
     @State private var showingImporter = false
     @State private var showingExporter = false
     @State private var exportDocument = ControlProfileDocument()
+    @State private var pendingProfileID: UUID?
+    @State private var showingProfileSwitchAlert = false
+    @State private var showingResetAlert = false
+    @State private var showingDeleteAlert = false
     @State private var status = ""
-    @State private var isReady = false
-    @State private var previewImage: CGImage?
-    @State private var previewCapturedAt: Date?
-    @State private var previewCapturedAtUptime: TimeInterval?
-    @State private var previewSequence: UInt64?
-    @State private var previewGeneration: UInt64?
-    @State private var previewError: String?
-    @State private var previewIsCapturing = false
-    @State private var previewTask: Task<Void, Never>?
-    @Environment(\.dismiss) private var dismiss
 
     init(
         deviceID: UUID,
         deviceName: String = "Android device",
-        store: ControlProfilesStore,
-        frameSize: CGSize = CGSize(width: 1600, height: 900),
-        frameStore: DisplayFrameStore? = nil,
-        bridge: DisplayBridge? = nil,
+        workspace: ControlsEditorWorkspace,
         onApply: @escaping (HostControlProfile) -> Void = { _ in }
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
-        self.store = store
-        _frameStore = ObservedObject(wrappedValue: frameStore ?? DisplayFrameStore())
-        self.bridge = bridge
-        self.frameSize = frameSize
+        self.workspace = workspace
+        _store = ObservedObject(wrappedValue: workspace.store)
         self.onApply = onApply
     }
 
     var body: some View {
         NavigationSplitView {
-            profileList
+            palette
+                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
         } detail: {
-            VStack(spacing: 0) {
-                if let storeError = store.error, !storeError.isEmpty {
-                    ErrorBanner(message: storeError, dismiss: nil)
-                        .padding([.horizontal, .top])
-                }
-                HSplitView {
-                    preview
-                        // Keep the editor usable at its 940pt minimum window
-                        // size. The split view owns the horizontal budget;
-                        // the canvas preserves the guest aspect ratio as this
-                        // pane gets narrower.
-                        .frame(minWidth: 300, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-                    inspector
-                        // Keep a native Form wide enough for labels and fields
-                        // while leaving the split view enough room at its
-                        // minimum sheet width. The Form scrolls vertically
-                        // when the selected marker has many fields.
-                        .frame(minWidth: 320, idealWidth: 380, maxWidth: 460, maxHeight: .infinity)
-                        .layoutPriority(1)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
-                HStack(spacing: 12) {
-                    MeoIcon("game-controller", size: 16)
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    Text(status.isEmpty ? "Profiles are saved on this Mac for \(deviceName)." : status)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .layoutPriority(-1)
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    Button("Cancel") { cancelDraft() }
-                        .keyboardShortcut(.cancelAction)
-                        .fixedSize()
-                    Button("Apply") { applyDraft() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!isReady || hasInvalidBindings)
-                        .fixedSize()
-                }
-                .padding(14)
-                .background(.bar)
+            editorDetail
+        }
+        .navigationSplitViewColumnWidth(min: 230, ideal: 270, max: 300)
+        .frame(minWidth: 760, idealWidth: 860, minHeight: 620, idealHeight: 700)
+        .toolbar {
+            ToolbarItemGroup {
+                profileMenu
+                Button("Save") { save() }
+                    .keyboardShortcut("s", modifiers: [.command])
+                    .disabled(!workspace.hasChanges || !workspace.canSave)
+                Button("Cancel", role: .cancel) { cancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Done") { done() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!workspace.canSave)
             }
-            .navigationTitle(draft.name)
         }
-        // 180 + 300 + 320 leaves 140pt for the split divider and content
-        // insets inside the fixed 940pt sheet. The previous 210 + 320 + 360
-        // minimums let the split view negotiate a wider layout than the sheet,
-        // which clipped the trailing Apply button.
-        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 250)
-        .frame(minWidth: 940, idealWidth: 1_180, minHeight: 640, idealHeight: 760)
-        .onAppear {
-            reloadDraft()
-            capturePreview()
-        }
+        .onAppear { workspace.begin() }
         .onDisappear {
-            previewTask?.cancel()
-            previewTask = nil
+            // Closing a native WindowGroup window must remove the live
+            // placement overlay. `end()` intentionally keeps an unsaved draft
+            // in the workspace so reopening the window can resume it.
+            workspace.end()
         }
-        .onChange(of: store.selectedID) { _, _ in
-            guard isReady else { return }
-            saveDraftIfNeeded()
-            reloadDraft()
+        .onChange(of: workspace.selectedBindingID) { _, id in
+            guard let id else { return }
+            workspace.selectedTool = workspace.draft.bindings.first(where: { $0.id == id }).flatMap(ControlTool.init(binding:))
         }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
-            do {
-                guard let url = try result.get().first else { return }
-                try store.importProfile(from: url)
-                reloadDraft()
-                status = "Imported a new profile."
-            } catch {
-                status = error.localizedDescription
-            }
+        .fileImporter(
+            isPresented: $showingImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            importProfile(result)
         }
         .fileExporter(
             isPresented: $showingExporter,
@@ -139,655 +87,351 @@ struct GameControlsEditorView: View {
         ) { result in
             status = (try? result.get()) == nil ? "Profile export failed." : "Profile exported."
         }
+        .confirmationDialog(
+            "Unsaved control changes",
+            isPresented: $showingProfileSwitchAlert,
+            titleVisibility: .visible
+        ) {
+            Button("Save and switch") { saveAndSwitch() }
+            Button("Discard changes", role: .destructive) { discardAndSwitch() }
+            Button("Cancel", role: .cancel) { pendingProfileID = nil }
+        } message: {
+            Text("Save the current control layout before changing profiles, or discard the edits.")
+        }
+        .confirmationDialog(
+            "Reset this profile?",
+            isPresented: $showingResetAlert,
+            titleVisibility: .visible
+        ) {
+            Button("Reset controls", role: .destructive) { resetProfile() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("All controls in \(workspace.draft.name) will be removed.")
+        }
+        .confirmationDialog(
+            "Delete this profile?",
+            isPresented: $showingDeleteAlert,
+            titleVisibility: .visible
+        ) {
+            Button("Delete profile", role: .destructive) { deleteProfile() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The profile will be removed from this device.")
+        }
     }
 
-    private var profileList: some View {
-        List(selection: $store.selectedID) {
-            Section("Profiles") {
-                ForEach(store.profiles) { profile in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(profile.name)
-                            .lineLimit(1)
-                        Text(profile.packageIdentifier ?? "Manual profile")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .tag(profile.id)
-                    .contextMenu {
-                        Button("Duplicate") { duplicate(profile) }
-                        Button("Reset Controls") { reset(profile) }
-                        if store.profiles.count > 1 {
-                            Divider()
-                            Button("Delete", role: .destructive) { delete(profile) }
+    private var palette: some View {
+        List(selection: paletteSelection) {
+            Section {
+                ForEach(ControlTool.allCases) { tool in
+                    paletteRow(for: tool)
+                        .tag(ControlEditorSelection.tool(tool))
+                }
+            } header: {
+                Text("Supported controls")
+            } footer: {
+                Text("Start the Android device, then drag a control onto its display. Edit the key and behavior here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+            }
+            if !workspace.draft.bindings.isEmpty {
+                Section("Placed controls") {
+                    ForEach(workspace.draft.bindings) { binding in
+                        HStack(spacing: 10) {
+                            MeoIcon(ControlTool(binding: binding)?.icon ?? "cursor-click", size: 17)
+                                .foregroundStyle(.primary)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(binding.label.isEmpty ? binding.action.title : binding.label)
+                                    .lineLimit(1)
+                                Text(binding.triggerValue.isEmpty ? "Assign a key" : binding.triggerValue.uppercased())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
+                        .tag(ControlEditorSelection.binding(binding.id))
+                        .accessibilityLabel(binding.label.isEmpty ? binding.action.title : binding.label)
+                        .accessibilityHint("Show this control's properties")
                     }
                 }
             }
         }
         .listStyle(.sidebar)
-        .toolbar {
-            ToolbarItemGroup {
-                Button { _ = store.create() } label: { MeoIcon("plus") }
-                    .help("New control profile")
-                    .accessibilityLabel("New control profile")
-                Menu {
-                    Button("Duplicate Profile") { _ = store.duplicateSelected(); reloadDraft() }
-                    Button("Reset Controls") { store.resetSelected(); reloadDraft() }
-                    Divider()
-                    Button("Import Profile…") { showingImporter = true }
-                    Button("Export Profile…") { exportCurrent() }
-                    Divider()
-                    Button("Delete Profile", role: .destructive) { store.deleteSelected(); reloadDraft() }
-                        .disabled(store.profiles.count <= 1)
-                } label: {
-                    MeoIcon("dots-three-circle", size: 16)
-                }
-                .help("Profile actions")
-                .accessibilityLabel("Profile actions")
-            }
-        }
-    }
-
-    private var preview: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            previewHeader
-            ControlAnnotationCanvas(
-                profile: $draft,
-                selectedBindingID: $selectedBindingID,
-                frameSize: frameSize,
-                guestImage: previewImage ?? frameStore.image,
-                previewIsCapturing: previewIsCapturing,
-                onRefresh: capturePreview
-            )
-            .frame(minHeight: 260)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            previewStatus
-            HStack(spacing: 8) {
-                MeoIcon("toggle-right", size: 14)
-                    .foregroundStyle(.secondary)
-                Text(draft.overlay.isVisible ? "Overlay preview is shown" : "Overlay preview is hidden")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(draft.bindings.count) marker\(draft.bindings.count == 1 ? "" : "s")")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(20)
-    }
-
-    private var previewHeader: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Control layout")
-                    .font(.headline)
-                Text("Drag markers to place controls on the display.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
-                Button {
-                    capturePreview()
-                } label: {
-                    HStack(spacing: 6) {
-                        MeoIcon("arrow-clockwise", size: 14)
-                        Text(previewIsCapturing ? "Capturing…" : "Refresh")
-                    }
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(previewIsCapturing || bridge == nil)
-                .help("Capture one current Android frame")
-                Button {
-                    addBinding()
-                } label: {
-                    HStack(spacing: 6) {
-                        MeoIcon("plus", size: 14)
-                        Text("Add")
-                    }
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .help("Add a control marker")
-            }
-        }
-    }
-
-    private var previewStatus: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let metadata = previewMetadata(now: context.date)
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                MeoIcon(metadata.isStale ? "warning" : "check-circle", size: 14)
-                    .foregroundStyle(metadata.isStale ? .orange : .secondary)
-                Text(metadata.text)
-                    .font(.caption)
-                    .foregroundStyle(metadata.isStale ? .orange : .secondary)
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Android frame status")
-            .accessibilityValue(metadata.text)
-            .accessibilityHint(previewDiagnosticHint)
-        }
-        .frame(minHeight: 18)
-    }
-
-    private func previewMetadata(now: Date) -> (text: String, isStale: Bool) {
-        if let previewError, !previewError.isEmpty {
-            return ("Could not capture the Android frame: \(previewError)", true)
-        }
-        if previewIsCapturing {
-            return ("Capturing the current Android frame…", false)
-        }
-        if let previewCapturedAt {
-            let age: TimeInterval
-            if let previewCapturedAtUptime,
-               previewCapturedAtUptime.isFinite,
-               previewCapturedAtUptime > 0 {
-                age = max(0, ProcessInfo.processInfo.systemUptime - previewCapturedAtUptime)
-            } else {
-                age = max(0, now.timeIntervalSince(previewCapturedAt))
-            }
-            return ("Frame captured \(Self.durationText(age))", age >= 5)
-        }
-        if bridge?.hasReceivedFrame == true, let lastFrameArrivalUptime = bridge?.lastFrameArrivalUptime,
-           lastFrameArrivalUptime > 0 {
-            let age = max(0, ProcessInfo.processInfo.systemUptime - lastFrameArrivalUptime)
-            return ("Latest Android frame \(Self.durationText(age))", age >= 5)
-        }
-        return ("No current Android frame", false)
-    }
-
-    private var previewDiagnosticHint: String {
-        var details: [String] = []
-        if let previewSequence { details.append("Diagnostic frame sequence \(previewSequence)") }
-        if let previewGeneration { details.append("generation \(previewGeneration)") }
-        return details.isEmpty ? "Use Refresh to capture a current frame." : details.joined(separator: ", ") + "."
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        if duration < 1 { return "just now" }
-        if duration < 60 { return "\(Int(duration.rounded()))s ago" }
-        return "\(Int((duration / 60).rounded()))m ago"
+        .navigationTitle("Controls")
+        .accessibilityLabel("Supported controls")
     }
 
     @ViewBuilder
-    private var inspector: some View {
-        if let bindingIndex {
+    private func paletteRow(for tool: ControlTool) -> some View {
+        let row = ControlToolPaletteRow(tool: tool)
+        if let payload = workspace.payload(for: tool) {
+            row.draggable(payload)
+        } else {
+            row
+        }
+    }
+
+    private var paletteSelection: Binding<ControlEditorSelection?> {
+        Binding(
+            get: {
+                if let id = workspace.selectedBindingID { return .binding(id) }
+                return workspace.selectedTool.map(ControlEditorSelection.tool)
+            },
+            set: { selection in
+                switch selection {
+                case .tool(let tool):
+                    workspace.selectedBindingID = nil
+                    workspace.selectedTool = tool
+                case .binding(let id): workspace.selectBinding(id)
+                case nil: break
+                }
+            }
+        )
+    }
+
+    private var editorDetail: some View {
+        VStack(spacing: 0) {
+            if let error = workspace.error ?? store.error, !error.isEmpty {
+                ErrorBanner(message: error, dismiss: nil)
+                    .padding([.horizontal, .top])
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(workspace.selectedBinding == nil ? "Control setup" : "Control properties")
+                        .font(.title2.weight(.semibold))
+                    Text(deviceName)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 16)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+
+            Divider()
+
             Form {
-                Section("Profile") {
-                    TextField("Profile name", text: $draft.name)
-                    TextField("Android package (optional)", text: packageBinding)
-                        .help("Optional package name for this profile.")
-                    Toggle("Show control overlay", isOn: overlayVisibleBinding)
-                    Toggle("Show marker labels", isOn: overlayLabelsBinding)
-                    Toggle("Show placement guides", isOn: overlayGuidesBinding)
-                    LabeledContent("Overlay opacity") {
-                        Slider(value: overlayOpacityBinding, in: 0.25...1, step: 0.05)
-                        Text(overlayOpacityBinding.wrappedValue, format: .percent.precision(.fractionLength(0)))
-                            .font(.caption.monospacedDigit())
-                            .frame(width: 40, alignment: .trailing)
-                    }
+                profileSection
+
+                if let tool = workspace.selectedTool,
+                   workspace.selectedBinding == nil {
+                    toolInformationSection(tool)
+                } else if workspace.selectedBinding != nil {
+                    selectedControlSection
+                } else {
+                    emptySelectionSection
                 }
 
-                Section("Selected marker") {
-                    TextField("Label", text: binding(for: bindingIndex).label)
-                    Picker("Trigger", selection: binding(for: bindingIndex).trigger) {
-                        ForEach(HostControlTrigger.allCases) { trigger in
-                            Text(trigger.title).tag(trigger)
+                if !status.isEmpty || workspace.status != nil {
+                    Section("Status") {
+                        Label { Text(status.isEmpty ? (workspace.status ?? "") : status) } icon: {
+                            MeoIcon("info", size: 15)
                         }
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                     }
-                    if draft.bindings[bindingIndex].trigger == .keyboard {
-                        LabeledContent("Physical key") {
-                            KeyCaptureField(
-                                value: binding(for: bindingIndex).triggerValue,
-                                allowNamedKeys: true
-                            )
-                            .frame(minHeight: 28)
-                        }
-                        Text("Enter a key manually, or choose Record to capture the next physical key. Return starts capture when the field is focused; Escape cancels. Named keys such as arrows and F1 are saved semantically.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        TextField("Trigger detail", text: binding(for: bindingIndex).triggerValue)
-                    }
-                    Picker("Action", selection: binding(for: bindingIndex).action) {
-                        ForEach(HostControlAction.allCases) { action in
-                            Text(action.title).tag(action)
-                        }
-                    }
-                    .onChange(of: draft.bindings[bindingIndex].action) { _, action in
-                        if [.analogStick, .dpad].contains(action), draft.bindings[bindingIndex].directionalKeys == nil {
-                            draft.bindings[bindingIndex].directionalKeys = .wasd
-                            draft.bindings[bindingIndex].trigger = .keyboard
-                        }
-                    }
-                    if [.analogStick, .dpad].contains(draft.bindings[bindingIndex].action),
-                       draft.bindings[bindingIndex].directionalKeys != nil {
-                        GroupBox("Directional keys") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                directionalKeyField("Up", keyPath: \.up, index: bindingIndex)
-                                directionalKeyField("Down", keyPath: \.down, index: bindingIndex)
-                                directionalKeyField("Left", keyPath: \.left, index: bindingIndex)
-                                directionalKeyField("Right", keyPath: \.right, index: bindingIndex)
-                                Text("All four keys drive one continuous contact. Diagonal movement is normalized and keeps the joystick down while another direction remains pressed.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if [.key, .systemKey].contains(draft.bindings[bindingIndex].action) {
-                        LabeledContent("Android key") {
-                            KeyCaptureField(
-                                value: binding(for: bindingIndex).targetKey,
-                                allowNamedKeys: true
-                            )
-                            .frame(minHeight: 28)
-                        }
-                        Text("This key is sent to Android when the physical trigger is pressed. It can be different from the trigger.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("Placement") {
-                    coordinateField("X", value: binding(for: bindingIndex).x)
-                    coordinateField("Y", value: binding(for: bindingIndex).y)
-                    if [HostControlAction.swipe, .analogStick, .dpad].contains(draft.bindings[bindingIndex].action) {
-                        coordinateField("End X", value: binding(for: bindingIndex).x2)
-                        coordinateField("End Y", value: binding(for: bindingIndex).y2)
-                    }
-                    if draft.bindings[bindingIndex].action == .scroll {
-                        decimalField("Delta X", value: binding(for: bindingIndex).x2, rangeText: "-2048 to 2048")
-                        decimalField("Delta Y", value: binding(for: bindingIndex).y2, rangeText: "-2048 to 2048")
-                    }
-                    if [HostControlAction.analogStick, .dpad, .aim, .pinch, .skill].contains(draft.bindings[bindingIndex].action) {
-                        coordinateField("Radius", value: binding(for: bindingIndex).radius)
-                    }
-                    if draft.bindings[bindingIndex].action == .pinch {
-                        decimalField("Scale", value: binding(for: bindingIndex).value, rangeText: "0.1 to 4")
-                    }
-                    if [HostControlAction.aim, .skill].contains(draft.bindings[bindingIndex].action) {
-                        decimalField("Sensitivity", value: binding(for: bindingIndex).value, rangeText: "0.01 to 8")
-                    }
-                    if [HostControlAction.swipe, .pinch].contains(draft.bindings[bindingIndex].action) {
-                        coordinateField("Duration", value: binding(for: bindingIndex).duration, range: 0.01...10)
-                    }
-                    if draft.bindings[bindingIndex].action == .touch {
-                        Stepper("Repeat", value: binding(for: bindingIndex).repeatCount, in: 1...32)
-                    }
-                    if let issue = draft.bindings[bindingIndex].validationMessage {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            MeoIcon("warning", size: 14)
-                            Text(issue)
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    }
-                }
-
-                Section {
-                    Button("Delete marker", role: .destructive) { removeBinding(at: bindingIndex) }
                 }
             }
             .formStyle(.grouped)
-        } else {
-            VStack(spacing: 12) {
-                ContentUnavailableView {
-                    VStack(spacing: 8) {
-                        MeoIcon("cursor-click", size: 30)
-                        Text("Select a control")
-                            .font(.headline)
-                    }
-                } description: {
-                    Text("Choose a marker on the display, or add one to start a profile.")
+        }
+        .navigationTitle(workspace.draft.name)
+    }
+
+    private var profileSection: some View {
+        Section("Profile") {
+            Picker("Profile", selection: profileSelectionBinding) {
+                ForEach(store.profiles) { profile in
+                    Text(profile.name).tag(profile.id)
                 }
-                Button("Add marker") { addBinding() }
+            }
+            DisclosureGroup("Profile settings") {
+                TextField("Profile name", text: profileNameBinding)
+                TextField("Android package (optional)", text: packageBinding)
+                    .help("Use a package name to select this profile for one Android app.")
+                Toggle("Show control overlay", isOn: overlayVisibleBinding)
+                Toggle("Show marker labels", isOn: overlayLabelsBinding)
+                Toggle("Show placement guides", isOn: overlayGuidesBinding)
+                LabeledContent("Overlay opacity") {
+                    HStack(spacing: 8) {
+                        Slider(value: overlayOpacityBinding, in: 0.25...1, step: 0.05)
+                        Text(overlayOpacityBinding.wrappedValue, format: .percent.precision(.fractionLength(0)))
+                            .font(.caption.monospacedDigit())
+                            .frame(width: 42, alignment: .trailing)
+                    }
+                }
             }
         }
     }
 
-    private var bindingIndex: Int? {
-        guard let selectedBindingID else { return draft.bindings.first.map { _ in 0 } }
-        return draft.bindings.firstIndex(where: { $0.id == selectedBindingID })
-    }
-
-    private func binding(for index: Int) -> Binding<HostControlBinding> {
-        Binding(
-            get: { draft.bindings[index] },
-            set: { newValue in
-                guard draft.bindings.indices.contains(index) else { return }
-                draft.bindings[index] = newValue
+    private func toolInformationSection(_ tool: ControlTool) -> some View {
+        Section {
+            LabeledContent {
+                Text(tool.summary)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            } label: {
+                Label { Text(tool.title) } icon: { MeoIcon(tool.icon, size: 18) }
             }
-        )
+            Text(tool.details)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Label { Text("Drag onto the running Android display") } icon: {
+                MeoIcon("cursor-click", size: 15)
+            }
+            .foregroundStyle(.secondary)
+            Button("Add at center") {
+                _ = workspace.add(tool: tool, at: CGPoint(x: 0.5, y: 0.5))
+            }
+        } header: {
+            Text("Selected tool")
+        }
     }
 
-    private var packageBinding: Binding<String> {
-        Binding(
-            get: { draft.packageIdentifier ?? "" },
-            set: { draft.packageIdentifier = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        )
+    private var emptySelectionSection: some View {
+        Section {
+            ContentUnavailableView {
+                Label { Text("Choose a control") } icon: { MeoIcon("cursor-click", size: 24) }
+            } description: {
+                Text("Select a control from the list, or drag one onto the Android display to begin.")
+            }
+        }
     }
 
-    private var overlayVisibleBinding: Binding<Bool> { Binding(get: { draft.overlay.isVisible }, set: { draft.overlay.isVisible = $0 }) }
-    private var overlayLabelsBinding: Binding<Bool> { Binding(get: { draft.overlay.showLabels }, set: { draft.overlay.showLabels = $0 }) }
-    private var overlayGuidesBinding: Binding<Bool> { Binding(get: { draft.overlay.showGuides }, set: { draft.overlay.showGuides = $0 }) }
-    private var overlayOpacityBinding: Binding<Double> { Binding(get: { draft.overlay.opacity }, set: { draft.overlay.opacity = $0 }) }
+    @ViewBuilder
+    private var selectedControlSection: some View {
+        if let index = workspace.selectedBindingIndex {
+            Section("Selected control") {
+                TextField("Label", text: binding(at: index, keyPath: \.label))
+                Picker("Trigger", selection: binding(at: index, keyPath: \.trigger)) {
+                    ForEach(HostControlTrigger.allCases) { trigger in
+                        Text(trigger.title).tag(trigger)
+                    }
+                }
+                triggerEditor(index: index)
+                Picker("Action", selection: actionBinding(at: index)) {
+                    ForEach(HostControlAction.allCases) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                actionDetails(index: index)
+            }
 
-    private func coordinateField(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = 0...1) -> some View {
-        HStack {
-            Text(title)
-            Slider(value: value, in: range, step: 0.01)
-            Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
-                .font(.caption.monospacedDigit())
-                .frame(width: 44, alignment: .trailing)
+            Section("Placement") {
+                normalizedField("X", value: binding(at: index, keyPath: \.x))
+                normalizedField("Y", value: binding(at: index, keyPath: \.y))
+                if [.swipe, .analogStick, .dpad].contains(workspace.draft.bindings[index].action) {
+                    normalizedField("End X", value: binding(at: index, keyPath: \.x2))
+                    normalizedField("End Y", value: binding(at: index, keyPath: \.y2))
+                }
+                if workspace.draft.bindings[index].action == .scroll {
+                    decimalField("Delta X", value: binding(at: index, keyPath: \.x2), rangeText: "−2048 to 2048")
+                    decimalField("Delta Y", value: binding(at: index, keyPath: \.y2), rangeText: "−2048 to 2048")
+                }
+                if [.analogStick, .dpad, .aim, .pinch, .skill].contains(workspace.draft.bindings[index].action) {
+                    normalizedField("Radius", value: binding(at: index, keyPath: \.radius), range: 0.01...0.25)
+                }
+                if workspace.draft.bindings[index].action == .pinch {
+                    decimalField("Scale", value: binding(at: index, keyPath: \.value), rangeText: "0.1 to 4")
+                }
+                if [.aim, .skill].contains(workspace.draft.bindings[index].action) {
+                    decimalField("Sensitivity", value: binding(at: index, keyPath: \.value), rangeText: "0.01 to 8")
+                }
+                if [.swipe, .pinch].contains(workspace.draft.bindings[index].action) {
+                    decimalField("Duration", value: binding(at: index, keyPath: \.duration), rangeText: "0.01 to 10 sec")
+                }
+                if workspace.draft.bindings[index].action == .touch {
+                    Stepper("Repeat count", value: binding(at: index, keyPath: \.repeatCount), in: 1...32)
+                }
+            }
+
+            if let validation = workspace.draft.bindings[index].validationMessage {
+                Section {
+                    Label { Text(validation) } icon: { MeoIcon("warning", size: 15) }
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Section {
+                Button("Remove control", role: .destructive) {
+                    _ = workspace.removeSelected()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func triggerEditor(index: Int) -> some View {
+        if workspace.draft.bindings[index].trigger == .keyboard {
+            LabeledContent("Physical key") {
+                KeyCaptureField(value: binding(at: index, keyPath: \.triggerValue), allowNamedKeys: true)
+                    .frame(minHeight: 28)
+            }
+            Text("Record the key that activates this control. Command shortcuts stay with macOS.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            TextField("Trigger detail", text: binding(at: index, keyPath: \.triggerValue))
+        }
+    }
+
+    @ViewBuilder
+    private func actionDetails(index: Int) -> some View {
+        let action = workspace.draft.bindings[index].action
+        if [.analogStick, .dpad].contains(action) {
+            GroupBox("Directional keys") {
+                VStack(alignment: .leading, spacing: 8) {
+                    directionalKeyField("Up", index: index, keyPath: \.up)
+                    directionalKeyField("Down", index: index, keyPath: \.down)
+                    directionalKeyField("Left", index: index, keyPath: \.left)
+                    directionalKeyField("Right", index: index, keyPath: \.right)
+                    Text("The four keys stay on one continuous contact, including diagonal movement.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        if [.key, .systemKey].contains(action) {
+            LabeledContent("Android key") {
+                KeyCaptureField(value: binding(at: index, keyPath: \.targetKey), allowNamedKeys: true)
+                    .frame(minHeight: 28)
+            }
+            Text("This is the key sent to Android. It can differ from the physical trigger.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
     private func directionalKeyField(
         _ title: String,
-        keyPath: WritableKeyPath<HostDirectionalKeys, String>,
-        index: Int
-    ) -> some View {
-        LabeledContent(title) {
-            KeyCaptureField(
-                value: directionalKeyBinding(index: index, keyPath: keyPath),
-                allowNamedKeys: true
-            )
-            .frame(height: 28)
-        }
-    }
-
-    private func directionalKeyBinding(
         index: Int,
         keyPath: WritableKeyPath<HostDirectionalKeys, String>
-    ) -> Binding<String> {
-        Binding(
-            get: {
-                guard draft.bindings.indices.contains(index) else { return "" }
-                return draft.bindings[index].directionalKeys?[keyPath: keyPath] ?? ""
-            },
-            set: { newValue in
-                guard draft.bindings.indices.contains(index) else { return }
-                if draft.bindings[index].directionalKeys == nil {
-                    draft.bindings[index].directionalKeys = .wasd
-                }
-                draft.bindings[index].directionalKeys?[keyPath: keyPath] = MeoControlKeyCodec.normalized(newValue)
+    ) -> some View {
+        LabeledContent(title) {
+            KeyCaptureField(value: directionalKeyBinding(index: index, keyPath: keyPath), allowNamedKeys: true)
+                .frame(height: 28)
+        }
+    }
+
+    private func normalizedField(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double> = 0...1
+    ) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Slider(value: value, in: range, step: 0.01) { Text(title) }
+                    .accessibilityLabel(title)
+                    .labelsHidden()
+                Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 44, alignment: .trailing)
             }
-        )
-    }
-
-    private var sanitizedExportName: String {
-        let value = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (value.isEmpty ? "meomeo-controls" : value).replacingOccurrences(of: "/", with: "-")
-    }
-
-    private var hasInvalidBindings: Bool {
-        draft.bindings.contains(where: { !$0.isValid }) || draft.coreValidationMessage != nil
-    }
-
-    private func capturePreview() {
-        previewTask?.cancel()
-        guard let bridge else {
-            previewImage = nil
-            previewCapturedAt = nil
-            previewCapturedAtUptime = nil
-            previewSequence = nil
-            previewGeneration = nil
-            previewError = DisplayDiagnosticSnapshotError.surfaceUnavailable.localizedDescription
-            previewIsCapturing = false
-            return
-        }
-
-        previewIsCapturing = true
-        previewError = nil
-        let task = Task { @MainActor in
-            do {
-                let snapshot = try await bridge.captureDiagnosticSnapshot()
-                guard !Task.isCancelled else { return }
-                guard let source = CGImageSourceCreateWithData(snapshot.pngData as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                    throw DisplayDiagnosticSnapshotError.invalidImage
-                }
-                previewImage = image
-                previewCapturedAt = Date()
-                previewCapturedAtUptime = snapshot.capturedAtUptime
-                previewSequence = snapshot.sequence
-                previewGeneration = snapshot.generation
-                previewError = nil
-            } catch is CancellationError {
-                return
-            } catch {
-                previewError = error.localizedDescription
-            }
-            previewIsCapturing = false
-        }
-        previewTask = task
-    }
-
-    private func reloadDraft() {
-        draft = store.selected ?? HostControlProfile()
-        selectedBindingID = draft.bindings.first?.id
-        isReady = true
-        status = ""
-    }
-
-    private func saveDraftIfNeeded() {
-        guard isReady else { return }
-        store.updateSelected { $0 = draft }
-    }
-
-    private func applyDraft() {
-        guard !hasInvalidBindings else {
-            status = "Fix the highlighted marker before applying this profile."
-            return
-        }
-        store.updateSelected { $0 = draft }
-        onApply(draft)
-        status = "Applied \(draft.name)."
-        dismiss()
-    }
-
-    private func cancelDraft() {
-        reloadDraft()
-        dismiss()
-    }
-
-    private func addBinding() {
-        let binding = HostControlBinding(
-            label: "New control",
-            triggerValue: "",
-            action: .touch,
-            x: 0.5,
-            y: 0.5
-        )
-        draft.bindings.append(binding)
-        selectedBindingID = binding.id
-    }
-
-    private func removeBinding(at index: Int) {
-        guard draft.bindings.indices.contains(index) else { return }
-        draft.bindings.remove(at: index)
-        selectedBindingID = draft.bindings.first?.id
-    }
-
-    private func duplicate(_ profile: HostControlProfile) {
-        store.select(profile.id)
-        _ = store.duplicateSelected()
-        reloadDraft()
-    }
-
-    private func reset(_ profile: HostControlProfile) {
-        store.select(profile.id)
-        store.resetSelected()
-        reloadDraft()
-    }
-
-    private func delete(_ profile: HostControlProfile) {
-        store.select(profile.id)
-        store.deleteSelected()
-        reloadDraft()
-    }
-
-    private func exportCurrent() {
-        guard !hasInvalidBindings else {
-            status = "Fix the highlighted marker before exporting this profile."
-            return
-        }
-        exportDocument = store.document(for: draft)
-        showingExporter = true
-    }
-}
-
-private struct ControlAnnotationCanvas: View {
-    @Binding var profile: HostControlProfile
-    @Binding var selectedBindingID: UUID?
-    let frameSize: CGSize
-    let guestImage: CGImage?
-    let previewIsCapturing: Bool
-    let onRefresh: () -> Void
-
-    var body: some View {
-        GeometryReader { proxy in
-            let displaySize = fittedSize(in: proxy.size)
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.black)
-                    .frame(width: displaySize.width, height: displaySize.height)
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                    .overlay {
-                        if profile.overlay.showGuides {
-                            GridGuide()
-                                .stroke(Color.white.opacity(0.09), lineWidth: 1)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
-                    }
-
-                if let guestImage {
-                    Image(decorative: guestImage, scale: 1, orientation: .up)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: displaySize.width, height: displaySize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            if profile.overlay.showGuides {
-                                GridGuide()
-                                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            }
-                        }
-                } else {
-                    VStack(spacing: 10) {
-                        Text(previewIsCapturing ? "Capturing Android frame…" : "Android display\nStart the device to preview its frame")
-                            .multilineTextAlignment(.center)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.64))
-                        if !previewIsCapturing {
-                            Button("Capture frame", action: onRefresh)
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
-                    }
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                }
-
-                ForEach($profile.bindings) { $binding in
-                    ControlMarker(
-                        binding: $binding,
-                        selected: selectedBindingID == binding.id,
-                        showLabel: profile.overlay.showLabels,
-                        opacity: profile.overlay.opacity,
-                        canvasSize: displaySize
-                    )
-                    .opacity(profile.overlay.isVisible ? 1 : 0)
-                    .allowsHitTesting(profile.overlay.isVisible)
-                    .accessibilityHidden(!profile.overlay.isVisible)
-                    .position(
-                        x: binding.x * displaySize.width + (proxy.size.width - displaySize.width) / 2,
-                        y: binding.y * displaySize.height + (proxy.size.height - displaySize.height) / 2
-                    )
-                    .onTapGesture { selectedBindingID = binding.id }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
+            .accessibilityElement(children: .contain)
         }
     }
-
-    private func fittedSize(in size: CGSize) -> CGSize {
-        let ratio = max(0.2, frameSize.width / max(frameSize.height, 1))
-        guard size.width > 1, size.height > 1 else { return .zero }
-        let width = min(size.width, size.height * ratio)
-        return CGSize(width: max(1, width), height: max(1, width / ratio))
-    }
-}
-
-private struct ControlMarker: View {
-    @Binding var binding: HostControlBinding
-    let selected: Bool
-    let showLabel: Bool
-    let opacity: Double
-    let canvasSize: CGSize
-    @State private var dragOrigin: CGPoint?
-
-    var body: some View {
-        VStack(spacing: 4) {
-            Circle()
-                .fill(selected ? Color.accentColor : Color.white.opacity(0.20))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: selected ? 2 : 1))
-                .frame(width: binding.action == .analogStick ? 44 : 34, height: binding.action == .analogStick ? 44 : 34)
-                .overlay {
-                    MeoIcon(markerIcon, size: 16)
-                        .foregroundStyle(.white)
-                }
-            if showLabel {
-                Text(binding.label.isEmpty ? binding.action.title : binding.label)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(opacity))
-                    .lineLimit(1)
-            }
-        }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if dragOrigin == nil {
-                        dragOrigin = CGPoint(x: binding.x, y: binding.y)
-                    }
-                    guard let dragOrigin else { return }
-                    binding.x = min(1, max(0, dragOrigin.x + value.translation.width / max(canvasSize.width, 1)))
-                    binding.y = min(1, max(0, dragOrigin.y + value.translation.height / max(canvasSize.height, 1)))
-                }
-                .onEnded { _ in dragOrigin = nil }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(binding.label.isEmpty ? binding.action.title : binding.label)
-        .accessibilityValue("\(Int(binding.x * 100)) percent across, \(Int(binding.y * 100)) percent down")
-    }
-
-    private var markerIcon: String {
-        switch binding.action {
-        case .touch: return "cursor-click"
-        case .hold: return "hand"
-        case .analogStick: return "game-controller"
-        case .dpad: return "game-controller"
-        case .aim: return "cursor-click"
-        case .swipe: return "arrow-line-down"
-        case .scroll: return "arrow-line-down"
-        case .pinch: return "hand"
-        case .skill: return "plus"
-        case .key: return "keyboard"
-        case .systemKey: return "stack"
-        }
-    }
-}
 
     private func decimalField(_ title: String, value: Binding<Double>, rangeText: String) -> some View {
         LabeledContent(title) {
@@ -795,7 +439,7 @@ private struct ControlMarker: View {
                 TextField(title, value: value, format: .number.precision(.fractionLength(2)))
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
-                    .frame(width: 86)
+                    .frame(width: 84)
                 Text(rangeText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -804,24 +448,284 @@ private struct ControlMarker: View {
         }
     }
 
-private struct GridGuide: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        for fraction in stride(from: 0.2, through: 0.8, by: 0.2) {
-            let x = rect.minX + rect.width * fraction
-            let y = rect.minY + rect.height * fraction
-            path.move(to: CGPoint(x: x, y: rect.minY)); path.addLine(to: CGPoint(x: x, y: rect.maxY))
-            path.move(to: CGPoint(x: rect.minX, y: y)); path.addLine(to: CGPoint(x: rect.maxX, y: y))
+    private var profileSelectionBinding: Binding<UUID> {
+        Binding(get: { workspace.draft.id }, set: { requestProfileSelection($0) })
+    }
+
+    private var profileNameBinding: Binding<String> {
+        Binding(get: { workspace.draft.name }, set: { workspace.draft.name = $0 })
+    }
+
+    private var packageBinding: Binding<String> {
+        Binding(
+            get: { workspace.draft.packageIdentifier ?? "" },
+            set: {
+                let value = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                workspace.draft.packageIdentifier = value.isEmpty ? nil : value
+            }
+        )
+    }
+
+    private var overlayVisibleBinding: Binding<Bool> {
+        Binding(get: { workspace.draft.overlay.isVisible }, set: { workspace.draft.overlay.isVisible = $0 })
+    }
+
+    private var overlayLabelsBinding: Binding<Bool> {
+        Binding(get: { workspace.draft.overlay.showLabels }, set: { workspace.draft.overlay.showLabels = $0 })
+    }
+
+    private var overlayGuidesBinding: Binding<Bool> {
+        Binding(get: { workspace.draft.overlay.showGuides }, set: { workspace.draft.overlay.showGuides = $0 })
+    }
+
+    private var overlayOpacityBinding: Binding<Double> {
+        Binding(get: { workspace.draft.overlay.opacity }, set: { workspace.draft.overlay.opacity = $0 })
+    }
+
+    private func actionBinding(at index: Int) -> Binding<HostControlAction> {
+        Binding(
+            get: { workspace.draft.bindings[index].action },
+            set: { action in
+                guard workspace.draft.bindings.indices.contains(index) else { return }
+                workspace.draft.bindings[index].action = action
+                if [.analogStick, .dpad].contains(action) {
+                    workspace.draft.bindings[index].trigger = .keyboard
+                    workspace.draft.bindings[index].triggerValue = workspace.draft.bindings[index].triggerValue.isEmpty ? "w" : workspace.draft.bindings[index].triggerValue
+                    if workspace.draft.bindings[index].directionalKeys == nil {
+                        workspace.draft.bindings[index].directionalKeys = .wasd
+                    }
+                }
+                workspace.selectedTool = ControlTool(binding: workspace.draft.bindings[index])
+            }
+        )
+    }
+
+    private func binding<Value>(at index: Int, keyPath: WritableKeyPath<HostControlBinding, Value>) -> Binding<Value> {
+        Binding(
+            get: { workspace.draft.bindings[index][keyPath: keyPath] },
+            set: { newValue in
+                guard workspace.draft.bindings.indices.contains(index) else { return }
+                workspace.draft.bindings[index][keyPath: keyPath] = newValue
+                workspace.selectedTool = ControlTool(binding: workspace.draft.bindings[index])
+            }
+        )
+    }
+
+    private func directionalKeyBinding(
+        index: Int,
+        keyPath: WritableKeyPath<HostDirectionalKeys, String>
+    ) -> Binding<String> {
+        Binding(
+            get: { workspace.draft.bindings[index].directionalKeys?[keyPath: keyPath] ?? "" },
+            set: { value in
+                guard workspace.draft.bindings.indices.contains(index) else { return }
+                if workspace.draft.bindings[index].directionalKeys == nil {
+                    workspace.draft.bindings[index].directionalKeys = .wasd
+                }
+                workspace.draft.bindings[index].directionalKeys?[keyPath: keyPath] = MeoControlKeyCodec.normalized(value)
+            }
+        )
+    }
+
+    private var sanitizedExportName: String {
+        let name = workspace.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (name.isEmpty ? "meomeo-controls" : name).replacingOccurrences(of: "/", with: "-")
+    }
+
+    private var profileMenu: some View {
+        Menu {
+            Button("New profile") { createProfile() }
+            Button("Duplicate profile") { duplicateProfile() }
+            Button("Reset profile", role: .destructive) { showingResetAlert = true }
+            Divider()
+            Button("Import profile…") { showingImporter = true }
+            Button("Export profile…") { exportProfile() }
+            Divider()
+            Button("Delete profile", role: .destructive) { showingDeleteAlert = true }
+                .disabled(store.profiles.count <= 1)
+        } label: {
+            Label { Text("Profile") } icon: { MeoIcon("stack", size: 15) }
         }
-        return path
+        .help("Profile actions")
+    }
+
+    private func requestProfileSelection(_ id: UUID) {
+        guard id != workspace.draft.id else { return }
+        guard !workspace.hasChanges else {
+            pendingProfileID = id
+            showingProfileSwitchAlert = true
+            return
+        }
+        selectProfile(id)
+    }
+
+    private func selectProfile(_ id: UUID) {
+        do {
+            try workspace.selectProfile(id)
+            status = ""
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func saveAndSwitch() {
+        guard let id = pendingProfileID else { return }
+        do {
+            let profile = try workspace.save()
+            onApply(profile)
+            pendingProfileID = nil
+            selectProfile(id)
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func discardAndSwitch() {
+        guard let id = pendingProfileID else { return }
+        workspace.cancel()
+        workspace.begin()
+        pendingProfileID = nil
+        selectProfile(id)
+    }
+
+    private func createProfile() {
+        guard !workspace.hasChanges else {
+            status = "Save or cancel the current changes before creating a profile."
+            return
+        }
+        let profile = store.create()
+        selectProfile(profile.id)
+    }
+
+    private func duplicateProfile() {
+        guard !workspace.hasChanges else {
+            status = "Save or cancel the current changes before duplicating a profile."
+            return
+        }
+        guard let profile = store.duplicateSelected() else { return }
+        selectProfile(profile.id)
+    }
+
+    private func resetProfile() {
+        guard !workspace.hasChanges else {
+            status = "Save or cancel the current changes before resetting a profile."
+            return
+        }
+        let current = workspace.draft
+        // Stage the reset in the shared draft. It is written only by Save or
+        // Done, so Cancel still restores the profile that was on disk.
+        workspace.draft = HostControlProfile(
+            id: current.id,
+            name: current.name,
+            packageIdentifier: current.packageIdentifier
+        )
+        workspace.selectedBindingID = nil
+        workspace.selectedTool = nil
+        status = "Profile reset. Save to apply it."
+    }
+
+    private func deleteProfile() {
+        guard !workspace.hasChanges else {
+            status = "Save or cancel the current changes before deleting a profile."
+            return
+        }
+        // Deletion is an explicit profile-level operation, so commit it via
+        // the store and then start a fresh workspace draft for the replacement
+        // selection. This keeps Cancel from restoring a profile that no
+        // longer exists.
+        workspace.cancel()
+        store.deleteSelected()
+        workspace.begin()
+        if let selected = store.selected {
+            workspace.draft = selected
+            workspace.selectedBindingID = nil
+            workspace.selectedTool = nil
+        }
+    }
+
+    private func importProfile(_ result: Result<[URL], Error>) {
+        guard !workspace.hasChanges else {
+            status = "Save or cancel the current changes before importing a profile."
+            return
+        }
+        do {
+            guard let url = try result.get().first else { return }
+            try store.importProfile(from: url)
+            // Import creates a new persisted profile and selects it. Refresh
+            // the workspace baseline so Cancel cannot restore the old profile
+            // into a newly imported selection.
+            workspace.cancel()
+            workspace.begin()
+            workspace.selectedBindingID = nil
+            workspace.selectedTool = nil
+            status = "Profile imported."
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func exportProfile() {
+        guard workspace.draft.bindings.allSatisfy(\.isValid), workspace.draft.coreValidationMessage == nil else {
+            status = "Fix the selected control before exporting this profile."
+            return
+        }
+        exportDocument = store.document(for: workspace.draft)
+        showingExporter = true
+    }
+
+    private func save() {
+        do {
+            let profile = try workspace.save()
+            onApply(profile)
+            status = "Controls saved."
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func done() {
+        do {
+            let profile = try workspace.save()
+            onApply(profile)
+            dismiss()
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func cancel() {
+        workspace.cancel()
+        dismiss()
     }
 }
 
-/// A native SwiftUI text field that records one physical key without a global
-/// event monitor. Capture is explicit: the Record button (or Return when the
-/// field has keyboard focus) enters capture mode, while Escape cancels it.
-/// Outside capture mode the field remains a normal text field so Tab and
-/// standard macOS keyboard navigation continue to work.
+private struct ControlToolPaletteRow: View {
+    let tool: ControlTool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MeoIcon(tool.icon, size: 18)
+                .foregroundStyle(.primary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tool.title).lineLimit(1)
+                Text(tool.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tool.title)
+        .accessibilityHint("Drag this control onto the Android display to place it.")
+    }
+}
+
+/// A native SwiftUI field that records one physical key without a global
+/// event monitor. Escape cancels a recording and Return starts one when the
+/// field has focus; normal text editing and Full Keyboard Access remain
+/// available outside recording mode.
 private struct KeyCaptureField: View {
     @Binding var value: String
     let allowNamedKeys: Bool
@@ -832,50 +736,33 @@ private struct KeyCaptureField: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(
-                "",
-                text: editableValue,
-                prompt: Text(isCapturing ? "Press a key" : "Enter a key")
-            )
-            .textFieldStyle(.roundedBorder)
-            .focused($isFocused)
-            .onSubmit {
-                beginCapture()
-            }
-            .onChange(of: isFocused) { _, focused in
-                if !focused && isCapturing {
-                    cancelCapture()
+            TextField("", text: editableValue, prompt: Text(isCapturing ? "Press a key" : "Enter a key"))
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .onSubmit { beginCapture() }
+                .onChange(of: isFocused) { _, focused in
+                    if !focused && isCapturing { cancelCapture() }
                 }
-            }
-            .onKeyPress(phases: .down) { press in
-                guard isCapturing else { return .ignored }
-                // Command shortcuts belong to macOS. Leave them to the
-                // focused window rather than turning them into guest keys.
-                guard !press.modifiers.contains(.command) else { return .ignored }
-                if press.key == .escape {
-                    cancelCapture()
+                .onKeyPress(phases: .down) { press in
+                    guard isCapturing else { return .ignored }
+                    guard !press.modifiers.contains(.command) else { return .ignored }
+                    if press.key == .escape {
+                        cancelCapture()
+                        return .handled
+                    }
+                    guard let key = semanticKey(for: press), allowNamedKeys || key.count == 1 else {
+                        return .handled
+                    }
+                    value = key
+                    isCapturing = false
                     return .handled
                 }
-                guard let key = semanticKey(for: press),
-                      allowNamedKeys || key.count == 1 else {
-                    // Consume unsupported keys while recording so the text
-                    // editor cannot silently append a partial value.
-                    return .handled
-                }
-                value = key
-                isCapturing = false
-                return .handled
-            }
-            .accessibilityLabel("Physical key")
-            .accessibilityValue(isCapturing ? "Recording. Press a key. Escape cancels." : (value.isEmpty ? "No key selected." : value))
-            .accessibilityHint("Enter a key manually, or choose Record to capture the next physical key. Return also starts capture.")
+                .accessibilityLabel("Physical key")
+                .accessibilityValue(isCapturing ? "Recording. Press a key. Escape cancels." : (value.isEmpty ? "No key selected." : value))
+                .accessibilityHint("Enter a key manually, or choose Record to capture the next physical key.")
 
             Button(isCapturing ? "Cancel" : "Record") {
-                if isCapturing {
-                    cancelCapture()
-                } else {
-                    beginCapture()
-                }
+                isCapturing ? cancelCapture() : beginCapture()
             }
             .controlSize(.small)
             .fixedSize()
@@ -922,14 +809,9 @@ private struct KeyCaptureField: View {
         if press.key == .leftArrow { return "left" }
         if press.key == .rightArrow { return "right" }
 
-        // Function keys and arrow keys are represented by the standard
-        // macOS private-use Unicode values in SwiftUI.KeyPress. Keep this
-        // mapping layout-independent without reaching into AppKit's event
-        // monitor or field-editor APIs.
-        if let scalar = press.key.character.unicodeScalars.first?.value {
-            if (0xF704...0xF717).contains(scalar) {
-                return "f\(scalar - 0xF703)"
-            }
+        if let scalar = press.key.character.unicodeScalars.first?.value,
+           (0xF704...0xF717).contains(scalar) {
+            return "f\(scalar - 0xF703)"
         }
 
         let raw = press.characters.isEmpty ? String(press.key.character) : press.characters
@@ -937,4 +819,9 @@ private struct KeyCaptureField: View {
         guard !normalized.isEmpty, MeoControlKeyCodec.isValid(normalized) else { return nil }
         return normalized
     }
+}
+
+private enum ControlEditorSelection: Hashable {
+    case tool(ControlTool)
+    case binding(UUID)
 }

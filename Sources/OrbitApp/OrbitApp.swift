@@ -41,6 +41,20 @@ struct OrbitApp: App {
             } else { EmptyState(symbol: "iphone", title: "Device unavailable", message: "This device was removed from your library.") }
         }.defaultSize(width: 880, height: 700).windowToolbarStyle(.unifiedCompact)
             .windowResizability(.contentMinSize)
+        WindowGroup("Controls Editor", id: "controls-editor", for: UUID.self) { $id in
+            if let id, let device = model.device(id), model.role.instanceID == id {
+                GameControlsEditorView(
+                    deviceID: id, deviceName: device.name,
+                    workspace: model.controlsWorkspace(id),
+                    onApply: { model.applyControlsProfile($0, to: id) }
+                )
+                .environmentObject(model).preferredColorScheme(colorScheme)
+                .focusedSceneValue(\.orbitDeviceID, id)
+            } else {
+                EmptyState(symbol: "keyboard", title: "Open this device's player", message: "Game controls are edited in the app that owns the Android device.")
+            }
+        }.defaultSize(width: 780, height: 680).windowToolbarStyle(.unifiedCompact)
+            .windowResizability(.contentMinSize)
         WindowGroup("Developer Tools", id: "developer", for: UUID.self) { $id in
             if let id {
                 DeveloperToolsView(deviceID: id, client: model.client(id), session: model.sessions[id], observation: model.observations[id])
@@ -135,6 +149,7 @@ struct OrbitCommands: Commands {
                 Button("Open Player") { model.openInstance(device.id) }.keyboardShortcut("2")
                 Divider()
                 Button("Device Settings…") { model.openDeviceSettings(device.id) }.keyboardShortcut(",", modifiers: [.command, .option])
+                Button("Controls Editor…") { model.openControlsEditor(device.id) }.keyboardShortcut("a", modifiers: [.command, .shift])
                 Button("Developer Tools…") { openWindow(id: "developer", value: device.id) }.keyboardShortcut("d", modifiers: [.command, .option])
                 Button("Install APK…") { model.installAPK(device.id) }.keyboardShortcut("i", modifiers: [.command, .shift]).disabled(model.phase(device.id) != .running)
             }

@@ -330,3 +330,37 @@ availability declarations listed in the Platform contract. This confirms the
 symbols are present in the local SDK; it does not claim they are new, stable,
 or visually correct merely because they compile.
 
+
+
+## Controls editor window contract — 23 October 2026
+
+The controls editor is a per-device native `WindowGroup`, opened with the
+owning instance UUID. The manager routes the request through the existing
+nonce-fenced instance channel; it does not own a second live-input editor.
+Use `NavigationSplitView` and a native `List` for supported tools, a grouped
+`Form` for their information and editable properties, and native toolbar
+buttons for Save, Cancel, and Done. The player keyboard toolbar button and
+Shift-Command-A open this window.
+
+Placement belongs on the existing Android display. Do not restore the former
+snapshot canvas inside the editor window. Palette rows use SwiftUI
+`draggable` with `Transferable` data; the live guest overlay uses
+`dropDestination`. Scope a payload to both the device UUID and editor session.
+Use the aspect-fit guest content rectangle for placement, reject letterbox
+coordinates, and persist normalized coordinates. APK file drops remain a
+separate operation.
+
+While editing, remove the guest input representable and release its contacts
+at dismantling. Continue presenting the existing Metal display. Closing the
+editor restores ordinary player input and keeps an unsaved draft in memory;
+Cancel discards it. Save validates and atomically persists before publishing
+the profile to runtime observers. Do not report a failed write as saved.
+
+Sources: [Apple WindowGroup](https://developer.apple.com/documentation/swiftui/windowgroup),
+[Apple draggable](https://developer.apple.com/documentation/swiftui/view/draggable(_:)),
+and [BlueStacks controls workflow](https://support.bluestacks.com/hc/en-us/articles/360058928871-How-to-create-and-edit-controls-in-BlueStacks-5).
+The BlueStacks reference establishes the palette-to-game interaction; it does
+not establish feature parity or Android input correctness in this project.
+SDK 27 compilation, profile/geometry tests, actual window captures, and live
+guest drag/input checks are separate acceptance gates. Record each result and
+its limits rather than treating the policy checker as visual approval.

@@ -86,7 +86,6 @@ private struct ControlsSettingsContent: View {
     @State private var draft: DeviceInstance
     @StateObject private var profileStore: ControlProfilesStore
     @State private var error: String?
-    @State private var showingEditor = false
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -194,7 +193,7 @@ private struct ControlsSettingsContent: View {
 
                     Section {
                         Button {
-                            showingEditor = true
+                            model.openControlsEditor(id)
                         } label: {
                             MeoLabel("Open game controls editor…", icon: "cursor-click", iconSize: 14)
                         }
@@ -226,20 +225,6 @@ private struct ControlsSettingsContent: View {
             }
             .navigationTitle("Input Controls")
         }
-        .sheet(isPresented: $showingEditor) {
-            GameControlsEditorView(
-                deviceID: id,
-                deviceName: original.name,
-                store: profileStore,
-                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: original.configuration.displayWidth, height: original.configuration.displayHeight),
-                frameStore: model.bridges[id]?.frameStore,
-                bridge: model.bridges[id]
-            ) { profile in
-                draft.configuration.keyMappings = profile.legacyKeyMappings
-                draft.configuration.keyMappingEnabled = profile.mappingEnabled
-            }
-            .environmentObject(model)
-        }
         .onAppear {
             profileStore.seedLegacyMappings(draft.configuration.keyMappings, enabled: draft.configuration.keyMappingEnabled)
         }
@@ -268,6 +253,17 @@ private struct ControlsSettingsContent: View {
 
     private func save() {
         do {
+            // A separate controls window may have saved while this form was open.
+            // Merge only fields this form has not edited.
+            if let current = model.device(id) {
+                if draft.configuration.keyMappings == original.configuration.keyMappings {
+                    draft.configuration.keyMappings = current.configuration.keyMappings
+                }
+                if draft.configuration.keyMappingEnabled == original.configuration.keyMappingEnabled {
+                    draft.configuration.keyMappingEnabled = current.configuration.keyMappingEnabled
+                }
+            }
+
             try model.saveDevice(draft)
 
             // Input settings are safe to apply to an already-running bridge.

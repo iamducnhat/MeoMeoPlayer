@@ -97,7 +97,7 @@ final class DesignRenderTests: XCTestCase {
                 outputURL: renderDirectory.appendingPathComponent("device-settings-880x700-\(suffix).png")
             )
             try render(
-                PlayerView(id: fixture.id, storeBaseURL: model.store.baseURL)
+                PlayerView(id: fixture.id, workspace: model.controlsWorkspace(fixture.id))
                     .environmentObject(model),
                 size: NSSize(width: 960, height: 620),
                 colorScheme: colorScheme,
@@ -132,7 +132,7 @@ final class DesignRenderTests: XCTestCase {
             model.phases[fixture.id] = .failed
             model.error = "Android stopped unexpectedly. Open Runtime Log in the Player to view the cause, then try starting again."
             try render(
-                PlayerView(id: fixture.id, storeBaseURL: model.store.baseURL)
+                PlayerView(id: fixture.id, workspace: model.controlsWorkspace(fixture.id))
                     .environmentObject(model),
                 size: NSSize(width: 960, height: 620),
                 colorScheme: colorScheme,

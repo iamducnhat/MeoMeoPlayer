@@ -602,6 +602,49 @@ final class ControlProfilesStore: ObservableObject {
         commit()
     }
 
+    /// Atomically persists one existing profile before publishing it in
+    /// memory. Unlike updateSelected, this method never exposes a draft
+    /// whose disk write failed: the old profile and selection remain intact
+    /// and the caller receives the mapped store error for retry or recovery.
+    func saveProfile(_ profile: HostControlProfile) throws {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else {
+            let failure = ControlProfilesStoreError.invalidProfile
+            error = failure.localizedDescription
+            throw failure
+        }
+
+        let previousProfiles = profiles
+        let previousSelection = selectedID
+        var nextProfile = profile
+        nextProfile.overlay.opacity = min(1, max(0, nextProfile.overlay.opacity))
+        nextProfile.updatedAt = Date()
+        var nextProfiles = profiles
+        nextProfiles[index] = nextProfile
+
+        do {
+            try fileManager.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try encoder.encode(nextProfiles)
+            try data.write(to: fileURL, options: .atomic)
+            profiles = nextProfiles
+            selectedID = nextProfile.id
+            error = nil
+        } catch let caughtError as ControlProfilesStoreError {
+            profiles = previousProfiles
+            selectedID = previousSelection
+            error = caughtError.localizedDescription
+            throw caughtError
+        } catch {
+            profiles = previousProfiles
+            selectedID = previousSelection
+            let failure = ControlProfilesStoreError.writeFailed(error.localizedDescription)
+            self.error = failure.localizedDescription
+            throw failure
+        }
+    }
+
     func deleteSelected() {
         guard profiles.count > 1, let index = selectedIndex else { return }
         profiles.remove(at: index)

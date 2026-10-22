@@ -43,12 +43,13 @@ enum InstanceCommand: String, Codable, Sendable {
     case resume
     case open
     case settings
+    case controls
 
     var requiresRuntimeEpoch: Bool {
         switch self {
         case .stop, .pause, .resume:
             return true
-        case .start, .open, .settings:
+        case .start, .open, .settings, .controls:
             return false
         }
     }
@@ -858,6 +859,12 @@ struct InstanceAppView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openWindow) private var openWindow
 
+    private func consumeControlsRequestIfNeeded() {
+        guard model.pendingInstanceControlsID == id else { return }
+        model.pendingInstanceControlsID = nil
+        openWindow(id: "controls-editor", value: id)
+    }
+
     private func consumeSettingsRequestIfNeeded() {
         guard model.pendingInstanceSettingsID == id else { return }
         model.pendingInstanceSettingsID = nil
@@ -865,14 +872,18 @@ struct InstanceAppView: View {
     }
 
     var body: some View {
-        PlayerView(id: id, storeBaseURL: model.store.baseURL)
+        PlayerView(id: id, workspace: model.controlsWorkspace(id))
             .environmentObject(model)
             .onAppear {
                 model.startInstanceIfNeeded()
                 consumeSettingsRequestIfNeeded()
+                consumeControlsRequestIfNeeded()
             }
             .onChange(of: model.pendingInstanceSettingsID) { _, _ in
                 consumeSettingsRequestIfNeeded()
+            }
+            .onChange(of: model.pendingInstanceControlsID) { _, _ in
+                consumeControlsRequestIfNeeded()
             }
             .navigationTitle(model.device(id)?.name ?? "MeoMeo Android Device")
     }

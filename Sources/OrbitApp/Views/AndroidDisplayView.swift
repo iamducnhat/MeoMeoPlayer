@@ -25,6 +25,11 @@ public struct AndroidDisplayView: View {
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
     private var keyboardCapture: Bool
+    /// The controls editor temporarily owns the display surface while it
+    /// places and moves markers. Removing the input view at that boundary is
+    /// deliberate: a drag on an editor marker must never become an Android
+    /// touch or a key event.
+    private var inputEnabled: Bool
     @State private var planFailure: ControlPlanFailure?
 
     public init(
@@ -36,7 +41,8 @@ public struct AndroidDisplayView: View {
         clipboardEnabled: Bool = true,
         scrollSensitivity: CGFloat = 1,
         invertScroll: Bool = false,
-        keyboardCapture: Bool = true
+        keyboardCapture: Bool = true,
+        inputEnabled: Bool = true
     ) {
         self.bridge = bridge
         self.frameStore = bridge.frameStore
@@ -55,6 +61,7 @@ public struct AndroidDisplayView: View {
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.inputEnabled = inputEnabled
     }
 
     public var body: some View {
@@ -63,21 +70,23 @@ public struct AndroidDisplayView: View {
             AndroidMetalFrameView(store: frameStore)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            AndroidInputSurface(
-                bridge: bridge,
-                mappings: mappings,
-                mappingEnabled: mappingEnabled,
-                controlProfile: controlProfile,
-                contactCoordinator: contactCoordinator,
-                clipboardEnabled: clipboardEnabled,
-                scrollSensitivity: scrollSensitivity,
-                invertScroll: invertScroll,
-                keyboardCapture: keyboardCapture,
-                onPlanFailure: { failure in
-                    planFailure = failure
-                }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if inputEnabled {
+                AndroidInputSurface(
+                    bridge: bridge,
+                    mappings: mappings,
+                    mappingEnabled: mappingEnabled,
+                    controlProfile: controlProfile,
+                    contactCoordinator: contactCoordinator,
+                    clipboardEnabled: clipboardEnabled,
+                    scrollSensitivity: scrollSensitivity,
+                    invertScroll: invertScroll,
+                    keyboardCapture: keyboardCapture,
+                    onPlanFailure: { failure in
+                        planFailure = failure
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
             if let planFailure {
                 ErrorBanner(message: planFailure.userMessage, dismiss: { self.planFailure = nil })
@@ -144,6 +153,13 @@ private struct AndroidInputSurface: NSViewRepresentable {
             keyboardCapture: keyboardCapture,
             onPlanFailure: onPlanFailure
         )
+    }
+
+    static func dismantleNSView(_ nsView: AndroidInputView, coordinator: ()) {
+        // SwiftUI can remove the representable before AppKit has delivered
+        // viewDidMoveToWindow. Release all planner, keyboard, pointer, and
+        // mapped contacts at the explicit input ownership boundary as well.
+        nsView.prepareForRemoval()
     }
 }
 
@@ -781,6 +797,16 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func viewWillStartLiveResize() {
         cancelAllInput()
         super.viewWillStartLiveResize()
+    }
+
+    /// Called when the live controls editor takes ownership of the display.
+    /// This is intentionally separate from `deinit`: the view can be removed
+    /// from SwiftUI and later recreated during the same player session.
+    func prepareForRemoval() {
+        cancelAllInput()
+        if window?.firstResponder === self {
+            _ = resignFirstResponder()
+        }
     }
 
     @discardableResult

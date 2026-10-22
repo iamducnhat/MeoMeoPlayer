@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     /// Set by the manager's trusted instance command and consumed by the
     /// child scene once its SwiftUI window environment is available.
     @Published var pendingInstanceSettingsID: UUID?
+    @Published var pendingInstanceControlsID: UUID?
     @Published var search = ""
     @Published var bridges: [UUID: DisplayBridge] = [:]
     @Published private(set) var managedSystemStatus = "MeoMeo Android is not installed"
@@ -60,6 +61,7 @@ final class AppModel: ObservableObject {
     private var clients: [UUID: ADBClient] = [:]
     private var macroControllers: [UUID: MacroController] = [:]
     private var inputCoordinators: [UUID: ControlContactCoordinator] = [:]
+    private var controlsWorkspaces: [UUID: ControlsEditorWorkspace] = [:]
     private var screenRecorders: [UUID: ScreenRecordingController] = [:]
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var apkInstallJobs: [UUID: Task<Void, Never>] = [:]
@@ -1069,6 +1071,10 @@ final class AppModel: ObservableObject {
                 resumeLocal(id)
             case .open:
                 NSApp.activate(ignoringOtherApps: true)
+            case .controls:
+                instanceAutoStartSuppressed = true
+                pendingInstanceControlsID = id
+                NSApp.activate(ignoringOtherApps: true)
             case .settings:
                 instanceAutoStartSuppressed = true
                 pendingInstanceSettingsID = id
@@ -1159,6 +1165,44 @@ final class AppModel: ObservableObject {
         }
         sendInstanceCommand(.settings, id: id)
         openInstance(id)
+    }
+
+    func controlsWorkspace(_ id: UUID) -> ControlsEditorWorkspace {
+        if let workspace = controlsWorkspaces[id] { return workspace }
+        let workspace = ControlsEditorWorkspace(deviceID: id, baseURL: store.baseURL)
+        if let configuration = device(id)?.configuration {
+            workspace.store.seedLegacyMappings(configuration.keyMappings, enabled: configuration.keyMappingEnabled)
+        }
+        controlsWorkspaces[id] = workspace
+        return workspace
+    }
+
+    func openControlsEditor(_ id: UUID) {
+        guard role.isManager else {
+            pendingInstanceControlsID = id
+            return
+        }
+        sendInstanceCommand(.controls, id: id)
+        openInstance(id)
+    }
+
+    func applyControlsProfile(_ profile: HostControlProfile, to id: UUID) {
+        guard var device = device(id) else {
+            error = "This device was removed. The control profile is still saved on this Mac."
+            return
+        }
+        device.configuration.keyMappings = profile.legacyKeyMappings
+        device.configuration.keyMappingEnabled = profile.mappingEnabled
+        do {
+            try saveDevice(device)
+            if var active = activeConfigurations[id] {
+                active.keyMappings = profile.legacyKeyMappings
+                active.keyMappingEnabled = profile.mappingEnabled
+                activeConfigurations[id] = active
+            }
+        } catch {
+            self.error = "The profile was saved, but device controls could not be updated: \(error.localizedDescription)"
+        }
     }
 
     /// A child app's global Library/New Device commands belong to the

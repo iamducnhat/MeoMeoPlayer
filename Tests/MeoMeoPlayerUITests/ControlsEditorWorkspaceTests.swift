@@ -1,0 +1,197 @@
+import Foundation
+import XCTest
+@testable import OrbitApp
+
+@MainActor
+final class ControlsEditorWorkspaceTests: XCTestCase {
+    func testToolPayloadIsScopedToDeviceAndEditorSession() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        let payload = try XCTUnwrap(workspace.payload(for: .tap))
+        XCTAssertTrue(workspace.accepts(payload))
+
+        let foreignDevice = ControlToolPayload(
+            deviceID: UUID(),
+            sessionID: payload.sessionID,
+            tool: .tap
+        )
+        XCTAssertFalse(workspace.accepts(foreignDevice))
+
+        let foreignSession = ControlToolPayload(
+            deviceID: workspace.deviceID,
+            sessionID: UUID(),
+            tool: .tap
+        )
+        XCTAssertFalse(workspace.accepts(foreignSession))
+
+        workspace.end()
+        XCTAssertFalse(workspace.accepts(payload), "A closed editor must reject stale drops")
+    }
+
+    func testGuestGeometryUsesAspectFitAndRejectsLetterbox() {
+        let geometry = GuestControlGeometry(
+            viewSize: CGSize(width: 1_000, height: 600),
+            guestSize: CGSize(width: 1_600, height: 900)
+        )
+
+        XCTAssertEqual(geometry.contentRect.origin.x, 0, accuracy: 0.0001)
+        XCTAssertEqual(geometry.contentRect.origin.y, 18.75, accuracy: 0.0001)
+        XCTAssertNil(
+            geometry.normalizedPoint(at: CGPoint(x: 500, y: 4)),
+            "A drop in the host letterbox must not place a guest control"
+        )
+
+        guard let normalized = geometry.normalizedPoint(at: CGPoint(x: 500, y: 300)) else {
+            return XCTFail("The center of the aspect-fit guest should be inside the content rectangle")
+        }
+        XCTAssertEqual(normalized.x, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(normalized.y, 0.5, accuracy: 0.0001)
+
+        let roundTrip = geometry.point(for: CGPoint(x: 0.2, y: 0.8))
+        XCTAssertEqual(geometry.normalizedPoint(at: roundTrip)?.x ?? -1, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(geometry.normalizedPoint(at: roundTrip)?.y ?? -1, 0.8, accuracy: 0.0001)
+    }
+
+    func testMovingSwipeKeepsEndpointVectorAndClampsAtDisplayEdge() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        let binding = try XCTUnwrap(workspace.add(tool: .swipe, at: CGPoint(x: 0.2, y: 0.25)))
+        let initialVector = (
+            x: binding.x2 - binding.x,
+            y: binding.y2 - binding.y
+        )
+
+        XCTAssertTrue(workspace.move(bindingID: binding.id, to: CGPoint(x: 0.95, y: 0.25)))
+        let moved = try XCTUnwrap(workspace.selectedBinding)
+        XCTAssertEqual(moved.x2 - moved.x, initialVector.x, accuracy: 0.0001)
+        XCTAssertEqual(moved.y2 - moved.y, initialVector.y, accuracy: 0.0001)
+        XCTAssertEqual(moved.x2, 1, accuracy: 0.0001)
+
+        XCTAssertTrue(
+            workspace.moveEndpoint(
+                bindingID: binding.id,
+                endpoint: .end,
+                to: CGPoint(x: 0.3, y: 0.75)
+            )
+        )
+        XCTAssertEqual(workspace.selectedBinding?.x2 ?? -1, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(workspace.selectedBinding?.y2 ?? -1, 0.75, accuracy: 0.0001)
+    }
+
+    func testInvalidDraftCannotSaveAndCancelRestoresLastSavedProfile() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        let saved = workspace.draft
+        workspace.begin()
+        _ = workspace.add(tool: .tap, at: CGPoint(x: 0.5, y: 0.5))
+
+        XCTAssertTrue(workspace.hasChanges)
+        XCTAssertFalse(workspace.canSave, "A palette item without a physical trigger is incomplete")
+        XCTAssertThrowsError(try workspace.save()) { error in
+            guard case .invalidProfile = error as? ControlsEditorWorkspaceError else {
+                return XCTFail("Expected an invalid profile error, received \(error)")
+            }
+        }
+
+        workspace.cancel()
+        XCTAssertFalse(workspace.isEditing)
+        XCTAssertFalse(workspace.hasChanges)
+        XCTAssertEqual(workspace.draft, saved)
+    }
+
+    func testDirtyDraftBlocksSwitchingToAnotherProfile() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        let originalID = workspace.draft.id
+        let other = workspace.store.create(name: "Combat controls")
+        workspace.store.select(originalID)
+        workspace.begin()
+        _ = workspace.add(tool: .tap, at: CGPoint(x: 0.5, y: 0.5))
+
+        XCTAssertThrowsError(try workspace.selectProfile(other.id)) { error in
+            XCTAssertEqual(error as? ControlsEditorWorkspaceError, .unsavedChanges)
+        }
+        XCTAssertEqual(workspace.draft.id, originalID)
+        XCTAssertEqual(workspace.store.selectedID, originalID)
+        XCTAssertTrue(workspace.hasChanges)
+    }
+
+    func testPersistenceFailureRollsBackStoreAndAllowsRetryAfterRepair() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        let binding = try XCTUnwrap(workspace.add(tool: .tap, at: CGPoint(x: 0.4, y: 0.6)))
+        workspace.draft.bindings[0].triggerValue = "space"
+        let originalProfile = workspace.store.selected
+
+        let profilesDirectory = root.appendingPathComponent("ControlProfiles", isDirectory: true)
+        try FileManager.default.removeItem(at: profilesDirectory)
+        XCTAssertTrue(
+            FileManager.default.createFile(
+                atPath: profilesDirectory.path,
+                contents: Data("blocked".utf8)
+            )
+        )
+
+        XCTAssertThrowsError(try workspace.save()) { error in
+            guard case .persistenceFailed = error as? ControlsEditorWorkspaceError else {
+                return XCTFail("Expected a persistence failure, received \(error)")
+            }
+        }
+        XCTAssertTrue(workspace.isEditing)
+        XCTAssertTrue(workspace.hasChanges)
+        XCTAssertEqual(workspace.store.selected, originalProfile)
+        XCTAssertFalse(workspace.store.error?.isEmpty ?? true)
+        XCTAssertEqual(workspace.draft.bindings.first?.id, binding.id)
+
+        try FileManager.default.removeItem(at: profilesDirectory)
+        try FileManager.default.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
+        let saved = try workspace.save()
+
+        XCTAssertEqual(saved.bindings.first?.id, binding.id)
+        XCTAssertTrue(workspace.isEditing)
+        XCTAssertFalse(workspace.hasChanges)
+        XCTAssertNil(workspace.store.error)
+        XCTAssertEqual(workspace.store.selected?.bindings.first?.triggerValue, "space")
+    }
+
+    func testSavePersistsDraftAndLeavesWorkspaceOpen() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let deviceID = UUID()
+        let workspace = ControlsEditorWorkspace(deviceID: deviceID, baseURL: root)
+        workspace.begin()
+        let binding = try XCTUnwrap(workspace.add(tool: .tap, at: CGPoint(x: 0.4, y: 0.6)))
+        workspace.draft.bindings[0].triggerValue = "space"
+
+        let saved = try workspace.save()
+        XCTAssertEqual(saved.bindings.first?.id, binding.id)
+        XCTAssertTrue(workspace.isEditing)
+        XCTAssertFalse(workspace.hasChanges)
+
+        let reloaded = ControlsEditorWorkspace(deviceID: deviceID, baseURL: root)
+        XCTAssertEqual(reloaded.store.selected?.bindings.first?.id, binding.id)
+        XCTAssertEqual(reloaded.store.selected?.bindings.first?.triggerValue, "space")
+    }
+
+    private func makeTemporaryRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MeoMeoControlsEditorTests", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+}

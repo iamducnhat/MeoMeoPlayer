@@ -313,6 +313,33 @@ actual rendered rerun remain required.
   editor states and real Android input-event observations. A list of control
   names or a static overlay is not completion.
 
+Host025, 23 October: the editor now opens in a separate UUID-scoped native
+WindowGroup, with a supported-tool List and information/property Form. The
+previous Android snapshot canvas was removed. Typed drag payloads target the
+existing player's live Android surface and are fenced by device and editor
+session. Marker movement preserves endpoint vectors; swipe endpoints can be
+moved separately. Editing removes the normal input representable and releases
+its contacts through dismantling, without changing the Metal renderer.
+
+The installed SDK 27 debug package passed 33 focused workspace, persistence,
+contact-coordinator and instance-architecture tests. Actual Mac captures cover
+the separate window, empty selection, keyboard List navigation, native key
+focus, recording Space, Save via Command-S, persisted mapping selection after
+a process restart, invalid-key Save/Done gating and Cancel returning to the
+player. Inspection found and fixed a clipped sidebar, invisible selected icon,
+missing coordinate-slider AX labels and nonfunctional saved-marker selection.
+The final package and installed executable hashes match. Source audit and the
+bounded host UI policy check passed. Evidence is in the local
+`qa/control-editor-20261023` folder alongside the Android16Expressive working
+artifacts. The policy check is not visual or accessibility acceptance.
+
+This is not completion of INPUT-003: cross-window dropping onto a running
+Android guest, simultaneous game input, focus/session contact cleanup in a
+live guest, dark/contrast/VoiceOver coverage and a long gameplay run remain
+unverified. The Mac had roughly 2 GB free and no guest was started below the
+existing storage safety gate. No software renderer or image change was used
+for this host editor task.
+
 The host005 packaging candidate includes the current controls integration.
 Seventeen planner/model tests cover independent profiles with many inactive
 bindings, ten simultaneous contacts, bounded capacity rejection, one-contact

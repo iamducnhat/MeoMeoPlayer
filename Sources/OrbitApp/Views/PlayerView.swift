@@ -13,10 +13,10 @@ struct PlayerView: View {
     @State private var showLocation = false
     @State private var showControlsHelp = false
     @State private var showControlsSettings = false
-    @State private var showControlsEditor = false
     @State private var showMacroManager = false
     @State private var showMedia = false
-    @StateObject private var controlProfileStore: ControlProfilesStore
+    @ObservedObject private var workspace: ControlsEditorWorkspace
+    @ObservedObject private var controlProfileStore: ControlProfilesStore
     @StateObject private var foregroundWatcher: ForegroundPackageWatcher
     @State private var controlHintsVisible = true
     @State private var controlHintLabelsVisible = true
@@ -24,11 +24,10 @@ struct PlayerView: View {
     @State private var controlHintsOpacity = 0.84
     @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
 
-    init(id: UUID, storeBaseURL: URL) {
+    init(id: UUID, workspace: ControlsEditorWorkspace) {
         self.id = id
-        _controlProfileStore = StateObject(
-            wrappedValue: ControlProfilesStore(deviceID: id, baseURL: storeBaseURL)
-        )
+        self.workspace = workspace
+        self.controlProfileStore = workspace.store
         _foregroundWatcher = StateObject(wrappedValue: ForegroundPackageWatcher())
     }
 
@@ -88,9 +87,10 @@ struct PlayerView: View {
                         clipboardEnabled: configuration.clipboardEnabled,
                         scrollSensitivity: MeoInputPreferences.scrollSensitivity(configuration.advanced),
                         invertScroll: MeoInputPreferences.scrollDirection(configuration.advanced) == .inverted,
-                        keyboardCapture: MeoInputPreferences.keyboardCapture(configuration.advanced)
+                        keyboardCapture: MeoInputPreferences.keyboardCapture(configuration.advanced),
+                        inputEnabled: !workspace.isEditing
                     )
-                    if controlHintsVisible, let profile = activeHostControlProfile {
+                    if !workspace.isEditing, controlHintsVisible, let profile = activeHostControlProfile {
                         PlayerControlHintsOverlay(
                             profile: profile,
                             guestSize: playerGuestSize,
@@ -98,6 +98,13 @@ struct PlayerView: View {
                             showGuides: controlHintGuidesVisible
                         )
                         .opacity(controlHintsOpacity)
+                    }
+                    if workspace.isEditing {
+                        LiveControlsEditorOverlay(
+                            workspace: workspace,
+                            guestSize: bridge.frameSize.width > 0 ? bridge.frameSize : CGSize(width: playerGuestSize.width, height: playerGuestSize.height),
+                            placementEnabled: model.phase(id) == .running
+                        )
                     }
                     DisplayConnectionOverlay(bridge: bridge, progress: model.progress[id], retry: { model.reconnectDisplay(id) }, showLog: { model.revealRuntimeLog(id) }, stop: { model.stop(id) })
                     if model.phase(id) == .paused {
@@ -274,22 +281,14 @@ struct PlayerView: View {
                     Button("Snapshots…") { openWindow(id: "snapshots", value: id) }
                 } label: { MeoLabel("Device Controls", icon: "iphone.gen3.radiowaves.left.and.right") }
                     .disabled(model.phase(id) != .running).help("Device Controls")
+                Button { model.openControlsEditor(id) } label: {
+                    MeoLabel("Controls Editor", icon: "keyboard")
+                }
+                .help("Edit game controls (⇧⌘A)")
                 Menu {
-                    Button { showControlsSettings = true } label: {
-                        MeoLabel("Input Settings…", icon: "sliders-horizontal")
-                    }
-                    Button { showControlsHelp = true } label: {
-                        MeoLabel("Keyboard & Controls Help…", icon: "keyboard")
-                    }
+                    Button("Input Settings…") { showControlsSettings = true }
+                    Button("Keyboard & Controls Help…") { showControlsHelp = true }
                     Divider()
-                    Button {
-                        showControlsEditor = true
-                    } label: {
-                        MeoLabel("Edit Key Mappings…", icon: "cursor-click")
-                    }
-                } label: { MeoLabel("Controls", icon: "keyboard") }
-                    .help("Input, keyboard, scroll, and gesture controls")
-                Menu {
                     Toggle("Show control hints", isOn: $controlHintsVisible)
                     Toggle("Show marker labels", isOn: $controlHintLabelsVisible)
                     Toggle("Show placement guides", isOn: $controlHintGuidesVisible)
@@ -330,18 +329,6 @@ struct PlayerView: View {
         .sheet(isPresented: $showLocation) { LocationSheet(id: id) }
         .sheet(isPresented: $showControlsHelp) { ControlsHelpSheet(id: id) }
         .sheet(isPresented: $showControlsSettings) { ControlsSettingsView(id: id).environmentObject(model) }
-        .sheet(isPresented: $showControlsEditor) {
-            GameControlsEditorView(
-                deviceID: id,
-                deviceName: model.device(id)?.name ?? "Android device",
-                store: controlProfileStore,
-                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: playerGuestSize.width, height: playerGuestSize.height),
-                frameStore: model.bridges[id]?.frameStore,
-                bridge: model.bridges[id],
-                onApply: applyControlsProfile
-            )
-            .environmentObject(model)
-        }
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
         .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
         .onAppear {
@@ -364,12 +351,6 @@ struct PlayerView: View {
             syncControlHints()
         }
         .onChange(of: showControlsSettings) { _, isPresented in
-            if !isPresented {
-                controlProfileStore.load()
-                syncControlHints()
-            }
-        }
-        .onChange(of: showControlsEditor) { _, isPresented in
             if !isPresented {
                 controlProfileStore.load()
                 syncControlHints()
@@ -477,25 +458,7 @@ struct PlayerView: View {
         Task { do { try await client.setBatteryLevel(level) } catch { model.report(error, id: id) } }
     }
 
-    private func applyControlsProfile(_ profile: HostControlProfile) {
-        guard var device = model.device(id) else {
-            model.error = "This device is no longer available. The control profile was kept on this Mac."
-            return
-        }
 
-        device.configuration.keyMappings = profile.legacyKeyMappings
-        device.configuration.keyMappingEnabled = profile.mappingEnabled
-        do {
-            try model.saveDevice(device)
-            if var active = model.activeConfigurations[id] {
-                active.keyMappings = profile.legacyKeyMappings
-                active.keyMappingEnabled = profile.mappingEnabled
-                model.activeConfigurations[id] = active
-            }
-        } catch {
-            model.error = "The control profile was saved, but the device mapping could not be updated: \(error.localizedDescription)"
-        }
-    }
 }
 
 /// Lightweight, non-interactive annotations over the real Android frame.

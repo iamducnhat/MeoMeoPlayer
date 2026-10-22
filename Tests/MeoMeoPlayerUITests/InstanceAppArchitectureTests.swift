@@ -39,6 +39,7 @@ final class InstanceAppArchitectureTests: XCTestCase {
         XCTAssertTrue(InstanceCommand.resume.requiresRuntimeEpoch)
         XCTAssertFalse(InstanceCommand.start.requiresRuntimeEpoch)
         XCTAssertFalse(InstanceCommand.settings.requiresRuntimeEpoch)
+        XCTAssertFalse(InstanceCommand.controls.requiresRuntimeEpoch)
         XCTAssertFalse(InstanceCommand.open.requiresRuntimeEpoch)
     }
 
