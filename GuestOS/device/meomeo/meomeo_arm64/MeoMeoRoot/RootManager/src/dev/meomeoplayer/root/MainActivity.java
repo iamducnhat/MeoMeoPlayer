@@ -156,7 +156,10 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(palette.background);
         scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
+        // The scroll container owns the system-bar insets.  Clipping to its
+        // padding keeps a scrolled child from painting into the status-bar or
+        // IME-safe viewport at high density and large font scales.
+        scroll.setClipToPadding(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPaddingRelative(dp(compactLayout ? 16 : 20),
@@ -173,10 +176,11 @@ public final class MainActivity extends Activity {
             int navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
             int imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
             int bottom = Math.max(navigationBottom, imeBottom);
-            root.setPaddingRelative(dp(compactLayout ? 16 : 20),
-                    top + dp(compactLayout ? 10 : 16),
-                    dp(compactLayout ? 16 : 20),
-                    bottom + dp(compactLayout ? 16 : 24));
+            // Keep the product's internal content margins on the child.  The
+            // outer padding is reserved for the real system bars so the
+            // child's status card cannot bleed under the status bar while it
+            // is being scrolled.
+            view.setPaddingRelative(0, top, 0, bottom);
             return insets;
         });
 
