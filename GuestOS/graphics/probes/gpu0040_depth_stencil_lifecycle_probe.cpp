@@ -190,20 +190,56 @@ bool SetBaseLevel(GLuint texture, GLint level, const char *caseName, const char 
     return false;
 }
 
-bool CompileShader(GLenum type, const char *source, GLuint *shader)
+bool CompileShader(GLenum type, const char *source, const char *caseName, const char *stage,
+                   GLuint *shader)
 {
     *shader = glCreateShader(type);
     if (*shader == 0)
     {
+        const GLenum error = ConsumeFirstError();
+        std::printf("case=%s stage=%s result=inconclusive_shader_create_error error=%s\n",
+                    caseName, stage, HexError(error));
         return false;
     }
     glShaderSource(*shader, 1, &source, nullptr);
     glCompileShader(*shader);
     GLint compiled = GL_FALSE;
     glGetShaderiv(*shader, GL_COMPILE_STATUS, &compiled);
-    const GLenum error = ConsumeFirstError();
-    if (error != GL_NO_ERROR || compiled != GL_TRUE)
+    const GLenum statusError = ConsumeFirstError();
+
+    GLint infoLogLength = 0;
+    glGetShaderiv(*shader, GL_INFO_LOG_LENGTH, &infoLogLength);
+    const GLenum lengthError = ConsumeFirstError();
+    char infoLog[4096] = {};
+    GLsizei infoLogWritten = 0;
+    GLenum infoLogError = GL_NO_ERROR;
+    if (lengthError == GL_NO_ERROR && infoLogLength > 0)
     {
+        constexpr GLsizei kInfoLogCapacity = static_cast<GLsizei>(sizeof(infoLog) - 1);
+        glGetShaderInfoLog(*shader, kInfoLogCapacity, &infoLogWritten, infoLog);
+        infoLogError = ConsumeFirstError();
+        if (infoLogWritten < 0 || infoLogWritten > kInfoLogCapacity)
+        {
+            infoLogWritten = 0;
+            infoLog[0] = '\0';
+        }
+        else
+        {
+            infoLog[infoLogWritten] = '\0';
+        }
+    }
+
+    const bool compileSucceeded = statusError == GL_NO_ERROR && lengthError == GL_NO_ERROR &&
+                                  infoLogError == GL_NO_ERROR && compiled == GL_TRUE;
+    std::printf(
+        "case=%s stage=%s shader=%u compile_status=%d status_error=%s info_log_length=%d "
+        "length_error=%s info_log_error=%s info_log=<%s>\n",
+        caseName, stage, *shader, compiled, HexError(statusError), infoLogLength,
+        HexError(lengthError), HexError(infoLogError), infoLog[0] == '\0' ? "empty" : infoLog);
+    if (!compileSucceeded)
+    {
+        std::printf("case=%s stage=%s shader_source_begin\n%s\nshader_source_end\n", caseName,
+                    stage, source);
         glDeleteShader(*shader);
         *shader = 0;
         return false;
@@ -240,8 +276,8 @@ void main() {
     *program = {};
     GLuint vertex = 0;
     GLuint fragment = 0;
-    if (!CompileShader(GL_VERTEX_SHADER, vertexSource, &vertex) ||
-        !CompileShader(GL_FRAGMENT_SHADER, fragmentSource, &fragment))
+    if (!CompileShader(GL_VERTEX_SHADER, vertexSource, caseName, "vertex", &vertex) ||
+        !CompileShader(GL_FRAGMENT_SHADER, fragmentSource, caseName, "fragment", &fragment))
     {
         if (vertex != 0)
         {
@@ -270,13 +306,43 @@ void main() {
     glLinkProgram(program->program);
     GLint linked = GL_FALSE;
     glGetProgramiv(program->program, GL_LINK_STATUS, &linked);
-    const GLenum linkError = ConsumeFirstError();
+    const GLenum statusError = ConsumeFirstError();
+
+    GLint infoLogLength = 0;
+    glGetProgramiv(program->program, GL_INFO_LOG_LENGTH, &infoLogLength);
+    const GLenum lengthError = ConsumeFirstError();
+    char infoLog[4096] = {};
+    GLsizei infoLogWritten = 0;
+    GLenum infoLogError = GL_NO_ERROR;
+    if (lengthError == GL_NO_ERROR && infoLogLength > 0)
+    {
+        constexpr GLsizei kInfoLogCapacity = static_cast<GLsizei>(sizeof(infoLog) - 1);
+        glGetProgramInfoLog(program->program, kInfoLogCapacity, &infoLogWritten, infoLog);
+        infoLogError = ConsumeFirstError();
+        if (infoLogWritten < 0 || infoLogWritten > kInfoLogCapacity)
+        {
+            infoLogWritten = 0;
+            infoLog[0] = '\0';
+        }
+        else
+        {
+            infoLog[infoLogWritten] = '\0';
+        }
+    }
+
+    const bool linkSucceeded = statusError == GL_NO_ERROR && lengthError == GL_NO_ERROR &&
+                               infoLogError == GL_NO_ERROR && linked == GL_TRUE;
+    std::printf(
+        "case=%s stage=program_link program=%u link_status=%d status_error=%s "
+        "info_log_length=%d length_error=%s info_log_error=%s info_log=<%s>\n",
+        caseName, program->program, linked, HexError(statusError), infoLogLength,
+        HexError(lengthError), HexError(infoLogError), infoLog[0] == '\0' ? "empty" : infoLog);
     glDeleteShader(vertex);
     glDeleteShader(fragment);
-    if (linkError != GL_NO_ERROR || linked != GL_TRUE)
+    if (!linkSucceeded)
     {
-        std::printf("case=%s result=inconclusive_program_link_error error=%s\n", caseName,
-                    HexError(linkError));
+        std::printf("case=%s result=inconclusive_program_link_error status_error=%s\n", caseName,
+                    HexError(statusError));
         DestroyProgram(program);
         return false;
     }
@@ -612,6 +678,7 @@ class EglSession
 
 int main(int argc, char **argv)
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     bool runClear = true;
     bool runBlit  = true;
     if (argc > 1 && std::strcmp(argv[1], "--clear") == 0)
@@ -629,6 +696,14 @@ int main(int argc, char **argv)
         std::printf("result=inconclusive reason=egl_initialization_failed\n");
         return 77;
     }
+    const GLubyte *renderer = glGetString(GL_RENDERER);
+    const GLubyte *vendor = glGetString(GL_VENDOR);
+    const GLubyte *version = glGetString(GL_VERSION);
+    std::printf("renderer=%s\nvendor=%s\nversion=%s\n",
+                renderer ? reinterpret_cast<const char *>(renderer) : "unavailable",
+                vendor ? reinterpret_cast<const char *>(vendor) : "unavailable",
+                version ? reinterpret_cast<const char *>(version) : "unavailable");
+    std::fflush(stdout);
 
     int failures = 0;
     int inconclusive = 0;
