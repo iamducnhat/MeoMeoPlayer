@@ -1,0 +1,256 @@
+{
+  "build": {
+    "architecture": "arm64",
+    "archive_preservation": "Inherited the pinned ANGLE translator archive and GPU0038 candidate source; the r1 patch below changes only the diagnostic safety path.",
+    "base_candidate": "new0038-angle-metal-identity-lifecycle-observation-20261022",
+    "base_output": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "3390e3755b0f4d7e72d219f70ce38099f45381ea055689c3429ddb0c9eb76731",
+      "size": 13504240
+    },
+    "base_release_id": "meomeo-final44-gpu0038-angle-metal-identity-lifecycle-observation-candidate-20261022",
+    "command": "ninja -C /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/source/angle/out/arm64-metal libGLESv2.dylib",
+    "exit_code": 0,
+    "log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-ninja-angle-0038r1-preflight.log",
+      "sha256": "9ddd343c3ab7d1ad74798a4cdfa4a1559a7716d8f5bc4995512659ef4b2ca34b",
+      "size": 96794
+    },
+    "output_package": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "fe214b2f9f13c485a1dfd526447669edb1b3f92dde61068d45eee9a187303d19",
+      "size": 13505552
+    },
+    "output_source": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+      "sha256": "fe214b2f9f13c485a1dfd526447669edb1b3f92dde61068d45eee9a187303d19",
+      "size": 13505552
+    },
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "warnings": "Deprecated builtin and non-trivial memcpy warnings only; no error/FAILED/undefined diagnostics."
+  },
+  "candidate": "new0038r1-angle-metal-identity-lifecycle-observation-20261022",
+  "codesign": {
+    "identity": "- (ad hoc)",
+    "package_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-codesign-package-0038r1.log",
+      "sha256": "559535d81012d93ab1b7aef12523b8a21054ac0c815fa07fd40bbd6909849f47",
+      "size": 860
+    },
+    "package_verified": true,
+    "source_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-codesign-source-0038r1.log",
+      "sha256": "27e5893c50a77ad1bc90893de79af8891cc8587a71a6f093b2c83f191a8978ff",
+      "size": 635
+    },
+    "source_verified": true
+  },
+  "created_at_utc": "2026-10-22T13:21:25Z",
+  "diagnostic_contract": {
+    "environment": {
+      "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE_LIMIT": "512"
+    },
+    "filter": "160x90 before event-budget consumption; old/new 160x90 release/reset transitions retained.",
+    "max_events": 512,
+    "no_behavior_change": [
+      "no glFinish/wait/fence",
+      "no GPU/CPU readback",
+      "no production CPU copy",
+      "no cache/state fix",
+      "no software fallback",
+      "no forced resource getters",
+      "disabled by default"
+    ],
+    "safety_revision": [
+      "The previous cached RenderTargetMtl pointer is logged as an opaque address only.",
+      "RecordIdentityFramebufferEvent does not call getTexture/getFormat on cachedTarget.",
+      "updateCachedRenderTarget does not evaluate IsUsableColorRenderTarget(oldRenderTarget).",
+      "RecordIdentityTextureEvent does not dereference oldTarget/newTarget RenderTargetMtl wrappers."
+    ],
+    "thread_safety": "Monotonic atomic sequence and bounded direct stderr trace."
+  },
+  "fixture": {
+    "adb_called": false,
+    "bundle_id": "dev.meomeoplayer.instance.9dbb64b4d4894ae8bc63d1245535597b",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/Instances/9dbb64b4-d489-4ae8-bc63-d1245535597b/MeoMeo Android Device.app",
+    "display_name": "MeoMeo Shader QA 38R1",
+    "fixture_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/gpu0038r1-angle-metal-identity-lifecycle-observation-fixture-receipt.json",
+      "sha256": "0dc3c1723dce2241b5a9d559cf008a5fba11800e91a79213a57c5ff4110f96e2",
+      "size": 17770
+    },
+    "graphics": "host",
+    "gui_opened": false,
+    "handoff": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/gpu0038r1-parent-handoff.json",
+      "sha256": "0db09afaace4b7bbcaeefd62a612fcbc8c58de656e1ca20b04d3b19ddc78bd96",
+      "size": 3013
+    },
+    "instance_id": "9DBB64B4-D489-4AE8-BC63-D1245535597B",
+    "launch_attempted": false,
+    "prep_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-prepare-fixture-0038r1.log",
+      "sha256": "b823f5014b8e84fa2c546529693e7f49d6b8702969cdf8284cf942f728bd8d68",
+      "size": 1149
+    },
+    "requested_data_disk_gb": 4,
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022",
+    "root_enabled": true,
+    "system_verify_status": "files_verified",
+    "vm_booted": false
+  },
+  "limitations": [
+    "This receipt proves source build/link/load/package integrity and offline fixture preparation only; it does not claim a VM, ADB, GUI, root, Play Store, or runtime rendering result.",
+    "The parent must run the stopped fixture for the actual QA38r1 runtime observation."
+  ],
+  "offline_gates": {
+    "dlopen_rtld_now_local": {
+      "compile_log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-dlopen-0038r1-compile.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      "compiler": "/usr/bin/clang",
+      "mode": "RTLD_NOW|RTLD_LOCAL",
+      "package_log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-dlopen-0038r1-package.log",
+        "sha256": "2b07328fa9ef7540fcd4fbe937c432851809f1cd440d63ac69a3cc89d5115ee7",
+        "size": 317
+      },
+      "package_passed": true,
+      "source_log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-dlopen-0038r1-source.log",
+        "sha256": "ce8d30c4a297cf3f712a8ff45387df9826240e2926f99afac4a5d1231fec79ea",
+        "size": 242
+      },
+      "source_passed": true
+    },
+    "exported_abi": {
+      "diff_log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-export-diff-0038r1.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      "identical": true,
+      "new_count": 1934,
+      "new_exports": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-abi-new.exports",
+        "sha256": "a71d798abd292de58cda235033e0c00d52f41f3929c0565d42964021044ccb24",
+        "size": 44334
+      },
+      "old_count": 1934,
+      "old_exports": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-abi-base.exports",
+        "sha256": "a71d798abd292de58cda235033e0c00d52f41f3929c0565d42964021044ccb24",
+        "size": 44334
+      }
+    },
+    "patch_application": {
+      "dry_run_passed": true,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-patch-check-0038r1.log",
+        "sha256": "7929d9f49e1d67bcd6f938f8ec9cfda7b28118ade1081e0ca408bdaa1385fb20",
+        "size": 522
+      }
+    },
+    "system_verify": {
+      "command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/SwiftTest-finalhost005-20261022/arm64-apple-macosx/debug/MeoMeoRuntime system-verify /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022",
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-system-verify-0038r1.log",
+        "sha256": "edc702238fa2fd03406788e7a8b0ead5ece11d357f448b61b20ed12a4de4d23a",
+        "size": 728
+      },
+      "status": "files_verified"
+    }
+  },
+  "package": {
+    "base_host_provenance_sha256": "c303735cde07007e78490a00f7087efc6d0708923dc6187a2090c1e210f6de48",
+    "base_system_manifest_sha256": "4f5f18dc3c971bc2469f8b72ec04422c33a5635392ecc0851665f660d1bfc8bb",
+    "changed_runtime_artifact": "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "managed_host_provenance": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/provenance/host/managed-host-provenance.json",
+      "sha256": "a033e33f1829ba0fb50ce0a4f916a7faf02c930457fe4863c2ba117b7c22413d",
+      "size": 39258
+    },
+    "manifest_file_count": 303,
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022",
+    "release_id": "meomeo-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-candidate-20261022",
+    "system_manifest": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/package-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/system.json",
+      "sha256": "680f12d196729d64aaf3c8a11fcf5889845cf304651e3841569c12f292bdc03e",
+      "size": 63170
+    }
+  },
+  "release_id": "meomeo-final44-gpu0038r1-angle-metal-identity-lifecycle-observation-candidate-20261022",
+  "schema": "meomeoplayer.angle-metal-identity-lifecycle-observation-0038r1-build-receipt.v1",
+  "scope": {
+    "candidate_only": true,
+    "default_enabled": false,
+    "diagnostics_opt_in_only": true,
+    "host_gpu_required": true,
+    "installation_performed": false,
+    "no_vm_adb_gui": true,
+    "production_rollout_accepted": false,
+    "purpose": "Bounded read-only safety revision for ANGLE Metal identity/lifecycle observation around the 160x90 final output and existing readback path.",
+    "runtime_launch": false,
+    "software_rendering_fallback": false
+  },
+  "source": {
+    "changed_files": [
+      {
+        "after_sha256": "435545a30fdad08ee4b94bd9538db044b3352c3e5c221abc2f2659f32ffdd3a2",
+        "after_size": 77180,
+        "before_sha256": "ef6d28af3600668a456a7bc3f247594f0da4fefd7b7b05dc5f2dc5d1f0c12cbc",
+        "before_size": 77139,
+        "path": "src/libANGLE/renderer/metal/FrameBufferMtl.mm"
+      },
+      {
+        "after_sha256": "a7d9125348af0fcd483fa5a11e0d36eaa71766a6d235c22e1e85d175c8d8f162",
+        "after_size": 105331,
+        "before_sha256": "e3d6af97b848918df7f9ff722489a9b7e8b68ab4a592ea82de5d2fb90a26393a",
+        "before_size": 105618,
+        "path": "src/libANGLE/renderer/metal/TextureMtl.mm"
+      }
+    ],
+    "git_head": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "patch": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-new0038r1-angle-metal-identity-lifecycle-observation.patch",
+      "sha256": "7bc87409454d022f28ce5cc2572ac13f5bf3ee7c7c5ea600bb4d431487e6b938",
+      "size": 4323
+    },
+    "patch_check_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/build-patch-check-0038r1.log",
+      "sha256": "7929d9f49e1d67bcd6f938f8ec9cfda7b28118ade1081e0ca408bdaa1385fb20",
+      "size": 522
+    },
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038r1-angle-metal-identity-lifecycle-observation-20261022/source/angle",
+    "scope": "GPU0038r1 observational safety revision: never dereference the previous cached RenderTargetMtl pointer after attachment teardown; retain only safe resolved/TextureRef observations.",
+    "unchanged_scoped_files": [
+      {
+        "after_sha256": "61850c00b6be5c5805a957643f2debe9e6f445b9ac4f6e70184296570fd93dac",
+        "after_size": 14277,
+        "before_sha256": "61850c00b6be5c5805a957643f2debe9e6f445b9ac4f6e70184296570fd93dac",
+        "before_size": 14277,
+        "path": "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+      },
+      {
+        "after_sha256": "07e3839ed1b4471882429020b0e9534132c48e0354e3e4d85309f3891774ddaa",
+        "after_size": 6062,
+        "before_sha256": "07e3839ed1b4471882429020b0e9534132c48e0354e3e4d85309f3891774ddaa",
+        "before_size": 6062,
+        "path": "src/libANGLE/renderer/metal/RenderTargetMtl.mm"
+      },
+      {
+        "after_sha256": "fdcd83172d4c78e3ad8f55b2da7720c92d1e54e672c14d2fc7dba8f261740c7d",
+        "after_size": 35362,
+        "before_sha256": "fdcd83172d4c78e3ad8f55b2da7720c92d1e54e672c14d2fc7dba8f261740c7d",
+        "before_size": 35362,
+        "path": "src/libANGLE/renderer/metal/mtl_resources.mm"
+      }
+    ]
+  },
+  "status": "candidate_only_fixture_prepared"
+}

@@ -1,0 +1,75 @@
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -75,14 +75,16 @@
+                                     bool cacheUsable,
+                                     size_t readIndex)
+ {
+-    const mtl::TextureRef cachedRef = cachedTarget != nullptr ? cachedTarget->getTexture() : nullptr;
++    // The previous cached target is a raw implementation-cache pointer.  It may have
++    // been invalidated by attachment destruction before this observational callback runs;
++    // never dereference it here.  The resolved target is returned by the normal attachment
++    // path in this call and is safe to inspect.
+     const mtl::TextureRef resolvedRef =
+         resolvedTarget != nullptr ? resolvedTarget->getTexture() : nullptr;
+-    id<MTLTexture> cachedTexture = cachedRef != nullptr ? cachedRef->get() : nil;
+     id<MTLTexture> resolvedTexture = resolvedRef != nullptr ? resolvedRef->get() : nil;
+     const gl::Extents extents = framebuffer->getState().getExtents();
+     uint64_t sequence = 0;
+-    if (!meomeo_metal_probe::allowIdentityEvent(cachedTexture, resolvedTexture,
++    if (!meomeo_metal_probe::allowIdentityEvent(nil, resolvedTexture,
+                                                 static_cast<uint32_t>(extents.width),
+                                                 static_cast<uint32_t>(extents.height), &sequence))
+     {
+@@ -104,10 +106,10 @@
+                  readIndex,
+                  cacheUsable ? 1 : 0,
+                  meomeo_metal_probe::ptr(cachedTarget),
+-                 meomeo_metal_probe::ptr(cachedRef.get()),
++                 0ull,
+                  meomeo_metal_probe::ptr(resolvedTarget),
+                  meomeo_metal_probe::ptr(resolvedRef.get()));
+-    meomeo_metal_probe::writeIdentityTexture(stderr, "cached", cachedTexture);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "cached", nil);
+     meomeo_metal_probe::writeIdentityTexture(stderr, "resolved", resolvedTexture);
+     std::fprintf(stderr, "extent_width=%d extent_height=%d\n", extents.width, extents.height);
+     std::fflush(stderr);
+@@ -1194,7 +1196,7 @@
+     }
+     *cachedRenderTarget = newRenderTarget;
+     RecordIdentityFramebufferEvent("cache_update", this, context, oldRenderTarget,
+-                                   newRenderTarget, IsUsableColorRenderTarget(oldRenderTarget),
++                                   newRenderTarget, false,
+                                    mState.getReadIndex());
+     return angle::Result::Continue;
+ }
+--- a/src/libANGLE/renderer/metal/TextureMtl.mm
++++ b/src/libANGLE/renderer/metal/TextureMtl.mm
+@@ -54,10 +54,6 @@
+         return;
+     }
+ 
+-    const mtl::TextureRef oldTargetRef =
+-        oldTarget != nullptr ? oldTarget->getTexture() : nullptr;
+-    const mtl::TextureRef newTargetRef =
+-        newTarget != nullptr ? newTarget->getTexture() : nullptr;
+     std::fprintf(stderr,
+                  "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=%s seq=%llu thread=%llu "
+                  "context=0x%llx texture_mtl=0x%llx old_wrapper=0x%llx new_wrapper=0x%llx "
+@@ -73,12 +69,11 @@
+                  meomeo_metal_probe::ptr(newTarget));
+     meomeo_metal_probe::writeIdentityTexture(stderr, "old", oldTexture);
+     meomeo_metal_probe::writeIdentityTexture(stderr, "new", newTexture);
+-    meomeo_metal_probe::writeIdentityTexture(stderr, "old_target", oldTargetRef != nullptr
+-                                                           ? oldTargetRef->get()
+-                                                           : nil);
+-    meomeo_metal_probe::writeIdentityTexture(stderr, "new_target", newTargetRef != nullptr
+-                                                           ? newTargetRef->get()
+-                                                           : nil);
++    // RenderTargetMtl pointers are observational labels only.  Their weak texture
++    // references can be concurrently invalidated during attachment teardown, so the
++    // old/new TextureRef arguments above are the only target native identities inspected.
++    meomeo_metal_probe::writeIdentityTexture(stderr, "old_target", nil);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "new_target", nil);
+     std::fprintf(stderr, "known_width=%u known_height=%u\n", knownWidth, knownHeight);
+     std::fflush(stderr);
+ }
