@@ -643,7 +643,8 @@ fix, a 900-second stability pass or a 240 FPS result.
 
 ## Remaining acceptance queue after GPU0029
 
-- Verify GPU0029 process/session teardown after the native Stop action.
+- Run the next Metal encoder-identity probe against the isolated Host GPU
+  candidate; this is pending and must remain separate from the production path.
 - Identify and repair the final-blur correctness failure without enabling
   software rendering or reintroducing CPU readback into the production path.
 - Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
