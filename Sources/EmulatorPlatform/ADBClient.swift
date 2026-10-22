@@ -293,6 +293,7 @@ public actor ADBClient {
     /// `/proc/<pid>/stat` record per line, reducing a process refresh from
     /// hundreds of ADB transports to one bounded shell request.
     private static let processStatBatchCommand = #"for d in /proc/[0-9]*; do p=${d##*/}; if IFS= read -r stat < "$d/stat"; then printf "%s\t%s\n" "$p" "$stat"; fi; done 2>/dev/null"#
+    private static let rootTransitionTimeout: TimeInterval = 10
 
     public let adb: URL
     public let serial: String
@@ -392,22 +393,69 @@ public actor ADBClient {
         // `adb root` can return a non-zero status on a production image even
         // though the transport is healthy. Always query identity afterwards so
         // the result reports the actual UID instead of treating the request as
-        // proof that adbd became root.
+        // proof that adbd became root. A successful request restarts adbd, so
+        // the first identity response may still come from the old shell
+        // transport. Do not publish that stale UID as a successful root
+        // transition.
+        try Task.checkCancellation()
+        let expectedFence = managedRootReadinessFenceSnapshot()
+        try await verifyManagedRootReadinessFence(expectedFence)
         let request = try await executeRaw(["root"], maxOutputBytes: 64 * 1024)
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.rootTransitionTimeout
         var lastError: Error?
-        while Date() < deadline {
+        var lastStatus: ADBRootStatus?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            try Task.checkCancellation()
             do {
-                return try await rootStatus()
+                // Check the fence before and after the status read. This
+                // closes the race where a replacement guest reports UID 0
+                // while a root request for the previous guest is still in
+                // flight.
+                try await verifyManagedRootReadinessFence(expectedFence)
+                let status = try await rootStatus()
+                try await verifyManagedRootReadinessFence(expectedFence)
+                try Task.checkCancellation()
+
+                // A denied production-image request must still expose the
+                // actual current identity to callers. They can then show the
+                // correct non-root state instead of treating an adb error as
+                // proof that the guest is unavailable.
+                if request.exitCode != 0 {
+                    return status
+                }
+                if status.uid == 0, status.isRoot {
+                    return status
+                }
+                lastStatus = status
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as ADBClientError {
+                if error == .sessionChanged {
+                    throw error
+                }
+                lastError = error
             } catch {
                 lastError = error
-                try await Task.sleep(nanoseconds: 200_000_000)
             }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { break }
+            try await Task.sleep(
+                nanoseconds: UInt64(min(0.2, remaining) * 1_000_000_000)
+            )
         }
         if request.exitCode != 0 {
+            // This is only reached when the denied request never allowed a
+            // readable identity response. Preserve adb's original denial,
+            // rather than manufacturing a root result.
             throw commandError(arguments: ["root"], result: request)
         }
-        throw lastError ?? ADBClientError.sessionNotReady
+        if let lastError {
+            throw lastError
+        }
+        let lastUID = lastStatus?.uid.map(String.init) ?? "unknown"
+        throw OrbitError.message(
+            "Android did not switch ADB to UID 0 within the startup deadline (last reported UID \(lastUID))."
+        )
     }
 
     @discardableResult
