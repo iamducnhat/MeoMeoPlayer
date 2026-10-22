@@ -52,10 +52,13 @@ The current development package is MeoMeoHome 0.9.4, version code
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
 the tile, the first-row rhythm uses a 12dp top inset, and the Home-only dock
-is 56dp high with a 12dp bottom margin. Labels continue to use native SP
-measurement and the user's font scale; they are single-line at this extreme
-height so the scrollable grid does not paint text beneath the dock. This is a
-layout adaptation for the available viewport, not a forced density or font
-scale change. Production installation still requires the platform certificate
+is 56dp high with a 12dp bottom margin. Search remains a separate
+launchpad-style pill; it is never inserted as a sixth dock item. Labels retain
+the user's real SP/font scale, use the platform font padding, and are measured
+as two-line TextViews so the grid can scroll instead of painting text under a
+fixed control. The grid only reduces its column count when five native 48dp
+targets cannot fit the actual inset-adjusted width. This is a layout
+adaptation for the available viewport, not a forced density or font-scale
+change. Production installation still requires the platform certificate
 belonging to the managed Android image; the local build script defaults to a
 developer signature when no platform key is supplied.

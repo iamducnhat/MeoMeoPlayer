@@ -104,6 +104,8 @@ public final class MainActivity extends Activity {
     private static final int ICON_SETTINGS = 1;
     private static final int ICON_FILES = 2;
     private static final int ICON_ROOT = 3;
+    private static final int HOME_GRID_COLUMNS = 5;
+    private static final int LAUNCHER_LABEL_MAX_LINES = 2;
     private static final int ICON_CACHE_LIMIT = 96;
 
     // These packages remain installed. They are hidden only from the default
@@ -944,7 +946,7 @@ public final class MainActivity extends Activity {
         // Pixel-style launcher rhythm: five stable columns on every HOME
         // page. The cells stretch across the canvas, which keeps app labels
         // usable on the emulator's rectangular landscape display.
-        appsGrid.setNumColumns(5);
+        appsGrid.setNumColumns(HOME_GRID_COLUMNS);
         appsGrid.setColumnWidth(dp(48));
         appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         appsGrid.setHorizontalSpacing(dp(8));
@@ -1028,14 +1030,6 @@ public final class MainActivity extends Activity {
                 withAlpha(Color.WHITE, darkTheme ? 76 : 112),
                 dp(25));
         root.addView(frostedSearchPill, frostedPlaceholderLayout());
-        if (searchInDock()) {
-            // At short landscape heights the first tile row cannot coexist
-            // with a separate 50dp Search pill and still show its label. The
-            // dock receives a native Search action instead of shrinking either
-            // control below the 48dp touch target.
-            searchPill.setVisibility(View.GONE);
-            frostedSearchPill.setVisibility(View.GONE);
-        }
         root.addView(searchPill, searchPillLayout);
         bindFrostedToControl(searchPill, frostedSearchPill);
 
@@ -1192,19 +1186,19 @@ public final class MainActivity extends Activity {
         if (root == null) {
             return;
         }
-        adaptGridColumns(appsGrid, 5);
-        adaptGridColumns(drawerGrid, 5);
+        adaptGridColumns(appsGrid, HOME_GRID_COLUMNS);
+        adaptGridColumns(drawerGrid, HOME_GRID_COLUMNS);
     }
 
     /**
      * Five columns is the product default. Reduce the count only when the
      * actual inset-adjusted viewport cannot hold five native 48dp touch
      * targets plus their spacing. Text remains an independent measured child:
-     * at accessibility font sizes a narrow tile may ellipsize its one-line
-     * visual label, while the full app name remains available through the
-     * tile's content description and the drawer. This keeps the landscape
-     * 400dp workspace at five columns instead of silently changing the Home
-     * contract because a scaled label is wider than a tile.
+     * a two-line label is measured by TextView at the user's real SP scale,
+     * while the full app name remains available through the tile's content
+     * description. This keeps the landscape 400dp workspace at five columns
+     * instead of silently changing the Home contract because a scaled label
+     * is wider than a tile.
      *
      * The calculation uses the laid-out window rather than physical display
      * metrics, so a resizable guest and RTL window follow the same target-size
@@ -1427,7 +1421,7 @@ public final class MainActivity extends Activity {
          * scroll view even when an IME inset reduces the available height.
          */
         drawerGrid = new GridView(this);
-        drawerGrid.setNumColumns(5);
+        drawerGrid.setNumColumns(HOME_GRID_COLUMNS);
         drawerGrid.setColumnWidth(dp(48));
         drawerGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         drawerGrid.setHorizontalSpacing(dp(8));
@@ -1624,8 +1618,9 @@ public final class MainActivity extends Activity {
                 favorites.add(app);
             }
         }
-        int favoriteLimit = dockButtonCapacity()
-                - (searchInDock() ? 1 : 0);
+        // Search is a separate launchpad-style Home affordance. The dock is
+        // reserved for favorite apps and never grows a sixth search button.
+        int favoriteLimit = dockButtonCapacity();
         favoriteLimit = Math.max(0, Math.min(5, favoriteLimit));
         if (favorites.size() > favoriteLimit) {
             favorites.subList(favoriteLimit, favorites.size()).clear();
@@ -1657,27 +1652,7 @@ public final class MainActivity extends Activity {
             buttonParams.rightMargin = dp(3);
             favoriteDock.addView(button, buttonParams);
         }
-        if (searchInDock()) {
-            ImageButton searchButton = new ImageButton(this);
-            Drawable searchIcon = phosphorBoldIcon("magnifying_glass", accentColor);
-            searchButton.setImageDrawable(searchIcon);
-            searchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            searchButton.setPadding(dp(8), dp(8), dp(8), dp(8));
-            searchButton.setBackground(interactiveBackground(
-                    Color.TRANSPARENT, withAlpha(accentColor, darkTheme ? 64 : 34),
-                    withAlpha(accentColor, 96), dp(20)));
-            searchButton.setContentDescription("Search apps");
-            searchButton.setFocusable(true);
-            searchButton.setClickable(true);
-            searchButton.setOnClickListener(view -> openSearchOverlay());
-            LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
-                    dp(dockIconDp()), dp(dockIconDp()));
-            searchParams.leftMargin = dp(3);
-            searchParams.rightMargin = dp(3);
-            favoriteDock.addView(searchButton, searchParams);
-        }
-        int visibility = favorites.isEmpty() && !searchInDock()
-                ? View.GONE : View.VISIBLE;
+        int visibility = favorites.isEmpty() ? View.GONE : View.VISIBLE;
         favoriteDock.setVisibility(visibility);
         if (frostedFavoriteDock != null) {
             // Keep the placeholder invisible until the control has real
@@ -1741,10 +1716,10 @@ public final class MainActivity extends Activity {
         hideKeyboard(searchField);
         searchOverlay.setVisibility(View.GONE);
         if (searchPill != null) {
-            searchPill.setVisibility(searchInDock() ? View.GONE : View.VISIBLE);
+            searchPill.setVisibility(View.VISIBLE);
         }
         if (frostedSearchPill != null) {
-            frostedSearchPill.setVisibility(searchInDock() ? View.GONE : View.VISIBLE);
+            frostedSearchPill.setVisibility(View.VISIBLE);
         }
         updateFavoritesDock();
         // The query change above was observed while the drawer was still
@@ -2270,22 +2245,6 @@ public final class MainActivity extends Activity {
         return ultraCompactLauncher() ? 12 : 16;
     }
 
-    private boolean searchInDock() {
-        // A 300dp-high guest is the observed 480px/480dpi class where a
-        // separate Search pill cuts through the first icon/label row. Move
-        // Search into the dock early enough to preserve the full row. The
-        // 225dp portrait case also uses this path; every action remains at
-        // least 48dp instead of being compressed or overlapped.
-        return currentWindowHeightDp() <= 360f;
-    }
-
-    private boolean singleLineLabels() {
-        // At or below 240dp, even the compact dock leaves too little vertical
-        // room for a second line. This rule is intentionally independent from
-        // the 360dp Search placement threshold.
-        return currentWindowHeightDp() <= 240f;
-    }
-
     private int launcherIconDp() {
         if (ultraCompactLauncher()) {
             // Keep the 48dp tile target while giving scaled labels enough
@@ -2299,8 +2258,8 @@ public final class MainActivity extends Activity {
     }
 
     private int launcherTileHeightDp() {
-        return ultraCompactLauncher() ? 76 : (singleLineLabels() ? 84
-                : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108)));
+        return ultraCompactLauncher() ? 76
+                : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108));
     }
 
     private float labelTextSizeSp() {
@@ -2414,11 +2373,14 @@ public final class MainActivity extends Activity {
                 TextView text = label("", labelTextSizeSp(),
                         drawerSurface ? onSurfaceColor : launcherLabelColor());
                 text.setGravity(Gravity.CENTER);
-                text.setIncludeFontPadding(false);
+                // Keep the platform's font padding. At fontScale 2 the
+                // ascent/descent can exceed the nominal line box; removing
+                // the padding is what makes labels look clipped or collide.
+                text.setIncludeFontPadding(true);
                 text.setShadowLayer(drawerSurface ? 0 : dp(2), 0,
                         drawerSurface ? 0 : dp(1),
                         drawerSurface ? Color.TRANSPARENT : Color.BLACK);
-                text.setMaxLines(singleLineLabels() ? 1 : 2);
+                text.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
                 text.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 // Let TextView measure its actual scaled font metrics. Android
                 // 14+ uses nonlinear font scaling, so multiplying a dp height
@@ -2451,7 +2413,7 @@ public final class MainActivity extends Activity {
                 holder.image.setLayoutParams(imageParams);
             }
             holder.text.setTextSize(labelTextSizeSp());
-            holder.text.setMaxLines(singleLineLabels() ? 1 : 2);
+            holder.text.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
             ViewGroup.LayoutParams textParams = holder.text.getLayoutParams();
             if (textParams instanceof LinearLayout.LayoutParams) {
                 ((LinearLayout.LayoutParams) textParams).topMargin =
