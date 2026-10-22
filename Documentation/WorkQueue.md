@@ -1292,3 +1292,27 @@ bottom-edge task transitions from both Home and a foreground app; ordinary
 in-app scrolling and actual host Back/Home/Recent must still work. ADB touch
 swipes and physical trackpad events are separate gates. Source, compile and
 resource checks do not substitute for those runtime observations.
+
+## GPU-MODEL-001 — Preset and custom guest GPU models
+
+- Requested: 23 October 2026, following the MuMu Device settings example.
+- Status: **Host023 UI/configuration implemented and tested; native engine candidate unlinked, guest acceptance pending.**
+- Host GPU remains the rendering backend. The new profile changes only the
+  requested guest GLES renderer/vendor name; it does not select physical GPU
+  hardware, alter capability limits, or override Vulkan properties.
+- Device settings now offer Actual Host GPU, Low, Medium, High, Ultra and
+  Custom, with 28 presets. Custom has a required model and optional vendor.
+- Twenty focused XCTest checks pass. Actual isolated UI captures verify the
+  menu, Medium persistence, Ultra model list, empty-Custom validation, keyboard
+  entry/Tab focus, and Custom persistence. JSON readback changed only
+  `gpuProfile` in configuration and preserved identity fields.
+- The native render-control TU compiles and its shared production-helper probe
+  passes. Full backend linking needs recovery of the removed historical
+  dependency tree. No capability marker is issued for the old engine, so an
+  explicit profile fails before launch rather than being ignored.
+- Remaining: linked/signed candidate, direct in-guest GL vendor/renderer/version
+  and capability comparison, Host GPU workload/stability check, and primary
+  rollout. VoiceOver/Full Keyboard Access and the observed grouped-label AX
+  staleness/window reopening behavior also remain unaccepted.
+- Detail: [GPU model profiles](GPUModelProfiles.md) and
+  [native candidate](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
