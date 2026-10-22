@@ -664,6 +664,15 @@ public struct ControlPlanner: Sendable {
             return [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])]
         case .guestKey(let key):
             activeKeys.insert(key)
+            activeBindings[binding.id] = ActiveBinding(
+                bindingID: binding.id,
+                action: binding.action,
+                contactID: nil,
+                trigger: binding.trigger,
+                currentPoint: nil,
+                nextDeadline: nil,
+                repeatCount: 0
+            )
             return [.keyDown(key)]
         }
     }

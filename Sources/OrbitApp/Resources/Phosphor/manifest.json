@@ -599,6 +599,27 @@
       "source": "assets/fill/x-circle-fill.svg",
       "source_sha256": "cee7f5396e855eb535011c0dbaa3ee4a55589aabd589f26690dac496780f8e93",
       "weight": "fill"
+    },
+    {
+      "asset": "arrows-in",
+      "pdf_sha256": "026c8db25bfe3ca2937e32ebc924a9368d203c84c5b61d82d686a8145dc2baf6",
+      "source": "assets/bold/arrows-in-bold.svg",
+      "source_sha256": "033baba7ff0a4f380be329c28a64f2d435cc85732505950e9e21c6b6818c8014",
+      "weight": "bold"
+    },
+    {
+      "asset": "arrows-out",
+      "pdf_sha256": "d414711c9f1ca1bacfc759739ec847ef76624c7a75b1a1916a061b6092d6bc55",
+      "source": "assets/bold/arrows-out-bold.svg",
+      "source_sha256": "0ca920a5995da8e36ac9f744766f95adf63c781968b6f989539a95e93060c62d",
+      "weight": "bold"
+    },
+    {
+      "asset": "crosshair",
+      "pdf_sha256": "441f5a118404f82d7dd6bc98fe22c6564198e2c4b45b6f11beb0cb5678d7d216",
+      "source": "assets/bold/crosshair-bold.svg",
+      "source_sha256": "cb8556097f1484cbd969a2184cdd053ba797e6bfab1d26af4a45c80c2a3d4736",
+      "weight": "bold"
     }
   ],
   "source": {

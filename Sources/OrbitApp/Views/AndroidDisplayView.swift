@@ -216,6 +216,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var resizeObserver: NSObjectProtocol?
     private var marked = NSAttributedString(string: "")
     private var textKeys = Set<UInt16>()
+    /// Keeps the normalized profile trigger accepted on key-down. AppKit can
+    /// provide a different character payload on key-up, especially for named
+    /// keys such as Space, so release routing must use the physical key that
+    /// actually activated the planner binding.
+    private var profileKeyDowns: [UInt16: String] = [:]
     private var modifierKeys = Set<UInt16>()
     private var rawKeys = Set<UInt16>()
     private var wheelRemainder = CGPoint.zero
@@ -569,6 +574,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if let profile = controlProfile,
            profileAcceptsKey(profile, key: eventKey),
            let planned = stepPlanner(.keyDown(eventKey)) {
+            if !event.isARepeat {
+                profileKeyDowns[event.keyCode] = eventKey
+            }
             execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -614,8 +622,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             super.keyUp(with: event)
             return
         }
-        if textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
-        let eventKey = profileKey(for: event)
+        let heldProfileKey = profileKeyDowns.removeValue(forKey: event.keyCode)
+        if heldProfileKey == nil,
+           textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
+        let eventKey = heldProfileKey ?? profileKey(for: event)
         if let profile = controlProfile,
            profileAcceptsKey(profile, key: eventKey),
            let planned = stepPlanner(.keyUp(eventKey)) {
@@ -1069,7 +1079,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
         for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }
-        modifierKeys.removeAll(); rawKeys.removeAll(); textKeys.removeAll(); marked = NSAttributedString(string: "")
+        modifierKeys.removeAll(); rawKeys.removeAll(); textKeys.removeAll(); profileKeyDowns.removeAll(); marked = NSAttributedString(string: "")
         pinchActive = false
         let active = activeTouches.values.sorted { $0.identifier < $1.identifier }
         let mapped = mappedKeys.values.map(\.point).sorted { $0.identifier < $1.identifier }

@@ -171,7 +171,7 @@ private enum MeoIconCatalog {
         "seal-check-fill", "shield", "shield-check", "shield-check-fill", "sliders-horizontal",
         "speaker-high", "squares-four", "stack", "stop", "stop-fill", "terminal", "terminal-fill",
         "text-align-left", "trash", "toggle-right", "user-circle", "user-circle-gear", "users-three",
-        "warning", "warning-circle", "warning-fill", "waveform", "wifi-slash", "x", "x-circle",
+        "arrows-in", "arrows-out", "crosshair", "warning", "warning-circle", "warning-fill", "waveform", "wifi-slash", "x", "x-circle",
         "x-circle-fill",
     ]
 }

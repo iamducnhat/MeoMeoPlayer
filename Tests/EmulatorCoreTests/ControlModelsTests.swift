@@ -15,6 +15,35 @@ final class ControlModelsTests: XCTestCase {
         )
     }
 
+    func testGuestKeyReleasesOnKeyUpAndCancel() throws {
+        let guestKey = try profile([
+            binding(
+                id: "10000000-0000-0000-0000-000000000003",
+                label: "Guest Space",
+                trigger: .key("space"),
+                action: .guestKey("space")
+            )
+        ])
+        var planner = try ControlPlanner(profile: guestKey)
+
+        let down = planner.step(.keyDown("space"), at: 0)
+        XCTAssertEqual(down.commands, [.keyDown("space")])
+        XCTAssertEqual(planner.activeGuestKeys, ["space"])
+
+        let repeatDown = planner.step(.keyDown("space"), at: 0.1)
+        XCTAssertTrue(repeatDown.commands.isEmpty)
+        XCTAssertEqual(planner.activeGuestKeys, ["space"])
+
+        let up = planner.step(.keyUp("space"), at: 0.2)
+        XCTAssertEqual(up.commands, [.keyUp("space")])
+        XCTAssertTrue(planner.isIdle)
+
+        _ = planner.step(.keyDown("space"), at: 0.3)
+        let cancelled = planner.step(.cancel, at: 0.4)
+        XCTAssertEqual(cancelled.commands, [.keyUp("space")])
+        XCTAssertTrue(planner.isIdle)
+    }
+
     private func point(_ x: Double, _ y: Double) -> ControlPoint {
         try! ControlPoint(x: x, y: y)
     }
