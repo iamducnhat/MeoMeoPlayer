@@ -1,0 +1,1452 @@
+--- a/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -27,6 +27,10 @@
+ #include <GLES3/gl31.h>
+ #include <math.h>
+ #include <stdio.h>
++#include <cstdlib>
++#include <string.h>
++#include <stdarg.h>
++#include <stdint.h>
+ 
+ #include <numeric>
+ #include <unordered_map>
+@@ -263,7 +267,1289 @@
+ 
+ static bool shaderParserInitialized = false;
+ static bool sDebugPrintShaders = false;
++
++// 0022 candidate-only diagnostic. This is intentionally opt-in and bounded:
++// it observes the exact Kawase shader identified by its source marker, without
++// changing GL state, forcing synchronization, or reading pixels back.
++static const GLuint kMeoMeoShaderTraceMaxObjects = 4096;
++static const GLuint kMeoMeoShaderTraceMaxTextureUnits = 32;
++static const unsigned kMeoMeoShaderTraceMaxLines = 192;
++static const unsigned kMeoMeoShaderTraceMaxDraws = 4;
++static const unsigned kMeoMeoShaderTraceMaxFollowupDraws = 2;
++static const char* const kMeoMeoShaderTraceEnv = "MEOMEOPLAYER_SHADER_TRACE";
++static const char* const kMeoMeoFinalPixelProbeEnv = "MEOMEOPLAYER_FINAL_PIXEL_PROBE";
++static const char* const kMeoMeoRasterContractProbeEnv =
++        "MEOMEOPLAYER_RASTER_CONTRACT_PROBE";
++// 0029 candidate-only diagnostic. It consumes the host GL error flag before
++// and immediately after one exact final draw. The result is logged only; this
++// probe never selects a rendering path or supplies a production fallback.
++static const char* const kMeoMeoFinalGLErrorProbeEnv =
++        "MEOMEOPLAYER_GL_ERROR_PROBE";
++// 0027 candidate-only diagnostic. It is subordinate to the bounded shader
++// trace and observes the two center-edge pixels after each exact 40x23
++// Kawase pass. It does not change state, wait, or feed pixels into runtime.
++static const char* const kMeoMeoIntermediatePixelProbeEnv =
++        "MEOMEOPLAYER_INTERMEDIATE_PIXEL_PROBE";
++static constexpr GLint kMeoMeoIntermediatePixelProbeWidth = 40;
++static constexpr GLint kMeoMeoIntermediatePixelProbeHeight = 23;
++static constexpr GLint kMeoMeoIntermediatePixelProbeLeftX = 19;
++static constexpr GLint kMeoMeoIntermediatePixelProbeLogicalY = 11;
++static constexpr GLint kMeoMeoIntermediatePixelProbeNativeY =
++        kMeoMeoIntermediatePixelProbeHeight - 1 -
++        kMeoMeoIntermediatePixelProbeLogicalY;
++static constexpr GLint kMeoMeoFinalPixelProbeWidth = 160;
++static constexpr GLint kMeoMeoFinalPixelProbeHeight = 90;
++// 0028 candidate-only bounded VBO/raster diagnostic. It is enabled only by
++// MEOMEOPLAYER_RASTER_CONTRACT_PROBE and never runs in normal rendering.
++static constexpr GLint kMeoMeoFinalVBOProbeBytes = 80;
++static constexpr GLint kMeoMeoFinalVBOProbeVertexCount = 4;
++// These are the exact logical coordinates used by the bounded
++// BlurDiagnosticTest fixture: x = width / 2 - 1, width / 2 and
++// y = height / 2.  glReadPixels uses a bottom-left origin, so the native
++// probe samples native y = height - 1 - logical y = 44.
++static constexpr GLint kMeoMeoFinalPixelProbeLeftX =
++        kMeoMeoFinalPixelProbeWidth / 2 - 1;
++static constexpr GLint kMeoMeoFinalPixelProbeNativeY =
++        kMeoMeoFinalPixelProbeHeight - 1 - kMeoMeoFinalPixelProbeHeight / 2;
++static const char* const kMeoMeoShaderTraceMarker = "uin_blurOffset_S1_c0";
++// The final color-source pass in the bounded RenderEngine fixture is a
++// separate texture-only program.  This marker is used only to classify the
++// two draws immediately following the four Kawase draws; it does not select
++// a program by its numeric name.
++static const char* const kMeoMeoShaderTracePassThroughMarker =
++        "vTransformedCoords_3_S0";
++
++struct MeoMeoShaderTraceProgramInfo {
++    bool target = false;
++    bool passThrough = false;
++    GLint offsetGuest = -1;
++    GLint offsetHost = -1;
++    GLint matrixCornerGuest = -1;
++    GLint matrixCornerHost = -1;
++    GLint matrixSingleGuest = -1;
++    GLint matrixSingleHost = -1;
++    GLint matrixGuest = -1;
++    GLint matrixHost = -1;
++    GLint samplerGuest = -1;
++    GLint samplerHost = -1;
++    GLint passSamplerGuest = -1;
++    GLint passSamplerHost = -1;
++};
++
++struct MeoMeoShaderTraceThreadState {
++    GLuint currentProgram = 0;
++    GLuint activeTextureUnit = 0;
++    GLuint boundTexture2D[kMeoMeoShaderTraceMaxTextureUnits] = {};
++    GLint samplerUnit = -1;
++    GLfloat offset = 0.0f;
++    bool hasOffset = false;
++    GLfloat matrixCorner[9] = {};
++    bool hasMatrixCorner = false;
++    GLfloat matrix[9] = {};
++    bool hasMatrix = false;
++    unsigned drawCount = 0;
++    unsigned followupDrawsRemaining = 0;
++    unsigned followupDrawCount = 0;
++    // Set by the pre-draw trace for the first final pass-through draw after
++    // the four blur draws. The post-draw probe consumes this one-shot marker.
++    bool finalPixelProbeCandidate = false;
++    GLuint expectedFinalDrawFBOGlobal = 0;
++    GLuint expectedFinalReadFBOGlobal = 0;
++    // Armed for one exact 40x23 blur pass, then consumed by the post-draw
++    // diagnostic. The global names are captured before the host draw so the
++    // query can detect a translator/dispatcher binding mismatch.
++    bool intermediatePixelProbeCandidate = false;
++    GLuint expectedIntermediateDrawFBOGlobal = 0;
++    GLuint expectedIntermediateReadFBOGlobal = 0;
++    unsigned intermediateDrawOrdinal = 0;
++    // Candidate-only GL error probe for the exact final 160x90 draw. Calling
++    // glGetError consumes the current error state by API definition, so this
++    // value is never used to change rendering behavior.
++    bool finalGLErrorProbeCandidate = false;
++    GLenum finalGLErrorBeforeDraw = GL_NO_ERROR;
++    unsigned lines = 0;
++};
++
++static bool sMeoMeoShaderTraceShaders[kMeoMeoShaderTraceMaxObjects] = {};
++static bool sMeoMeoShaderTracePassThroughShaders[kMeoMeoShaderTraceMaxObjects] = {};
++static MeoMeoShaderTraceProgramInfo sMeoMeoShaderTracePrograms[kMeoMeoShaderTraceMaxObjects] = {};
++static thread_local MeoMeoShaderTraceThreadState sMeoMeoShaderTraceThread;
++
++static bool meomeoShaderTraceEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoShaderTraceEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
++static bool meomeoFinalPixelProbeEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoFinalPixelProbeEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    // The pixel probe is intentionally subordinate to the existing shader
++    // trace opt-in. It must never activate from a single environment flag in
++    // an otherwise normal runtime.
++    return enabled && meomeoShaderTraceEnabled();
++}
++
++static bool meomeoIntermediatePixelProbeEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoIntermediatePixelProbeEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    // Never enable a readback in a normal runtime. The existing bounded
++    // shader trace remains the top-level opt-in and draw budget.
++    return enabled && meomeoShaderTraceEnabled();
++}
++
++static bool meomeoRasterContractProbeEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoRasterContractProbeEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    // This is a separate candidate-only opt-in because it queries native
++    // vertex/raster state at one draw boundary. Keep it subordinate to the
++    // existing bounded shader trace as well.
++    return enabled && meomeoShaderTraceEnabled();
++}
++
++static bool meomeoFinalGLErrorProbeEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoFinalGLErrorProbeEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    // The error probe is intentionally subordinate to the bounded shader
++    // trace. It is a candidate-only observation and must never run in a
++    // normal production context.
++    return enabled && meomeoShaderTraceEnabled();
++}
++
++static bool meomeoShaderTraceContains(const GLchar* source, GLsizei length,
++                                      const char* marker) {
++    if (!source) return false;
++    if (!marker) return false;
++    const size_t markerLength = strlen(marker);
++    size_t sourceLength = length < 0 ? strlen(source) : static_cast<size_t>(length);
++    if (sourceLength < markerLength) return false;
++    for (size_t i = 0; i + markerLength <= sourceLength; ++i) {
++        if (memcmp(source + i, marker, markerLength) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void meomeoShaderTraceLog(const char* format, ...) {
++    if (!meomeoShaderTraceEnabled() || sMeoMeoShaderTraceThread.lines >= kMeoMeoShaderTraceMaxLines) {
++        return;
++    }
++    ++sMeoMeoShaderTraceThread.lines;
++    fprintf(stderr, "MEOMEOPLAYER_SHADER_TRACE ");
++    va_list args;
++    va_start(args, format);
++    vfprintf(stderr, format, args);
++    va_end(args);
++    fputc('\n', stderr);
++    fflush(stderr);
++}
++
++static MeoMeoShaderTraceProgramInfo* meomeoShaderTraceProgram(GLuint program) {
++    if (!program || program >= kMeoMeoShaderTraceMaxObjects) return nullptr;
++    return &sMeoMeoShaderTracePrograms[program];
++}
++
++static void meomeoShaderTraceMarkShader(GLuint shader, const char* marker,
++                                        bool passThrough) {
++    if (shader && shader < kMeoMeoShaderTraceMaxObjects) {
++        if (passThrough) {
++            sMeoMeoShaderTracePassThroughShaders[shader] = true;
++        } else {
++            sMeoMeoShaderTraceShaders[shader] = true;
++        }
++        meomeoShaderTraceLog("shader=%u marker=%s kind=%s", shader, marker,
++                             passThrough ? "pass_through" : "blur");
++    }
++}
++
++static void meomeoShaderTraceAttach(GLuint program, GLuint shader) {
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || shader >= kMeoMeoShaderTraceMaxObjects) {
++        return;
++    }
++    if (sMeoMeoShaderTraceShaders[shader]) {
++        info->target = true;
++        meomeoShaderTraceLog("attach program=%u shader=%u target=blur", program, shader);
++    }
++    if (sMeoMeoShaderTracePassThroughShaders[shader]) {
++        info->passThrough = true;
++        meomeoShaderTraceLog("attach program=%u shader=%u target=pass_through",
++                             program, shader);
++    }
++}
++
++static void meomeoShaderTraceUniformLookup(GLuint program, const GLchar* name,
++                                           GLint guest, GLint host) {
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || (!info->target && !info->passThrough) || !name) return;
++    if (strcmp(name, "uin_blurOffset_S1_c0") == 0) {
++        info->offsetGuest = guest;
++        info->offsetHost = host;
++    } else if (strcmp(name, "umatrix_S1_c0_c0") == 0) {
++        info->matrixCornerGuest = guest;
++        info->matrixCornerHost = host;
++    } else if (strcmp(name, "umatrix_S1_c0") == 0) {
++        info->matrixSingleGuest = guest;
++        info->matrixSingleHost = host;
++    } else if (strcmp(name, "umatrix_S1") == 0) {
++        info->matrixGuest = guest;
++        info->matrixHost = host;
++    } else if (strcmp(name, "uTextureSampler_0_S1") == 0) {
++        if (info->passThrough && !info->target) {
++            info->passSamplerGuest = guest;
++            info->passSamplerHost = host;
++        } else {
++            info->samplerGuest = guest;
++            info->samplerHost = host;
++        }
++    }
++    meomeoShaderTraceLog("uniform program=%u name=%s guest=%d host=%d",
++                         program, name, guest, host);
++}
++
++static void meomeoShaderTraceRecordOffset(GLESv2Context* ctx, GLint location,
++                                           GLint host, GLfloat value) {
++    if (!ctx) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target || location != info->offsetGuest) return;
++    sMeoMeoShaderTraceThread.offset = value;
++    sMeoMeoShaderTraceThread.hasOffset = true;
++    meomeoShaderTraceLog("offset program=%u guest=%d host=%d value=%.9g",
++                         program, location, host, value);
++}
++
++static void meomeoShaderTraceRecordSampler(GLESv2Context* ctx, GLint location,
++                                            GLint host, GLint unit) {
++    if (!ctx) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || (!info->target && !info->passThrough)) return;
++    const GLint expectedLocation = info->passThrough && !info->target
++            ? info->passSamplerGuest : info->samplerGuest;
++    if (location != expectedLocation) return;
++    sMeoMeoShaderTraceThread.samplerUnit = unit;
++    meomeoShaderTraceLog("sampler program=%u guest=%d host=%d unit=%d kind=%s",
++                         program, location, host, unit,
++                         info->passThrough && !info->target ? "pass_through" : "blur");
++}
++
++static void meomeoShaderTraceRecordMatrix(GLESv2Context* ctx, GLint location,
++                                           GLint host, GLsizei count,
++                                           GLboolean transpose, const GLfloat* value) {
++    if (!ctx || !value || count <= 0) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || !info->target) return;
++    GLfloat* destination = nullptr;
++    bool* present = nullptr;
++    const char* name = nullptr;
++    if (location == info->matrixCornerGuest) {
++        destination = sMeoMeoShaderTraceThread.matrixCorner;
++        present = &sMeoMeoShaderTraceThread.hasMatrixCorner;
++        name = "umatrix_S1_c0_c0";
++    } else if (location == info->matrixGuest) {
++        destination = sMeoMeoShaderTraceThread.matrix;
++        present = &sMeoMeoShaderTraceThread.hasMatrix;
++        name = "umatrix_S1";
++    }
++    if (!destination || !present) return;
++    memcpy(destination, value, sizeof(GLfloat) * 9);
++    *present = true;
++    meomeoShaderTraceLog(
++            "matrix3fv program=%u name=%s guest=%d host=%d count=%d transpose=%d values="
++            "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
++            program, name, location, host, count, transpose ? 1 : 0,
++            destination[0], destination[1], destination[2], destination[3],
++            destination[4], destination[5], destination[6], destination[7],
++            destination[8]);
++}
++
++static void meomeoShaderTraceActiveTexture(GLenum texture) {
++    if (!meomeoShaderTraceEnabled() || texture < GL_TEXTURE0) return;
++    const GLuint unit = static_cast<GLuint>(texture - GL_TEXTURE0);
++    if (unit < kMeoMeoShaderTraceMaxTextureUnits) {
++        sMeoMeoShaderTraceThread.activeTextureUnit = unit;
++    }
++}
++
++static void meomeoShaderTraceBindTexture(GLenum target, GLuint texture) {
++    if (!meomeoShaderTraceEnabled() || target != GL_TEXTURE_2D) return;
++    const GLuint unit = sMeoMeoShaderTraceThread.activeTextureUnit;
++    if (unit < kMeoMeoShaderTraceMaxTextureUnits) {
++        sMeoMeoShaderTraceThread.boundTexture2D[unit] = texture;
++    }
++}
++
++static void meomeoShaderTraceUseProgram(GLuint program) {
++    if (!meomeoShaderTraceEnabled()) return;
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info || (!info->target && !info->passThrough)) {
++        sMeoMeoShaderTraceThread.currentProgram = program;
++        return;
++    }
++    // Keep the blur draw budget while the post-blur pass is selected.  A
++    // later re-use of the blur program starts a fresh bounded sequence.
++    if (info->target && sMeoMeoShaderTraceThread.currentProgram != program) {
++        sMeoMeoShaderTraceThread.drawCount = 0;
++        sMeoMeoShaderTraceThread.followupDrawsRemaining = 0;
++    }
++    sMeoMeoShaderTraceThread.currentProgram = program;
++    meomeoShaderTraceLog("use program=%u target=%s", program,
++                         info->target ? "blur" : "pass_through");
++}
++
++static void meomeoShaderTraceAttachment(GLESv2Context* ctx, GLuint framebuffer,
++                                         GLenum attachment, const char* label) {
++    if (!ctx || !label) return;
++    if (framebuffer == 0) {
++        meomeoShaderTraceLog(
++                "%s=default size=%dx%d", label, ctx->getDefaultFBOWidth(),
++                ctx->getDefaultFBOHeight());
++        return;
++    }
++    FramebufferData* data = ctx->getFBOData(framebuffer);
++    if (!data) {
++        meomeoShaderTraceLog("%s=none framebuffer=%u", label, framebuffer);
++        return;
++    }
++    GLenum target = GL_NONE;
++    GLuint local = data->getAttachment(attachment, &target, nullptr);
++    GLuint global = 0;
++    if (local && ctx->shareGroup().get()) {
++        const NamedObjectType type = target == GL_RENDERBUFFER
++                ? NamedObjectType::RENDERBUFFER : NamedObjectType::TEXTURE;
++        global = ctx->shareGroup()->getGlobalName(type, local);
++    }
++    GLint width = 0;
++    GLint height = 0;
++    if (local) {
++        data->getAttachmentDimensions(ctx, attachment, &width, &height);
++    }
++    const GLint format = local
++            ? data->getAttachmentInternalFormat(ctx, attachment) : 0;
++    meomeoShaderTraceLog(
++            "%s=attachment framebuffer=%u local=%u global=%u target=0x%x "
++            "size=%dx%d internal_format=0x%x",
++            label, framebuffer, local, global, target, width, height, format);
++}
++
++static void meomeoShaderTraceDrawState(GLESv2Context* ctx) {
++    if (!ctx) return;
++    GLint viewport[4] = {};
++    ctx->getViewport(viewport);
++    GLint scissor[4] = {};
++    GLint drawBuffer = GL_NONE;
++    GLint srcRgb = 0;
++    GLint dstRgb = 0;
++    GLint srcAlpha = 0;
++    GLint dstAlpha = 0;
++    GLint equationRgb = 0;
++    GLint equationAlpha = 0;
++    GLboolean colorMask[4] = {};
++    // These are read-only host-state queries.  They do not bind, flush, or
++    // otherwise perturb the GLES/Metal pipeline.
++    ctx->dispatcher().glGetIntegerv(GL_SCISSOR_BOX, scissor);
++    ctx->dispatcher().glGetIntegerv(GL_DRAW_BUFFER0, &drawBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_SRC_RGB, &srcRgb);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_DST_RGB, &dstRgb);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcAlpha);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_DST_ALPHA, &dstAlpha);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_EQUATION_RGB, &equationRgb);
++    ctx->dispatcher().glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &equationAlpha);
++    ctx->dispatcher().glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
++    meomeoShaderTraceLog(
++            "state viewport=%d,%d,%d,%d scissor_enabled=%d scissor=%d,%d,%d,%d "
++            "blend_enabled=%d blend_eq=0x%x,0x%x blend_func=0x%x,0x%x,0x%x,0x%x "
++            "color_mask=%d,%d,%d,%d draw_buffer0=0x%x",
++            viewport[0], viewport[1], viewport[2], viewport[3],
++            ctx->isEnabled(GL_SCISSOR_TEST) ? 1 : 0,
++            scissor[0], scissor[1], scissor[2], scissor[3],
++            ctx->isEnabled(GL_BLEND) ? 1 : 0,
++            equationRgb, equationAlpha, srcRgb, dstRgb, srcAlpha, dstAlpha,
++            colorMask[0] ? 1 : 0, colorMask[1] ? 1 : 0,
++            colorMask[2] ? 1 : 0, colorMask[3] ? 1 : 0, drawBuffer);
++}
++
++// 0024 candidate-only diagnostic. Query the state held by the native host
++// dispatcher at the draw boundary and compare it with the translator's
++// guest/global bookkeeping above. Every operation here is a getter: this
++// deliberately does not bind, flush, wait, consume errors, or read pixels.
++static void meomeoShaderTraceNativeState(GLESv2Context* ctx, GLuint program,
++                                          const char* phase, unsigned ordinal,
++                                          const MeoMeoShaderTraceProgramInfo* info,
++                                          GLuint expectedTextureGlobal,
++                                          GLuint expectedDrawFBOGlobal,
++                                          GLuint expectedReadFBOGlobal) {
++    if (!ctx || !meomeoShaderTraceEnabled()) return;
++
++    GLint nativeProgram = 0;
++    GLint nativeActiveTexture = 0;
++    GLint nativeTexture2D = 0;
++    GLint nativeViewport[4] = {};
++    GLint nativeScissor[4] = {};
++    GLboolean nativeColorMask[4] = {};
++    GLint nativeSamplerUnit = -1;
++    GLfloat nativeOffset = 0.0f;
++    bool nativeOffsetQueried = false;
++    GLfloat nativeMatrix[9] = {};
++    bool nativeMatrixQueried = false;
++    const char* nativeMatrixName = "none";
++    ctx->dispatcher().glGetIntegerv(GL_CURRENT_PROGRAM, &nativeProgram);
++    ctx->dispatcher().glGetIntegerv(GL_ACTIVE_TEXTURE, &nativeActiveTexture);
++    ctx->dispatcher().glGetIntegerv(GL_TEXTURE_BINDING_2D, &nativeTexture2D);
++    ctx->dispatcher().glGetIntegerv(GL_VIEWPORT, nativeViewport);
++    ctx->dispatcher().glGetIntegerv(GL_SCISSOR_BOX, nativeScissor);
++    ctx->dispatcher().glGetBooleanv(GL_COLOR_WRITEMASK, nativeColorMask);
++
++    GLuint expectedProgramGlobal = 0;
++    if (ctx->shareGroup().get()) {
++        expectedProgramGlobal = ctx->shareGroup()->getGlobalName(
++                NamedObjectType::SHADER_OR_PROGRAM, program);
++    }
++
++    // Uniform getters are also state reads. Query only locations recorded from
++    // this exact program and only when the native program matches the expected
++    // global name, so a translator mismatch cannot turn this into an invalid
++    // host lookup or consume a GL error.
++    if (info && expectedProgramGlobal != 0 &&
++        nativeProgram == static_cast<GLint>(expectedProgramGlobal)) {
++        const GLint samplerHost = info->passThrough && !info->target
++                ? info->passSamplerHost : info->samplerHost;
++        if (samplerHost >= 0) {
++            ctx->dispatcher().glGetUniformiv(
++                    expectedProgramGlobal, samplerHost, &nativeSamplerUnit);
++        }
++        if (info->offsetHost >= 0) {
++            ctx->dispatcher().glGetUniformfv(
++                    expectedProgramGlobal, info->offsetHost, &nativeOffset);
++            nativeOffsetQueried = true;
++        }
++        GLint matrixHost = info->matrixSingleHost;
++        if (matrixHost >= 0) {
++            nativeMatrixName = "umatrix_S1_c0";
++        } else if (info->matrixCornerHost >= 0) {
++            matrixHost = info->matrixCornerHost;
++            nativeMatrixName = "umatrix_S1_c0_c0";
++        } else if (info->matrixHost >= 0) {
++            matrixHost = info->matrixHost;
++            nativeMatrixName = "umatrix_S1";
++        }
++        if (matrixHost >= 0) {
++            ctx->dispatcher().glGetUniformfv(expectedProgramGlobal, matrixHost, nativeMatrix);
++            nativeMatrixQueried = true;
++        }
++    }
++
++    // Draw/read framebuffer bindings and attachment queries are GLES 3 state.
++    // The bounded RenderEngine fixture is GLES 3; retain a no-error GLES 2
++    // path so enabling the diagnostic cannot perturb other contexts.
++    GLint nativeDrawFBO = 0;
++    GLint nativeReadFBO = 0;
++    GLint attachmentType = 0;
++    GLint attachmentName = 0;
++    const bool hasDrawReadFBOState = ctx->getMajorVersion() >= 3;
++    if (hasDrawReadFBOState) {
++        ctx->dispatcher().glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &nativeDrawFBO);
++        ctx->dispatcher().glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &nativeReadFBO);
++        if (nativeDrawFBO != 0) {
++            ctx->dispatcher().glGetFramebufferAttachmentParameteriv(
++                    GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                    GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &attachmentType);
++            ctx->dispatcher().glGetFramebufferAttachmentParameteriv(
++                    GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                    GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attachmentName);
++        }
++    } else {
++        ctx->dispatcher().glGetIntegerv(GL_FRAMEBUFFER_BINDING, &nativeDrawFBO);
++        nativeReadFBO = nativeDrawFBO;
++    }
++
++    meomeoShaderTraceLog(
++            "native_state draw=%u phase=%s guest_program=%u expected_program_global=%u "
++            "native_program=%d expected_draw_fbo_global=%u native_draw_fbo=%d "
++            "expected_read_fbo_global=%u native_read_fbo=%d "
++            "expected_texture_global=%u native_active_texture=0x%x "
++            "native_texture_2d=%d attachment_query=%d attachment_type=0x%x "
++            "attachment_name=%d viewport=%d,%d,%d,%d scissor=%d,%d,%d,%d "
++            "color_mask=%d,%d,%d,%d uniform_sampler=%d uniform_offset=%.9g "
++            "uniform_offset_query=%d matrix_name=%s matrix_query=%d matrix="
++            "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
++            ordinal, phase ? phase : "unknown", program, expectedProgramGlobal,
++            nativeProgram, expectedDrawFBOGlobal, nativeDrawFBO,
++            expectedReadFBOGlobal, nativeReadFBO, expectedTextureGlobal,
++            nativeActiveTexture, nativeTexture2D, hasDrawReadFBOState ? 1 : 0,
++            attachmentType, attachmentName, nativeViewport[0], nativeViewport[1],
++            nativeViewport[2], nativeViewport[3], nativeScissor[0], nativeScissor[1],
++            nativeScissor[2], nativeScissor[3], nativeColorMask[0] ? 1 : 0,
++            nativeColorMask[1] ? 1 : 0, nativeColorMask[2] ? 1 : 0,
++            nativeColorMask[3] ? 1 : 0, nativeSamplerUnit, nativeOffset,
++            nativeOffsetQueried ? 1 : 0, nativeMatrixName,
++            nativeMatrixQueried ? 1 : 0, nativeMatrix[0], nativeMatrix[1],
++            nativeMatrix[2], nativeMatrix[3], nativeMatrix[4], nativeMatrix[5],
++            nativeMatrix[6], nativeMatrix[7], nativeMatrix[8]);
++}
++
++static void meomeoShaderTraceDraw(GLESv2Context* ctx) {
++    if (!ctx || !meomeoShaderTraceEnabled()) return;
++    const GLuint program = ctx->getCurrentProgram();
++    MeoMeoShaderTraceProgramInfo* info = meomeoShaderTraceProgram(program);
++    if (!info) {
++        return;
++    }
++    const bool isBlur = info->target;
++    const bool isFollowup = !isBlur &&
++            sMeoMeoShaderTraceThread.followupDrawsRemaining > 0;
++    if (!isBlur && !isFollowup) return;
++    if (isBlur && sMeoMeoShaderTraceThread.drawCount >= kMeoMeoShaderTraceMaxDraws) {
++        return;
++    }
++    sMeoMeoShaderTraceThread.finalPixelProbeCandidate = false;
++    sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = false;
++    sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate = false;
++    sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw = GL_NO_ERROR;
++    if (isBlur) {
++        ++sMeoMeoShaderTraceThread.drawCount;
++    } else {
++        --sMeoMeoShaderTraceThread.followupDrawsRemaining;
++        ++sMeoMeoShaderTraceThread.followupDrawCount;
++    }
++
++    GLint samplerUnit = sMeoMeoShaderTraceThread.samplerUnit;
++    if (!isBlur) samplerUnit = sMeoMeoShaderTraceThread.samplerUnit;
++    GLuint localTexture = 0;
++    GLuint globalTexture = 0;
++    unsigned textureWidth = 0;
++    unsigned textureHeight = 0;
++    if (samplerUnit >= 0 && static_cast<GLuint>(samplerUnit) < kMeoMeoShaderTraceMaxTextureUnits) {
++        localTexture = sMeoMeoShaderTraceThread.boundTexture2D[samplerUnit];
++        if (localTexture && ctx->shareGroup().get()) {
++            globalTexture = ctx->shareGroup()->getGlobalName(NamedObjectType::TEXTURE, localTexture);
++            auto textureData = ctx->shareGroup()->getObjectData(
++                    NamedObjectType::TEXTURE, localTexture);
++            if (textureData && textureData->getDataType() == TEXTURE_DATA) {
++                const TextureData* data = static_cast<const TextureData*>(textureData);
++                textureWidth = data->width;
++                textureHeight = data->height;
++            }
++        }
++    }
++
++    const GLuint drawFramebuffer = ctx->getFramebufferBinding(GL_DRAW_FRAMEBUFFER);
++    const GLuint readFramebuffer = ctx->getFramebufferBinding(GL_READ_FRAMEBUFFER);
++    const GLuint drawFramebufferGlobal = ctx->getFBOGlobalName(drawFramebuffer);
++    const GLuint readFramebufferGlobal = ctx->getFBOGlobalName(readFramebuffer);
++    GLint framebufferWidth = ctx->getDefaultFBOWidth();
++    GLint framebufferHeight = ctx->getDefaultFBOHeight();
++    if (!ctx->isDefaultFBOBound(GL_DRAW_FRAMEBUFFER)) {
++        if (FramebufferData* data = ctx->getFBOData(drawFramebuffer)) {
++            data->getAttachmentDimensions(ctx, GL_COLOR_ATTACHMENT0,
++                                          &framebufferWidth, &framebufferHeight);
++        }
++    }
++
++    if (isBlur && meomeoIntermediatePixelProbeEnabled() &&
++        framebufferWidth == kMeoMeoIntermediatePixelProbeWidth &&
++        framebufferHeight == kMeoMeoIntermediatePixelProbeHeight &&
++        drawFramebufferGlobal != 0 && readFramebufferGlobal != 0) {
++        sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = true;
++        sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal =
++                drawFramebufferGlobal;
++        sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal =
++                readFramebufferGlobal;
++        ++sMeoMeoShaderTraceThread.intermediateDrawOrdinal;
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe_armed draw=%u expected_draw_fbo_global=%u "
++                "expected_read_fbo_global=%u size=%dx%d",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal,
++                drawFramebufferGlobal, readFramebufferGlobal,
++                framebufferWidth, framebufferHeight);
++    }
++
++    if (!isBlur && sMeoMeoShaderTraceThread.drawCount == kMeoMeoShaderTraceMaxDraws &&
++        sMeoMeoShaderTraceThread.followupDrawCount == 1 &&
++        framebufferWidth == kMeoMeoFinalPixelProbeWidth &&
++        framebufferHeight == kMeoMeoFinalPixelProbeHeight &&
++        drawFramebufferGlobal != 0 && readFramebufferGlobal != 0) {
++        sMeoMeoShaderTraceThread.finalPixelProbeCandidate = true;
++        sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal = drawFramebufferGlobal;
++        sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal = readFramebufferGlobal;
++        sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate =
++                meomeoFinalGLErrorProbeEnabled();
++        if (meomeoFinalPixelProbeEnabled() || meomeoRasterContractProbeEnabled() ||
++            meomeoFinalGLErrorProbeEnabled()) {
++            meomeoShaderTraceLog(
++                    "final_probe_armed logical=%d,%d/%d,%d native_y=%d "
++                    "expected_draw_fbo_global=%u expected_read_fbo_global=%u "
++                    "raster_contract=%d final_pixel=%d gl_error=%d",
++                    kMeoMeoFinalPixelProbeLeftX,
++                    kMeoMeoFinalPixelProbeHeight / 2,
++                    kMeoMeoFinalPixelProbeLeftX + 1,
++                    kMeoMeoFinalPixelProbeHeight / 2,
++                    kMeoMeoFinalPixelProbeNativeY,
++                    drawFramebufferGlobal, readFramebufferGlobal,
++                    meomeoRasterContractProbeEnabled() ? 1 : 0,
++                    meomeoFinalPixelProbeEnabled() ? 1 : 0,
++                    meomeoFinalGLErrorProbeEnabled() ? 1 : 0);
++        }
++    }
++
++    meomeoShaderTraceLog(
++            "draw=%u phase=%s program=%u offset=%.9g offset_present=%d sampler_guest=%d sampler_host=%d "
++            "sampler_unit=%d active_unit=%u texture_local=%u texture_global=%u texture_size=%ux%u "
++            "draw_fbo_local=%u draw_fbo_global=%u read_fbo_local=%u read_fbo_global=%u fbo_size=%dx%d",
++            isBlur ? sMeoMeoShaderTraceThread.drawCount
++                   : sMeoMeoShaderTraceThread.followupDrawCount,
++            isBlur ? "blur" : "followup", program,
++            sMeoMeoShaderTraceThread.offset, sMeoMeoShaderTraceThread.hasOffset ? 1 : 0,
++            isBlur ? info->samplerGuest : info->passSamplerGuest,
++            isBlur ? info->samplerHost : info->passSamplerHost, samplerUnit,
++            sMeoMeoShaderTraceThread.activeTextureUnit, localTexture, globalTexture,
++            textureWidth, textureHeight, drawFramebuffer, drawFramebufferGlobal,
++            readFramebuffer, readFramebufferGlobal, framebufferWidth, framebufferHeight);
++    // Keep the GL-error candidate immediately adjacent to the real host draw.
++    // The minimal 0029 run intentionally suppresses the older state and
++    // attachment queries here because diagnostic GL queries can themselves
++    // set an error; the broad probes remain available when explicitly
++    // requested alongside this candidate.
++    const bool minimalFinalGLErrorProbe =
++            sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate &&
++            !meomeoFinalPixelProbeEnabled() &&
++            !meomeoRasterContractProbeEnabled();
++    if (!minimalFinalGLErrorProbe) {
++        meomeoShaderTraceNativeState(
++                ctx, program, isBlur ? "blur_pre_draw" : "followup_pre_draw",
++                isBlur ? sMeoMeoShaderTraceThread.drawCount
++                       : sMeoMeoShaderTraceThread.followupDrawCount,
++                info, globalTexture, drawFramebufferGlobal, readFramebufferGlobal);
++        meomeoShaderTraceAttachment(ctx, drawFramebuffer, GL_COLOR_ATTACHMENT0,
++                                    "draw_color0");
++        meomeoShaderTraceAttachment(ctx, readFramebuffer, GL_COLOR_ATTACHMENT0,
++                                    "read_color0");
++        meomeoShaderTraceDrawState(ctx);
++    }
++    if (isBlur && sMeoMeoShaderTraceThread.drawCount == kMeoMeoShaderTraceMaxDraws) {
++        sMeoMeoShaderTraceThread.followupDrawsRemaining =
++                kMeoMeoShaderTraceMaxFollowupDraws;
++        sMeoMeoShaderTraceThread.followupDrawCount = 0;
++        meomeoShaderTraceLog("followup_armed draws=%u",
++                             kMeoMeoShaderTraceMaxFollowupDraws);
++    }
++    if (sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate) {
++        // This is the last GL call before the actual dispatcher draw for the
++        // minimal candidate. glGetError consumes the pending host error flag;
++        // its value is recorded for diagnosis and never affects rendering.
++        sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw =
++                ctx->dispatcher().glGetError();
++        meomeoShaderTraceLog(
++                "final_gl_error before=0x%x semantics=consumes_pending_error_candidate_only",
++                static_cast<unsigned>(sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw));
++    }
++}
++
++// 0027 candidate-only diagnostic. This is intentionally post-draw and
++// opt-in: it distinguishes a sharp intermediate blur surface from a sharp
++// final pass without changing GL state or synchronizing production frames.
++static void meomeoShaderTraceIntermediatePixelProbe(GLESv2Context* ctx) {
++    if (!ctx || !sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate) {
++        return;
++    }
++    sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = false;
++    if (!meomeoIntermediatePixelProbeEnabled()) {
++        return;
++    }
++    if (ctx->getMajorVersion() < 3) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=gles_version_lt_3");
++        return;
++    }
++
++    GLint nativeDrawFBO = 0;
++    GLint nativeReadFBO = 0;
++    GLint viewport[4] = {};
++    GLint packAlignment = 0;
++    GLint packRowLength = 0;
++    GLint pixelPackBuffer = 0;
++    GLint samplerBinding = 0;
++    GLint activeTexture = 0;
++    GLint textureBinding = 0;
++    GLint textureMinFilter = 0;
++    GLint textureMagFilter = 0;
++    GLint textureWrapS = 0;
++    GLint textureWrapT = 0;
++    GLint samplerMinFilter = 0;
++    GLint samplerMagFilter = 0;
++    GLint samplerWrapS = 0;
++    GLint samplerWrapT = 0;
++
++    // All queries are against the native dispatcher. In particular, the
++    // sampler object is queried separately from the texture object because
++    // Ganesh may use sampler objects for its SkSamplingOptions::kLinear path.
++    ctx->dispatcher().glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &nativeDrawFBO);
++    ctx->dispatcher().glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &nativeReadFBO);
++    ctx->dispatcher().glGetIntegerv(GL_VIEWPORT, viewport);
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ROW_LENGTH, &packRowLength);
++    ctx->dispatcher().glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pixelPackBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_SAMPLER_BINDING, &samplerBinding);
++    ctx->dispatcher().glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
++    ctx->dispatcher().glGetIntegerv(GL_TEXTURE_BINDING_2D, &textureBinding);
++    if (textureBinding != 0) {
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &textureMinFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &textureMagFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &textureWrapS);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &textureWrapT);
++    }
++    if (samplerBinding != 0) {
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MIN_FILTER,
++                &samplerMinFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MAG_FILTER,
++                &samplerMagFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_S,
++                &samplerWrapS);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_T,
++                &samplerWrapT);
++    }
++
++    const GLuint nativeDrawFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeDrawFBO));
++    const GLuint nativeReadFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeReadFBO));
++    const bool bindingMatches =
++            nativeDrawFBO == nativeReadFBO &&
++            nativeDrawFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal &&
++            nativeReadFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal;
++    const bool viewportMatches = viewport[0] == 0 && viewport[1] == 0 &&
++            viewport[2] == kMeoMeoIntermediatePixelProbeWidth &&
++            viewport[3] == kMeoMeoIntermediatePixelProbeHeight;
++    const bool packStateSafe =
++            (packAlignment == 1 || packAlignment == 2 || packAlignment == 4 ||
++             packAlignment == 8) &&
++            packRowLength == 0 && pixelPackBuffer == 0;
++    if (!bindingMatches || !viewportMatches || !packStateSafe) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=guard_mismatch draw=%u "
++                "expected_draw_fbo_global=%u expected_read_fbo_global=%u "
++                "native_draw_fbo=%d native_draw_fbo_global=%u "
++                "native_read_fbo=%d native_read_fbo_global=%u "
++                "viewport=%d,%d,%d,%d pack_alignment=%d pack_row_length=%d "
++                "pixel_pack_buffer=%d sampler_binding=%d active_texture=0x%x "
++                "texture_binding=%d texture_params=0x%x,0x%x,0x%x,0x%x "
++                "sampler_params=0x%x,0x%x,0x%x,0x%x",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal,
++                sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal,
++                sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal,
++                nativeDrawFBO, nativeDrawFBOGlobal, nativeReadFBO,
++                nativeReadFBOGlobal, viewport[0], viewport[1], viewport[2],
++                viewport[3], packAlignment, packRowLength, pixelPackBuffer,
++                samplerBinding, activeTexture, textureBinding, textureMinFilter,
++                textureMagFilter, textureWrapS, textureWrapT, samplerMinFilter,
++                samplerMagFilter, samplerWrapS, samplerWrapT);
++        return;
++    }
++
++    const GLenum status =
++            ctx->dispatcher().glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=fbo_incomplete draw=%u "
++                "status=0x%x draw_fbo_global=%u read_fbo_global=%u",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal, status,
++                nativeDrawFBOGlobal, nativeReadFBOGlobal);
++        return;
++    }
++
++    // Read only the same two center-edge pixels as the final fixture, now in
++    // the 40x23 pass surface. No glFinish/fence is added; this read is a
++    // bounded diagnostic synchronization and never runs in production.
++    uint8_t pixels[2 * 4] = {};
++    ctx->dispatcher().glReadPixels(
++            kMeoMeoIntermediatePixelProbeLeftX,
++            kMeoMeoIntermediatePixelProbeNativeY, 2, 1, GL_RGBA,
++            GL_UNSIGNED_BYTE, pixels);
++    meomeoShaderTraceLog(
++            "intermediate_pixel_probe draw=%u status=0x%x native_draw_fbo=%d "
++            "native_read_fbo=%d draw_fbo_global=%u read_fbo_global=%u "
++            "logical=(%d,%d),(%d,%d) native_y=%d left=%u,%u,%u,%u "
++            "right=%u,%u,%u,%u sampler_binding=%d active_texture=0x%x "
++            "texture_binding=%d texture_params=0x%x,0x%x,0x%x,0x%x "
++            "sampler_params=0x%x,0x%x,0x%x,0x%x",
++            sMeoMeoShaderTraceThread.intermediateDrawOrdinal, status,
++            nativeDrawFBO, nativeReadFBO, nativeDrawFBOGlobal,
++            nativeReadFBOGlobal, kMeoMeoIntermediatePixelProbeLeftX,
++            kMeoMeoIntermediatePixelProbeLogicalY,
++            kMeoMeoIntermediatePixelProbeLeftX + 1,
++            kMeoMeoIntermediatePixelProbeLogicalY,
++            kMeoMeoIntermediatePixelProbeNativeY, pixels[0], pixels[1], pixels[2],
++            pixels[3], pixels[4], pixels[5], pixels[6], pixels[7], samplerBinding,
++            activeTexture, textureBinding, textureMinFilter, textureMagFilter,
++            textureWrapS, textureWrapT, samplerMinFilter, samplerMagFilter,
++            samplerWrapS, samplerWrapT);
++}
++
++// 0025/0026/0028 candidate-only diagnostics. These execute once, after the
++// actual host draw and translator post-draw hook for the exact final 160x90
++// pass-through draw. The raster-contract portion only queries native state,
++// with one bounded read-only VBO map when the explicit diagnostic guard is on;
++// the two-pixel readback remains separately opt-in and diagnostic-only.
++static void meomeoShaderTraceFinalPixelProbe(GLESv2Context* ctx, GLenum mode,
++                                              GLint first, GLsizei count,
++                                              bool indexed, GLenum indexType) {
++    if (!ctx || !sMeoMeoShaderTraceThread.finalPixelProbeCandidate) {
++        return;
++    }
++    sMeoMeoShaderTraceThread.finalPixelProbeCandidate = false;
++    const bool rasterContractProbe = meomeoRasterContractProbeEnabled();
++    const bool finalPixelProbe = meomeoFinalPixelProbeEnabled();
++    const bool finalGLErrorProbe = meomeoFinalGLErrorProbeEnabled();
++    const bool finalGLErrorProbeCandidate =
++            sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate;
++    sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate = false;
++    if (!rasterContractProbe && !finalPixelProbe && !finalGLErrorProbe) {
++        return;
++    }
++
++    if (finalGLErrorProbe && finalGLErrorProbeCandidate) {
++        // This function is called immediately after the real dispatcher draw
++        // and s_glDrawPost(). Keep this query first: glGetError consumes the
++        // pending host error flag by API definition. The result is logged only
++        // and cannot select a fallback or otherwise alter production drawing.
++        const GLenum after = ctx->dispatcher().glGetError();
++        meomeoShaderTraceLog(
++                "final_gl_error after=0x%x before=0x%x semantics=consumes_pending_error_candidate_only "
++                "draw_mode=0x%x first=%d count=%d indexed=%d index_type=0x%x",
++                static_cast<unsigned>(after),
++                static_cast<unsigned>(sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw),
++                mode, first, count, indexed ? 1 : 0, indexType);
++    }
++    if (!rasterContractProbe && !finalPixelProbe) {
++        return;
++    }
++
++    if (ctx->getMajorVersion() < 3) {
++        meomeoShaderTraceLog(
++                "final_raster_contract skipped reason=gles_version_lt_3");
++        return;
++    }
++
++    GLint nativeDrawFBO = 0;
++    GLint nativeReadFBO = 0;
++    GLint viewport[4] = {};
++    GLint packAlignment = 0;
++    GLint packRowLength = 0;
++    GLint pixelPackBuffer = 0;
++    GLint nativeProgram = 0;
++    GLint nativeArrayBuffer = 0;
++    GLint nativeElementArrayBuffer = 0;
++    GLint nativeVertexArray = 0;
++    GLint arrayBufferSize = 0;
++    GLint arrayBufferMapped = 0;
++    GLint rtAdjustLocation = -1;
++    GLfloat rtAdjust[4] = {};
++    GLint textureMinFilter = 0;
++    GLint textureMagFilter = 0;
++    GLint textureWrapS = 0;
++    GLint textureWrapT = 0;
++    GLint samplerBinding = 0;
++    GLint activeTexture = 0;
++    GLint textureBinding = 0;
++    GLint samplerMinFilter = 0;
++    GLint samplerMagFilter = 0;
++    GLint samplerWrapS = 0;
++    GLint samplerWrapT = 0;
++    GLint attributeEnabled[3] = {};
++    GLint attributeSize[3] = {};
++    GLint attributeType[3] = {};
++    GLint attributeNormalized[3] = {};
++    GLint attributeStride[3] = {};
++    GLint attributeBuffer[3] = {};
++    GLvoid* attributePointer[3] = {};
++
++    GLboolean depthEnabled = GL_FALSE;
++    GLboolean depthWriteMask = GL_FALSE;
++    GLint depthFunc = 0;
++    GLboolean stencilEnabled = GL_FALSE;
++    GLint stencilFunc = 0;
++    GLint stencilRef = 0;
++    GLint stencilValueMask = 0;
++    GLint stencilWriteMask = 0;
++    GLint stencilFail = 0;
++    GLint stencilPassDepthFail = 0;
++    GLint stencilPassDepthPass = 0;
++    GLint stencilBackFunc = 0;
++    GLint stencilBackRef = 0;
++    GLint stencilBackValueMask = 0;
++    GLint stencilBackWriteMask = 0;
++    GLint stencilBackFail = 0;
++    GLint stencilBackPassDepthFail = 0;
++    GLint stencilBackPassDepthPass = 0;
++    GLboolean cullEnabled = GL_FALSE;
++    GLint cullFaceMode = 0;
++    GLint frontFace = 0;
++    GLboolean rasterizerDiscard = GL_FALSE;
++    GLboolean scissorEnabled = GL_FALSE;
++    GLint scissorBox[4] = {};
++    GLboolean blendEnabled = GL_FALSE;
++    GLboolean colorMask[4] = {};
++
++    ctx->dispatcher().glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &nativeDrawFBO);
++    ctx->dispatcher().glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &nativeReadFBO);
++    ctx->dispatcher().glGetIntegerv(GL_VIEWPORT, viewport);
++    // Read and validate pixel-pack state before touching glReadPixels. Do not
++    // repair unsafe state here: changing it would invalidate the diagnostic.
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ROW_LENGTH, &packRowLength);
++    ctx->dispatcher().glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pixelPackBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_CURRENT_PROGRAM, &nativeProgram);
++    ctx->dispatcher().glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &nativeArrayBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,
++                                     &nativeElementArrayBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &nativeVertexArray);
++    if (nativeArrayBuffer != 0) {
++        ctx->dispatcher().glGetBufferParameteriv(
++                GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &arrayBufferSize);
++        ctx->dispatcher().glGetBufferParameteriv(
++                GL_ARRAY_BUFFER, GL_BUFFER_MAPPED, &arrayBufferMapped);
++    }
++
++    if (nativeProgram != 0) {
++        rtAdjustLocation = ctx->dispatcher().glGetUniformLocation(
++                static_cast<GLuint>(nativeProgram), "sk_RTAdjust");
++        if (rtAdjustLocation >= 0) {
++            ctx->dispatcher().glGetUniformfv(static_cast<GLuint>(nativeProgram),
++                                              rtAdjustLocation, rtAdjust);
++        }
++        for (GLuint index = 0; index < 3; ++index) {
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attributeEnabled[index]);
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_SIZE, &attributeSize[index]);
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_TYPE, &attributeType[index]);
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &attributeNormalized[index]);
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &attributeStride[index]);
++            ctx->dispatcher().glGetVertexAttribiv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &attributeBuffer[index]);
++            ctx->dispatcher().glGetVertexAttribPointerv(
++                    index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &attributePointer[index]);
++        }
++    }
++
++    ctx->dispatcher().glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
++    ctx->dispatcher().glGetIntegerv(GL_SAMPLER_BINDING, &samplerBinding);
++    ctx->dispatcher().glGetIntegerv(GL_TEXTURE_BINDING_2D, &textureBinding);
++    if (textureBinding != 0) {
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &textureMinFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &textureMagFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &textureWrapS);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &textureWrapT);
++    }
++    if (samplerBinding != 0) {
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MIN_FILTER,
++                &samplerMinFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MAG_FILTER,
++                &samplerMagFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_S,
++                &samplerWrapS);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_T,
++                &samplerWrapT);
++    }
+ 
++    // Query the fixed-function raster contract without changing any state.
++    depthEnabled = ctx->dispatcher().glIsEnabled(GL_DEPTH_TEST);
++    ctx->dispatcher().glGetIntegerv(GL_DEPTH_FUNC, &depthFunc);
++    ctx->dispatcher().glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWriteMask);
++    stencilEnabled = ctx->dispatcher().glIsEnabled(GL_STENCIL_TEST);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_FUNC, &stencilFunc);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_REF, &stencilRef);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_VALUE_MASK, &stencilValueMask);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_WRITEMASK, &stencilWriteMask);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_FAIL, &stencilFail);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_PASS_DEPTH_FAIL, &stencilPassDepthFail);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_PASS_DEPTH_PASS, &stencilPassDepthPass);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_FUNC, &stencilBackFunc);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_REF, &stencilBackRef);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_VALUE_MASK, &stencilBackValueMask);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_WRITEMASK, &stencilBackWriteMask);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_FAIL, &stencilBackFail);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_PASS_DEPTH_FAIL,
++                                     &stencilBackPassDepthFail);
++    ctx->dispatcher().glGetIntegerv(GL_STENCIL_BACK_PASS_DEPTH_PASS,
++                                     &stencilBackPassDepthPass);
++    cullEnabled = ctx->dispatcher().glIsEnabled(GL_CULL_FACE);
++    ctx->dispatcher().glGetIntegerv(GL_CULL_FACE_MODE, &cullFaceMode);
++    ctx->dispatcher().glGetIntegerv(GL_FRONT_FACE, &frontFace);
++    rasterizerDiscard = ctx->dispatcher().glIsEnabled(GL_RASTERIZER_DISCARD);
++    scissorEnabled = ctx->dispatcher().glIsEnabled(GL_SCISSOR_TEST);
++    ctx->dispatcher().glGetIntegerv(GL_SCISSOR_BOX, scissorBox);
++    blendEnabled = ctx->dispatcher().glIsEnabled(GL_BLEND);
++    ctx->dispatcher().glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
++
++    const GLuint nativeDrawFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeDrawFBO));
++    const GLuint nativeReadFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeReadFBO));
++    // Keep both comparisons visible: the direct native binding is the raw
++    // host result, while getFBOGlobalName is the translator's name mapping.
++    const bool rawNativeFBOBindingMatches =
++            nativeDrawFBO == nativeReadFBO &&
++            static_cast<GLuint>(nativeDrawFBO) ==
++                    sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal &&
++            static_cast<GLuint>(nativeReadFBO) ==
++                    sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal;
++    const bool translatedFBOBindingMatches =
++            nativeDrawFBO == nativeReadFBO &&
++            nativeDrawFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal &&
++            nativeReadFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal;
++    const bool viewportMatches = viewport[0] == 0 && viewport[1] == 0 &&
++            viewport[2] == kMeoMeoFinalPixelProbeWidth &&
++            viewport[3] == kMeoMeoFinalPixelProbeHeight;
++    const bool packStateSafe =
++            (packAlignment == 1 || packAlignment == 2 || packAlignment == 4 ||
++             packAlignment == 8) &&
++            packRowLength == 0 && pixelPackBuffer == 0;
++
++    if (rasterContractProbe) {
++        meomeoShaderTraceLog(
++                "final_raster_contract mode=0x%x first=%d count=%d indexed=%d "
++                "index_type=0x%x native_program=%d draw_fbo=%d read_fbo=%d "
++                "raw_native_fbo_global=%u,%u expected_raw=%u,%u raw_native_fbo_matches=%d "
++                "translated_fbo_global=%u,%u translated_fbo_matches=%d "
++                "viewport=%d,%d,%d,%d rt_location=%d rt_adjust=%.9g,%.9g,%.9g,%.9g "
++                "array_buffer=%d buffer_size=%d buffer_mapped=%d element_array_buffer=%d vao=%d "
++                "attr0=%d,%d,0x%x,%d,%d,%d,%p "
++                "attr1=%d,%d,0x%x,%d,%d,%d,%p "
++                "attr2=%d,%d,0x%x,%d,%d,%d,%p",
++                mode, first, count, indexed ? 1 : 0, indexType, nativeProgram,
++                nativeDrawFBO, nativeReadFBO, static_cast<unsigned>(nativeDrawFBO),
++                static_cast<unsigned>(nativeReadFBO),
++                sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal,
++                sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal,
++                rawNativeFBOBindingMatches ? 1 : 0, nativeDrawFBOGlobal,
++                nativeReadFBOGlobal, translatedFBOBindingMatches ? 1 : 0,
++                viewport[0], viewport[1], viewport[2], viewport[3], rtAdjustLocation,
++                rtAdjust[0], rtAdjust[1], rtAdjust[2], rtAdjust[3], nativeArrayBuffer,
++                arrayBufferSize, arrayBufferMapped, nativeElementArrayBuffer,
++                nativeVertexArray, attributeEnabled[0], attributeSize[0],
++                attributeType[0], attributeNormalized[0], attributeStride[0],
++                attributeBuffer[0], attributePointer[0], attributeEnabled[1],
++                attributeSize[1], attributeType[1], attributeNormalized[1],
++                attributeStride[1], attributeBuffer[1], attributePointer[1],
++                attributeEnabled[2], attributeSize[2], attributeType[2],
++                attributeNormalized[2], attributeStride[2], attributeBuffer[2],
++                attributePointer[2]);
++        meomeoShaderTraceLog(
++                "final_sampler active_texture=0x%x sampler_binding=%d "
++                "texture_binding=%d texture_params=0x%x,0x%x,0x%x,0x%x "
++                "sampler_params=0x%x,0x%x,0x%x,0x%x",
++                activeTexture, samplerBinding, textureBinding, textureMinFilter,
++                textureMagFilter, textureWrapS, textureWrapT, samplerMinFilter,
++                samplerMagFilter, samplerWrapS, samplerWrapT);
++        meomeoShaderTraceLog(
++                "final_depth enabled=%d func=0x%x write_mask=%d "
++                "stencil enabled=%d func=0x%x ref=%d value_mask=0x%x write_mask=0x%x "
++                "fail=0x%x depth_fail=0x%x depth_pass=0x%x "
++                "back_func=0x%x back_ref=%d back_value_mask=0x%x back_write_mask=0x%x "
++                "back_fail=0x%x back_depth_fail=0x%x back_depth_pass=0x%x",
++                depthEnabled ? 1 : 0, depthFunc, depthWriteMask ? 1 : 0,
++                stencilEnabled ? 1 : 0, stencilFunc, stencilRef, stencilValueMask,
++                stencilWriteMask, stencilFail, stencilPassDepthFail,
++                stencilPassDepthPass, stencilBackFunc, stencilBackRef,
++                stencilBackValueMask, stencilBackWriteMask, stencilBackFail,
++                stencilBackPassDepthFail, stencilBackPassDepthPass);
++        meomeoShaderTraceLog(
++                "final_raster_state cull_enabled=%d cull_mode=0x%x front_face=0x%x "
++                "rasterizer_discard=%d scissor_enabled=%d scissor=%d,%d,%d,%d "
++                "blend_enabled=%d color_mask=%d,%d,%d,%d",
++                cullEnabled ? 1 : 0, cullFaceMode, frontFace,
++                rasterizerDiscard ? 1 : 0, scissorEnabled ? 1 : 0, scissorBox[0],
++                scissorBox[1], scissorBox[2], scissorBox[3], blendEnabled ? 1 : 0,
++                colorMask[0] ? 1 : 0, colorMask[1] ? 1 : 0, colorMask[2] ? 1 : 0,
++                colorMask[3] ? 1 : 0);
++
++        // The fixture's final call is an array draw with an interleaved 20-byte
++        // vertex. Read exactly first*stride through first*stride+80, if the
++        // native buffer advertises that complete range and is not already
++        // mapped. This is diagnostic-only, bounded, and never changes data.
++        const uintptr_t positionOffset =
++                reinterpret_cast<uintptr_t>(attributePointer[0]);
++        const uintptr_t colorOffset =
++                reinterpret_cast<uintptr_t>(attributePointer[1]);
++        const uintptr_t localOffset =
++                reinterpret_cast<uintptr_t>(attributePointer[2]);
++        const GLint stride = attributeStride[0];
++        const GLintptr requestedOffset =
++                first >= 0 && stride > 0
++                        ? static_cast<GLintptr>(first) * static_cast<GLintptr>(stride)
++                        : static_cast<GLintptr>(-1);
++        const GLintptr requestedEnd = requestedOffset >= 0
++                ? requestedOffset + static_cast<GLintptr>(kMeoMeoFinalVBOProbeBytes)
++                : static_cast<GLintptr>(-1);
++        const bool rangeWithinBuffer = requestedOffset >= 0 && requestedEnd >= requestedOffset &&
++                requestedEnd <= static_cast<GLintptr>(arrayBufferSize);
++        const bool vertexLayoutSafe = stride >= 20 && positionOffset + 8 <=
++                static_cast<uintptr_t>(stride);
++        const bool colorLayoutSafe = attributeType[1] == GL_UNSIGNED_BYTE &&
++                attributeSize[1] >= 4 && colorOffset + 4 <= static_cast<uintptr_t>(stride);
++        const bool localLayoutSafe = attributeType[2] == GL_FLOAT &&
++                attributeSize[2] >= 2 && localOffset + 8 <= static_cast<uintptr_t>(stride);
++        const bool vboReadGuard = nativeArrayBuffer != 0 &&
++                attributeBuffer[0] == nativeArrayBuffer && arrayBufferMapped == 0 &&
++                attributeEnabled[0] != 0 && rangeWithinBuffer && vertexLayoutSafe;
++        meomeoShaderTraceLog(
++                "final_vbo_guard buffer=%d size=%d mapped=%d first=%d stride=%d "
++                "offset=%lld end=%lld bytes=%d within=%d attr0_buffer=%d "
++                "position_offset=%zu position_safe=%d color_offset=%zu color_safe=%d "
++                "local_offset=%zu local_safe=%d read=%d",
++                nativeArrayBuffer, arrayBufferSize, arrayBufferMapped, first, stride,
++                static_cast<long long>(requestedOffset),
++                static_cast<long long>(requestedEnd), kMeoMeoFinalVBOProbeBytes,
++                rangeWithinBuffer ? 1 : 0, attributeBuffer[0], positionOffset,
++                vertexLayoutSafe ? 1 : 0, colorOffset, colorLayoutSafe ? 1 : 0,
++                localOffset, localLayoutSafe ? 1 : 0, vboReadGuard ? 1 : 0);
++        if (vboReadGuard) {
++            uint8_t vboBytes[kMeoMeoFinalVBOProbeBytes] = {};
++            void* mapped = ctx->dispatcher().glMapBufferRange(
++                    GL_ARRAY_BUFFER, requestedOffset,
++                    kMeoMeoFinalVBOProbeBytes, GL_MAP_READ_BIT);
++            if (mapped != nullptr) {
++                memcpy(vboBytes, mapped, kMeoMeoFinalVBOProbeBytes);
++                const GLboolean unmapped =
++                        ctx->dispatcher().glUnmapBuffer(GL_ARRAY_BUFFER);
++                char hex[kMeoMeoFinalVBOProbeBytes * 2 + 1] = {};
++                for (GLint byte = 0; byte < kMeoMeoFinalVBOProbeBytes; ++byte) {
++                    snprintf(hex + byte * 2, 3, "%02x", vboBytes[byte]);
++                }
++                meomeoShaderTraceLog(
++                        "final_vbo_bytes offset=%lld length=%d map=1 unmap=%d hex=%s",
++                        static_cast<long long>(requestedOffset),
++                        kMeoMeoFinalVBOProbeBytes, unmapped ? 1 : 0, hex);
++                for (GLint vertex = 0;
++                     vertex < kMeoMeoFinalVBOProbeVertexCount; ++vertex) {
++                    const uintptr_t base = static_cast<uintptr_t>(vertex * stride);
++                    GLfloat position[2] = {};
++                    GLfloat local[2] = {};
++                    memcpy(position, vboBytes + base + positionOffset,
++                           sizeof(position));
++                    if (localLayoutSafe) {
++                        memcpy(local, vboBytes + base + localOffset, sizeof(local));
++                    }
++                    const int color0 = colorLayoutSafe ? vboBytes[base + colorOffset] : -1;
++                    const int color1 = colorLayoutSafe ? vboBytes[base + colorOffset + 1] : -1;
++                    const int color2 = colorLayoutSafe ? vboBytes[base + colorOffset + 2] : -1;
++                    const int color3 = colorLayoutSafe ? vboBytes[base + colorOffset + 3] : -1;
++                    // Skia's vertex shader uses (x * rtAdjust.x +
++                    // rtAdjust.y, y * rtAdjust.z + rtAdjust.w). Keep this
++                    // derived log aligned with the shader; raw VBO geometry
++                    // remains the source of truth for the bounded probe.
++                    const GLfloat transformedX = position[0] * rtAdjust[0] + rtAdjust[1];
++                    const GLfloat transformedY = position[1] * rtAdjust[2] + rtAdjust[3];
++                    meomeoShaderTraceLog(
++                            "final_vbo_vertex index=%d raw_pos=%.9g,%.9g "
++                            "rt_pos=%.9g,%.9g color=%d,%d,%d,%d local=%.9g,%.9g",
++                            vertex, position[0], position[1], transformedX,
++                            transformedY, color0, color1, color2, color3, local[0],
++                            local[1]);
++                }
++            } else {
++                meomeoShaderTraceLog(
++                        "final_vbo_bytes offset=%lld length=%d map=0 unmap=0 reason=map_failed",
++                        static_cast<long long>(requestedOffset),
++                        kMeoMeoFinalVBOProbeBytes);
++            }
++        }
++    }
++
++    if (!finalPixelProbe) {
++        return;
++    }
++
++    if (!rawNativeFBOBindingMatches || !translatedFBOBindingMatches ||
++        !viewportMatches || !packStateSafe) {
++        meomeoShaderTraceLog(
++                "final_pixel_probe skipped reason=guard_mismatch "
++                "expected_draw_fbo_global=%u expected_read_fbo_global=%u "
++                "native_draw_fbo=%d native_draw_fbo_global=%u "
++                "native_read_fbo=%d native_read_fbo_global=%u "
++                "raw_native_fbo_matches=%d translated_fbo_matches=%d "
++                "viewport=%d,%d,%d,%d pack_alignment=%d pack_row_length=%d "
++                "pixel_pack_buffer=%d",
++                sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal,
++                sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal, nativeDrawFBO,
++                nativeDrawFBOGlobal, nativeReadFBO, nativeReadFBOGlobal,
++                rawNativeFBOBindingMatches ? 1 : 0,
++                translatedFBOBindingMatches ? 1 : 0, viewport[0], viewport[1],
++                viewport[2], viewport[3], packAlignment, packRowLength,
++                pixelPackBuffer);
++        return;
++    }
++
++    const GLenum status =
++            ctx->dispatcher().glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        meomeoShaderTraceLog(
++                "final_pixel_probe skipped reason=fbo_incomplete status=0x%x "
++                "draw_fbo_global=%u read_fbo_global=%u",
++                status, nativeDrawFBOGlobal, nativeReadFBOGlobal);
++        return;
++    }
++
++    uint8_t pixels[2 * 4] = {};
++    // The native dispatcher reads the currently bound read framebuffer. The
++    // 2-pixel row is exactly the fixture's x=79..80 logical edge, with the
++    // y-origin converted from the GraphicBuffer lock convention.
++    ctx->dispatcher().glReadPixels(kMeoMeoFinalPixelProbeLeftX,
++                                   kMeoMeoFinalPixelProbeNativeY, 2, 1, GL_RGBA,
++                                   GL_UNSIGNED_BYTE, pixels);
++    meomeoShaderTraceLog(
++            "final_pixel_probe status=0x%x logical=(%d,%d),(%d,%d) native_y=%d "
++            "draw_fbo_global=%u read_fbo_global=%u left=%u,%u,%u,%u "
++            "right=%u,%u,%u,%u pack_alignment=%d pack_row_length=%d "
++            "pixel_pack_buffer=%d",
++            status, kMeoMeoFinalPixelProbeLeftX, kMeoMeoFinalPixelProbeHeight / 2,
++            kMeoMeoFinalPixelProbeLeftX + 1, kMeoMeoFinalPixelProbeHeight / 2,
++            kMeoMeoFinalPixelProbeNativeY, nativeDrawFBOGlobal, nativeReadFBOGlobal,
++            pixels[0], pixels[1], pixels[2], pixels[3], pixels[4], pixels[5],
++            pixels[6], pixels[7], packAlignment, packRowLength, pixelPackBuffer);
++}
++
+ #define SHADER_DEBUG_PRINT(fmt,...) \
+     if (sDebugPrintShaders) { \
+         GFXSTREAM_INFO("shader_debug: %s: " fmt "\n", __func__, ##__VA_ARGS__); \
+@@ -483,6 +1769,7 @@
+     GET_CTX_V2();
+     SET_ERROR_IF (!GLESv2Validate::textureEnum(texture,ctx->getMaxCombinedTexUnits()),GL_INVALID_ENUM);
+     ctx->setActiveTexture(texture);
++    meomeoShaderTraceActiveTexture(texture);
+     ctx->dispatcher().glActiveTexture(texture);
+ }
+ 
+@@ -512,6 +1799,7 @@
+ 
+         SHADER_DEBUG_PRINT(
+             "attach shader %u to program %u", shader, program);
++        meomeoShaderTraceAttach(program, shader);
+         ctx->dispatcher().glAttachShader(globalProgramName,globalShaderName);
+     }
+ }
+@@ -765,6 +2053,7 @@
+     }
+ 
+     ctx->setBindedTexture(target,texture);
++    meomeoShaderTraceBindTexture(target, texture);
+     ctx->dispatcher().glBindTexture(target,globalTextureName);
+ 
+     if (ctx->getMajorVersion() < 3) return;
+@@ -1447,6 +2736,9 @@
+         s_detachShader(ctx, program, pData->getAttachedComputeShader());
+ 
+         ctx->shareGroup()->deleteName(NamedObjectType::SHADER_OR_PROGRAM, program);
++        if (program < kMeoMeoShaderTraceMaxObjects) {
++            sMeoMeoShaderTracePrograms[program] = MeoMeoShaderTraceProgramInfo{};
++        }
+     }
+ }
+ 
+@@ -1551,6 +2843,7 @@
+ static void s_glDrawPre(GLESv2Context* ctx, GLenum mode, GLenum type = 0) {
+ 
+     SHADER_DEBUG_PRINT("draw with program %u", ctx->getCurrentProgram());
++    meomeoShaderTraceDraw(ctx);
+ 
+     if (isGles2Gles()) {
+         return;
+@@ -1595,6 +2888,8 @@
+         s_glDrawPre(ctx, mode);
+         ctx->dispatcher().glDrawArrays(mode,first,count);
+         s_glDrawPost(ctx, mode);
++        meomeoShaderTraceIntermediatePixelProbe(ctx);
++        meomeoShaderTraceFinalPixelProbe(ctx, mode, first, count, false, 0);
+     } else {
+         ctx->drawWithEmulations(
+                 GLESv2Context::DrawCallCmd::Arrays,
+@@ -1631,6 +2926,8 @@
+         s_glDrawPre(ctx, mode, type);
+         ctx->dispatcher().glDrawElements(mode, count, type, indices);
+         s_glDrawPost(ctx, mode);
++        meomeoShaderTraceIntermediatePixelProbe(ctx);
++        meomeoShaderTraceFinalPixelProbe(ctx, mode, 0, count, true, type);
+     } else {
+         ctx->drawWithEmulations(
+                 GLESv2Context::DrawCallCmd::Elements,
+@@ -2998,7 +4295,12 @@
+ #if !defined(TOLERATE_PROGRAM_LINK_ERROR) || !TOLERATE_PROGRAM_LINK_ERROR
+         RET_AND_SET_ERROR_IF(!pData->getLinkStatus(), GL_INVALID_OPERATION, -1);
+ #endif
+-        return pData->getGuestUniformLocation(name);
++        const GLint guestLocation = pData->getGuestUniformLocation(name);
++        const GLint hostLocation = guestLocation >= 0
++                ? pData->getHostUniformLocation(guestLocation)
++                : -1;
++        meomeoShaderTraceUniformLookup(program, name, guestLocation, hostLocation);
++        return guestLocation;
+     }
+     return -1;
+ }
+@@ -3451,6 +4753,22 @@
+                      GL_INVALID_OPERATION);
+         ShaderParser* sp = (ShaderParser*)objData;
+         sp->setSrc(count, string, length);
++        if (meomeoShaderTraceEnabled() && sp->getType() == GL_FRAGMENT_SHADER) {
++            for (GLsizei i = 0; i < count; ++i) {
++                const GLsizei sourceLength = length ? length[i] : -1;
++                if (meomeoShaderTraceContains(string[i], sourceLength,
++                                               kMeoMeoShaderTraceMarker)) {
++                    meomeoShaderTraceMarkShader(shader, kMeoMeoShaderTraceMarker,
++                                                false);
++                }
++                if (meomeoShaderTraceContains(
++                            string[i], sourceLength,
++                            kMeoMeoShaderTracePassThroughMarker)) {
++                    meomeoShaderTraceMarkShader(
++                            shader, kMeoMeoShaderTracePassThroughMarker, true);
++                }
++            }
++        }
+         if (isGles2Gles()) {
+             if (sDebugPrintShaders) { // save repeated checks
+                 for (GLsizei i = 0; i < count; ++i) {
+@@ -3900,6 +5218,7 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordOffset(ctx, location, hostLoc, x);
+     ctx->dispatcher().glUniform1f(hostLoc,x);
+ }
+ 
+@@ -3907,6 +5226,9 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    if (count > 0 && v) {
++        meomeoShaderTraceRecordOffset(ctx, location, hostLoc, v[0]);
++    }
+     ctx->dispatcher().glUniform1fv(hostLoc,count,v);
+ }
+ 
+@@ -3914,6 +5236,7 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordSampler(ctx, location, hostLoc, x);
+     ctx->dispatcher().glUniform1i(hostLoc, x);
+ }
+ 
+@@ -3921,6 +5244,9 @@
+     GET_CTX_V2();
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    if (count > 0 && v) {
++        meomeoShaderTraceRecordSampler(ctx, location, hostLoc, v[0]);
++    }
+     ctx->dispatcher().glUniform1iv(hostLoc, count,v);
+ }
+ 
+@@ -4023,6 +5349,7 @@
+                  transpose != GL_FALSE,GL_INVALID_VALUE);
+     int hostLoc = s_getHostLocOrSetError(ctx, location);
+     SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
++    meomeoShaderTraceRecordMatrix(ctx, location, hostLoc, count, transpose, value);
+     ctx->dispatcher().glUniformMatrix3fv(hostLoc,count,transpose,value);
+ }
+ 
+@@ -4075,6 +5402,7 @@
+ 
+         ctx->setUseProgram(program, objData);
+         SHADER_DEBUG_PRINT("use program %u", program);
++        meomeoShaderTraceUseProgram(program);
+ 
+         ctx->dispatcher().glUseProgram(globalProgramName);
+     }
