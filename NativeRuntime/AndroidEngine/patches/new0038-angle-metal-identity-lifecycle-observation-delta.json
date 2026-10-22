@@ -1,0 +1,95 @@
+{
+  "base": {
+    "artifact_sha256": "5eb3c91fdf28263eda89015de437e3d00710febc81936e2e34e7b6823d12ba0e",
+    "candidate": "new0037-angle-metal-replay-readback-observation-20261022",
+    "manifest_sha256": "5524308f6a6bc3e785544082dd1463cf38b9d9ae6e250f043e7614dc36aeeb5c",
+    "release_id": "meomeo-final44-gpu0037-angle-metal-replay-readback-observation-candidate-20261022"
+  },
+  "build_receipt": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038-angle-metal-identity-lifecycle-observation-20261022/build-new0038-angle-metal-identity-lifecycle-observation-build-receipt.json",
+    "sha256": "b659496c6f035e1305111ec74bbd6f490237487cba6676e188db6041cd0d0a14",
+    "size": 14609
+  },
+  "changed_paths": [
+    "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "provenance/host/managed-host-provenance.json",
+    "system.json"
+  ],
+  "derived": {
+    "artifact_path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "3390e3755b0f4d7e72d219f70ce38099f45381ea055689c3429ddb0c9eb76731",
+    "candidate": "new0038-angle-metal-identity-lifecycle-observation-20261022",
+    "manifest_sha256": "4f5f18dc3c971bc2469f8b72ec04422c33a5635392ecc0851665f660d1bfc8bb",
+    "release_id": "meomeo-final44-gpu0038-angle-metal-identity-lifecycle-observation-candidate-20261022"
+  },
+  "diagnostic_contract": {
+    "environment": {
+      "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE_LIMIT": "512"
+    },
+    "filter": "160x90 before event-budget consumption; old/new 160x90 release/reset transitions retained.",
+    "max_events": 512,
+    "no_behavior_change": [
+      "no glFinish/wait/fence",
+      "no GPU/CPU readback",
+      "no production CPU copy",
+      "no cache/state fix",
+      "no software fallback",
+      "no forced resource getters",
+      "disabled by default"
+    ],
+    "observations": [
+      "frontend context pointer and FBO id/serial",
+      "TextureMtl and RenderTargetMtl wrapper pointers",
+      "native MTLTexture width/height/format/type",
+      "parentTexture/parentRelativeLevel/parentRelativeSlice",
+      "IOSurface pointer/plane",
+      "MTLBuffer pointer/offset/row bytes",
+      "usage/storageMode",
+      "normal setEGLImageTarget/release/getAttachmentRenderTarget/getRenderTarget/RenderTarget set/reset/Framebuffer cache/prepareRenderPass lifecycle"
+    ],
+    "thread_safety": "monotonic atomic sequence and hashed thread id; bounded direct stderr trace"
+  },
+  "fixture": {
+    "adb_called": false,
+    "display_name": "MeoMeo Shader QA 38",
+    "fixture_receipt_sha256": "a9e1f8a0201c449746d889dec588e00741766ed074217756ffc3adb027004c1e",
+    "gui_opened": false,
+    "handoff_sha256": "0386537fb15e2c92f51e663f6606817bfc847348f60ee73b14a5cc2c1c3a2904",
+    "host_gpu": true,
+    "instance_id": "9D5F3C8D-11BF-4DC4-AC78-7A7D04A3B03F",
+    "launch_attempted": false,
+    "requested_data_disk_gb": 4,
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022",
+    "stopped_prepared": true,
+    "system_verify_status": "files_verified",
+    "vm_booted": false
+  },
+  "limitations": [
+    "This receipt proves build/link/load/package integrity only; no VM, ADB, GUI, or runtime rendering result is claimed.",
+    "The host provenance references this external receipt and delta by absolute candidate path; installation remains false."
+  ],
+  "policy": {
+    "adb_called": false,
+    "angle_glesv2_only_runtime_artifact_changed": true,
+    "default_enabled": false,
+    "diagnostics_opt_in_only": true,
+    "full_translator_archive_preserved": true,
+    "guest_preserved": true,
+    "gui_opened": false,
+    "host_gpu_required": true,
+    "installation_performed": false,
+    "production_rollout_accepted": false,
+    "runtime_launch": false,
+    "software_rendering_fallback": false,
+    "vm_booted": false
+  },
+  "release_id": "meomeo-final44-gpu0038-angle-metal-identity-lifecycle-observation-candidate-20261022",
+  "schema": "meomeoplayer.angle-metal-identity-lifecycle-observation-0038-delta.v1",
+  "source_patch": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0038-angle-metal-identity-lifecycle-observation-20261022/build-new0038-angle-metal-identity-lifecycle-observation.patch",
+    "sha256": "1dd94d04c1689f99752f8ef56b18be95bc12503f2caff18d112763fd649cca93",
+    "size": 25138
+  },
+  "status": "candidate_only_not_installed"
+}
