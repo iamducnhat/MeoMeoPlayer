@@ -41,13 +41,13 @@ if 'badging' in sys.argv:
         print("package: name='dev.meomeoplayer.root' versionCode='2026102102' versionName='0.5.1'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('root') or name.startswith('missing-root'):
-        print("package: name='dev.meomeoplayer.root' versionCode='2026102206' versionName='0.5.7'")
+        print("package: name='dev.meomeoplayer.root' versionCode='2026102207' versionName='0.5.8'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('old'):
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
     else:
-        print("package: name='dev.meomeoplayer.home' versionCode='2026102202' versionName='0.9.3'")
+        print("package: name='dev.meomeoplayer.home' versionCode='2026102208' versionName='0.9.4'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
 elif 'resources' in sys.argv:
     if name.startswith('old-root') or name.startswith('root') or name.startswith('missing-root'):

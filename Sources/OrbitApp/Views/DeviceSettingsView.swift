@@ -29,6 +29,7 @@ struct DeviceSettingsView: View {
     let observation: RuntimeObservation?
     let catalog: SettingsCatalog?
     let save: (DeviceInstance) throws -> Void
+    let storeBaseURL: URL
     @State private var draft: DeviceInstance
     @State private var section: DeviceSettingsSection? = .device
     @SceneStorage("meomeo.device-settings.section") private var restoredSection = "Device"
@@ -39,10 +40,10 @@ struct DeviceSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
-    init(device: DeviceInstance, phase: DevicePhase, observation: RuntimeObservation?, catalog: SettingsCatalog?, save: @escaping (DeviceInstance) throws -> Void) {
-        original = device; self.phase = phase; self.observation = observation; self.catalog = catalog; self.save = save
+    init(device: DeviceInstance, phase: DevicePhase, observation: RuntimeObservation?, catalog: SettingsCatalog?, storeBaseURL: URL, save: @escaping (DeviceInstance) throws -> Void) {
+        original = device; self.phase = phase; self.observation = observation; self.catalog = catalog; self.storeBaseURL = storeBaseURL; self.save = save
         _draft = State(initialValue: device)
-        _profileStore = StateObject(wrappedValue: ControlProfilesStore(deviceID: device.id, baseURL: DeviceStore().baseURL))
+        _profileStore = StateObject(wrappedValue: ControlProfilesStore(deviceID: device.id, baseURL: storeBaseURL))
     }
 
     var body: some View {

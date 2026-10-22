@@ -865,7 +865,7 @@ struct InstanceAppView: View {
     }
 
     var body: some View {
-        PlayerView(id: id)
+        PlayerView(id: id, storeBaseURL: model.store.baseURL)
             .environmentObject(model)
             .onAppear {
                 model.startInstanceIfNeeded()

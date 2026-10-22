@@ -54,7 +54,13 @@ struct HostControlProfile: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    var mappingEnabled: Bool { !legacyKeyMappings.isEmpty }
+    /// The profile toggle represents the shared core profile, not just the
+    /// legacy keyboard-to-touch projection.  Rich controls such as an analog
+    /// stick, aimed skill, pinch, or a guest-key action still need the host
+    /// input planner even when they have no `KeyMapping` counterpart.
+    var mappingEnabled: Bool {
+        !coreProfile.bindings.isEmpty && coreValidationMessage == nil
+    }
 
     mutating func touchUpToDate() {
         updatedAt = Date()

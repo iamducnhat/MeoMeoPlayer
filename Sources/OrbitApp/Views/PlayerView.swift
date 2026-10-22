@@ -24,10 +24,10 @@ struct PlayerView: View {
     @State private var controlHintsOpacity = 0.84
     @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
 
-    init(id: UUID) {
+    init(id: UUID, storeBaseURL: URL) {
         self.id = id
         _controlProfileStore = StateObject(
-            wrappedValue: ControlProfilesStore(deviceID: id, baseURL: DeviceStore().baseURL)
+            wrappedValue: ControlProfilesStore(deviceID: id, baseURL: storeBaseURL)
         )
         _foregroundWatcher = StateObject(wrappedValue: ForegroundPackageWatcher())
     }

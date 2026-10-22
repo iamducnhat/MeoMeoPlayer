@@ -86,6 +86,56 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(actualFrame.height, zoomedFrame.height, accuracy: 0.5)
     }
 
+    func testFullscreenExitRefreshReappliesMinimumAfterDeferredNativeReset() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let coordinator = PlayerWindowSizingView.Coordinator(
+            environment: ["ORBIT_PLAYER_GEOMETRY_LOG_PATH": url.path]
+        )
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(top: 0, bottom: 37)
+        )
+        drainMainQueue()
+
+        // Simulate the native/SwiftUI reset observed immediately after
+        // fullscreen restoration. The second queued write models SwiftUI's
+        // late layout transaction; the coordinator's second turn must win.
+        window.contentMinSize = NSSize(width: 104, height: 83)
+        coordinator.reconcileAfterFullScreenExit()
+        DispatchQueue.main.async {
+            window.contentMinSize = NSSize(width: 104, height: 83)
+        }
+        drainMainQueue()
+
+        let payload = try readPayload(from: url)
+        let minimum = try size(in: payload, key: "minimumContentSize")
+        let actualMinimum = try size(in: payload, key: "actualContentMinSize")
+        XCTAssertGreaterThanOrEqual(actualMinimum.width, minimum.width)
+        XCTAssertGreaterThanOrEqual(actualMinimum.height, minimum.height)
+        XCTAssertGreaterThan(window.contentMinSize.width, 104)
+        XCTAssertGreaterThan(window.contentMinSize.height, 83)
+    }
+
     private func temporaryURL() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("player-geometry-\(UUID().uuidString).json")

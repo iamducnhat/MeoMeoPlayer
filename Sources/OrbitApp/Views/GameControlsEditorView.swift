@@ -85,13 +85,16 @@ struct GameControlsEditorView: View {
                     Text(status.isEmpty ? "Profiles are saved on this Mac for \(deviceName)." : status)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 8)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Cancel") { cancelDraft() }
                         .keyboardShortcut(.cancelAction)
+                        .fixedSize()
                     Button("Apply") { applyDraft() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(!isReady || hasInvalidBindings)
+                        .fixedSize()
                 }
                 .padding(14)
                 .background(.bar)
@@ -183,37 +186,7 @@ struct GameControlsEditorView: View {
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Control layout").font(.headline)
-                    Text("Drag markers to place controls on the display.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button {
-                    capturePreview()
-                } label: {
-                    HStack(spacing: 6) {
-                        MeoIcon("arrow-clockwise", size: 14)
-                        Text(previewIsCapturing ? "Capturing…" : "Refresh")
-                    }
-                }
-                .controlSize(.small)
-                .disabled(previewIsCapturing || bridge == nil)
-                .help("Capture one current Android frame")
-                Button {
-                    addBinding()
-                } label: {
-                    HStack(spacing: 6) {
-                        MeoIcon("plus", size: 14)
-                        Text("Add")
-                    }
-                }
-                .controlSize(.small)
-                    .help("Add a control marker")
-            }
+            previewHeader
             ControlAnnotationCanvas(
                 profile: $draft,
                 selectedBindingID: $selectedBindingID,
@@ -238,6 +211,46 @@ struct GameControlsEditorView: View {
             }
         }
         .padding(20)
+    }
+
+    private var previewHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Control layout")
+                    .font(.headline)
+                Text("Drag markers to place controls on the display.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 8) {
+                Button {
+                    capturePreview()
+                } label: {
+                    HStack(spacing: 6) {
+                        MeoIcon("arrow-clockwise", size: 14)
+                        Text(previewIsCapturing ? "Capturing…" : "Refresh")
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(previewIsCapturing || bridge == nil)
+                .help("Capture one current Android frame")
+                Button {
+                    addBinding()
+                } label: {
+                    HStack(spacing: 6) {
+                        MeoIcon("plus", size: 14)
+                        Text("Add")
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
+                .help("Add a control marker")
+            }
+        }
     }
 
     private var previewStatus: some View {
@@ -326,13 +339,14 @@ struct GameControlsEditorView: View {
                         }
                     }
                     if draft.bindings[bindingIndex].trigger == .keyboard {
-                        KeyCaptureField(
-                            value: binding(for: bindingIndex).triggerValue,
-                            allowNamedKeys: true
-                        )
-                            .frame(height: 28)
-                            .accessibilityLabel("Physical keyboard trigger")
-                        Text("Press a key while this field is focused. Named keys such as Return, arrows, and F1 are saved semantically.")
+                        LabeledContent("Physical key") {
+                            KeyCaptureField(
+                                value: binding(for: bindingIndex).triggerValue,
+                                allowNamedKeys: true
+                            )
+                            .frame(minHeight: 28)
+                        }
+                        Text("Enter a key manually, or choose Record to capture the next physical key. Return starts capture when the field is focused; Escape cancels. Named keys such as arrows and F1 are saved semantically.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -364,12 +378,13 @@ struct GameControlsEditorView: View {
                         }
                     }
                     if [.key, .systemKey].contains(draft.bindings[bindingIndex].action) {
-                        KeyCaptureField(
-                            value: binding(for: bindingIndex).targetKey,
-                            allowNamedKeys: true
-                        )
-                            .frame(height: 28)
-                            .accessibilityLabel("Android key output")
+                        LabeledContent("Android key") {
+                            KeyCaptureField(
+                                value: binding(for: bindingIndex).targetKey,
+                                allowNamedKeys: true
+                            )
+                            .frame(minHeight: 28)
+                        }
                         Text("This key is sent to Android when the physical trigger is pressed. It can be different from the trigger.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -798,10 +813,10 @@ private struct GridGuide: Shape {
 }
 
 /// A native SwiftUI text field that records one physical key without a global
-/// event monitor.  Capture is explicit: clicking the field (or pressing
-/// Return when it has keyboard focus) enters capture mode, while Escape
-/// cancels it.  Outside capture mode the field remains a normal text field so
-/// Tab and standard macOS keyboard navigation continue to work.
+/// event monitor. Capture is explicit: the Record button (or Return when the
+/// field has keyboard focus) enters capture mode, while Escape cancels it.
+/// Outside capture mode the field remains a normal text field so Tab and
+/// standard macOS keyboard navigation continue to work.
 private struct KeyCaptureField: View {
     @Binding var value: String
     let allowNamedKeys: Bool
@@ -811,18 +826,20 @@ private struct KeyCaptureField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(isCapturing ? "Press a key · Escape cancels" : "Click to capture a key", text: editableValue)
+        HStack(spacing: 8) {
+            TextField(
+                "",
+                text: editableValue,
+                prompt: Text(isCapturing ? "Press a key" : "Enter a key")
+            )
             .textFieldStyle(.roundedBorder)
             .focused($isFocused)
-            .onTapGesture {
-                beginCapture()
-            }
             .onSubmit {
                 beginCapture()
             }
             .onChange(of: isFocused) { _, focused in
-                if !focused {
-                    isCapturing = false
+                if !focused && isCapturing {
+                    cancelCapture()
                 }
             }
             .onKeyPress(phases: .down) { press in
@@ -831,8 +848,7 @@ private struct KeyCaptureField: View {
                 // focused window rather than turning them into guest keys.
                 guard !press.modifiers.contains(.command) else { return .ignored }
                 if press.key == .escape {
-                    value = valueBeforeCapture
-                    isCapturing = false
+                    cancelCapture()
                     return .handled
                 }
                 guard let key = semanticKey(for: press),
@@ -845,9 +861,22 @@ private struct KeyCaptureField: View {
                 isCapturing = false
                 return .handled
             }
-            .help("Click to capture a physical key. Press Escape to cancel.")
-            .accessibilityValue(isCapturing ? "Press a key. Escape cancels." : (value.isEmpty ? "No key selected." : value))
-            .accessibilityHint("Click to record a physical key. Return also starts capture; Tab keeps normal keyboard navigation.")
+            .accessibilityLabel("Physical key")
+            .accessibilityValue(isCapturing ? "Recording. Press a key. Escape cancels." : (value.isEmpty ? "No key selected." : value))
+            .accessibilityHint("Enter a key manually, or choose Record to capture the next physical key. Return also starts capture.")
+
+            Button(isCapturing ? "Cancel" : "Record") {
+                if isCapturing {
+                    cancelCapture()
+                } else {
+                    beginCapture()
+                }
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel(isCapturing ? "Cancel key recording" : "Record physical key")
+            .help(isCapturing ? "Cancel key recording" : "Record the next physical key")
+        }
     }
 
     private var editableValue: Binding<String> {
@@ -861,9 +890,15 @@ private struct KeyCaptureField: View {
     }
 
     private func beginCapture() {
+        guard !isCapturing else { return }
         valueBeforeCapture = value
         isCapturing = true
         isFocused = true
+    }
+
+    private func cancelCapture() {
+        value = valueBeforeCapture
+        isCapturing = false
     }
 
     private func semanticKey(for press: KeyPress) -> String? {

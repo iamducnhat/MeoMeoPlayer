@@ -95,6 +95,81 @@ final class ControlProfilesStoreTests: XCTestCase {
         )
     }
 
+    func testMappingEnabledIncludesRichCoreBindings() {
+        let richProfile = HostControlProfile(
+            name: "Rich controls",
+            bindings: [
+                HostControlBinding(
+                    label: "Move",
+                    trigger: .keyboard,
+                    triggerValue: "w",
+                    action: .analogStick,
+                    x: 0.2,
+                    y: 0.8,
+                    x2: 0.3,
+                    y2: 0.8,
+                    directionalKeys: .wasd
+                )
+            ]
+        )
+
+        XCTAssertTrue(richProfile.mappingEnabled, "rich controls must enable the shared core input path")
+        XCTAssertFalse(HostControlProfile().mappingEnabled)
+        XCTAssertFalse(
+            HostControlProfile(
+                name: "Incomplete control",
+                bindings: [HostControlBinding()]
+            ).mappingEnabled,
+            "an invalid projected profile must not turn the shared input path on"
+        )
+        XCTAssertTrue(
+            HostControlProfile(
+                name: "Guest key",
+                bindings: [
+                    HostControlBinding(
+                        label: "Back",
+                        trigger: .keyboard,
+                        triggerValue: "escape",
+                        action: .key,
+                        targetKey: "back"
+                    )
+                ]
+            ).mappingEnabled
+        )
+    }
+
+    func testSameDeviceIDStoresRemainBoundToTheirProvidedBaseURL() throws {
+        let root = try makeTemporaryStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let deviceID = UUID()
+        let firstRoot = root.appendingPathComponent("first", isDirectory: true)
+        let secondRoot = root.appendingPathComponent("second", isDirectory: true)
+        let first = ControlProfilesStore(deviceID: deviceID, baseURL: firstRoot)
+        first.updateSelected { profile in
+            profile.name = "First store"
+            profile.bindings = [
+                HostControlBinding(
+                    label: "Attack",
+                    trigger: .keyboard,
+                    triggerValue: "a",
+                    action: .touch,
+                    x: 0.8,
+                    y: 0.7
+                )
+            ]
+        }
+
+        let second = ControlProfilesStore(deviceID: deviceID, baseURL: secondRoot)
+        XCTAssertEqual(first.selected?.name, "First store")
+        XCTAssertEqual(second.profiles.count, 1)
+        XCTAssertEqual(second.selected?.name, "Default controls")
+        XCTAssertNotEqual(first.baseURL.standardizedFileURL, second.baseURL.standardizedFileURL)
+        let filename = "\(deviceID.uuidString.lowercased()).json"
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstRoot.appendingPathComponent("ControlProfiles").appendingPathComponent(filename).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondRoot.appendingPathComponent("ControlProfiles").appendingPathComponent(filename).path))
+    }
+
     func testDirectionalAndNamedKeyFieldsRoundTripAndProjectSeparately() throws {
         let directionalID = UUID()
         let keyID = UUID()

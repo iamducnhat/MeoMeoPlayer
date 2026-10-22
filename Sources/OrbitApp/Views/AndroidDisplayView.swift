@@ -42,11 +42,14 @@ public struct AndroidDisplayView: View {
         self.frameStore = bridge.frameStore
         // A profile is projected once at view construction.  Runtime input
         // still flows through DisplayBridge; this is not an ADB-per-frame
-        // path.  Callers that are not yet profile-aware keep the legacy
-        // DeviceConfiguration mapping arguments unchanged.
-        self.mappings = controlProfile.map(Self.legacyMappings(from:)) ?? mappings
-        self.mappingEnabled = controlProfile != nil ? true : mappingEnabled
-        self.controlProfile = controlProfile
+        // path.  The device toggle remains the single admission gate for
+        // both legacy and rich profile actions. Keeping the effective
+        // profile nil while disabled also prevents it from reserving
+        // coordinator slots and lets macro/manual ownership continue.
+        let effectiveProfile = mappingEnabled ? controlProfile : nil
+        self.mappings = effectiveProfile.map(Self.legacyMappings(from:)) ?? mappings
+        self.mappingEnabled = mappingEnabled
+        self.controlProfile = effectiveProfile
         self.contactCoordinator = contactCoordinator
         self.clipboardEnabled = clipboardEnabled
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
@@ -256,18 +259,19 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
         self.bridge = bridge
+        let effectiveProfile = mappingEnabled ? controlProfile : nil
         self.mappings = mappings
         self.mappingEnabled = mappingEnabled
-        self.controlProfile = controlProfile
+        self.controlProfile = effectiveProfile
         self.contactCoordinator = contactCoordinator
         let assignments: [UUID: Int]?
         if let contactCoordinator {
-            assignments = contactCoordinator.sync(profile: controlProfile)
+            assignments = contactCoordinator.sync(profile: effectiveProfile)
         } else {
             assignments = [:]
         }
         self.plannerContactAssignments = assignments
-        self.planner = controlProfile.flatMap {
+        self.planner = effectiveProfile.flatMap {
             guard let assignments else { return nil }
             return Self.makePlanner(
                 profile: $0,
@@ -303,14 +307,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         keyboardCapture: Bool,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
-        let profileChanged = self.controlProfile != controlProfile
+        let effectiveProfile = mappingEnabled ? controlProfile : nil
+        let profileChanged = self.controlProfile != effectiveProfile
         var assignments = plannerContactAssignments
         if profileChanged || plannerContactAssignments == nil {
             if let contactCoordinator {
                 // Do this before cancelling the old planner.  A failed
                 // transition leaves the old profile and its live contacts
                 // untouched, so a macro cannot force a partial profile swap.
-                guard let synced = contactCoordinator.sync(profile: controlProfile) else {
+                guard let synced = contactCoordinator.sync(profile: effectiveProfile) else {
                     return
                 }
                 assignments = synced
@@ -339,11 +344,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.bridge = bridge
         self.mappings = mappings
         self.mappingEnabled = mappingEnabled
-        self.controlProfile = controlProfile
+        self.controlProfile = effectiveProfile
         self.contactCoordinator = contactCoordinator
         self.plannerContactAssignments = assignments
         if profileChanged || frameSizeChanged || planner == nil {
-            self.planner = controlProfile.flatMap {
+            self.planner = effectiveProfile.flatMap {
                 guard let assignments else { return nil }
                 return Self.makePlanner(
                     profile: $0,
@@ -785,6 +790,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func stepPlanner(_ event: ControlInputEvent) -> PlannedExecution? {
+        guard mappingEnabled else { return nil }
         guard var planner else { return nil }
         let previousPlanner = planner
         let previousDeadline = plannerDeadline

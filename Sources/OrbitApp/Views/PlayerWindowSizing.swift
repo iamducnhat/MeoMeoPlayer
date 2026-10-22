@@ -181,6 +181,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var isApplyingFrame = false
         private var geometryRefreshScheduled = false
         private var geometryRefreshGeneration: UInt = 0
+        private var fullScreenRefreshGeneration: UInt = 0
         private let geometryDiagnosticWriter: PlayerWindowGeometryDiagnosticWriter
 
         init(environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -342,6 +343,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
 
         private func invalidateGeometryRefresh() {
             geometryRefreshGeneration &+= 1
+            fullScreenRefreshGeneration &+= 1
             geometryRefreshScheduled = false
         }
 
@@ -540,13 +542,30 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             return frame
         }
 
-        fileprivate func reconcileAfterFullScreenExit() {
-            // AppKit can deliver the delegate callback before the restored
-            // frame/style mask is observable. Defer one main-queue turn so
-            // the normal-window geometry is measured against the restored
-            // screen and chrome.
+        func reconcileAfterFullScreenExit() {
+            // AppKit can deliver the delegate callback before SwiftUI has
+            // restored the normal-window layout. Use two bounded main-queue
+            // turns: reconcile the restored frame first, then reapply the
+            // minimum after SwiftUI's late contentMinSize write. The fence
+            // prevents a detached/replaced window from being touched.
+            fullScreenRefreshGeneration &+= 1
+            let generation = fullScreenRefreshGeneration
             DispatchQueue.main.async { [weak self] in
-                self?.reconcileFrameIfNeeded()
+                guard let self,
+                      self.fullScreenRefreshGeneration == generation,
+                      let window = self.window,
+                      !window.styleMask.contains(.fullScreen)
+                else { return }
+                self.reconcileFrameIfNeeded()
+                DispatchQueue.main.async { [weak self, weak window] in
+                    guard let self,
+                          self.fullScreenRefreshGeneration == generation,
+                          let window,
+                          self.window === window,
+                          !window.styleMask.contains(.fullScreen)
+                    else { return }
+                    self.applyMinimumSize(on: window)
+                }
             }
         }
     }

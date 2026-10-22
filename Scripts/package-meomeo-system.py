@@ -304,8 +304,8 @@ def validate_app_resource_proof(
     contracts = {
         "home": {
             "package": "dev.meomeoplayer.home",
-            "version_code": 2026102201,
-            "version_name": "0.9.2",
+            "version_code": 2026102208,
+            "version_name": "0.9.4",
             "activity": "dev.meomeoplayer.home.MainActivity",
             "resources": {
                 "drawable/meomeo_root",
@@ -334,8 +334,8 @@ def validate_app_resource_proof(
         },
         "root": {
             "package": "dev.meomeoplayer.root",
-            "version_code": 2026102206,
-            "version_name": "0.5.7",
+            "version_code": 2026102207,
+            "version_name": "0.5.8",
             "activity": "dev.meomeoplayer.root.MainActivity",
             "resources": {
                 "drawable/ic_root_foreground",

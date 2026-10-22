@@ -25,6 +25,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -70,6 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class MainActivity extends Activity {
     private static final String SU = "/system/bin/su";
+    private static final String TAG = "MeoMeoRoot";
     private static final int MAX_COMMAND_OUTPUT = 64 * 1024;
     private static final long COMMAND_TIMEOUT_MS = 8_000L;
 
@@ -270,7 +272,7 @@ public final class MainActivity extends Activity {
         appsSummary.setPaddingRelative(0, dp(compactLayout ? 2 : 4), 0, 0);
         appHeaderCopy.addView(appsSummary);
         uidPolicySummary = text(
-                "Apps that share a UID share its grant. Unlisted UIDs stay denied.",
+                "Apps with the same UID use the same grant. Other UIDs stay denied.",
                 12, palette.tertiaryText);
         uidPolicySummary.setPaddingRelative(0, dp(compactLayout ? 3 : 5), 0, 0);
         if (!deferVerboseStatus) appHeaderCopy.addView(uidPolicySummary);
@@ -306,9 +308,10 @@ public final class MainActivity extends Activity {
         appSearch = new SearchView(this, null, 0,
                 R.style.Widget_MeomeoRoot_SearchView);
         appSearch.setIconifiedByDefault(false);
-        appSearch.setQueryHint("Search apps, packages, or UIDs");
+        appSearch.setQueryHint("Search apps");
         appSearch.setSubmitButtonEnabled(false);
-        appSearch.setContentDescription("Search installed apps");
+        appSearch.setContentDescription(
+                "Search installed apps by name, package name, or UID");
         appSearch.setPaddingRelative(dp(4), 0, dp(4), 0);
         appSearch.setBackground(round(palette.surfaceVariant,
                 dp(compactLayout ? 26 : 28), palette.outlineSubtle));
@@ -681,7 +684,8 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException error) {
             // The root screen still shows the daemon status if package discovery
             // is unavailable. No placeholder application is fabricated.
-            appsSummaryFailure = "Couldn't list installed apps: " + error;
+            Log.e(TAG, "Unable to enumerate installed apps", error);
+            appsSummaryFailure = "Couldn't load installed apps. Try again.";
         }
         Collections.sort(apps, Comparator
                 .comparing((InstalledApp app) -> app.name.toLowerCase(java.util.Locale.ROOT))
@@ -777,9 +781,14 @@ public final class MainActivity extends Activity {
         });
         int visibleCount = 0;
         for (Integer uid : uids) visibleCount += grouped.get(uid).size();
-        String summary = visibleCount + " apps  ·  " + uids.size() + " UIDs  ·  "
-                + status.grantedUids.size() + " root grants";
-        appsSummary.setText(summary + (showSystemApps ? "  ·  system apps shown" : ""));
+        String summary = getResources().getQuantityString(
+                R.plurals.root_app_count, visibleCount, visibleCount)
+                + "  ·  " + getResources().getQuantityString(
+                R.plurals.root_uid_count, uids.size(), uids.size())
+                + "  ·  " + getResources().getQuantityString(
+                R.plurals.root_grant_count, status.grantedUids.size(),
+                status.grantedUids.size());
+        appsSummary.setText(summary + (showSystemApps ? "  ·  System apps shown" : ""));
         for (Integer uid : uids) {
             List<InstalledApp> group = grouped.get(uid);
             if (group == null || group.isEmpty()) continue;
@@ -800,7 +809,7 @@ public final class MainActivity extends Activity {
             if (query.isEmpty()) {
                 renderEmptyState("No launchable apps found", showSystemApps
                         ? "No installed app is available in this profile." :
-                        "Open the list menu to include system apps.", null);
+                        "Open More to show system apps.", null);
             } else {
                 renderEmptyState("No apps match your search",
                         "Try a different app name, package, or UID.",
@@ -887,8 +896,8 @@ public final class MainActivity extends Activity {
 
         boolean granted = status.grantedUids.contains(uid);
         Button action = actionButton(granted ? "Revoke" : "Grant", granted);
-        action.setContentDescription((granted ? "Revoke root from UID " :
-                "Grant root to UID ") + uid);
+        action.setContentDescription((granted ? "Revoke root access from UID " :
+                "Grant root access to UID ") + uid);
         action.setEnabled(!busy && status.daemonAvailable);
         action.setOnClickListener(view -> updateUidGrant(uid, !granted));
         LinearLayout.LayoutParams actionParams = buttonParams();

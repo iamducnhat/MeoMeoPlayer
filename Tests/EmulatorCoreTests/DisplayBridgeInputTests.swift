@@ -101,4 +101,93 @@ final class DisplayBridgeInputTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual((try String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline).count), 7)
     }
+
+    @MainActor
+    func testUnicodeInputPreservesNFCNFDAndCJKAcrossObservationAndWireJSON() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-unicode-input-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = directory.appendingPathComponent("fixture.py")
+        let log = directory.appendingPathComponent("input.jsonl")
+        try #"""
+        import json, os, sys
+        path = os.environ["ORBIT_INPUT_LOG"]
+        for line in sys.stdin:
+            with open(path, "a", encoding="utf-8") as output:
+                output.write(line)
+                output.flush()
+            try:
+                if json.loads(line).get("type") == "stop":
+                    break
+            except json.JSONDecodeError:
+                pass
+        """#.write(to: script, atomically: true, encoding: .utf8)
+
+        let oldLog = ProcessInfo.processInfo.environment["ORBIT_INPUT_LOG"]
+        setenv("ORBIT_INPUT_LOG", log.path, 1)
+        defer {
+            if let oldLog { setenv("ORBIT_INPUT_LOG", oldLog, 1) } else { unsetenv("ORBIT_INPUT_LOG") }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let bridge = DisplayBridge()
+        defer { bridge.stop() }
+        let runtimePython = try materializedFixturePython()
+        var observations: [InputObservation] = []
+        bridge.inputObserver = { observations.append($0) }
+        try await bridge.start(
+            grpcPort: 12345,
+            tokenFile: nil,
+            discoveryDirectory: nil,
+            preferMMap: false,
+            runtimeBridgeScript: script,
+            runtimePython: runtimePython
+        )
+
+        // Keep an ASCII control in the same transaction so the Unicode case
+        // cannot accidentally pass by changing the ordinary text route.
+        let ascii = "ascii-control"
+        let unicode = "NFC: Chào | NFD: Cha\u{0300}o | CJK: 你好"
+        XCTAssertTrue(unicode.unicodeScalars.contains { $0.value == 0x0300 })
+        XCTAssertTrue(unicode.contains("你好"))
+        bridge.text(ascii)
+        bridge.text(unicode)
+
+        let deadline = Date().addingTimeInterval(3)
+        while observations.count < 2 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let observedTexts = observations.compactMap { observation -> String? in
+            if case .text(let value) = observation.payload { return value }
+            return nil
+        }
+        XCTAssertEqual(observedTexts, [ascii, unicode])
+        guard observedTexts.count == 2 else {
+            return XCTFail("Expected ASCII and Unicode text observations")
+        }
+        XCTAssertEqual(Array(observedTexts[1].utf8), Array(unicode.utf8))
+        XCTAssertEqual(Array(observedTexts[1].unicodeScalars), Array(unicode.unicodeScalars))
+
+        let wireDeadline = Date().addingTimeInterval(3)
+        while Date() < wireDeadline {
+            let lineCount = (try? String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline).count) ?? 0
+            if lineCount >= 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let lines = try String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline)
+        let wireObjects = lines.compactMap { line -> [String: Any]? in
+            guard let data = line.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data),
+                  let dictionary = object as? [String: Any]
+            else { return nil }
+            return dictionary
+        }
+        let wireTexts = wireObjects.compactMap { $0["text"] as? String }
+        XCTAssertEqual(wireTexts, [ascii, unicode])
+        guard wireTexts.count == 2 else {
+            return XCTFail("Expected ASCII and Unicode text commands on the wire")
+        }
+        XCTAssertEqual(Array(wireTexts[1].utf8), Array(unicode.utf8))
+        XCTAssertEqual(Array(wireTexts[1].unicodeScalars), Array(unicode.unicodeScalars))
+    }
 }

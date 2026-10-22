@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         content.setPadding(horizontal, vertical, horizontal, 0);
 
         TextView explanation = label(
-                "Choose which apps appear on Home.", 14,
+                "Choose which apps appear on your Home screen.", 14,
                 Color.argb(205, 255, 255, 255));
         explanation.setIncludeFontPadding(false);
         explanation.setPadding(0, 0, 0, dp(12));
@@ -1787,7 +1787,7 @@ public final class MainActivity extends Activity {
         systemApps.setText("Show system apps");
         systemApps.setTextSize(15);
         systemApps.setChecked(showAllApps);
-        systemApps.setContentDescription("Show system and user apps");
+        systemApps.setContentDescription("Show system apps in the launcher");
         systemApps.setOnCheckedChangeListener((buttonView, checked) -> {
             showAllApps = checked;
             if (preferences != null) {

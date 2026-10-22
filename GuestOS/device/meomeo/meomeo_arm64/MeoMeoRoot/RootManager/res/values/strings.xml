@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="root_app_count">
+        <item quantity="one">%d app</item>
+        <item quantity="other">%d apps</item>
+    </plurals>
+    <plurals name="root_uid_count">
+        <item quantity="one">%d UID</item>
+        <item quantity="other">%d UIDs</item>
+    </plurals>
+    <plurals name="root_grant_count">
+        <item quantity="one">%d root grant</item>
+        <item quantity="other">%d root grants</item>
+    </plurals>
+</resources>

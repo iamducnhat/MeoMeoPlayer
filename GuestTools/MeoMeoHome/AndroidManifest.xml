@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.meomeoplayer.home"
-    android:versionCode="2026102202"
-    android:versionName="0.9.3">
+    android:versionCode="2026102208"
+    android:versionName="0.9.4">
 
     <!-- MeoMeoHome is platform-signed in the managed guest. Android 16
          protects WallpaperManager#getDrawable behind this signature-level

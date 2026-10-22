@@ -36,7 +36,7 @@ struct OrbitApp: App {
             .commands { OrbitCommands(model: model) }
         WindowGroup("Device Settings", id: "device-settings", for: UUID.self) { $id in
             if let id, let device = model.device(id) {
-                DeviceSettingsView(device: device, phase: model.phase(id), observation: model.observations[id], catalog: model.catalog, save: model.saveDevice)
+                DeviceSettingsView(device: device, phase: model.phase(id), observation: model.observations[id], catalog: model.catalog, storeBaseURL: model.store.baseURL, save: model.saveDevice)
                     .environmentObject(model).preferredColorScheme(colorScheme).focusedSceneValue(\.orbitDeviceID, id)
             } else { EmptyState(symbol: "iphone", title: "Device unavailable", message: "This device was removed from your library.") }
         }.defaultSize(width: 880, height: 700).windowToolbarStyle(.unifiedCompact)

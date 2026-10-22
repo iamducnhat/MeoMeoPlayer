@@ -166,8 +166,8 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
         "package": "dev.meomeoplayer.home",
-        "version_code": "2026102202",
-        "version_name": "0.9.3",
+        "version_code": "2026102208",
+        "version_name": "0.9.4",
         "activity": "dev.meomeoplayer.home.MainActivity",
         "resources": (
             "drawable/meomeo_root",
@@ -197,8 +197,8 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "root": {
         "apk_name": "MeoMeoRoot.apk",
         "package": "dev.meomeoplayer.root",
-        "version_code": "2026102206",
-        "version_name": "0.5.7",
+        "version_code": "2026102207",
+        "version_name": "0.5.8",
         # The launcher icon is an adaptive Phosphor shield-check asset.  The
         # dialog backgrounds and styles also compile into the resource table,
         # but they intentionally do not form part of this ZIP-payload contract:
