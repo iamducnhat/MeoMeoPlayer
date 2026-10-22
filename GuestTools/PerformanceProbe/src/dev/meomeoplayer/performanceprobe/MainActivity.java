@@ -748,6 +748,13 @@ public final class MainActivity extends Activity {
             metrics.setGlInfo(renderer, version, vendor, extensions,
                     extensions.contains("EXT_disjoint_timer_query")
                             || extensions.contains("EXT_disjoint_timer_query_webgl2"));
+            try {
+                metrics.setGlCapabilities(GlesCapabilitySnapshot.capture(extensions));
+            } catch (Throwable error) {
+                // Capability reporting is observational. A driver-side query failure must not
+                // prevent the existing workload from starting or change its feature path.
+                metrics.setGlCapabilities(GlesCapabilitySnapshot.failure(error));
+            }
             program = buildProgram();
             if (program != 0) {
                 positionLocation = GLES30.glGetAttribLocation(program, "aPosition");
@@ -900,6 +907,310 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Bounded GLES3 capability observations captured while the renderer context is current.
+     *
+     * A failed or invalid query is represented by null in JSON and an explicit error entry. A
+     * zero value is never used as a missing-value sentinel for the positive GLES limits below.
+     * This class only observes the existing context; it does not enable extensions or change
+     * feature selection.
+     */
+    private static final class GlesCapabilitySnapshot {
+        private static final int MAX_QUERY_ERRORS = 64;
+        private static final int MAX_EXTENSION_NAMES = 512;
+
+        final Integer maxTextureSize;
+        final Integer maxCubeMapTextureSize;
+        final Integer maxRenderbufferSize;
+        final Integer maxVertexAttribs;
+        final Integer maxCombinedTextureImageUnits;
+        final Integer maxVertexUniformComponents;
+        final Integer maxFragmentUniformComponents;
+        final Integer maxDrawBuffers;
+        final Integer maxColorAttachments;
+        final Integer maxViewportWidth;
+        final Integer maxViewportHeight;
+        final Integer numExtensions;
+        final List<String> queryErrors;
+        final boolean extensionEnumerationAttempted;
+        final boolean extensionEnumerationTruncated;
+        final List<String> enumeratedExtensions;
+        final List<String> extensionEnumerationErrors;
+
+        private GlesCapabilitySnapshot(Integer maxTextureSize, Integer maxCubeMapTextureSize,
+                Integer maxRenderbufferSize, Integer maxVertexAttribs,
+                Integer maxCombinedTextureImageUnits, Integer maxVertexUniformComponents,
+                Integer maxFragmentUniformComponents, Integer maxDrawBuffers,
+                Integer maxColorAttachments, Integer maxViewportWidth, Integer maxViewportHeight,
+                Integer numExtensions, List<String> queryErrors,
+                boolean extensionEnumerationAttempted, boolean extensionEnumerationTruncated,
+                List<String> enumeratedExtensions, List<String> extensionEnumerationErrors) {
+            this.maxTextureSize = maxTextureSize;
+            this.maxCubeMapTextureSize = maxCubeMapTextureSize;
+            this.maxRenderbufferSize = maxRenderbufferSize;
+            this.maxVertexAttribs = maxVertexAttribs;
+            this.maxCombinedTextureImageUnits = maxCombinedTextureImageUnits;
+            this.maxVertexUniformComponents = maxVertexUniformComponents;
+            this.maxFragmentUniformComponents = maxFragmentUniformComponents;
+            this.maxDrawBuffers = maxDrawBuffers;
+            this.maxColorAttachments = maxColorAttachments;
+            this.maxViewportWidth = maxViewportWidth;
+            this.maxViewportHeight = maxViewportHeight;
+            this.numExtensions = numExtensions;
+            this.queryErrors = Collections.unmodifiableList(new ArrayList<>(queryErrors));
+            this.extensionEnumerationAttempted = extensionEnumerationAttempted;
+            this.extensionEnumerationTruncated = extensionEnumerationTruncated;
+            this.enumeratedExtensions = Collections.unmodifiableList(
+                    new ArrayList<>(enumeratedExtensions));
+            this.extensionEnumerationErrors = Collections.unmodifiableList(
+                    new ArrayList<>(extensionEnumerationErrors));
+        }
+
+        static GlesCapabilitySnapshot failure(Throwable error) {
+            List<String> errors = new ArrayList<>();
+            String detail = error == null ? "unknown capability query failure"
+                    : error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+            appendError(errors, "capability_capture: " + detail);
+            return new GlesCapabilitySnapshot(null, null, null, null, null, null, null, null,
+                    null, null, null, null, errors, false, false,
+                    Collections.<String>emptyList(), Collections.<String>emptyList());
+        }
+
+        static GlesCapabilitySnapshot capture(String rawExtensions) {
+            List<String> queryErrors = new ArrayList<>();
+            List<String> extensionErrors = new ArrayList<>();
+            drainPendingErrors(queryErrors);
+
+            Integer maxTextureSize = queryPositiveInteger("max_texture_size",
+                    GLES30.GL_MAX_TEXTURE_SIZE, queryErrors);
+            Integer maxCubeMapTextureSize = queryPositiveInteger("max_cube_map_texture_size",
+                    GLES30.GL_MAX_CUBE_MAP_TEXTURE_SIZE, queryErrors);
+            Integer maxRenderbufferSize = queryPositiveInteger("max_renderbuffer_size",
+                    GLES30.GL_MAX_RENDERBUFFER_SIZE, queryErrors);
+            Integer maxVertexAttribs = queryPositiveInteger("max_vertex_attribs",
+                    GLES30.GL_MAX_VERTEX_ATTRIBS, queryErrors);
+            Integer maxCombinedTextureImageUnits = queryPositiveInteger(
+                    "max_combined_texture_image_units", GLES30.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
+                    queryErrors);
+            Integer maxVertexUniformComponents = queryPositiveInteger(
+                    "max_vertex_uniform_components", GLES30.GL_MAX_VERTEX_UNIFORM_COMPONENTS,
+                    queryErrors);
+            Integer maxFragmentUniformComponents = queryPositiveInteger(
+                    "max_fragment_uniform_components", GLES30.GL_MAX_FRAGMENT_UNIFORM_COMPONENTS,
+                    queryErrors);
+            Integer maxDrawBuffers = queryPositiveInteger("max_draw_buffers",
+                    GLES30.GL_MAX_DRAW_BUFFERS, queryErrors);
+            Integer maxColorAttachments = queryPositiveInteger("max_color_attachments",
+                    GLES30.GL_MAX_COLOR_ATTACHMENTS, queryErrors);
+            int[] viewportDims = new int[2];
+            Integer maxViewportWidth = queryViewportDimension("max_viewport_dims[0]", viewportDims,
+                    0, queryErrors);
+            Integer maxViewportHeight = queryViewportDimension("max_viewport_dims[1]", viewportDims,
+                    1, queryErrors);
+            Integer numExtensions = queryNonNegativeInteger("num_extensions",
+                    GLES30.GL_NUM_EXTENSIONS, queryErrors);
+
+            boolean enumerate = extensionStringIsAmbiguous(rawExtensions);
+            boolean truncated = false;
+            List<String> enumerated = new ArrayList<>();
+            if (enumerate) {
+                if (numExtensions == null) {
+                    appendError(extensionErrors,
+                            "glGetStringi: GL_NUM_EXTENSIONS is unavailable");
+                } else {
+                    truncated = numExtensions > MAX_EXTENSION_NAMES;
+                    int count = Math.min(numExtensions, MAX_EXTENSION_NAMES);
+                    for (int index = 0; index < count; index++) {
+                        String extension = GLES30.glGetStringi(GLES30.GL_EXTENSIONS, index);
+                        int error = GLES30.glGetError();
+                        if (error != GLES30.GL_NO_ERROR) {
+                            appendError(extensionErrors, "glGetStringi[" + index + "]: "
+                                    + formatGlError(error));
+                            continue;
+                        }
+                        if (extension == null || extension.isEmpty()) {
+                            appendError(extensionErrors, "glGetStringi[" + index
+                                    + "]: returned an empty name");
+                            continue;
+                        }
+                        enumerated.add(extension);
+                    }
+                }
+            }
+
+            return new GlesCapabilitySnapshot(
+                    maxTextureSize, maxCubeMapTextureSize, maxRenderbufferSize, maxVertexAttribs,
+                    maxCombinedTextureImageUnits, maxVertexUniformComponents,
+                    maxFragmentUniformComponents, maxDrawBuffers, maxColorAttachments,
+                    maxViewportWidth, maxViewportHeight, numExtensions, queryErrors,
+                    enumerate, truncated, enumerated, extensionErrors);
+        }
+
+        private static boolean extensionStringIsAmbiguous(String extensions) {
+            if (extensions == null || extensions.trim().isEmpty()) return true;
+            String trimmed = extensions.trim();
+            if (!extensions.equals(trimmed)) return true;
+            for (int index = 0; index < extensions.length(); index++) {
+                char character = extensions.charAt(index);
+                if (character == '\n' || character == '\r' || character == '\t') return true;
+                if (character == ' ' && index + 1 < extensions.length()
+                        && extensions.charAt(index + 1) == ' ') return true;
+            }
+            return false;
+        }
+
+        private static Integer queryPositiveInteger(String name, int pname,
+                List<String> errors) {
+            Integer value = queryNonNegativeInteger(name, pname, errors);
+            if (value != null && value <= 0) {
+                appendError(errors, name + ": invalid non-positive value " + value);
+                return null;
+            }
+            return value;
+        }
+
+        private static Integer queryNonNegativeInteger(String name, int pname,
+                List<String> errors) {
+            int[] value = new int[1];
+            GLES30.glGetIntegerv(pname, value, 0);
+            int error = GLES30.glGetError();
+            if (error != GLES30.GL_NO_ERROR) {
+                appendError(errors, name + ": " + formatGlError(error));
+                return null;
+            }
+            if (value[0] < 0) {
+                appendError(errors, name + ": invalid negative value " + value[0]);
+                return null;
+            }
+            return value[0];
+        }
+
+        private static Integer queryViewportDimension(String name, int[] values, int index,
+                List<String> errors) {
+            if (index == 0) {
+                GLES30.glGetIntegerv(GLES30.GL_MAX_VIEWPORT_DIMS, values, 0);
+                int error = GLES30.glGetError();
+                if (error != GLES30.GL_NO_ERROR) {
+                    appendError(errors, "max_viewport_dims: " + formatGlError(error));
+                    return null;
+                }
+                if (values[0] <= 0 || values[1] <= 0) {
+                    appendError(errors, "max_viewport_dims: invalid value " + values[0] + "x"
+                            + values[1]);
+                    return null;
+                }
+            }
+            return values[index] > 0 ? values[index] : null;
+        }
+
+        private static void drainPendingErrors(List<String> errors) {
+            for (int count = 0; count < 8; count++) {
+                int error = GLES30.glGetError();
+                if (error == GLES30.GL_NO_ERROR) return;
+                appendError(errors, "before_limits: " + formatGlError(error));
+            }
+            appendError(errors, "before_limits: error drain capped");
+        }
+
+        private static void appendError(List<String> errors, String error) {
+            // Keep the cap inclusive of the marker entry itself.
+            if (errors.size() < MAX_QUERY_ERRORS - 1) {
+                errors.add(error);
+            } else if (errors.size() == MAX_QUERY_ERRORS - 1) {
+                errors.add("error list capped at " + MAX_QUERY_ERRORS + " entries");
+            }
+        }
+
+        private static String formatGlError(int error) {
+            return String.format(Locale.US, "0x%04x", error);
+        }
+
+        void appendJson(StringBuilder out) {
+            out.append('{');
+            fieldNullableInt(out, "max_texture_size", maxTextureSize).append(',');
+            fieldNullableInt(out, "max_cube_map_texture_size", maxCubeMapTextureSize).append(',');
+            fieldNullableInt(out, "max_renderbuffer_size", maxRenderbufferSize).append(',');
+            fieldNullableInt(out, "max_vertex_attribs", maxVertexAttribs).append(',');
+            fieldNullableInt(out, "max_combined_texture_image_units",
+                    maxCombinedTextureImageUnits).append(',');
+            fieldNullableInt(out, "max_vertex_uniform_components",
+                    maxVertexUniformComponents).append(',');
+            fieldNullableInt(out, "max_fragment_uniform_components",
+                    maxFragmentUniformComponents).append(',');
+            fieldNullableInt(out, "max_draw_buffers", maxDrawBuffers).append(',');
+            fieldNullableInt(out, "max_color_attachments", maxColorAttachments).append(',');
+            out.append("\"max_viewport_dims\":");
+            if (maxViewportWidth == null || maxViewportHeight == null) {
+                out.append("null");
+            } else {
+                out.append('[').append(maxViewportWidth).append(',').append(maxViewportHeight)
+                        .append(']');
+            }
+            out.append(',');
+            fieldNullableInt(out, "num_extensions", numExtensions).append(',');
+            out.append("\"query_errors\":[");
+            appendStringArray(out, queryErrors);
+            out.append(']');
+            out.append('}');
+        }
+
+        void appendExtensionEnumerationJson(StringBuilder out) {
+            out.append('{');
+            field(out, "attempted", extensionEnumerationAttempted).append(',');
+            field(out, "source", extensionEnumerationAttempted ? "glGetStringi" : "glGetString")
+                    .append(',');
+            field(out, "truncated", extensionEnumerationTruncated).append(',');
+            out.append("\"values\":[");
+            appendStringArray(out, enumeratedExtensions);
+            out.append("],\"errors\":[");
+            appendStringArray(out, extensionEnumerationErrors);
+            out.append(']');
+            out.append('}');
+        }
+
+        private static StringBuilder fieldNullableInt(StringBuilder out, String key, Integer value) {
+            out.append(quote(key)).append(':');
+            return value == null ? out.append("null") : out.append(value);
+        }
+
+        private static StringBuilder field(StringBuilder out, String key, String value) {
+            return out.append(quote(key)).append(':').append(quote(value));
+        }
+
+        private static StringBuilder field(StringBuilder out, String key, boolean value) {
+            return out.append(quote(key)).append(':').append(value);
+        }
+
+        private static void appendStringArray(StringBuilder out, List<String> values) {
+            for (int index = 0; index < values.size(); index++) {
+                if (index > 0) out.append(',');
+                out.append(quote(values.get(index)));
+            }
+        }
+
+        private static String quote(String value) {
+            if (value == null) return "null";
+            StringBuilder out = new StringBuilder(value.length() + 2).append('"');
+            for (int index = 0; index < value.length(); index++) {
+                char character = value.charAt(index);
+                switch (character) {
+                    case '\\': out.append("\\\\"); break;
+                    case '"': out.append("\\\""); break;
+                    case '\n': out.append("\\n"); break;
+                    case '\r': out.append("\\r"); break;
+                    case '\t': out.append("\\t"); break;
+                    default:
+                        if (character < 0x20) {
+                            out.append(String.format(Locale.US, "\\u%04x", (int) character));
+                        } else {
+                            out.append(character);
+                        }
+                }
+            }
+            return out.append('"').toString();
+        }
+    }
+
     private static final class MetricsCollector {
         private final Object lock = new Object();
         private final String runId;
@@ -960,6 +1271,7 @@ public final class MainActivity extends Activity {
         private String glVersion = "";
         private String glVendor = "";
         private String glExtensions = "";
+        private GlesCapabilitySnapshot glCapabilities;
         private boolean timerQueryExtension;
         private String eglChooserDiagnostics = "";
         private final boolean targetFpsProvided;
@@ -1302,6 +1614,12 @@ public final class MainActivity extends Activity {
             }
         }
 
+        void setGlCapabilities(GlesCapabilitySnapshot capabilities) {
+            synchronized (lock) {
+                glCapabilities = capabilities;
+            }
+        }
+
         void incrementGlError(int error) {
             synchronized (lock) {
                 glErrorCount++;
@@ -1362,7 +1680,8 @@ public final class MainActivity extends Activity {
                         eglRed, eglGreen, eglBlue, eglAlpha,
                         eglDepth, eglStencil, eglSamples, eglSampleBuffers,
                         eglRenderableType, eglSurfaceType, eglChooserDiagnostics, glErrorCount,
-                        glRenderer, glVersion, glVendor, glExtensions, timerQueryExtension,
+                        glRenderer, glVersion, glVendor, glExtensions, glCapabilities,
+                        timerQueryExtension,
                         finishEachFrame, targetFpsProvided, targetFps, frameRateRequestStatus,
                         frameRateRequestCalled, frameRateRequestSurfaceValid, frameRateRequestError,
                         targetFpsStrategy, targetFpsStrategyProvided, targetFpsStrategyError,
@@ -1599,6 +1918,20 @@ public final class MainActivity extends Activity {
             field(json, "vendor", s.glVendor).append(',');
             field(json, "version", s.glVersion).append(',');
             field(json, "extensions", s.glExtensions).append(',');
+            json.append("\"limits\":");
+            if (s.glCapabilities == null) {
+                json.append("null");
+            } else {
+                s.glCapabilities.appendJson(json);
+            }
+            json.append(',');
+            json.append("\"extension_enumeration\":");
+            if (s.glCapabilities == null) {
+                json.append("null");
+            } else {
+                s.glCapabilities.appendExtensionEnumerationJson(json);
+            }
+            json.append(',');
             field(json, "timer_query_extension_advertised", s.timerQueryExtension).append(',');
             field(json, "timer_query_samples_collected", false).append(',');
             field(json, "timer_query_note", "No timer-query sample is reported unless a supported Java GLES entry point is available; wall draw completion remains authoritative");
@@ -2019,6 +2352,7 @@ public final class MainActivity extends Activity {
             final String glVersion;
             final String glVendor;
             final String glExtensions;
+            final GlesCapabilitySnapshot glCapabilities;
             final boolean timerQueryExtension;
             final boolean targetFpsProvided;
             final int targetFps;
@@ -2059,7 +2393,8 @@ public final class MainActivity extends Activity {
                     int eglSampleBuffers, int eglRenderableType, int eglSurfaceType,
                     String eglChooserDiagnostics, int glErrorCount, String glRenderer,
                     String glVersion, String glVendor, String glExtensions,
-                    boolean timerQueryExtension, boolean finishEachFrame,
+                    GlesCapabilitySnapshot glCapabilities, boolean timerQueryExtension,
+                    boolean finishEachFrame,
                     boolean targetFpsProvided, int targetFps, String frameRateRequestStatus,
                     boolean frameRateRequestCalled, boolean frameRateRequestSurfaceValid,
                     String frameRateRequestError, String targetFpsStrategy,
@@ -2122,6 +2457,7 @@ public final class MainActivity extends Activity {
                 this.glVersion = glVersion;
                 this.glVendor = glVendor;
                 this.glExtensions = glExtensions;
+                this.glCapabilities = glCapabilities;
                 this.timerQueryExtension = timerQueryExtension;
                 this.targetFpsProvided = targetFpsProvided;
                 this.targetFps = targetFps;

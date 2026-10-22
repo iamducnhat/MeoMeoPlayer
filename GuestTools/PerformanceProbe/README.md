@@ -122,6 +122,28 @@ requested/observed EGL color/depth/sample attributes, and GL errors are saved.
 If an extension advertises a timer query it is recorded as advertised, but no
 timer-query sample is reported without a supported public Java GLES entry point.
 
+The same GPU result also records a bounded, read-only GLES 3 capability snapshot
+under `gl.limits`. It queries `GL_MAX_TEXTURE_SIZE`,
+`GL_MAX_CUBE_MAP_TEXTURE_SIZE`, `GL_MAX_RENDERBUFFER_SIZE`,
+`GL_MAX_VERTEX_ATTRIBS`, `GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS`,
+`GL_MAX_VERTEX_UNIFORM_COMPONENTS`, `GL_MAX_FRAGMENT_UNIFORM_COMPONENTS`,
+`GL_MAX_DRAW_BUFFERS`, `GL_MAX_COLOR_ATTACHMENTS`, `GL_MAX_VIEWPORT_DIMS`,
+and `GL_NUM_EXTENSIONS` while the probe's GLES context is current. The JSON
+uses `max_viewport_dims` as a two-element `[width,height]` value. A failed or
+invalid query is `null` and is described in `gl.limits.query_errors`; zero is
+never used as a missing-value sentinel. This keeps capability comparisons
+honest when a driver rejects a query.
+
+`gl.extension_enumeration` records the extension enumeration method and errors.
+A well-formed non-empty `GL_EXTENSIONS` string remains under the existing
+`gl.extensions` key. If that string is empty, padded, contains control
+characters, or has ambiguous whitespace, the probe attempts the bounded GLES 3
+`glGetStringi(GL_EXTENSIONS, index)` path using `GL_NUM_EXTENSIONS`. It records
+at most 512 names and sets `truncated` when the reported count is larger. The
+observation does not enable extensions, alter feature selection, or claim
+hardware emulation; scroll runs and non-GPU results keep the new objects `null`
+because no GLES context is created.
+
 After the ALU, the shader writes validation markers. In screenshot coordinates
 with `(0,0)` at the top left, the 24-bit big-endian frame counter occupies the
 top 32 pixels, with one 16-pixel-wide bit cell centered at
