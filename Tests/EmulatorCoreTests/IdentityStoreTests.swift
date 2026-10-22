@@ -253,6 +253,49 @@ final class IdentityStoreTests: XCTestCase {
         )
     }
 
+    func testDisplayRangeErrorsUseReadableLabelsAndPreserveBounds() {
+        var width = DeviceConfiguration()
+        width.displayWidth = 200
+        XCTAssertEqual(
+            width.validationErrors().first?.localizedDescription,
+            "Display width must be between 320 and 7680 pixels. The current value is 200."
+        )
+
+        var height = DeviceConfiguration()
+        height.displayHeight = 100
+        XCTAssertEqual(
+            height.validationErrors().first?.localizedDescription,
+            "Display height must be between 240 and 4320 pixels. The current value is 100."
+        )
+
+        var dpi = DeviceConfiguration()
+        dpi.displayDPI = 32
+        XCTAssertEqual(
+            dpi.validationErrors().first?.localizedDescription,
+            "Display DPI must be between 72 and 640. The current value is 32."
+        )
+
+        var fontScale = DeviceConfiguration()
+        fontScale.fontScale = 2.01
+        XCTAssertEqual(
+            fontScale.validationErrors().first?.localizedDescription,
+            "Font scale must be between 0.85 and 2.0. The current value is 2.01."
+        )
+    }
+
+    func testStoppedChangeErrorUsesReadableDisplayLabels() throws {
+        var changed = DeviceConfiguration()
+        changed.displayWidth = 1_280
+        changed.fontScale = 1.5
+
+        XCTAssertThrowsError(try changed.validateChange(from: DeviceConfiguration(), phase: .running)) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Changing display width, font scale requires a stopped device; current phase is running."
+            )
+        }
+    }
+
     func testLogicalWorkspacePolicyPreservesSupportedDensityEnvelope() throws {
         let supported: [(width: Int, height: Int, dpi: Int)] = [
             (320, 240, 72),       // Low physical resolution, large logical workspace.

@@ -281,6 +281,18 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
                     return "Android supports at most \(DeviceConfiguration.memoryMBRange.upperBound) MB of memory. The current setting is \(value) MB; choose \(DeviceConfiguration.memoryMBRange.upperBound) MB or less, then try again."
                 }
             }
+            switch field {
+            case .displayWidth:
+                return "Display width must be between \(DeviceConfiguration.displayWidthRange.lowerBound) and \(DeviceConfiguration.displayWidthRange.upperBound) pixels. The current value is \(value)."
+            case .displayHeight:
+                return "Display height must be between \(DeviceConfiguration.displayHeightRange.lowerBound) and \(DeviceConfiguration.displayHeightRange.upperBound) pixels. The current value is \(value)."
+            case .displayDPI:
+                return "Display DPI must be between \(DeviceConfiguration.displayDPIRange.lowerBound) and \(DeviceConfiguration.displayDPIRange.upperBound). The current value is \(value)."
+            case .fontScale:
+                return "Font scale must be between \(DeviceConfiguration.fontScaleRange.lowerBound) and \(DeviceConfiguration.fontScaleRange.upperBound). The current value is \(value)."
+            default:
+                break
+            }
             return "Invalid \(field.rawValue)=\(value); allowed \(allowed)."
         case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP):
             let width = String(format: "%.1f", widthDP)
@@ -295,8 +307,20 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
                 return "Keyboard mapping row \(row) duplicates row \(ofRow) when keys are matched case-insensitively. Choose a different character."
             }
         case let .requiresStopped(fields, phase):
-            let names = fields.map(\.rawValue).joined(separator: ", ")
+            let names = fields.map(\.userFacingName).joined(separator: ", ")
             return "Changing \(names) requires a stopped device; current phase is \(phase.rawValue)."
+        }
+    }
+}
+
+private extension DeviceConfigurationField {
+    var userFacingName: String {
+        switch self {
+        case .displayWidth: return "display width"
+        case .displayHeight: return "display height"
+        case .displayDPI: return "display DPI"
+        case .fontScale: return "font scale"
+        default: return rawValue
         }
     }
 }
