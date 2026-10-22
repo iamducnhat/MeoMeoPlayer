@@ -1,0 +1,280 @@
+{
+  "schema": "meomeoplayer.gpu0036.magenta-runtime-verdict.v1",
+  "created_at_utc": "2026-10-22T12:43:15.501553+00:00",
+  "scope": "Read-only analysis of the completed Host014 GPU0036 retry. This file records observed evidence and limitations; it does not modify source, package, fixture, VM, ADB state, or canonical runtime.",
+  "candidate": {
+    "release_id": "meomeo-final44-gpu0036-angle-metal-final-magenta-diagnostic-candidate-20261022",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022",
+    "build_receipt_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build/new0036-angle-metal-final-magenta-diagnostic-build-receipt.json",
+    "build_receipt_sha256": "b845b65a55572c4739343250ea79098f43f46989a9cda5e11c6f0d6debf017f0",
+    "signed_angle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+    "signed_angle_sha256": "4d3ff1a24205fd6c5ab42bf63cb505ebf709030f90370fbf9b96efc3462daa68",
+    "package_angle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "package_angle_sha256": "4d3ff1a24205fd6c5ab42bf63cb505ebf709030f90370fbf9b96efc3462daa68",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "package_manifest_sha256": "4a99b70131a6ce0d4114dbb24dedb6c818957e2ad717ec40c1705bb78d64ecef",
+    "diagnostic_guard": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA=1",
+    "default_enabled": false,
+    "source_contract": {
+      "stage": "fragment",
+      "required_coordinate_marker": "_uvTransformedCoords_3_S0",
+      "required_assignment": "ANGLE_fragmentOut._usk_FragColor = _uoutput_S1;",
+      "replacement": "ANGLE_fragmentOut._usk_FragColor = metal::float4(1.0f, 0.0f, 1.0f, 1.0f);",
+      "required_assignment_count": 1,
+      "other_shaders_changed": false,
+      "geometry_unchanged": true,
+      "vertex_unchanged": true,
+      "coverage_disable": false,
+      "encoder_restart": false,
+      "production_cpu_copy": false,
+      "software_rendering_fallback": false,
+      "replacement_stage_scope": "The guarded replacement is applied to a matching fragment source before the Metal library compilation call; the runtime evidence below does not prove the modified source was the source used by the final compiled pipeline."
+    }
+  },
+  "fixture_and_lifecycle": {
+    "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022",
+    "display_name": "MeoMeo Shader QA 36",
+    "instance_id": "F249378F-0B27-4391-B7C8-28A9CC2AC482",
+    "bundle_id": "dev.meomeoplayer.instance.f249378f0b274391b7c828a9cc2ac482",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/Instances/f249378f-0b27-4391-b7c8-28a9cc2ac482/MeoMeo Android Device.app",
+    "graphics_requested": "host",
+    "root_enabled": true,
+    "engine_pid": 99689,
+    "clean_stop": {
+      "verdict_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/parent-clean-stop-verdict.json",
+      "verdict_sha256": "cf2d3152616f3e555e9247a6fa3672c2466b26ff327bc9a91af8d919aa1389ff",
+      "engine_absent": true,
+      "session_removed": true,
+      "stop_observed_at_utc": "2026-10-22T12:39:05.432768+00:00",
+      "canonical_sha256_at_stop": "648de37c49a177737d2e20dc8fc0d44f7c2f0ee66aa0c1fc7f92476f6f5d4a20",
+      "canonical_scope": "Canonical D53 became active outside this owned QA test. This verdict makes no equality claim with an older stopped-store hash and records no canonical mutation command."
+    }
+  },
+  "runtime_rendering_observation": {
+    "host_gpu_required": true,
+    "software_rendering_requested": false,
+    "observed_renderer_line": "Android Emulator OpenGL ES Translator (ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Version 27.0 (Build 26A428)))",
+    "observed_gles_version": "OpenGL ES 3.0 (ANGLE 2.1.1 git hash: 901e32aa9923)",
+    "emulator_graphics_backend_line": "Graphics backend: gfxstream",
+    "guest_modes": [
+      "vulkan_mode_selected:host",
+      "gles_mode_selected:host"
+    ],
+    "guest_surfaceflinger_note": "The captured pid log also reports RenderEngine with SkiaGL Backend (Ganesh); this is recorded as a guest RenderEngine label and is not treated as evidence of a software fallback or as proof that the final fragment rewrite reached a Metal pipeline."
+  },
+  "test": {
+    "filter": "HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase",
+    "native_binary_sha256": "f456ba5be16f50228f64467615ef7547c2a763ac8386ee6caf1cc2049706dfb9",
+    "engine_log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/Runtime/instances/F249378F-0B27-4391-B7C8-28A9CC2AC482/runtime/emulator.log",
+    "engine_log_offset": 36914,
+    "test_pid": "3428",
+    "exit_code": 1,
+    "tests": 1,
+    "failures": 1,
+    "disabled": 0,
+    "errors": 0,
+    "elapsed_seconds_xml": 0.32,
+    "elapsed_ms_stdout": 320,
+    "xml_pull_exit_code": 0,
+    "probe_pid_still_present": false,
+    "guest_probe_removed": true,
+    "binding_stable": true,
+    "correctness_pass": false,
+    "failure_observed": "radius=51 algorithm=Kawase did not mix the red/green edge; left=255,0,0 right=0,255,0"
+  },
+  "pixel_discriminator": {
+    "left_rgb": [
+      255,
+      0,
+      0
+    ],
+    "right_rgb": [
+      0,
+      255,
+      0
+    ],
+    "uniform_magenta_observed": false,
+    "expected_diagnostic_interpretation": "An opaque-magenta fragment replacement would be a useful discriminator only if the matching rewritten source were compiled and executed by the final draw. No uniform magenta final pixels were observed.",
+    "result": "The rewrite-input event was observed, but this run does not establish that the rewritten fragment source reached the compiled pipeline or final pixels."
+  },
+  "magenta_replacement_events": [
+    {
+      "source_hash": "0x97b79cd56feee1e5",
+      "source_length_bytes": 4169,
+      "marker": "_uvTransformedCoords_3_S0",
+      "assignment_count": 1,
+      "stage": "fragment",
+      "event": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA event=exact_replacement"
+    },
+    {
+      "source_hash": "0x8eee0ecdd0b0f8ad",
+      "source_length_bytes": 4218,
+      "marker": "_uvTransformedCoords_3_S0",
+      "assignment_count": 1,
+      "stage": "fragment",
+      "event": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA event=exact_replacement",
+      "known_final_fragment_source": true
+    }
+  ],
+  "final_draw_native_state": {
+    "program": "0x751e896800",
+    "first": 0,
+    "count": 6,
+    "mode": 4,
+    "index_type": 2,
+    "instances": 0,
+    "viewport": [
+      0,
+      0,
+      160,
+      90
+    ],
+    "scissor_valid": true,
+    "scissor": [
+      0,
+      0,
+      160,
+      90
+    ],
+    "pipeline_set": true,
+    "rasterization_type": 1,
+    "emulate_coverage_mask": 0,
+    "output_sample_count": 1,
+    "alpha_to_coverage": 0,
+    "output_format": "0x46",
+    "output_write_mask": "0xf",
+    "output_blend": 0,
+    "depth_stencil": "0x75192a5590",
+    "source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/magenta-state-lines.txt",
+    "final_draw_checkpoint": "first=0 count=6 mode=4 index_type=2 indices=0x123fc0060 viewport=0,0,160,90"
+  },
+  "raw_driver_payload": {
+    "source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/engine-test-window.log",
+    "inline_fragment_payload_size_bytes": 112,
+    "coverage_mask_offset_bytes": 108,
+    "coverage_mask_value": 1,
+    "negFlipXY_y": -1,
+    "interpretation": "Read-only payload/state observation. It does not prove a compiled shader consumed the rewritten source."
+  },
+  "generated_index_observation": {
+    "provoking_indices": [
+      23,
+      21,
+      22,
+      24,
+      23,
+      22
+    ],
+    "first": 21,
+    "original_count": 4,
+    "original_mode": 5,
+    "rewritten_mode": 4,
+    "converted_type": 2,
+    "output_count": 6,
+    "output_offset": 96,
+    "interpretation": "Existing mapped generated-index bytes were observed; no additional pixel readback or new GPU synchronization was introduced."
+  },
+  "shader_identity_and_diff": {
+    "final_original_fragment_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/final-original-fragment.metal",
+    "final_original_fragment_sha256": "526d51d81eace4d3d1f2a871ffeda49f38e80d1c3441e6170adcbe1739b74790",
+    "final_original_fragment_size_bytes": 4218,
+    "final_original_vertex_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/final-original-vertex.metal",
+    "final_original_vertex_sha256": "71d72b9e560af8667f9fa53ad7dae869b37821c3ca954748025652f8e9ea4b34",
+    "final_original_vertex_size_bytes": 7190,
+    "diff_from_gpu0035_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/original-fragment-diff-from0035.txt",
+    "diff_from_gpu0035_sha256": "ddb2626ea23f2f743542a83828e7748fff62fcb97beecdfc723f89c570b87508",
+    "diff_semantic_conclusion": "Only ANGLE struct declaration order changed in the extracted pre-override fragment; no semantic assignment or shader logic change was observed.",
+    "msl_diagnostic_dump_scope": "The MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC fragment dump is the pre-override/original source. Its hash and text therefore cannot prove that the modified source was compiled or used."
+  },
+  "previous_startup_attempt": {
+    "classification": "startup_storage_failure_before_native_test",
+    "clarification_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator/startup-failure-clarification.json",
+    "clarification_sha256": "a28bd5d3e9aa1bf850603e77ba67d4783c1079012a3637b58e1262fcf0d11ca9",
+    "preserved_log_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator/emulator-startup.log",
+    "preserved_log_sha256": "9f18a43973c5e56c3892dad93c65970c3bb907b89e6931fd15015fe68f3348ea",
+    "screenshot_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-startup-disk-failure.jpeg",
+    "screenshot_sha256": "b89de20723379bce708735b63e26ae2dc186b3e58d072b256c396b4e5a05f438",
+    "native_test_ran": false,
+    "correctness_result_available": false,
+    "available_mb": 5466.54,
+    "required_mb": 7372.8,
+    "interpretation": "This was a separate startup disk gate and is not merged with the completed retry result."
+  },
+  "evidence_files": [
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/binding-after.json",
+      "size_bytes": 1292,
+      "sha256": "ed9c7a0aea78e0f4d0d50d98775283b01deb2fafe359ddd7fcd37ead2df0c643"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/binding-before.json",
+      "size_bytes": 1292,
+      "sha256": "853da0ff239ccc8dd5a5d96890222490f4a4aad9445742d576eadc4382ee40f5"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/binding-verdict.json",
+      "size_bytes": 992,
+      "sha256": "79ec74e3c206271429603862bf8d97cb44afe0b0fd563622c109d50702b3681b"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/engine-test-window.log",
+      "size_bytes": 65484,
+      "sha256": "a5f57a35290dd026632e5b095d0223909c8c662e99b6b83aa4080c36ef91e896"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/final-original-fragment.metal",
+      "size_bytes": 4218,
+      "sha256": "526d51d81eace4d3d1f2a871ffeda49f38e80d1c3441e6170adcbe1739b74790"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/final-original-vertex.metal",
+      "size_bytes": 7190,
+      "sha256": "71d72b9e560af8667f9fa53ad7dae869b37821c3ca954748025652f8e9ea4b34"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/magenta-state-lines.txt",
+      "size_bytes": 2096,
+      "sha256": "b2c0e487c57164caafdb2f0500a6f1c3fd18d61ad32ce3b25f330d8860a2c349"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/original-fragment-diff-from0035.txt",
+      "size_bytes": 772,
+      "sha256": "ddb2626ea23f2f743542a83828e7748fff62fcb97beecdfc723f89c570b87508"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/parent-clean-stop-verdict.json",
+      "size_bytes": 479,
+      "sha256": "cf2d3152616f3e555e9247a6fa3672c2466b26ff327bc9a91af8d919aa1389ff"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/pid-logcat.txt",
+      "size_bytes": 3836,
+      "sha256": "e15eb1d8fcfb046924547ea8d657a5ec602a69ac3f11dd1829a3dd34ae0e0e1a"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/result.xml",
+      "size_bytes": 1152,
+      "sha256": "11d163e58f33afa6ce35fb63208168c326ea80a96b8cdeea81b684617a7f3cf1"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/stdout.txt",
+      "size_bytes": 1539,
+      "sha256": "ff5761badd36d2906725f4a629de79d52c59f012df1bb6b94cb3d1f58c3f0d50"
+    },
+    {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/parent-radius51-final-magenta-discriminator-retry/xml-pull.txt",
+      "size_bytes": 136,
+      "sha256": "e1ba49376264edc094d13d2ca655af396368d5c1d0a0cc2a5fe0f57d5e03eeac"
+    }
+  ],
+  "verdict": "MAGENTA_REWRITE_INPUT_MATCHED_BUT_FINAL_PIXEL_DISCRIMINATOR_FAILED",
+  "conclusion": "GPU0036 successfully demonstrated two exact guarded fragment-source replacement requests, including the known 4218-byte final fragment identity, while the Host GPU/ANGLE Metal runtime completed the bounded native test. The final red/green edge remained unmixed and no magenta pixels appeared; the test failed. This is diagnostic evidence only and is not a GPU repair or proof of compiled rewritten-fragment execution.",
+  "limitations": [
+    "One bounded native test ran; this is not a long-duration stability or FPS result.",
+    "The magenta event records replacement input, not the source identity of the compiled Metal library.",
+    "The final diagnostic MSL dump is explicitly pre-override/original text.",
+    "No production target was installed or mutated.",
+    "The canonical D53 hash belongs to a canonical state that became active outside this owned QA run; no old-hash equality claim is made."
+  ]
+}
