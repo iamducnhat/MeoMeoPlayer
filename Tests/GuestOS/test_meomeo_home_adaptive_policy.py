@@ -112,8 +112,24 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.6"', self.manifest)
-        self.assertIn('android:versionCode="2026102210"', self.manifest)
+        self.assertIn('android:versionName="0.9.7"', self.manifest)
+        self.assertIn('android:versionCode="2026102211"', self.manifest)
+
+    def test_home_navigation_intent_and_back_keep_home_task_root(self) -> None:
+        self.assertIn("protected void onNewIntent(Intent intent)", self.source)
+        self.assertIn("Intent.ACTION_MAIN.equals(intent.getAction())", self.source)
+        self.assertIn("intent.hasCategory(Intent.CATEGORY_HOME)", self.source)
+        self.assertIn("resetHomeSurfaceForNavigation()", self.source)
+        self.assertIn("OnBackInvokedDispatcher.PRIORITY_DEFAULT", self.source)
+        self.assertIn(
+            "getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback",
+            self.source,
+        )
+        self.assertIn("public void onBackPressed()", self.source)
+        self.assertIn("if (imeIsVisible())", self.source)
+        self.assertIn("closeSearchOverlay();", self.source)
+        self.assertIn("// HOME is the root surface for this task.", self.source)
+        self.assertIn("return true;", self.source)
 
 
 if __name__ == "__main__":

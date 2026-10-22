@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.6, version code
-2026102210. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.7, version code
+2026102211. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
 the tile, the first-row rhythm uses a 12dp top inset, and the Home-only dock
@@ -75,3 +75,11 @@ adaptation for the available viewport, not a forced density or font-scale
 change. Production installation still requires the platform certificate
 belonging to the managed Android image; the local build script defaults to a
 developer signature when no platform key is supplied.
+
+Home navigation follows the platform task model. A new `MAIN` + `HOME` intent
+closes the transient app drawer, dismisses its IME, clears the transient query,
+and returns the Home surface to its first position. Back dismisses the IME
+first, then closes the drawer; Back at the Home root is consumed so the Home
+task stays visible instead of exposing the previously used application. API 33
+and later use `OnBackInvokedDispatcher`; the legacy activity callback keeps the
+same state policy on the package's older runtime floor.

@@ -56,6 +56,8 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -191,6 +193,8 @@ public final class MainActivity extends Activity {
     private int onAccentColor;
     private boolean opaqueSurfaces;
     private GestureDetector homeGestureDetector;
+    private OnBackInvokedCallback homeBackCallback;
+    private boolean homeBackCallbackRegistered;
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
 
@@ -317,6 +321,7 @@ public final class MainActivity extends Activity {
         configureWindow();
         configureActivityTransitions();
         setContentView(buildContent());
+        registerBackNavigation();
         hideSystemBars();
         restoreSavedState(savedInstanceState);
     }
@@ -355,6 +360,119 @@ public final class MainActivity extends Activity {
             refreshFrostedChrome();
             refreshApps();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (homeBackCallbackRegistered && Build.VERSION.SDK_INT >= 33
+                && homeBackCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        homeBackCallback);
+            } catch (RuntimeException ignored) {
+                // The dispatcher may already be detached during process teardown.
+            }
+            homeBackCallbackRegistered = false;
+            homeBackCallback = null;
+        }
+        mainHandler.removeCallbacks(refreshRunnable);
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (isHomeNavigationIntent(intent)) {
+            resetHomeSurfaceForNavigation();
+        }
+    }
+
+    private boolean isHomeNavigationIntent(Intent intent) {
+        return intent != null
+                && Intent.ACTION_MAIN.equals(intent.getAction())
+                && intent.hasCategory(Intent.CATEGORY_HOME);
+    }
+
+    /**
+     * Android's HOME intent is a navigation operation, not a request to
+     * recreate the launcher. Close transient drawer state and return the
+     * single Home surface to its first position while preserving the task.
+     */
+    private void resetHomeSurfaceForNavigation() {
+        boolean drawerVisible = searchOverlay != null
+                && searchOverlay.getVisibility() == View.VISIBLE;
+        if (drawerVisible) {
+            closeSearchOverlay();
+        } else if (searchField != null) {
+            hideKeyboard(searchField);
+            searchField.clearFocus();
+            if (searchField.length() > 0) {
+                searchField.setText("");
+            } else {
+                filterApps("");
+            }
+            updateFavoritesDock();
+        }
+        if (compactHomeScroll != null) {
+            compactHomeScroll.post(() -> compactHomeScroll.scrollTo(0, 0));
+        }
+        if (appsGrid != null) {
+            appsGrid.post(() -> appsGrid.setSelectionFromTop(0, 0));
+        }
+    }
+
+    private boolean imeIsVisible() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return false;
+        }
+        try {
+            WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            return insets != null && insets.isVisible(WindowInsets.Type.ime());
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private boolean handleHomeBack() {
+        boolean drawerVisible = searchOverlay != null
+                && searchOverlay.getVisibility() == View.VISIBLE;
+        if (drawerVisible) {
+            // The platform IME receives the first Back at its higher callback
+            // priority. This guard keeps legacy dispatch and races consistent:
+            // dismiss the keyboard first, then close the drawer on the next
+            // Back without clearing the query prematurely.
+            if (imeIsVisible()) {
+                hideKeyboard(searchField);
+                return true;
+            }
+            closeSearchOverlay();
+            return true;
+        }
+        // HOME is the root surface for this task. Consuming Back here keeps it
+        // from finishing the launcher and exposing the previous application.
+        return true;
+    }
+
+    /**
+     * The legacy callback covers API 31/32 devices where the predictive-back
+     * dispatcher is not available. Keep the same state policy and consume the
+     * event so the HOME task remains the root surface.
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleHomeBack();
+    }
+
+    private void registerBackNavigation() {
+        if (Build.VERSION.SDK_INT < 33 || homeBackCallbackRegistered) {
+            return;
+        }
+        homeBackCallback = () -> handleHomeBack();
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, homeBackCallback);
+        homeBackCallbackRegistered = true;
     }
 
     @Override
