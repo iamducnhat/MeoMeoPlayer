@@ -95,9 +95,13 @@ before reopening through Sky. These observations remain follow-up items rather
 than claims of complete accessibility/window-lifecycle acceptance.
 
 The native `rcGetGLString` translation unit compiled and the probe using its
-shared production helper passed. The source patch dry-run passed. Full backend
-linking is blocked by 151 missing historical dependency inputs; no new signed
-`libgfxstream_backend.dylib` or capability marker has been produced. See
+shared production helper passed. The source patch dry-run passed. The first
+full-link attempt encountered 151 missing historical dependency inputs. Source
+recovery has since rebuilt core, graphics, texture and Vulkan archives, the
+pinned protobuf compiler, and generated headers. A strict diagnostic link using
+an additional shared AEMU library is deliberately not accepted: it changes
+renderer-related state ownership. The static recovery path is still incomplete;
+no production-qualified signed backend or capability marker has been issued. See
 [the native candidate record](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
 The host therefore rejects explicit profiles on the existing engine instead of
 silently ignoring the selection. No GPU model override has been observed inside
@@ -110,7 +114,24 @@ engine capability metadata alone do not prove the app-visible result.
 
 The updated `GuestTools/PerformanceProbe` APK records eleven GLES limit queries
 alongside renderer/vendor/version, extension enumeration and EGL configuration.
-It is built and signature-verified but has not been run against GPU0041 yet.
+It is built and signature-verified. A real default-profile run on an APFS-cloned
+GPU0039/b629 fixture completed its 30-second workload with zero GL errors. The
+guest reported GLES 3.0, 51 indexed extensions, eleven valid limit queries and a
+complete EGL configuration. Host logs and the running process's mapped library
+paths independently established ANGLE Metal on Apple M3 Pro. This is the
+baseline, not a GPU0041 or Custom acceptance result. The disposable engine
+exited cleanly; the eight recorded source engine/configuration hashes remained
+unchanged after the run. The run is retained locally as
+`qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-043019-27b4ea48`.
+
+The actual Host023 startup also exposed a separate authority-order problem:
+unprivileged ADB UID 2000 read `qemu.hw.mainkeys` as empty, while a bounded
+diagnostic root transition read `1` from the same guest, then restored UID 2000.
+The source fix performs fenced system-level navigation verification before
+display connection and restores temporary authority during recovery. It does
+not remove the navigation guard or change Android application grants. Product
+startup must still be revalidated with the rebuilt host.
+
 A reproducible comparison command for two completed, distinct GPU runs is:
 
 ```sh

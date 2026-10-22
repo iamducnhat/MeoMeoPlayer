@@ -1296,7 +1296,7 @@ resource checks do not substitute for those runtime observations.
 ## GPU-MODEL-001 — Preset and custom guest GPU models
 
 - Requested: 23 October 2026, following the MuMu Device settings example.
-- Status: **Host023 UI/configuration implemented and tested; native engine candidate unlinked, guest acceptance pending.**
+- Status: **GPU UI/configuration implemented and tested; native static recovery and selected-profile guest acceptance pending.**
 - Host GPU remains the rendering backend. The new profile changes only the
   requested guest GLES renderer/vendor name; it does not select physical GPU
   hardware, alter capability limits, or override Vulkan properties.
@@ -1310,6 +1310,15 @@ resource checks do not substitute for those runtime observations.
   passes. Full backend linking needs recovery of the removed historical
   dependency tree. No capability marker is issued for the old engine, so an
   explicit profile fails before launch rather than being ignored.
+- A real default-profile baseline on a disposable APFS clone completed the
+  30-second GLES workload with zero GL errors, 51 indexed extensions, eleven
+  measured limits and complete EGL configuration. Host logs and loaded-library
+  paths verified ANGLE Metal on M3 Pro. This does not validate a selected GPU
+  model or long-duration stability.
+- Actual startup found that the protected navigation property is readable by
+  root ADB but empty for UID 2000. Fenced authority setup and restoration are
+  implemented; the navigation guard remains enforced. Rebuilt-host startup and
+  recovery checks remain required.
 - Remaining: linked/signed candidate, direct in-guest GL vendor/renderer/version
   and capability comparison, Host GPU workload/stability check, and primary
   rollout. VoiceOver/Full Keyboard Access and the observed grouped-label AX
