@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.3 verified on a disposable candidate; primary rollout pending**.
+- Status: **Root 0.5.8 app-facing consent and Android-only reboot verified on the disposable b629 image; primary rollout pending the GPU and integrated UI gates**.
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -473,3 +473,45 @@ Store sign-in surface was visible, but no account was signed in. The report's
 `system.img` digest `4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9`
 and the managed system manifest digest
 `5e71e2d021b6a5588354af861b1fa1efe58e9a9d18a145066f996ea8416f6a80`.
+
+
+## GPU0027B intermediate blur observation — 22 October 2026
+
+The parent ran the exact `HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase`
+case on a fresh native Host012 instance with the GPU0027 backend. The run
+completed with one test failure, zero skips, and a stable engine/session/boot
+binding. The test took 225 ms; this is a correctness probe, not a performance
+benchmark. The native process and temporary guest probe were cleaned up.
+
+All four observed 40 × 23 intermediate surfaces contained mixed edge colors:
+
+| Blur draw | Left RGB | Right RGB |
+| --- | --- | --- |
+| 1 | 153, 102, 0 | 102, 153, 0 |
+| 2 | 156, 99, 0 | 99, 156, 0 |
+| 3 | 141, 114, 0 | 114, 141, 0 |
+| 4 | 136, 120, 0 | 120, 136, 0 |
+
+The native sampler object used linear filtering and clamp wrapping. The final
+AHardwareBuffer test still read a sharp red/green edge: 255, 0, 0 and 0, 255, 0.
+This narrows the observed failure to the final draw or subsequent handling of
+its target. It does not establish a vertex-buffer, sampler or synchronization
+root cause. Candidate-only native readback synchronizes the GPU and may affect
+timing; it is not enabled in the production display path. The FBO local/global
+numbers happened to coincide in this run.
+
+The earlier GPU0027 attempts exposed two packaging errors before a valid
+probe could run: missing required `kind` fields in two manifest entries, and
+a translator archive containing only the replacement object, leaving
+`SamplerData` unresolved at library load. Both were repaired. The fixed backend
+passes actual `dlopen(RTLD_NOW | RTLD_LOCAL)`, strict code-signature verification,
+and the Swift managed-system verifier. The old userdata was preserved; its
+package-migration refusal was respected and a new UUID was used for GPU0027B.
+
+Evidence is retained under
+`final44-gpu0027b-intermediate-raster-probe-20261022/parent-radius51-intermediate-pixels/`,
+including `binding-verdict.json`, `intermediate-verdict.json`, the test XML,
+native log window and actual player screenshot. GPU0027 failures are retained
+in the separate original fixture. The primary device remains unchanged. No
+normal-blur visual acceptance, 900-second stability pass, 240 FPS result or
+production GPU adoption is claimed.
