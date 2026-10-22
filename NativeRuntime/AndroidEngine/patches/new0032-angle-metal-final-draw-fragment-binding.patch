@@ -1,0 +1,606 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -106,30 +106,34 @@
+             return false;
+         }
+ 
+         const uint64_t call = calls().fetch_add(1, std::memory_order_relaxed) + 1;
+         return call <= limit();
+     }
+ 
+     // Record the draw-side checkpoint only after ContextMtl has processed the
+-    // draw-framebuffer dirty bit.  This is intentionally stricter than the
+-    // render-pass transition probe above: startup and intermediate passes may
+-    // also target 160x90, while the failing diagnostic draw is the known
+-    // first=21/count=4 quad.
++    // draw-framebuffer dirty bit.  The first GPU0031 candidate required the
++    // pre-translation GLES first/count pair (21/4), so it missed the actual
++    // indexed draw emitted by ANGLE.  GPU0032 deliberately keys this bounded
++    // diagnostic to the 160x90 viewport only and records the translated draw
++    // arguments instead of assuming how ANGLE lowers the draw.
+     static void recordFinalDrawCheckpoint(GLint firstVertex,
+                                           GLsizei vertexOrIndexCount,
++                                          gl::PrimitiveMode mode,
++                                          gl::DrawElementsType indexTypeOrNone,
++                                          GLsizei instances,
++                                          const void *indices,
+                                           const MTLViewport &viewport,
+                                           const mtl::RenderCommandEncoder *encoder,
+                                           const mtl::RenderPassDesc *activeDesc,
+                                           const FramebufferMtl *drawFramebuffer,
+                                           const ProgramMtl *program)
+     {
+-        if (!enabled() || firstVertex != 21 || vertexOrIndexCount != 4 || viewport.width != 160.0 ||
+-            viewport.height != 90.0)
++        if (!enabled() || viewport.width != 160.0 || viewport.height != 90.0)
+         {
+             return;
+         }
+ 
+         const bool activeHasColor = activeDesc != nullptr && activeDesc->numColorAttachments > 0;
+         const mtl::RenderPassColorAttachmentDesc *active =
+             activeHasColor ? &activeDesc->colorAttachments[0] : nullptr;
+ 
+@@ -144,23 +148,28 @@
+             activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture.get()) : 0;
+         const auto activeNative =
+             activeHasTexture ? reinterpret_cast<uintptr_t>(active->texture->get()) : 0;
+         const auto nativeEncoder =
+             encoder ? static_cast<const mtl::CommandEncoder *>(encoder)->get() : nil;
+         std::fprintf(
+             stderr,
+             "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE event=final_draw_checkpoint "
+-            "first=%d count=%d viewport=%g,%g,%g,%g "
++            "first=%d count=%d mode=%u index_type=%u instances=%d indices=0x%llx "
++            "viewport=%g,%g,%g,%g "
+             "encoder=0x%llx encoder_valid=%d draw_fbo=0x%llx program=0x%llx "
+             "active_wrapper=0x%llx active_native=0x%llx active_width=%u active_height=%u "
+             "active_format=0x%x active_samples=%u active_pass_colors=%u "
+             "active_pass_samples=%u\n",
+             firstVertex,
+             vertexOrIndexCount,
++            static_cast<unsigned int>(mode),
++            static_cast<unsigned int>(indexTypeOrNone),
++            instances,
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(indices)),
+             viewport.originX,
+             viewport.originY,
+             viewport.width,
+             viewport.height,
+             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(nativeEncoder)),
+             encoder != nullptr && encoder->valid() ? 1 : 0,
+             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(drawFramebuffer)),
+             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(program)),
+@@ -2427,17 +2436,18 @@
+         ANGLE_TRY(handleDirtyRenderPass(context));
+     }
+ 
+     // The render-pass transition probe can fire before the dirty framebuffer
+     // work above.  Capture one bounded checkpoint here so the final diagnostic
+     // draw is correlated with the encoder and attachment that setupDraw will
+     // actually use.
+     MeoMeoAngleMetalEncoderProbe::recordFinalDrawCheckpoint(
+-        firstVertex, vertexOrIndexCount, mViewport, &mRenderEncoder,
++        firstVertex, vertexOrIndexCount, mode, indexTypeOrNone, instances, indices, mViewport,
++        &mRenderEncoder,
+         mRenderEncoder.valid() ? &mRenderEncoder.renderPassDesc() : nullptr, mDrawFramebuffer,
+         mProgram);
+ 
+     if (mOcclusionQuery && mOcclusionQueryPool.getNumRenderPassAllocatedQueries() == 0)
+     {
+         // The occlusion query is still active, and a new render pass has started.
+         // We need to continue the querying process in the new render encoder.
+         ANGLE_TRY(startOcclusionQueryInRenderPass(mOcclusionQuery, false));
+--- a/src/libANGLE/renderer/metal/ProgramMtl.mm
++++ b/src/libANGLE/renderer/metal/ProgramMtl.mm
+@@ -17,16 +17,17 @@
+ #include "common/system_utils.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/ProgramLinkedResources.h"
+ #include "libANGLE/renderer/metal/BufferMtl.h"
+ #include "libANGLE/renderer/metal/CompilerMtl.h"
+ #include "libANGLE/renderer/metal/ContextMtl.h"
+ #include "libANGLE/renderer/metal/DisplayMtl.h"
+ #include "libANGLE/renderer/metal/TextureMtl.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/mtl_glslang_mtl_utils.h"
+ #include "libANGLE/renderer/metal/mtl_utils.h"
+ #include "libANGLE/renderer/renderer_utils.h"
+ 
+ #if ANGLE_ENABLE_METAL_SPIRV
+ #    include "libANGLE/renderer/metal/mtl_glslang_utils.h"
+ #endif
+ 
+@@ -1323,16 +1324,33 @@
+                 uint32_t samplerSlot = mslBinding.samplerBinding + arrayElement;
+                 if (!texture)
+                 {
+                     ANGLE_TRY(contextMtl->getIncompleteTexture(glContext, textureType, &texture));
+                 }
+                 const gl::SamplerState *samplerState =
+                     sampler ? &sampler->getSamplerState() : &texture->getSamplerState();
+                 TextureMtl *textureMtl = mtl::GetImpl(texture);
++                if (meomeo_metal_probe::allow())
++                {
++                    std::fprintf(
++                        stderr,
++                        "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=program_update_texture "
++                        "program=0x%llx shader_type=%u texture_unit=%u texture_slot=%u "
++                        "sampler_slot=%u texture_mtl=0x%llx gl_texture=0x%llx force=%d\n",
++                        meomeo_metal_probe::ptr(this),
++                        static_cast<unsigned int>(shaderType),
++                        textureUnit,
++                        textureSlot,
++                        samplerSlot,
++                        meomeo_metal_probe::ptr(textureMtl),
++                        static_cast<unsigned long long>(texture->id().value),
++                        forceUpdate ? 1 : 0);
++                    std::fflush(stderr);
++                }
+                 if (samplerBinding.format == gl::SamplerFormat::Shadow)
+                 {
+                     hasDepthSampler                  = true;
+                     mShadowCompareModes[textureSlot] = mtl::MslGetShaderShadowCompareMode(
+                         samplerState->getCompareMode(), samplerState->getCompareFunc());
+                 }
+                 ANGLE_TRY(textureMtl->bindToShader(glContext, cmdEncoder, shaderType, sampler,
+                                                    textureSlot, samplerSlot));
+--- a/src/libANGLE/renderer/metal/TextureMtl.mm
++++ b/src/libANGLE/renderer/metal/TextureMtl.mm
+@@ -18,16 +18,17 @@
+ #include "libANGLE/Surface.h"
+ #include "libANGLE/renderer/metal/BufferMtl.h"
+ #include "libANGLE/renderer/metal/ContextMtl.h"
+ #include "libANGLE/renderer/metal/DisplayMtl.h"
+ #include "libANGLE/renderer/metal/FrameBufferMtl.h"
+ #include "libANGLE/renderer/metal/ImageMtl.h"
+ #include "libANGLE/renderer/metal/SamplerMtl.h"
+ #include "libANGLE/renderer/metal/SurfaceMtl.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/mtl_common.h"
+ #include "libANGLE/renderer/metal/mtl_format_utils.h"
+ #include "libANGLE/renderer/metal/mtl_utils.h"
+ #include "libANGLE/renderer/renderer_utils.h"
+ 
+ namespace rx
+ {
+ 
+@@ -1532,16 +1533,52 @@
+         SamplerMtl *samplerMtl = mtl::GetImpl(sampler);
+         samplerState           = samplerMtl->getSampler(mtl::GetImpl(context));
+         minLodClamp            = sampler->getSamplerState().getMinLod();
+         maxLodClamp            = sampler->getSamplerState().getMaxLod();
+     }
+ 
+     minLodClamp = std::max(minLodClamp, 0.f);
+ 
++    if (meomeo_metal_probe::allow())
++    {
++        const bool hasNativeTexture       = mNativeTexture != nullptr;
++        const bool hasSamplingView        = mNativeSwizzleSamplingView != nullptr;
++        const uint32_t nativeWidth        =
++            hasNativeTexture ? mNativeTexture->width(mtl::kZeroNativeMipLevel) : 0;
++        const uint32_t nativeHeight       =
++            hasNativeTexture ? mNativeTexture->height(mtl::kZeroNativeMipLevel) : 0;
++        const uint32_t samplingWidth      =
++            hasSamplingView ? mNativeSwizzleSamplingView->width(mtl::kZeroNativeMipLevel) : 0;
++        const uint32_t samplingHeight     =
++            hasSamplingView ? mNativeSwizzleSamplingView->height(mtl::kZeroNativeMipLevel) : 0;
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=texture_bind "
++            "texture_mtl=0x%llx shader_type=%u texture_slot=%d sampler_slot=%d "
++            "native_wrapper=0x%llx native=0x%llx native_width=%u native_height=%u "
++            "sampling_wrapper=0x%llx sampling_native=0x%llx sampling_width=%u "
++            "sampling_height=%u format=0x%x\n",
++            meomeo_metal_probe::ptr(this),
++            static_cast<unsigned int>(shaderType),
++            textureSlotIndex,
++            samplerSlotIndex,
++            hasNativeTexture ? meomeo_metal_probe::ptr(mNativeTexture.get()) : 0ull,
++            hasNativeTexture ? meomeo_metal_probe::ptr(mNativeTexture->get()) : 0ull,
++            nativeWidth,
++            nativeHeight,
++            hasSamplingView ? meomeo_metal_probe::ptr(mNativeSwizzleSamplingView.get()) : 0ull,
++            hasSamplingView ? meomeo_metal_probe::ptr(mNativeSwizzleSamplingView->get()) : 0ull,
++            samplingWidth,
++            samplingHeight,
++            hasSamplingView ? static_cast<unsigned int>(mNativeSwizzleSamplingView->pixelFormat())
++                            : 0u);
++        std::fflush(stderr);
++    }
++
+     cmdEncoder->setTexture(shaderType, mNativeSwizzleSamplingView, textureSlotIndex);
+     cmdEncoder->setSamplerState(shaderType, samplerState, minLodClamp, maxLodClamp,
+                                 samplerSlotIndex);
+ 
+     return angle::Result::Continue;
+ }
+ 
+ angle::Result TextureMtl::redefineImage(const gl::Context *context,
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.h
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.h
+@@ -486,16 +486,26 @@
+     void setLabel(NSString *label);
+ 
+     void pushDebugGroup(NSString *label) override;
+     void popDebugGroup() override;
+ 
+     const RenderPassDesc &renderPassDesc() const { return mRenderPassDesc; }
+     bool hasDrawCalls() const { return mHasDrawCalls; }
+ 
++    // GPU0032 diagnostics only.  These accessors are read-only and are used
++    // exclusively by the opt-in probe in mtl_command_buffer.mm; they do not
++    // alter command encoding or expose a production fallback.
++    const RenderCommandEncoderStates &meomeoProbeStateCache() const { return mStateCache; }
++    bool meomeoProbePipelineStateSet() const { return mPipelineStateSet; }
++    id<MTLRenderCommandEncoder> meomeoProbeNativeEncoder() const
++    {
++        return static_cast<id<MTLRenderCommandEncoder>>(CommandEncoder::get());
++    }
++
+   private:
+     // Override CommandEncoder
+     id<MTLRenderCommandEncoder> get()
+     {
+         return static_cast<id<MTLRenderCommandEncoder>>(CommandEncoder::get());
+     }
+     void insertDebugSignImpl(NSString *label) override;
+ 
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.mm
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.mm
+@@ -11,16 +11,17 @@
+ #include "libANGLE/renderer/metal/mtl_command_buffer.h"
+ 
+ #include <cassert>
+ #if ANGLE_MTL_SIMULATE_DISCARD_FRAMEBUFFER
+ #    include <random>
+ #endif
+ 
+ #include "common/debug.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/mtl_occlusion_query_pool.h"
+ #include "libANGLE/renderer/metal/mtl_resources.h"
+ 
+ // Use to compare the new values with the values already set in the command encoder:
+ static inline bool operator==(const MTLViewport &lhs, const MTLViewport &rhs)
+ {
+     return memcmp(&lhs, &rhs, sizeof(lhs)) == 0;
+ }
+@@ -32,16 +33,71 @@
+ 
+ namespace rx
+ {
+ namespace mtl
+ {
+ 
+ namespace
+ {
++
++void RecordMeoMeoTargetDraw(const RenderCommandEncoder &encoder,
++                            const char *drawKind,
++                            MTLPrimitiveType primitiveType,
++                            uint32_t firstOrIndexCount,
++                            uint32_t vertexOrIndexCount,
++                            MTLIndexType indexType,
++                            size_t indexBufferOffset,
++                            uint32_t instances)
++{
++    const RenderCommandEncoderStates &state = encoder.meomeoProbeStateCache();
++    if (!meomeo_metal_probe::enabled() || !state.viewport.valid())
++    {
++        return;
++    }
++
++    const MTLViewport &viewport = state.viewport.value();
++    if (viewport.width != 160.0 || viewport.height != 90.0 ||
++        !meomeo_metal_probe::allowDraw())
++    {
++        return;
++    }
++
++    const RenderCommandEncoderShaderStates &fragment =
++        state.perShaderStates[gl::ShaderType::Fragment];
++    const id<MTLTexture> fragmentTexture0 = fragment.textures[0];
++    const id<MTLTexture> fragmentTexture1 = fragment.textures[1];
++
++    std::fprintf(
++        stderr,
++        "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=draw "
++        "kind=%s primitive=%u first_or_index_count=%u vertex_or_index_count=%u "
++        "index_type=%u index_buffer_offset=%llu instances=%u viewport=%g,%g,%g,%g "
++        "encoder_wrapper=0x%llx encoder_native=0x%llx encoder_valid=%d "
++        "pipeline=0x%llx pipeline_set=%d fragment0=0x%llx fragment1=0x%llx\n",
++        drawKind,
++        static_cast<unsigned int>(primitiveType),
++        firstOrIndexCount,
++        vertexOrIndexCount,
++        static_cast<unsigned int>(indexType),
++        static_cast<unsigned long long>(indexBufferOffset),
++        instances,
++        viewport.originX,
++        viewport.originY,
++        viewport.width,
++        viewport.height,
++        meomeo_metal_probe::ptr(&encoder),
++        meomeo_metal_probe::ptr(encoder.meomeoProbeNativeEncoder()),
++        encoder.valid() ? 1 : 0,
++        meomeo_metal_probe::ptr(state.renderPipeline),
++        encoder.meomeoProbePipelineStateSet() ? 1 : 0,
++        meomeo_metal_probe::ptr(fragmentTexture0),
++        meomeo_metal_probe::ptr(fragmentTexture1));
++    std::fflush(stderr);
++}
+ 
+ #define ANGLE_MTL_CMD_X(PROC)            \
+     PROC(Invalid)                        \
+     PROC(SetRenderPipelineState)         \
+     PROC(SetTriangleFillMode)            \
+     PROC(SetFrontFacingWinding)          \
+     PROC(SetCullMode)                    \
+     PROC(SetDepthStencilState)           \
+@@ -243,16 +299,31 @@
+                              atIndex:index];
+     [state ANGLE_MTL_RELEASE];
+ }
+ 
+ void SetFragmentTextureCmd(id<MTLRenderCommandEncoder> encoder, IntermediateCommandStream *stream)
+ {
+     id<MTLTexture> texture = stream->fetch<id<MTLTexture>>();
+     uint32_t index         = stream->fetch<uint32_t>();
++    if (meomeo_metal_probe::allowCommand())
++    {
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=execute_fragment_texture "
++            "encoder_native=0x%llx texture_native=0x%llx index=%u width=%lu height=%lu "
++            "format=0x%lx\n",
++            meomeo_metal_probe::ptr(encoder),
++            meomeo_metal_probe::ptr(texture),
++            index,
++            texture != nil ? static_cast<unsigned long>(texture.width) : 0ul,
++            texture != nil ? static_cast<unsigned long>(texture.height) : 0ul,
++            texture != nil ? static_cast<unsigned long>(texture.pixelFormat) : 0ul);
++        std::fflush(stderr);
++    }
+     [encoder setFragmentTexture:texture atIndex:index];
+     [texture ANGLE_MTL_RELEASE];
+ }
+ 
+ void DrawCmd(id<MTLRenderCommandEncoder> encoder, IntermediateCommandStream *stream)
+ {
+     MTLPrimitiveType primitiveType = stream->fetch<MTLPrimitiveType>();
+     uint32_t vertexStart           = stream->fetch<uint32_t>();
+@@ -1639,17 +1710,33 @@
+         return *this;
+     }
+ 
+     cmdBuffer().setReadDependency(texture);
+ 
+     id<MTLTexture> mtlTexture = (texture ? texture->get() : nil);
+ 
+     RenderCommandEncoderShaderStates &shaderStates = mStateCache.perShaderStates[shaderType];
+-    if (shaderStates.textures[index] == mtlTexture)
++    const bool cacheHit = shaderStates.textures[index] == mtlTexture;
++    if (shaderType == gl::ShaderType::Fragment && meomeo_metal_probe::allowQueue())
++    {
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=queue_fragment_texture "
++            "encoder_wrapper=0x%llx encoder_native=0x%llx texture_wrapper=0x%llx "
++            "texture_native=0x%llx index=%u cache_hit=%d\n",
++            meomeo_metal_probe::ptr(this),
++            meomeo_metal_probe::ptr(get()),
++            texture ? meomeo_metal_probe::ptr(texture.get()) : 0ull,
++            meomeo_metal_probe::ptr(mtlTexture),
++            index,
++            cacheHit ? 1 : 0);
++        std::fflush(stderr);
++    }
++    if (cacheHit)
+     {
+         return *this;
+     }
+     shaderStates.textures[index] = mtlTexture;
+ 
+     mCommands.push(static_cast<CmdType>(mSetTextureCmds[shaderType]))
+         .push([mtlTexture ANGLE_MTL_RETAIN])
+         .push(index);
+@@ -1659,29 +1746,33 @@
+ 
+ RenderCommandEncoder &RenderCommandEncoder::draw(MTLPrimitiveType primitiveType,
+                                                  uint32_t vertexStart,
+                                                  uint32_t vertexCount)
+ {
+     ASSERT(mPipelineStateSet &&
+            "Render Pipeline State was never set and we've issued a draw command.");
+     mHasDrawCalls = true;
++    RecordMeoMeoTargetDraw(*this, "arrays", primitiveType, vertexStart, vertexCount,
++                           MTLIndexTypeUInt16, 0, 1);
+     mCommands.push(CmdType::Draw).push(primitiveType).push(vertexStart).push(vertexCount);
+ 
+     return *this;
+ }
+ 
+ RenderCommandEncoder &RenderCommandEncoder::drawInstanced(MTLPrimitiveType primitiveType,
+                                                           uint32_t vertexStart,
+                                                           uint32_t vertexCount,
+                                                           uint32_t instances)
+ {
+     ASSERT(mPipelineStateSet &&
+            "Render Pipeline State was never set and we've issued a draw command.");
+     mHasDrawCalls = true;
++    RecordMeoMeoTargetDraw(*this, "arrays_instanced", primitiveType, vertexStart, vertexCount,
++                           MTLIndexTypeUInt16, 0, instances);
+     mCommands.push(CmdType::DrawInstanced)
+         .push(primitiveType)
+         .push(vertexStart)
+         .push(vertexCount)
+         .push(instances);
+ 
+     return *this;
+ }
+@@ -1696,16 +1787,18 @@
+            "Render Pipeline State was never set and we've issued a draw command.");
+     if (!indexBuffer)
+     {
+         return *this;
+     }
+ 
+     mHasDrawCalls = true;
+     cmdBuffer().setReadDependency(indexBuffer);
++    RecordMeoMeoTargetDraw(*this, "indexed", primitiveType, 0, indexCount, indexType,
++                           bufferOffset, 1);
+ 
+     mCommands.push(CmdType::DrawIndexed)
+         .push(primitiveType)
+         .push(indexCount)
+         .push(indexType)
+         .push([indexBuffer->get() ANGLE_MTL_RETAIN])
+         .push(bufferOffset);
+ 
+@@ -1723,16 +1816,18 @@
+            "Render Pipeline State was never set and we've issued a draw command.");
+     if (!indexBuffer)
+     {
+         return *this;
+     }
+ 
+     mHasDrawCalls = true;
+     cmdBuffer().setReadDependency(indexBuffer);
++    RecordMeoMeoTargetDraw(*this, "indexed_instanced", primitiveType, 0, indexCount, indexType,
++                           bufferOffset, instances);
+ 
+     mCommands.push(CmdType::DrawIndexedInstanced)
+         .push(primitiveType)
+         .push(indexCount)
+         .push(indexType)
+         .push([indexBuffer->get() ANGLE_MTL_RETAIN])
+         .push(bufferOffset)
+         .push(instances);
+@@ -1753,16 +1848,18 @@
+            "Render Pipeline State was never set and we've issued a draw command.");
+     if (!indexBuffer)
+     {
+         return *this;
+     }
+ 
+     mHasDrawCalls = true;
+     cmdBuffer().setReadDependency(indexBuffer);
++    RecordMeoMeoTargetDraw(*this, "indexed_instanced_base_vertex", primitiveType, baseVertex,
++                           indexCount, indexType, bufferOffset, instances);
+ 
+     mCommands.push(CmdType::DrawIndexedInstancedBaseVertex)
+         .push(primitiveType)
+         .push(indexCount)
+         .push(indexType)
+         .push([indexBuffer->get() ANGLE_MTL_RETAIN])
+         .push(bufferOffset)
+         .push(instances)
+--- /dev/null
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -0,0 +1,104 @@
++// Copyright 2026 MeoMeoPlayer contributors.
++//
++// Opt-in, bounded diagnostics for the native Metal path.  This header is only
++// used by the GPU0032 candidate and is intentionally inert unless the caller
++// sets MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE=1.  It must never be used for
++// production rendering or for a fallback path.
++
++#ifndef LIBANGLE_RENDERER_METAL_MEOMEO_METAL_PROBE_H_
++#define LIBANGLE_RENDERER_METAL_MEOMEO_METAL_PROBE_H_
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++namespace rx
++{
++namespace meomeo_metal_probe
++{
++
++inline bool enabled()
++{
++    static const bool value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE");
++        const bool on   = raw != nullptr && std::strcmp(raw, "1") == 0;
++        if (on)
++        {
++            const char *limitRaw =
++                std::getenv("MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE_LIMIT");
++            std::fprintf(stderr,
++                         "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE event=armed guard=1 "
++                         "limit=%s\n",
++                         limitRaw != nullptr ? limitRaw : "default");
++            std::fflush(stderr);
++        }
++        return on;
++    }();
++    return value;
++}
++
++inline uint32_t limit()
++{
++    static const uint32_t value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE_LIMIT");
++        if (raw == nullptr || *raw == '\0')
++        {
++            return 16u;
++        }
++
++        char *end = nullptr;
++        const unsigned long parsed = std::strtoul(raw, &end, 10);
++        if (end == raw || *end != '\0')
++        {
++            return 16u;
++        }
++        return static_cast<uint32_t>(std::min<unsigned long>(parsed, 64ul));
++    }();
++    return value;
++}
++
++template <int Channel>
++inline bool allowChannel()
++{
++    if (!enabled())
++    {
++        return false;
++    }
++
++    static std::atomic<uint64_t> count{0};
++    const uint64_t call = count.fetch_add(1, std::memory_order_relaxed) + 1;
++    return call <= limit();
++}
++
++inline bool allow()
++{
++    return allowChannel<0>();
++}
++
++inline bool allowDraw()
++{
++    return allowChannel<1>();
++}
++
++inline bool allowQueue()
++{
++    return allowChannel<2>();
++}
++
++inline bool allowCommand()
++{
++    return allowChannel<3>();
++}
++
++inline unsigned long long ptr(const void *value)
++{
++    return static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(value));
++}
++
++}  // namespace meomeo_metal_probe
++}  // namespace rx
++
++#endif  // LIBANGLE_RENDERER_METAL_MEOMEO_METAL_PROBE_H_
