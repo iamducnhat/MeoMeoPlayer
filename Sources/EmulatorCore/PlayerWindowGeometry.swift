@@ -18,6 +18,31 @@ public struct PlayerWindowSize: Equatable, Sendable {
     public var isPositive: Bool { width > 0 && height > 0 }
 }
 
+/// A platform-neutral rectangle used when the host adapts AppKit geometry.
+///
+/// The rectangle's origin is meaningful: callers must put both rectangles in
+/// the same coordinate system before measuring the chrome between them.
+public struct PlayerWindowRect: Equatable, Sendable {
+    public var minX: Double
+    public var minY: Double
+    public var width: Double
+    public var height: Double
+
+    public init(minX: Double, minY: Double, width: Double, height: Double) {
+        self.minX = minX
+        self.minY = minY
+        self.width = width
+        self.height = height
+    }
+
+    public var maxX: Double { minX + width }
+    public var maxY: Double { minY + height }
+    public var isFinite: Bool {
+        minX.isFinite && minY.isFinite && width.isFinite && height.isFinite
+    }
+    public var isPositive: Bool { width > 0 && height > 0 }
+}
+
 /// Host-owned vertical and horizontal space outside the Android canvas.
 ///
 /// `top` and `bottom` are deliberately separate. The title/toolbar area is
@@ -44,6 +69,27 @@ public struct PlayerWindowChrome: Equatable, Sendable {
 
     public var horizontal: Double { leading + trailing }
     public var vertical: Double { top + bottom }
+
+    /// Measures the area of `contentRect` outside `layoutRect`.
+    ///
+    /// Both rectangles must already be expressed in the same coordinate
+    /// system. The AppKit adapter converts its screen-space content rectangle
+    /// to window coordinates before calling this method.
+    public static func measured(
+        contentRect: PlayerWindowRect,
+        layoutRect: PlayerWindowRect
+    ) -> PlayerWindowChrome {
+        guard contentRect.isFinite, contentRect.isPositive,
+              layoutRect.isFinite, layoutRect.isPositive
+        else { return PlayerWindowChrome() }
+
+        return PlayerWindowChrome(
+            top: max(0, contentRect.maxY - layoutRect.maxY),
+            bottom: max(0, layoutRect.minY - contentRect.minY),
+            leading: max(0, layoutRect.minX - contentRect.minX),
+            trailing: max(0, contentRect.maxX - layoutRect.maxX)
+        )
+    }
 
     /// Combines independently measured host-owned chrome regions.
     ///

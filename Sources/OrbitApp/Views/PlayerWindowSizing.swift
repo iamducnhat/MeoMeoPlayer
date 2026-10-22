@@ -183,17 +183,27 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         /// error regions without baking in a toolbar height.
         private func nativeChrome(for window: NSWindow?) -> PlayerWindowChrome {
             guard let window else { return PlayerWindowChrome() }
-            let contentRect = window.contentRect(forFrameRect: window.frame)
+            // `contentRect(forFrameRect:)` returns a screen-space rectangle,
+            // while `contentLayoutRect` is in window coordinates. Normalize
+            // the former before comparing their edges; otherwise the window's
+            // screen placement is incorrectly counted as chrome.
+            let contentRect = window.convertFromScreen(
+                window.contentRect(forFrameRect: window.frame)
+            )
             let layoutRect = window.contentLayoutRect
-            guard contentRect.width > 0, contentRect.height > 0,
-                  layoutRect.width > 0, layoutRect.height > 0
-            else { return PlayerWindowChrome() }
-
-            return PlayerWindowChrome(
-                top: max(0, contentRect.maxY - layoutRect.maxY),
-                bottom: max(0, layoutRect.minY - contentRect.minY),
-                leading: max(0, layoutRect.minX - contentRect.minX),
-                trailing: max(0, contentRect.maxX - layoutRect.maxX)
+            return PlayerWindowChrome.measured(
+                contentRect: PlayerWindowRect(
+                    minX: contentRect.minX,
+                    minY: contentRect.minY,
+                    width: contentRect.width,
+                    height: contentRect.height
+                ),
+                layoutRect: PlayerWindowRect(
+                    minX: layoutRect.minX,
+                    minY: layoutRect.minY,
+                    width: layoutRect.width,
+                    height: layoutRect.height
+                )
             )
         }
 

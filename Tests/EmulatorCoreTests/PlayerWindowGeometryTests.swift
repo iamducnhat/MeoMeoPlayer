@@ -32,6 +32,26 @@ final class PlayerWindowGeometryTests: XCTestCase {
         XCTAssertEqual(policy.canvasSize(forWindowFrameSize: frame), guest)
     }
 
+    func testMeasuredChromeUsesRectanglesInTheSameCoordinateSpace() {
+        let contentRect = PlayerWindowRect(minX: 0, minY: 0, width: 1600, height: 1124)
+        let layoutRect = PlayerWindowRect(minX: 0, minY: 0, width: 1600, height: 1020)
+
+        XCTAssertEqual(
+            PlayerWindowChrome.measured(contentRect: contentRect, layoutRect: layoutRect),
+            PlayerWindowChrome(top: 104)
+        )
+    }
+
+    func testMeasuredChromeIsTranslationInvariantWhenRectanglesShareOrigin() {
+        let contentRect = PlayerWindowRect(minX: 420, minY: 760, width: 1600, height: 1124)
+        let layoutRect = PlayerWindowRect(minX: 420, minY: 760, width: 1600, height: 1020)
+
+        XCTAssertEqual(
+            PlayerWindowChrome.measured(contentRect: contentRect, layoutRect: layoutRect),
+            PlayerWindowChrome(top: 104)
+        )
+    }
+
     func testWidthDrivenResizePreservesCanvasAspectAndChrome() {
         let policy = PlayerWindowGeometryPolicy(guestSize: guest, chrome: chrome)
         let current = policy.windowFrameSize(forCanvasSize: guest)
