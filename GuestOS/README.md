@@ -79,23 +79,34 @@ the initial grid. The `All apps` switch exposes the complete installed
 launcher set; hidden packages remain installed and are never uninstalled.
 Search and keyboard focus work against the same package-manager-backed list.
 
-The macOS player owns Back, Home and Recent as actual toolbar controls. The
-guest therefore uses a product overlay at
+The macOS player owns Back, Home and Recent as actual host controls. The guest
+therefore uses a product overlay at
 `overlay/frameworks/base/core/res/res/values/config.xml` plus
-`qemu.hw.mainkeys=1` to remove the duplicate software navigation surface and
-Android 12L taskbar. `MeoMeoHome` also reapplies Android's documented sticky
-immersive flags when it is the focused HOME activity, while allowing the
-system to reveal transient bars through an edge swipe on ordinary Android
-hardware. This keeps the guest display stable for the native host without
-changing app packages or the input pipeline.
+`qemu.hw.mainkeys=1` to select Android's three-button interaction mode while
+removing the duplicate software navigation surface and Android 12L taskbar.
+`MeoMeoHome` also reapplies Android's documented sticky immersive flags when it
+is the focused HOME activity. An edge swipe must not be the navigation
+fallback: the guest's hidden software bar must not intercept the bottom edge
+while the native host sends physical Back/Home/Recent events.
+
+Managed startup verifies `config_navBarInteractionMode=0`,
+`config_showNavigationBar=false`, and `qemu.hw.mainkeys=1`. If an existing
+userdata image still resolves a non-zero mode, it first confirms the exact
+AOSP package `com.android.internal.systemui.navbar.threebutton` in
+`cmd overlay list`, then runs `cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton`
+for the affected user and
+verifies the effective resource again. A missing package stops startup with an
+actionable image error; it never guesses another overlay.
 
 The decisions follow Android's primary documentation: [immersive mode](https://developer.android.com/develop/ui/views/layout/immersive),
 [system bars](https://developer.android.com/design/ui/mobile/guides/foundations/system-bars),
 and the [12L taskbar behavior](https://developer.android.com/about/versions/12/12L/summary).
 The framework resource contract is pinned to AOSP's
 [`config_showNavigationBar` and `config_navBarInteractionMode`](https://android.googlesource.com/platform/frameworks/base/+/android16-qpr1-release/core/res/res/values/config.xml),
-and the goldfish profile's `hw.mainKeys=no` default is overridden only for
-this host-controlled product.
+the [AOSP three-button overlay manifest](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/packages/overlays/NavigationBarMode3ButtonOverlay/AndroidManifest.xml),
+and the [`cmd overlay` implementation](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/om/OverlayManagerShellCommand.java).
+The goldfish profile's `hw.mainKeys=no` default is overridden only for this
+host-controlled product.
 
 ## Build on Linux
 

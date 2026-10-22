@@ -1569,6 +1569,23 @@ final class AppModel: ObservableObject {
                     // actionable diagnostic in the activity log.
                     self.log(id, "Rectangular display setup could not finish: \(error.localizedDescription)", level: "warning")
                 }
+                do {
+                    let result = try await GuestPhysicalNavigationPolicy().apply(to: client, instanceID: id)
+                    if result.usersChanged.isEmpty {
+                        self.log(id, "Physical Android navigation verified for \(result.usersChecked.count) user(s)")
+                    } else {
+                        self.log(id, "Physical Android navigation enabled for \(result.usersChanged.count) user(s)")
+                    }
+                } catch ADBClientError.sessionChanged {
+                    throw ADBClientError.sessionChanged
+                } catch {
+                    // A non-zero effective navigation mode can intercept the
+                    // bottom edge even while the software bar is hidden. Do
+                    // not continue with a guest whose host Back/Home/Recent
+                    // contract was not verified.
+                    self.log(id, "Physical Android navigation setup stopped startup: \(error.localizedDescription)", level: "error")
+                    throw error
+                }
                 if let rootAPK = self.bundledGuestResource("MeoMeoRoot", extension: "apk") {
                     self.progress[id] = "Updating managed root controls…"
                     do {

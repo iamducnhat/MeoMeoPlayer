@@ -100,6 +100,26 @@ it does not replace the one-time stale-RRO migration above. Keep this override
 scoped to the MeoMeo rectangular profile rather than changing the global
 advanced-features defaults.
 
+## Physical navigation mode
+
+The framework overlay sets `config_navBarInteractionMode=0`, which is the AOSP
+three-button interaction mode, while `config_showNavigationBar=false` keeps
+the guest software bar out of the rectangular display. The product property
+`qemu.hw.mainkeys=1` completes the host-controlled physical-key contract. The
+macOS player sends Back, Home, and Recent; a guest edge swipe must not be the
+fallback because it can intercept a bottom-edge touch while no bar is visible.
+
+Managed startup checks those effective values with `cmd overlay lookup` and
+`getprop`, then parses `cmd overlay list` before changing an existing user's
+state. If the mode is non-zero, it enables the exact AOSP overlay package
+`com.android.internal.systemui.navbar.threebutton` with
+`cmd overlay enable-exclusive --category` for that user and verifies that the
+effective mode returns to `0`. If that package is absent, startup stops with a
+build-image error rather than guessing a package name. The package and command
+syntax are defined by the pinned AOSP
+[`NavigationBarMode3ButtonOverlay` manifest](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/packages/overlays/NavigationBarMode3ButtonOverlay/AndroidManifest.xml)
+and [`OverlayManagerShellCommand`](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/om/OverlayManagerShellCommand.java).
+
 ## Product fallback
 
 `res/values/rectangular_display.xml` is a static SystemUI fallback. It clears

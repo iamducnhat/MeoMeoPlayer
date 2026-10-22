@@ -12,6 +12,12 @@ OVERLAY = (
     / "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages"
     / "SystemUI/res/values/rectangular_display.xml"
 )
+FRAMEWORK_OVERLAY = (
+    ROOT
+    / "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/res/values"
+    / "config.xml"
+)
+PRODUCT_MK = ROOT / "GuestOS/device/meomeo/meomeo_arm64/meomeo_arm64.mk"
 VALIDATOR = ROOT / "GuestOS/systemui/rectangular-profile/validate-rectangular-profile.py"
 README = ROOT / "GuestOS/systemui/rectangular-profile/README.md"
 
@@ -55,6 +61,21 @@ class RectangularProfilePolicyTests(unittest.TestCase):
         values = namespace["parse_values"](OVERLAY)
         expected = namespace["SYSTEMUI_VALUES"]
         self.assertEqual(values, expected)
+
+    def test_physical_navigation_contract_is_explicit(self) -> None:
+        root = ET.parse(FRAMEWORK_OVERLAY).getroot()
+        values = {
+            child.attrib["name"]: "" if child.text is None else " ".join(child.text.split())
+            for child in root
+        }
+        self.assertEqual(values["config_showNavigationBar"], "false")
+        self.assertEqual(values["config_navBarInteractionMode"], "0")
+        self.assertIn("qemu.hw.mainkeys=1", PRODUCT_MK.read_text(encoding="utf-8"))
+
+        contract = README.read_text(encoding="utf-8")
+        self.assertIn("physical navigation mode", contract.lower())
+        self.assertIn("com.android.internal.systemui.navbar.threebutton", contract)
+        self.assertIn("cmd overlay lookup", contract)
 
 
 if __name__ == "__main__":

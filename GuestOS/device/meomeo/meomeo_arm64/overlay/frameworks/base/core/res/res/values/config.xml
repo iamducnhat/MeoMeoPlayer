@@ -18,9 +18,14 @@
 
     <bool name="config_showNavigationBar">false</bool>
 
-    <!-- Keep any transient fallback in gesture mode; there is no 3-button
-         software navigation surface in the MeoMeoPlayer guest. -->
-    <integer name="config_navBarInteractionMode">2</integer>
+    <!-- AOSP mode 0 is the physical 3-button interaction contract (Back,
+         Home, Overview). The macOS player sends those keys and deliberately
+         keeps the guest software bar hidden through config_showNavigationBar
+         and qemu.hw.mainkeys=1. The managed startup policy migrates a stale
+         gestural RRO with cmd overlay only after the known AOSP three-button
+         package is present. See the android-16.0.0_r4 resource contract:
+         https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/res/res/values/config.xml -->
+    <integer name="config_navBarInteractionMode">0</integer>
     <bool name="config_navBarCanMove">false</bool>
 
     <!-- The player presents a rectangular display with no camera notch.
