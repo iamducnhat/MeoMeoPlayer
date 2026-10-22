@@ -46,7 +46,10 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
 
     def test_regular_portrait_profile_restores_aosp_spacing(self) -> None:
         parsed = values(OVERLAY / "res/values-h300dp/dimens.xml")
-        self.assertEqual(parsed["qs_header_height"], "@dimen/status_bar_height")
+        self.assertEqual(
+            parsed["qs_header_height"],
+            "@*android:dimen/status_bar_height",
+        )
         self.assertEqual(parsed["new_qs_header_non_clickable_element_height"], "24sp")
         self.assertEqual(
             parsed["qs_header_system_icons_area_height"],

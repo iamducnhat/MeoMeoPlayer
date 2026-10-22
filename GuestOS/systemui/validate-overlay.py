@@ -119,7 +119,10 @@ def validate_compact_height_policy(overlay: Path) -> None:
         "qs_brightness_margin_top": "8dp",
     }
     regular_portrait_expected = {
-        "qs_header_height": "@dimen/status_bar_height",
+        # The overlay is compiled as an RRO.  status_bar_height belongs to
+        # framework-res, so the explicit framework namespace is required for
+        # aapt2 to resolve this reference in the generated RRO package.
+        "qs_header_height": "@*android:dimen/status_bar_height",
         "new_qs_header_non_clickable_element_height": "24sp",
         "qs_header_system_icons_area_height": "@*android:dimen/quick_qs_offset_height",
         "qs_brightness_margin_top": "8dp",
