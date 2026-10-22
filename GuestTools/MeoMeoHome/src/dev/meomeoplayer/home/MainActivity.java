@@ -42,6 +42,7 @@ import android.content.res.Configuration;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Layout;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -1063,7 +1064,8 @@ public final class MainActivity extends Activity {
 
         searchPill = buildSearchPill();
         searchPillLayout = new FrameLayout.LayoutParams(
-                dp(172), dp(50), compactHomeScrollable
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                compactHomeScrollable
                         ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
                         : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         searchPillLayout.topMargin = compactHomeScrollable ? dp(8) : 0;
@@ -1283,10 +1285,12 @@ public final class MainActivity extends Activity {
                 (availableWidth - dp(8) * (HOME_GRID_COLUMNS - 1)) / HOME_GRID_COLUMNS);
         int horizontalPadding = dp(ultraCompactLauncher() ? 2 : 4);
         int labelWidth = Math.max(dp(48), columnWidth - horizontalPadding * 2);
-        TextView sample = label("Google Play Store", labelTextSizeSp(), onSurfaceColor);
+        TextView sample = label("Play Store", labelTextSizeSp(), onSurfaceColor);
         sample.setIncludeFontPadding(true);
         sample.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
         sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sample.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        sample.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         sample.measure(
                 View.MeasureSpec.makeMeasureSpec(labelWidth, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
@@ -1512,6 +1516,8 @@ public final class MainActivity extends Activity {
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER);
         pill.setPaddingRelative(dp(16), 0, dp(18), 0);
+        pill.setMinimumWidth(dp(172));
+        pill.setMinimumHeight(dp(48));
         pill.setBackground(interactiveBackground(
                 withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
                 withAlpha(accentColor, darkTheme ? 190 : 42),
@@ -1530,12 +1536,15 @@ public final class MainActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         pill.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
-        TextView title = label("Search apps", 14, onSurfaceColor);
+        TextView title = label("Search", 14, onSurfaceColor);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setIncludeFontPadding(false);
+        title.setSingleLine(true);
+        title.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        title.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         // Keep the native SP line metrics intact at accessibility font scale
-        // 2. The surrounding pill remains a 50dp placement surface, but the
-        // label itself must not be clipped by a 24dp child height.
+        // 2. The pill uses WRAP_CONTENT with a 48dp minimum, so the measured
+        // title cannot be clipped by a fixed 50dp placement surface.
         title.setMinHeight(dp(48));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2556,6 +2565,23 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Keeps compact launcher text readable without changing the semantic app
+     * name used for filtering, sorting, or accessibility descriptions.
+     */
+    private String launcherDisplayLabel(AppEntry app) {
+        if (app == null) {
+            return "";
+        }
+        if (PLAY_STORE_PACKAGE.equals(app.packageName)) {
+            return "Play Store";
+        }
+        if (ROOT_MANAGER_PACKAGE.equals(app.packageName)) {
+            return "Root";
+        }
+        return app.label;
+    }
+
     private final class AppsAdapter extends BaseAdapter {
         private final Context context;
 
@@ -2618,6 +2644,8 @@ public final class MainActivity extends Activity {
                         drawerSurface ? Color.TRANSPARENT : Color.BLACK);
                 text.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
                 text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                text.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+                text.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
                 // Let TextView measure its actual scaled font metrics. Android
                 // 14+ uses nonlinear font scaling, so multiplying a dp height
                 // by Configuration.fontScale would clip or over-allocate at
@@ -2650,6 +2678,8 @@ public final class MainActivity extends Activity {
             }
             holder.text.setTextSize(labelTextSizeSp());
             holder.text.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
+            holder.text.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+            holder.text.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
             ViewGroup.LayoutParams textParams = holder.text.getLayoutParams();
             if (textParams instanceof LinearLayout.LayoutParams) {
                 ((LinearLayout.LayoutParams) textParams).topMargin =
@@ -2658,13 +2688,15 @@ public final class MainActivity extends Activity {
             }
 
             AppEntry app = visibleApps.get(position);
+            String visibleLabel = launcherDisplayLabel(app);
             holder.image.setImageDrawable(appIcon(app));
             holder.image.setContentDescription(app.label + " icon");
             holder.text.setTextColor(drawerSurface ? onSurfaceColor : launcherLabelColor());
             holder.text.setShadowLayer(drawerSurface ? 0 : dp(2), 0,
                     drawerSurface ? 0 : dp(1),
                     drawerSurface ? Color.TRANSPARENT : Color.BLACK);
-            holder.text.setText(app.label);
+            holder.text.setText(visibleLabel);
+            holder.text.setContentDescription(app.label);
             tile.setContentDescription("Open " + app.label);
             tile.setOnClickListener(view -> launch(app.launchIntent, holder.image));
             if (app.productIconKind == ICON_SETTINGS) {

@@ -10,6 +10,7 @@ HOME_SOURCE = (
     / "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java"
 )
 HOME_README = ROOT / "GuestTools/MeoMeoHome/README.md"
+HOME_MANIFEST = ROOT / "GuestTools/MeoMeoHome/AndroidManifest.xml"
 
 
 class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
@@ -17,6 +18,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = HOME_SOURCE.read_text(encoding="utf-8")
         cls.readme = HOME_README.read_text(encoding="utf-8")
+        cls.manifest = HOME_MANIFEST.read_text(encoding="utf-8")
 
     def test_home_and_drawer_keep_five_columns_until_native_targets_do_not_fit(self) -> None:
         self.assertRegex(
@@ -98,6 +100,20 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('STATE_HOME_SCROLL_Y = "meomeo.home.scroll_y"', self.source)
         self.assertIn("outState.putInt(STATE_HOME_SCROLL_Y", self.source)
         self.assertIn("compactHomeScroll.scrollTo(0, restoreScrollY)", self.source)
+
+    def test_high_font_scale_controls_use_native_measured_height_and_short_visual_labels(self) -> None:
+        self.assertIn('TextView title = label("Search", 14, onSurfaceColor)', self.source)
+        self.assertIn('pill.setContentDescription("Search apps")', self.source)
+        self.assertIn("pill.setMinimumHeight(dp(48))", self.source)
+        self.assertIn("title.setSingleLine(true)", self.source)
+        self.assertIn("title.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)", self.source)
+        self.assertIn("title.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)", self.source)
+        self.assertIn('ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,', self.source)
+        self.assertIn('return "Play Store";', self.source)
+        self.assertIn('return "Root";', self.source)
+        self.assertIn("holder.text.setContentDescription(app.label)", self.source)
+        self.assertIn('android:versionName="0.9.6"', self.manifest)
+        self.assertIn('android:versionCode="2026102210"', self.manifest)
 
 
 if __name__ == "__main__":

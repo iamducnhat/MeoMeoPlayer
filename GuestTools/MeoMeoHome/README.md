@@ -47,15 +47,20 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.5, version code
-2026102209. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.6, version code
+2026102210. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph is 40dp inside
 the tile, the first-row rhythm uses a 12dp top inset, and the Home-only dock
 is 56dp high with a 12dp bottom margin. Search remains a separate
-launchpad-style pill; it is never inserted as a sixth dock item. Labels retain
-the user's real SP/font scale, use the platform font padding, and are measured
-as two-line TextViews.
+launchpad-style pill; it is never inserted as a sixth dock item. The pill's
+visual title is the concise `Search` label while its accessibility description
+remains `Search apps`; its native content height is at least 48dp and expands
+with the measured text rather than clipping a second line. Labels retain the
+user's real SP/font scale, use the platform font padding, and are measured as
+two-line TextViews. The built-in Play Store and root tools use compact visual
+labels (`Play Store` and `Root`) while their tile content descriptions retain
+the full application names.
 
 When the fixed composition cannot fit Search, one complete measured grid row,
 and the Home-only dock in the current logical viewport, HOME switches to one
