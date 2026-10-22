@@ -960,6 +960,20 @@ semantics. That is a separate native EGL/GLES positive control: it did not
 boot Android, use ADB or exercise the VM/production RenderEngine, and it does
 not convert the GPU0035 runtime failure into an acceptance result.
 
+The bounded native bias follow-up kept this evidence separate from the Android
+VM. The active-flat biased-MSL variant and the direct-sample variant each
+passed all five repeats with the same two edge pixels
+`[130,126,0,255]` and `[126,130,0,255]`; the producer fragment probe
+continued to observe the indexed `first=21`, offset `96` path. This does
+not demonstrate a generic Metal bias bug, and neither variant is a production
+repair. Evidence is
+`E/native-first21-flat-repro-20261022/gpu0035-bias-native-preflight-20261022/gpu0035-bias-ab-summary.json`,
+`gpu0035-bias-native-preflight-receipt.json` and
+`gpu0035-direct-bias-native-preflight-receipt.json`. The uniform comparison
+receipt is
+`parent-uniform-positive-control-comparison.json` in the GPU0035 runtime
+diagnostic directory.
+
 The separate `parent-host014-post-probe.jpeg` shows the guest Home visible
 while the window was inactive with a reported `0 FPS`; it is not an active,
 unoccluded presentation acceptance. Native quit and stop were confirmed at
@@ -991,9 +1005,15 @@ Root, Play Store, Play Integrity or full-game acceptance result.
 - Treat the matching slot-17 full-payload and slot-19 FNV-1a values as
   bounded supporting evidence, not as raw-tail proof. Prioritize the next
   discriminator on the constant opaque final fragment and actual replay state;
-  do not make the remaining 48-byte uniform tail the sole mismatch hypothesis.
-  Keep the independent GPU0035 native preflight positive control separate from
-  VM and production RenderEngine acceptance.
+  do not make the remaining 48-byte uniform tail or a generic bias bug the
+  sole mismatch hypothesis. The native bias A/B remains a positive control
+  only.
+- Run GPU0036's exact final-magenta diagnostic with the default left OFF,
+  owned by `gpu_setup_range`; do not promote it or start a long stability
+  gate from its result.
+- Run GPU0037's read-only actual-replay plus readPixels target probe in
+  parallel, owned by `gpu027`. Keep both probes separate from VM/production
+  acceptance until their evidence is reviewed.
 - Replace the disk-startup canvas/banner raw-header dump with short,
   actionable storage copy and a Runtime Log/recovery link; validate the normal,
   failure and keyboard-focus states after the host copy is implemented.
