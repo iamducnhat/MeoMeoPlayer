@@ -56,5 +56,30 @@
     "Failure/empty state and keyboard-focus acceptance remain incomplete for Host017.",
     "Canonical installation is unchanged; this is an owned QA instance."
   ],
-  "research_document": "Documentation/PlayerLiveResize.md"
+  "research_document": "Documentation/PlayerLiveResize.md",
+  "diagnostic_workloads": [
+    {
+      "strategy": "initial",
+      "status": "complete",
+      "measured_seconds": 30,
+      "warmup_seconds": 5,
+      "draw_entries": 7181,
+      "draw_entries_per_second": 239.36666666666667,
+      "gl_errors": 0,
+      "set_frame_rate_attempts": 1,
+      "scope": "Guest callback/draw submission throughput only; not host presentation or resize jank"
+    },
+    {
+      "strategy": "reapply-after-first-swap",
+      "status": "complete",
+      "measured_seconds": 30,
+      "warmup_seconds": 5,
+      "draw_entries": 7124,
+      "draw_entries_per_second": 237.46666666666667,
+      "gl_errors": 0,
+      "set_frame_rate_attempts": 2,
+      "scope": "Guest callback/draw submission throughput only; not host presentation or resize jank"
+    }
+  ],
+  "diagnostic_workload_conclusion": "No evidence from these two runs to adopt a global frame-rate reapply policy."
 }
