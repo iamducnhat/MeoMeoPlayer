@@ -2,7 +2,7 @@
   "schema": "meomeoplayer.angle.source-candidate.v1",
   "candidate": "GPU0040",
   "created_at": "2026-10-22T14:54:51.264177+00:00",
-  "status": "source_candidate_build_in_progress_no_candidate_runtime_verdict",
+  "status": "built_package_verified_candidate_runtime_unvalidated",
   "baseline": "GPU0039",
   "baseline_file_sha256": "5fd1528c155fcf84bc4c00a67f0c425342df6014fe8809fb57b799a1dff2d567",
   "candidate_file_sha256": "1d8933ac7d21cb44ef60c664eb54aa564e139ee462e85148dec6627fab7d7e7a",
@@ -34,5 +34,8 @@
     "gl_errors": 0,
     "evidence": "parent-gpu0040-probe-old0039-v3/verdict.json",
     "scope": "Old baseline regression reproduced. GPU0040 behavior not yet measured."
-  }
+  },
+  "build_receipt_sha256": "f55e558d688780ee0416a6077a8d7ba6de1dc16972957c1684e37c13e980abe8",
+  "library_sha256": "c30fce1b8d252297729d7d4d15fc6900134bef6e38ebec4396be633f489c7a35",
+  "abi_export_count": 1934
 }
