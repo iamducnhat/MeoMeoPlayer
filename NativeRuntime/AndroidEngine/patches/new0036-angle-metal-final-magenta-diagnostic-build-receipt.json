@@ -1,0 +1,253 @@
+{
+  "base_candidate": {
+    "angle_artifact_sha256": "410fc893f6733fa0b13914c9669c075b680baaf22af93a6a75b901eb6aeea308",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0035-angle-metal-final-msl-vertex-diagnostic-20261022",
+    "release_id": "meomeo-final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-candidate-20261022",
+    "system_manifest_sha256": "d72580a98cd82907208ce7cff73a3cdd91a56cc7105436ba6d22efb2fcfaf2ca"
+  },
+  "build": {
+    "architecture": "arm64",
+    "artifact_pre_codesign": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+      "sha256": "00b178ba28f367c12f1605cd6bc4c8a6b9f6504a6d3d364c9a2bf87dfc6805ba",
+      "size_bytes": 13576112
+    },
+    "artifact_signed_final": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+      "sha256": "4d3ff1a24205fd6c5ab42bf63cb505ebf709030f90370fbf9b96efc3462daa68",
+      "size_bytes": 13497344
+    },
+    "build_completed": true,
+    "build_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-ninja-angle-0036.log",
+      "sha256": "d7fbea1f08180ddf0c577b4f2158ce10d7089994cbdc988c9935a87e1929689f",
+      "size_bytes": 192555
+    },
+    "command": "ninja -C out/arm64-metal libGLESv2.dylib",
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "target": "libGLESv2.dylib",
+    "warnings_only_after_compile": true,
+    "working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/source/angle"
+  },
+  "candidate_only": true,
+  "candidate_package": {
+    "angle_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "4d3ff1a24205fd6c5ab42bf63cb505ebf709030f90370fbf9b96efc3462daa68",
+      "size_bytes": 13497344
+    },
+    "backend_preserved_from_gpu0035": true,
+    "guest_preserved": true,
+    "host_gpu_backend": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/emulator/lib64/libgfxstream_backend.dylib",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+      "size_bytes": 16689872
+    },
+    "manifest_file_count": 303,
+    "manifest_schema": "meomeoplayer.managed-android-system.v1",
+    "manifest_verified": true,
+    "package_id": "meomeoplayer;android-16;arm64-v8a",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022",
+    "release_id": "meomeo-final44-gpu0036-angle-metal-final-magenta-diagnostic-candidate-20261022",
+    "system_image": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+      "size_bytes": 3232759808
+    },
+    "system_image_preserved_from_gpu0035": true,
+    "system_manifest": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/package-final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/system.json",
+      "sha256": "4a99b70131a6ce0d4114dbb24dedb6c818957e2ad717ec40c1705bb78d64ecef",
+      "size_bytes": 63162
+    }
+  },
+  "created_at_utc": "2026-10-22T11:52:12Z",
+  "diagnostic_contract": {
+    "coverage_disable": false,
+    "coverage_unchanged": true,
+    "default_enabled": false,
+    "encoder_restart": false,
+    "encoder_unchanged": true,
+    "geometry_unchanged": true,
+    "gl_finish_or_wait": false,
+    "guard": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA=1",
+    "host_gpu_required": true,
+    "inline_payload_previous_cap_bytes": 64,
+    "inline_payload_raw_prefix_bytes": 128,
+    "native_state_additions": [
+      "pipelineDesc.rasterizationType",
+      "pipelineDesc.emulateCoverageMask",
+      "pipelineDesc.outputDescriptor.sampleCount",
+      "pipelineDesc.alphaToCoverageEnabled"
+    ],
+    "native_state_read_only": true,
+    "pixel_readback": false,
+    "production_cpu_copy": false,
+    "replacement_event": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA event=exact_replacement",
+    "runtime_result_pending_parent": true,
+    "scope": "Before Metal library compilation, only a fragment source matching the known final shader identity (the coordinate marker and exactly one exact color assignment) is copied locally and has that one assignment replaced with opaque magenta.",
+    "software_rendering_fallback": false,
+    "source_identity": {
+      "other_shaders_changed": false,
+      "replacement": "ANGLE_fragmentOut._usk_FragColor = metal::float4(1.0f, 0.0f, 1.0f, 1.0f);",
+      "required_assignment": "ANGLE_fragmentOut._usk_FragColor = _uoutput_S1;",
+      "required_assignment_count": 1,
+      "required_coordinate_marker": "_uvTransformedCoords_3_S0",
+      "stage": "fragment",
+      "translatedMslInfo_unchanged": true
+    },
+    "state_fix": false,
+    "store_unchanged": true,
+    "vertex_unchanged": true
+  },
+  "fixture": {
+    "adb_called_by_builder": false,
+    "bundle_id": "dev.meomeoplayer.instance.f249378f0b274391b7c828a9cc2ac482",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/Instances/f249378f-0b27-4391-b7c8-28a9cc2ac482/MeoMeo Android Device.app",
+    "display_name": "MeoMeo Shader QA 36",
+    "environment_guard": "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA=1",
+    "fresh_userdata_seeded": false,
+    "graphics": "host",
+    "gui_opened_by_builder": false,
+    "handoff": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/gpu0036-parent-handoff.json",
+      "sha256": "76a3f778914a73efec47abf549d9f5907f6a1c613d4fc1a8b8bc6df08817d28b",
+      "size_bytes": 2763
+    },
+    "instance_id": "F249378F-0B27-4391-B7C8-28A9CC2AC482",
+    "launch_attempted_by_builder": false,
+    "memory_mb": 4096,
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022",
+    "prepared_stopped": true,
+    "receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/gpu0036-angle-metal-final-magenta-diagnostic-fixture-receipt.json",
+      "sha256": "54196c7bff4298609de0f434ba6266096f6569ee7854d5c99a3faa6816d12a6b",
+      "size_bytes": 16976
+    },
+    "requested_data_disk_gb": 4,
+    "root_enabled": true,
+    "system_verify_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/system-verify-fixture.log",
+      "sha256": "a2b8fb69c4714bb92f4822f9ac921adb11b7f3d6c260c55de5681c3de43f970a",
+      "size_bytes": 682
+    },
+    "system_verify_status": "files_verified",
+    "vm_booted_by_builder": false
+  },
+  "limitations": [
+    "This is a diagnostic candidate, not a production fix; the magenta result is a discriminator only if the parent launch actually compiles and executes the matching final fragment.",
+    "No VM, ADB, GUI, or runtime pixel result was collected by this builder. Parent must launch the stopped Host014 fixture and inspect the bounded diagnostic event and pixels.",
+    "The replacement is intentionally exact-source guarded and default-off; a shader that does not match the known marker/assignment is left unchanged."
+  ],
+  "offline_gates": {
+    "arm64_compile": true,
+    "codesign_all_verify": {
+      "contains_valid_on_disk": true,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-codesign-0036-verify-all.log",
+        "sha256": "a094c371f98c5754c2d3f62f57a48a104560110c0559d9b374ffc218940f8aaa",
+        "size_bytes": 944
+      }
+    },
+    "dlopen_package_rtld_now_local": {
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-dlopen-0036-package.log",
+        "sha256": "53943cb7c65da04d19807b13dd4eb0cf65207297dbe3b573d4c9d0a65b045dc6",
+        "size_bytes": 301
+      },
+      "ok": true
+    },
+    "dlopen_source_rtld_now_local": {
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-dlopen-0036-source.log",
+        "sha256": "75300b6455193b74958919e7cb3ccaf95b8dbe6a01aac146bfcb5436c81f6e1a",
+        "size_bytes": 234
+      },
+      "ok": true
+    },
+    "managed_system_verify": {
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0036-angle-metal-final-magenta-diagnostic-20261022/system-verify-fixture.log",
+        "sha256": "a2b8fb69c4714bb92f4822f9ac921adb11b7f3d6c260c55de5681c3de43f970a",
+        "size_bytes": 682
+      },
+      "status": "files_verified"
+    },
+    "package_codesign_verify": {
+      "contains_valid_on_disk": true,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-codesign-package-0036-verify.log",
+        "sha256": "d74f649f508158884d345055b1db5c0598b9e02393e03528da85afd96277b52f",
+        "size_bytes": 539
+      }
+    },
+    "package_manifest_verifier": "files_verified",
+    "source_codesign_verify": {
+      "contains_valid_on_disk": true,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-codesign-source-0036-verify.log",
+        "sha256": "7880f098976125e54aa2f6d83671914438d32a6c16c0ea23cc8055cce820c05d",
+        "size_bytes": 405
+      }
+    }
+  },
+  "production_rollout_accepted": false,
+  "release_id": "meomeo-final44-gpu0036-angle-metal-final-magenta-diagnostic-candidate-20261022",
+  "schema": "meomeoplayer.android-engine-angle-build-receipt.v1",
+  "scope": {
+    "adb_called_by_builder": false,
+    "full_archive_provenance_preserved": true,
+    "gui_opened_by_builder": false,
+    "host_gpu_required": true,
+    "no_production_target_install": true,
+    "runtime_launch_by_builder": false,
+    "software_rendering_fallback": false,
+    "vm_or_guest_test_by_builder": false
+  },
+  "source": {
+    "base_git_commit": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "changed_files": [
+      {
+        "base_sha256": "3eb46ebb708b7a13f22f114b50cc2b51548bfa6e1c18dbb4f0321b50318f1d3f",
+        "candidate_sha256": "9dcf2efe5d8feeb9b5ae1784edbb580adc20327b53f86ecea45e1ad789212029",
+        "path": "src/libANGLE/renderer/metal/ContextMtl.mm",
+        "size_bytes": 123434
+      },
+      {
+        "base_sha256": "96223203da30854185ed5cd442dfeb44b0eade427b22c409ddda4fc656890c05",
+        "candidate_sha256": "00b45d7cc0bb8746aba9b01d1b0afafef0358489e0ba393fbfedad856b1e5995",
+        "path": "src/libANGLE/renderer/metal/ProgramMtl.mm",
+        "size_bytes": 67006
+      },
+      {
+        "base_sha256": "f66f1e7b4409df40c2c1fae0e1ffa4f499058df8d754360eefffe42f40609667",
+        "candidate_sha256": "44393a9d313679dd1e9112eb761f58ac2c16b47e4ee92ff3a275e4aabbf3ba77",
+        "path": "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h",
+        "size_bytes": 6513
+      }
+    ],
+    "known_final_msl": {
+      "assignment_count": 1,
+      "coordinate_marker": "_uvTransformedCoords_3_S0",
+      "exact_assignment": "ANGLE_fragmentOut._usk_FragColor = _uoutput_S1;",
+      "fnv1a64": "0x478663c81e1f56a1",
+      "marker_count": 2,
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-20261022/parent-radius51-final-msl-native-state/final-fragment.metal",
+      "sha256": "5d829b710e629651ee337f33340fd4bcae1f12d87d204c7a6ee08150daff046e",
+      "size_bytes": 4218
+    },
+    "patch": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-new0036-angle-metal-final-magenta-diagnostic.patch",
+      "sha256": "908527cba1361a63d096b3d4655f42007058cf76d895419004d23958d9ece6ca",
+      "size_bytes": 5701
+    },
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/source/angle",
+    "source_guard_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0036-angle-metal-final-magenta-diagnostic-20261022/build-source-guard-0036.log",
+      "sha256": "02f7c32ce84884c779eec67b637b4cc713c9593a0293e5c9297381b85d28bff7",
+      "size_bytes": 817
+    }
+  }
+}

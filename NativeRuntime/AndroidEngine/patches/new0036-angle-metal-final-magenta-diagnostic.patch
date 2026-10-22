@@ -1,0 +1,113 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -222,6 +222,8 @@
+             "viewport=%g,%g,%g,%g "
+             "scissor_valid=%d scissor=%lu,%lu,%lu,%lu "
+             "pipeline=0x%llx pipeline_set=%d cull=%u winding=%u fill=%u "
++            "rasterization_type=%u emulate_coverage_mask=%d output_sample_count=%u "
++            "alpha_to_coverage=%d "
+             "depth_stencil=0x%llx depth_bias=%g depth_slope=%g depth_clamp=%g "
+             "output_count=%u output_format=0x%x output_write_mask=0x%x "
+             "output_blend=%d output_rgb_op=%u output_alpha_op=%u "
+@@ -246,6 +248,10 @@
+             static_cast<unsigned int>(state.cullMode),
+             static_cast<unsigned int>(state.winding),
+             static_cast<unsigned int>(state.triangleFillMode),
++            static_cast<unsigned int>(pipelineDesc.rasterizationType),
++            pipelineDesc.emulateCoverageMask ? 1 : 0,
++            static_cast<unsigned int>(output.sampleCount),
++            pipelineDesc.alphaToCoverageEnabled ? 1 : 0,
+             meomeo_metal_probe::ptr(state.depthStencilState),
+             static_cast<double>(state.depthBias),
+             static_cast<double>(state.depthSlopeScale),
+@@ -355,7 +361,7 @@
+                 {
+                     continue;
+                 }
+-                const size_t sampleSize = std::min<size_t>(size, 64u);
++                const size_t sampleSize = std::min<size_t>(size, 128u);
+                 std::fprintf(
+                     stderr,
+                     "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=inline_payload "
+--- a/src/libANGLE/renderer/metal/ProgramMtl.mm
++++ b/src/libANGLE/renderer/metal/ProgramMtl.mm
+@@ -751,8 +751,48 @@
+         mtl::AutoObjCPtr<NSError *> err = nil;
+         bool disableFastMath = (context->getDisplay()->getFeatures().intelDisableFastMath.enabled &&
+                                 translatedMslInfo->hasInvariantOrAtan);
++        const std::string *sourceForCompile = &translatedMslInfo->metalShaderSource;
++        std::string magentaSource;
++        if (shaderType == gl::ShaderType::Fragment &&
++            meomeo_metal_probe::finalMagentaDiagnosticEnabled())
++        {
++            // This identity is intentionally narrow. The marker and the
++            // exact assignment must occur once in the translated fragment;
++            // every other shader and every other assignment remains intact.
++            static constexpr char kFinalCoordinateMarker[] =
++                "_uvTransformedCoords_3_S0";
++            static constexpr char kFinalAssignment[] =
++                "ANGLE_fragmentOut._usk_FragColor = _uoutput_S1;";
++            static constexpr char kMagentaAssignment[] =
++                "ANGLE_fragmentOut._usk_FragColor = metal::float4(1.0f, 0.0f, 1.0f, 1.0f);";
++
++            const std::string &source = translatedMslInfo->metalShaderSource;
++            const size_t markerPosition = source.find(kFinalCoordinateMarker);
++            const size_t assignmentPosition = source.find(kFinalAssignment);
++            const bool hasExactlyOneAssignment =
++                assignmentPosition != std::string::npos &&
++                source.find(kFinalAssignment,
++                            assignmentPosition + sizeof(kFinalAssignment) - 1) ==
++                    std::string::npos;
++            if (markerPosition != std::string::npos && hasExactlyOneAssignment)
++            {
++                magentaSource = source;
++                magentaSource.replace(assignmentPosition, sizeof(kFinalAssignment) - 1,
++                                      kMagentaAssignment);
++                sourceForCompile = &magentaSource;
++                std::fprintf(
++                    stderr,
++                    "MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA event=exact_replacement "
++                    "stage=fragment source_hash=0x%llx source_length=%zu "
++                    "marker=_uvTransformedCoords_3_S0 assignment_count=1\n",
++                    static_cast<unsigned long long>(meomeo_metal_probe::fnv1a64(
++                        reinterpret_cast<const uint8_t *>(source.data()), source.size())),
++                    source.size());
++                std::fflush(stderr);
++            }
++        }
+         translatedMslInfo->metalLibrary =
+-            mtl::CreateShaderLibrary(metalDevice, translatedMslInfo->metalShaderSource,
++            mtl::CreateShaderLibrary(metalDevice, *sourceForCompile,
+                                      substitutionMacros, !disableFastMath, &err);
+         if (err && !translatedMslInfo->metalLibrary)
+         {
+@@ -761,7 +801,7 @@
+ #if !defined(NDEBUG)
+             ss << err.get().localizedDescription.UTF8String << "\n";
+             ss << "-----\n";
+-            ss << translatedMslInfo->metalShaderSource;
++            ss << *sourceForCompile;
+             ss << "-----\n";
+ #else
+             ss << "Please submit this shader, or website as a bug to https://bugs.webkit.org\n";
+--- a/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -83,6 +83,18 @@
+     return value;
+ }
+ 
++// GPU0036 is an opt-in shader-source diagnostic. It is deliberately separate
++// from the state probes above: the default is inert, and the caller must
++// explicitly request the one known fragment-source substitution.
++inline bool finalMagentaDiagnosticEnabled()
++{
++    static const bool value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_FINAL_MAGENTA");
++        return raw != nullptr && std::strcmp(raw, "1") == 0;
++    }();
++    return value;
++}
++
+ inline uint32_t finalDiagnosticLimit()
+ {
+     static const uint32_t value = [] {
