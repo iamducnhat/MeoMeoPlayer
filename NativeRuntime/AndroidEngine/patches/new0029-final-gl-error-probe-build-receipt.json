@@ -2,8 +2,8 @@
   "artifacts": {
     "archive": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/archives/libGLES_V2_translator_static.a",
-      "sha256": "cd7c8954646435261b7df4707ff6413ce871ae5e2a4aebf6a73d261c4f89ff00",
-      "size": 12753984
+      "sha256": "4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075",
+      "size": 12756768
     },
     "package_system_manifest_before_update": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/package-final44-gpu0029-final-gl-error-probe-20261022/system.json",
@@ -12,17 +12,17 @@
     },
     "packaged_backend": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/package-final44-gpu0029-final-gl-error-probe-20261022/emulator/lib64/libgfxstream_backend.dylib",
-      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
       "size": 16689872
     },
     "patch": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
-      "sha256": "46bc5afda6cab1cae8a2bae64572347362bf12c498ad03f920785b69be3b7572",
-      "size": 73299
+      "sha256": "61f612f11b67814ed0df244c15d3630e0f7811b77d0f30e03064846bb796fd0e",
+      "size": 73753
     },
     "source_backend": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/libgfxstream_backend.dylib",
-      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
       "size": 16689872
     },
     "system_verify_result": {
@@ -33,7 +33,7 @@
     "architecture": "arm64",
     "archive_parent": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/archives/libGLES_V2_translator_static.a",
     "archive_parent_sha256": "5f092c2aa896e1e4185523de68eab37c821bec2f77e976880602eed9ded38c3a",
-    "archive_repair": "0028 full translator archive retained, then only gles_v2_imp.cpp.o replaced and ranlib regenerated; sampler_data.cpp.o and all other translator members remain present.",
+    "archive_repair": "0029 full translator archive retained, then only gles_v2_imp.cpp.o replaced and ranlib regenerated; sampler_data.cpp.o and all other translator members remain present.",
     "archive_replaced_member": "gles_v2_imp.cpp.o",
     "base_candidate": "new0028-final-raster-state-probe-20261022",
     "compile_command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/gles_v2_imp.cpp.final-gl-error-probe.command",
@@ -45,16 +45,16 @@
     },
     "compile_object": {
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/objects/gles_v2_imp.cpp.o",
-      "sha256": "142d96590e24d30dc6ec71267bb8a4109b3bbc607a6b473e69153df709ae4409",
-      "size": 3384776
+      "sha256": "c7218044c17d4f672f7ebcc4fcf06100612a76e03b9c3d816394caf71f5b8dab",
+      "size": 3387560
     },
     "compile_translation_unit_count": 1,
     "compile_translation_units": [
       {
         "exit_code": 0,
         "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/objects/gles_v2_imp.cpp.o",
-        "sha256": "142d96590e24d30dc6ec71267bb8a4109b3bbc607a6b473e69153df709ae4409",
-        "size": 3384776,
+        "sha256": "c7218044c17d4f672f7ebcc4fcf06100612a76e03b9c3d816394caf71f5b8dab",
+        "size": 3387560,
         "source": "gles_v2_imp.cpp"
       }
     ],
@@ -75,9 +75,9 @@
     "staged_artifact": {
       "mach_o": "arm64",
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/libgfxstream_backend.dylib",
-      "sha256": "199f066673bc68f0f29448847f42d3dcb532b3973113add5bdada93748d3e95f",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
       "size": 16689872,
-      "uuid": "4C4C4458-5555-3144-A1FD-45B57762CFCF"
+      "uuid": "4C4C4463-5555-3144-A141-65971AC4699B"
     },
     "translator_archive": {
       "members": [
@@ -93,8 +93,8 @@
         "gles_v2_imp.cpp.o"
       ],
       "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/archives/libGLES_V2_translator_static.a",
-      "sha256": "cd7c8954646435261b7df4707ff6413ce871ae5e2a4aebf6a73d261c4f89ff00",
-      "size": 12753984
+      "sha256": "4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075",
+      "size": 12756768
     }
   },
   "candidate": "new0029-final-gl-error-probe-20261022",
@@ -112,6 +112,7 @@
     "gl_error_semantics": "glGetError consumes the current pending GL error flag by API definition. Before/after values are logged only; no value selects a rendering path, changes state, adds a fallback, or enters production transport.",
     "host_gpu_required": true,
     "observation_order": [
+      "normal draw preparation",
       "glGetError immediately before the dispatcher final draw",
       "actual dispatcher glDrawArrays/glDrawElements",
       "glGetError immediately after the draw in the post-draw hook"
@@ -173,17 +174,18 @@
     "base_candidate_sha256": "179f049b6fc5270be68d3dc0e4013c7dfa1b2175c88feee271adc9203cb90782",
     "base_candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
     "candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
-    "candidate_source_sha256": "59ab14463182948973905218022801df87b25460bce58165afc079c273818958",
+    "candidate_source_sha256": "ed7720aa2f8240943cbb7b2012cdd7c2adc0734632b1848956fae495b56fbee3",
     "canonical_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
     "canonical_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
     "canonical_source_modified": false,
     "changes": [
       "added opt-in final glGetError before/after diagnostic at exact final draw",
       "corrected RTAdjust derived vertex logging to x*rtAdjust.x+rtAdjust.y and y*rtAdjust.z+rtAdjust.w",
-      "minimal GL-error-only mode skips broad diagnostic state/attachment/VBO/pixel queries so the before/after reads remain adjacent to the final draw"
+      "minimal GL-error-only mode skips broad diagnostic state/attachment/VBO/pixel queries so the before/after reads remain adjacent to the final draw",
+      "placed the before-draw glGetError at the end of s_glDrawPre after normal draw validation/state setup and immediately before the dispatcher draw"
     ],
     "delta_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
-    "delta_patch_sha256": "46bc5afda6cab1cae8a2bae64572347362bf12c498ad03f920785b69be3b7572",
+    "delta_patch_sha256": "61f612f11b67814ed0df244c15d3630e0f7811b77d0f30e03064846bb796fd0e",
     "source_tree_read_only": true
   },
   "status": "built_candidate_external_incremental",
@@ -203,7 +205,7 @@
     ],
     "backend_undefined_sampler_symbols": [],
     "codesign": {
-      "cdhash": "b82037cfe59d8d69372510c813435c2b42020872",
+      "cdhash": "8c5b505e3bc39fa5ad3a533befec535e6b031404",
       "command": "codesign --verify --strict --verbose=2",
       "identity": "adhoc",
       "verification": "passed"

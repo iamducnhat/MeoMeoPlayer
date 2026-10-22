@@ -11,7 +11,7 @@
  
  #include <numeric>
  #include <unordered_map>
-@@ -263,7 +267,1289 @@
+@@ -263,6 +267,1294 @@
  
  static bool shaderParserInitialized = false;
  static bool sDebugPrintShaders = false;
@@ -698,16 +698,22 @@
 +        meomeoShaderTraceLog("followup_armed draws=%u",
 +                             kMeoMeoShaderTraceMaxFollowupDraws);
 +    }
-+    if (sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate) {
-+        // This is the last GL call before the actual dispatcher draw for the
-+        // minimal candidate. glGetError consumes the pending host error flag;
-+        // its value is recorded for diagnosis and never affects rendering.
-+        sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw =
-+                ctx->dispatcher().glGetError();
-+        meomeoShaderTraceLog(
-+                "final_gl_error before=0x%x semantics=consumes_pending_error_candidate_only",
-+                static_cast<unsigned>(sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw));
++}
++
++// 0029 candidate-only diagnostic. This helper is deliberately called at the
++// end of s_glDrawPre(), after the translator's normal validation and state
++// setup, so the read is immediately adjacent to the real dispatcher draw.
++static void meomeoShaderTraceFinalGLErrorBeforeDraw(GLESv2Context* ctx) {
++    if (!ctx || !sMeoMeoShaderTraceThread.finalGLErrorProbeCandidate) {
++        return;
 +    }
++    // glGetError consumes the pending host error flag; the value is recorded
++    // for diagnosis and never affects rendering or fallback behavior.
++    sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw =
++            ctx->dispatcher().glGetError();
++    meomeoShaderTraceLog(
++            "final_gl_error before=0x%x semantics=consumes_pending_error_candidate_only",
++            static_cast<unsigned>(sMeoMeoShaderTraceThread.finalGLErrorBeforeDraw));
 +}
 +
 +// 0027 candidate-only diagnostic. This is intentionally post-draw and
@@ -1037,7 +1043,7 @@
 +                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_T,
 +                &samplerWrapT);
 +    }
- 
++
 +    // Query the fixed-function raster contract without changing any state.
 +    depthEnabled = ctx->dispatcher().glIsEnabled(GL_DEPTH_TEST);
 +    ctx->dispatcher().glGetIntegerv(GL_DEPTH_FUNC, &depthFunc);
@@ -1297,11 +1303,10 @@
 +            pixels[0], pixels[1], pixels[2], pixels[3], pixels[4], pixels[5],
 +            pixels[6], pixels[7], packAlignment, packRowLength, pixelPackBuffer);
 +}
-+
+ 
  #define SHADER_DEBUG_PRINT(fmt,...) \
      if (sDebugPrintShaders) { \
-         GFXSTREAM_INFO("shader_debug: %s: " fmt "\n", __func__, ##__VA_ARGS__); \
-@@ -483,6 +1769,7 @@
+@@ -483,6 +1775,7 @@
      GET_CTX_V2();
      SET_ERROR_IF (!GLESv2Validate::textureEnum(texture,ctx->getMaxCombinedTexUnits()),GL_INVALID_ENUM);
      ctx->setActiveTexture(texture);
@@ -1309,7 +1314,7 @@
      ctx->dispatcher().glActiveTexture(texture);
  }
  
-@@ -512,6 +1799,7 @@
+@@ -512,6 +1805,7 @@
  
          SHADER_DEBUG_PRINT(
              "attach shader %u to program %u", shader, program);
@@ -1317,7 +1322,7 @@
          ctx->dispatcher().glAttachShader(globalProgramName,globalShaderName);
      }
  }
-@@ -765,6 +2053,7 @@
+@@ -765,6 +2059,7 @@
      }
  
      ctx->setBindedTexture(target,texture);
@@ -1325,7 +1330,7 @@
      ctx->dispatcher().glBindTexture(target,globalTextureName);
  
      if (ctx->getMajorVersion() < 3) return;
-@@ -1447,6 +2736,9 @@
+@@ -1447,6 +2742,9 @@
          s_detachShader(ctx, program, pData->getAttachedComputeShader());
  
          ctx->shareGroup()->deleteName(NamedObjectType::SHADER_OR_PROGRAM, program);
@@ -1335,15 +1340,27 @@
      }
  }
  
-@@ -1551,6 +2843,7 @@
+@@ -1551,8 +2849,10 @@
  static void s_glDrawPre(GLESv2Context* ctx, GLenum mode, GLenum type = 0) {
  
      SHADER_DEBUG_PRINT("draw with program %u", ctx->getCurrentProgram());
 +    meomeoShaderTraceDraw(ctx);
  
      if (isGles2Gles()) {
++        meomeoShaderTraceFinalGLErrorBeforeDraw(ctx);
          return;
-@@ -1595,6 +2888,8 @@
+     }
+     if (ctx->getMajorVersion() < 3)
+@@ -1572,6 +2872,8 @@
+         ctx->updatePrimitiveRestartIndex(type);
+     }
+ #endif
++
++    meomeoShaderTraceFinalGLErrorBeforeDraw(ctx);
+ }
+ 
+ static void s_glDrawPost(GLESv2Context* ctx, GLenum mode) {
+@@ -1595,6 +2897,8 @@
          s_glDrawPre(ctx, mode);
          ctx->dispatcher().glDrawArrays(mode,first,count);
          s_glDrawPost(ctx, mode);
@@ -1352,7 +1369,7 @@
      } else {
          ctx->drawWithEmulations(
                  GLESv2Context::DrawCallCmd::Arrays,
-@@ -1631,6 +2926,8 @@
+@@ -1631,6 +2935,8 @@
          s_glDrawPre(ctx, mode, type);
          ctx->dispatcher().glDrawElements(mode, count, type, indices);
          s_glDrawPost(ctx, mode);
@@ -1361,7 +1378,7 @@
      } else {
          ctx->drawWithEmulations(
                  GLESv2Context::DrawCallCmd::Elements,
-@@ -2998,7 +4295,12 @@
+@@ -2998,7 +4304,12 @@
  #if !defined(TOLERATE_PROGRAM_LINK_ERROR) || !TOLERATE_PROGRAM_LINK_ERROR
          RET_AND_SET_ERROR_IF(!pData->getLinkStatus(), GL_INVALID_OPERATION, -1);
  #endif
@@ -1375,7 +1392,7 @@
      }
      return -1;
  }
-@@ -3451,6 +4753,22 @@
+@@ -3451,6 +4762,22 @@
                       GL_INVALID_OPERATION);
          ShaderParser* sp = (ShaderParser*)objData;
          sp->setSrc(count, string, length);
@@ -1398,7 +1415,7 @@
          if (isGles2Gles()) {
              if (sDebugPrintShaders) { // save repeated checks
                  for (GLsizei i = 0; i < count; ++i) {
-@@ -3900,6 +5218,7 @@
+@@ -3900,6 +5227,7 @@
      GET_CTX_V2();
      int hostLoc = s_getHostLocOrSetError(ctx, location);
      SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
@@ -1406,7 +1423,7 @@
      ctx->dispatcher().glUniform1f(hostLoc,x);
  }
  
-@@ -3907,6 +5226,9 @@
+@@ -3907,6 +5235,9 @@
      GET_CTX_V2();
      int hostLoc = s_getHostLocOrSetError(ctx, location);
      SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
@@ -1416,7 +1433,7 @@
      ctx->dispatcher().glUniform1fv(hostLoc,count,v);
  }
  
-@@ -3914,6 +5236,7 @@
+@@ -3914,6 +5245,7 @@
      GET_CTX_V2();
      int hostLoc = s_getHostLocOrSetError(ctx, location);
      SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
@@ -1424,7 +1441,7 @@
      ctx->dispatcher().glUniform1i(hostLoc, x);
  }
  
-@@ -3921,6 +5244,9 @@
+@@ -3921,6 +5253,9 @@
      GET_CTX_V2();
      int hostLoc = s_getHostLocOrSetError(ctx, location);
      SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
@@ -1434,7 +1451,7 @@
      ctx->dispatcher().glUniform1iv(hostLoc, count,v);
  }
  
-@@ -4023,6 +5349,7 @@
+@@ -4023,6 +5358,7 @@
                   transpose != GL_FALSE,GL_INVALID_VALUE);
      int hostLoc = s_getHostLocOrSetError(ctx, location);
      SET_ERROR_IF(hostLoc < -1, GL_INVALID_OPERATION);
@@ -1442,7 +1459,7 @@
      ctx->dispatcher().glUniformMatrix3fv(hostLoc,count,transpose,value);
  }
  
-@@ -4075,6 +5402,7 @@
+@@ -4075,6 +5411,7 @@
  
          ctx->setUseProgram(program, objData);
          SHADER_DEBUG_PRINT("use program %u", program);
