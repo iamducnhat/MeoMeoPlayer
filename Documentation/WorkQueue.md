@@ -1200,3 +1200,29 @@ cleanly; no canonical instance, primary game data, or existing backup was
 deleted. Old disposable QA data has been inventoried, but removal is awaiting
 the user's answer because those instances could have acquired user data.
 No software-rendering fallback was introduced.
+
+### Follow-up: integrated Root image, font scale and GPU0040
+
+The second full AOSP build, 02a7bff4-e06c-4856-8721-4d93b6130083, completed
+with exit 0 at 18:09:55 UTC on 22 October. Its frozen guest source is 0bc4f5f
+and includes Home 0.9.10 and Root 0.5.9. Boot and rendered acceptance remain
+pending. The platform-signed standalone Root APK has the expected certificate
+and passes the Home/Root resource contract.
+
+Host source now persists font scale per device, accepts 0.85 through 2.0 without
+clamping, applies it explicitly to Android user 0 through the instance's
+private ADB endpoint at startup, and verifies readback before reporting ready.
+Old profiles without the field default to 1.0. The old advanced config-only
+value is deliberately not migrated. The native Display form uses a Picker.
+Twenty-four focused font/profile/catalog tests passed; the display error-copy
+follow-up passed fifteen identity tests. Actual Android startup/readback and
+large-text rendering are separate pending checks.
+
+The same offscreen EGL pbuffer probe was run against GPU0039 and GPU0040 on
+Apple M3 Pro Metal. GPU0039 reproduced one red pixel where the depth/stencil
+base-level-transition case expected green. GPU0040 passed all four cases,
+including that transition, with zero GL errors. This establishes the bounded
+native pixel repair, not Android composition, IOSurface presentation, a
+900-second stability result, or gameplay performance. Neither run used a
+software renderer. The final integrated guest and visible workload checks
+remain required.
