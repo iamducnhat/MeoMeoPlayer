@@ -28,98 +28,147 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
         cls.plan = cls.module.build_plan(ROOT)
 
     def test_plan_is_bound_to_current_b629_app_membership(self) -> None:
-        self.assertEqual(self.plan["release"]["release_label"], "b629 / Home094 / Root058")
+        self.assertEqual(
+            self.plan["schema"], "meomeoplayer.guest-visual-matrix-plan.v2"
+        )
+        self.assertIn(
+            self.plan["release"]["release_label"],
+            {"b629 / Home094 / Root058", "b629 / Home095 / Root058"},
+        )
         self.assertEqual(self.plan["release"]["home"]["package"], "dev.meomeoplayer.home")
-        self.assertEqual(self.plan["release"]["home"]["version_name"], "0.9.4")
+        self.assertIn(self.plan["release"]["home"]["version_name"], {"0.9.4", "0.9.5"})
         self.assertEqual(self.plan["release"]["root"]["package"], "dev.meomeoplayer.root")
         self.assertEqual(self.plan["release"]["root"]["version_name"], "0.5.8")
         encoded = json.dumps(self.plan)
         self.assertNotIn("/Users/", encoded)
 
-    def test_small_pairwise_matrix_contains_required_stress_cases(self) -> None:
+    def test_matrix_contains_requested_density_and_form_factor_cases(self) -> None:
         cases = {case["id"]: case for case in self.plan["cases"]}
         self.assertEqual(
             set(cases),
             {
                 "baseline-restored",
                 "baseline-dark",
-                "low-density",
+                "low-density-120",
                 "high-density",
                 "high-density-font2",
-                "high-density-font2-dark-rtl",
-                "portrait-known-abi-limitation",
+                "high-density-paired-2560x1440",
+                "portrait-900x1600-320",
+                "portrait-paired-1440x2560-640",
+                "physical-min-logical-320x180-font2",
+                "rtl-activation-blocked",
             },
         )
-        self.assertEqual(cases["baseline-restored"]["font_scale"], 1.0)
-        self.assertEqual(cases["low-density"]["display"]["density_dpi"], 72)
+        self.assertEqual(cases["baseline-restored"]["display"]["density_dpi"], 240)
+        self.assertEqual(cases["low-density-120"]["display"]["density_dpi"], 120)
         self.assertEqual(cases["high-density"]["display"]["density_dpi"], 640)
-        self.assertEqual(
-            cases["high-density"]["display"]["logical_height_dp"], 225.0
-        )
+        self.assertEqual(cases["high-density"]["display"]["logical_height_dp"], 225.0)
         self.assertEqual(cases["high-density-font2"]["font_scale"], 2.0)
-        self.assertTrue(cases["high-density-font2-dark-rtl"]["rtl"])
         self.assertEqual(
-            cases["high-density-font2-dark-rtl"]["status"],
-            "blocked_known_activation_limitation",
+            cases["high-density-paired-2560x1440"]["display"]["logical_width_dp"],
+            640.0,
         )
         self.assertEqual(
-            cases["portrait-known-abi-limitation"]["status"],
-            "blocked_known_abi_limitation",
+            cases["high-density-paired-2560x1440"]["display"]["logical_height_dp"],
+            360.0,
         )
-        self.assertFalse(cases["high-density-font2-dark-rtl"]["surfaces"])
-        self.assertFalse(cases["portrait-known-abi-limitation"]["surfaces"])
+        self.assertEqual(
+            cases["portrait-900x1600-320"]["status"],
+            "blocked_orientation_transport",
+        )
+        self.assertEqual(
+            cases["portrait-900x1600-320"]["guest_only_surfaces"],
+            ["home", "drawer_empty", "drawer_filled", "root", "quick_settings"],
+        )
+        self.assertEqual(
+            cases["physical-min-logical-320x180-font2"]["status"],
+            "blocked_host_layout_policy",
+        )
+        self.assertEqual(
+            cases["physical-min-logical-320x180-font2"]["display"]["logical_height_dp"],
+            180.0,
+        )
 
-    def test_state_contract_is_restore_first_and_locale_preserving(self) -> None:
+    def test_required_surfaces_cover_home_drawer_root_and_quick_settings(self) -> None:
+        expected = ["home", "drawer_empty", "drawer_filled", "root", "quick_settings"]
+        self.assertEqual(self.module.REQUIRED_SURFACES, tuple(expected))
+        for case in self.plan["cases"]:
+            if case["status"] == "required":
+                self.assertEqual(case["surfaces"], expected)
+        self.assertEqual(set(self.plan["surfaces"]), set(expected))
+
+    def test_dynamic_color_is_captured_without_test_palette_mutation(self) -> None:
+        dynamic = self.plan["dynamic_color"]
+        self.assertTrue(dynamic["no_gimmicks"])
+        self.assertTrue(dynamic["mutates_wallpaper"] is False)
+        self.assertTrue(dynamic["mutates_overlay"] is False)
+        self.assertTrue(dynamic["mutates_theme_source"] is False)
+        self.assertEqual(
+            self.plan["state_contract"]["dynamic_color_policy"],
+            "capture Monet overlay/color-source values; no case mutates them",
+        )
+        for case in self.plan["cases"]:
+            self.assertEqual(case["dynamic_color"], "preserve_guest_state")
+
+    def test_state_contract_captures_identity_and_restores_in_finally(self) -> None:
         contract = self.plan["state_contract"]
-        self.assertTrue(contract["capture_before_first_case"])
-        self.assertTrue(contract["restore_after_every_case"])
-        self.assertTrue(contract["abort_on_restore_guard_failure"])
+        for key in (
+            "capture_host_config_before_first_case",
+            "capture_guest_identity_before_first_case",
+            "capture_package_and_apk_identity_before_first_case",
+            "capture_before_first_case",
+            "restore_after_every_case",
+            "restore_in_finally",
+            "abort_on_restore_guard_failure",
+        ):
+            self.assertTrue(contract[key])
         self.assertIn("system_locales", contract["locale_policy"])
+        self.assertIn("no case mutates locale", contract["locale_policy"])
+        self.assertIn("MEOMEOPLAYER_ADB_SERVER_PORT", contract["commands"]["placeholders"])
         commands = contract["commands"]
-        self.assertIn("MEOMEOPLAYER_ADB_SERVER_PORT", commands["placeholders"])
-        command_strings = list(commands["session_guards"])
-        command_strings.extend(commands["state_capture"])
-        command_strings.extend(commands["state_mutation"])
-        command_strings.extend(commands["restore_command_templates"])
-        command_strings.append(commands["screenshot"])
-        command_strings.extend(commands["launch"].values())
-        for command in command_strings:
-            self.assertIn(" -P \"${MEOMEOPLAYER_ADB_SERVER_PORT}\" ", command)
-            self.assertNotIn("adb connect", command)
-        self.assertNotIn(
-            "am force-stop dev.meomeoplayer.root",
-            " ".join(commands["state_mutation"]),
-        )
-        self.assertIn(
-            "RootConsentService",
-            " ".join(commands["session_guards"]),
-        )
-        self.assertIn("wm size", " ".join(commands["state_capture"]))
-        self.assertIn("wm density", " ".join(commands["state_capture"]))
-        self.assertIn("font_scale", " ".join(commands["state_capture"]))
-        self.assertIn("system_locales", " ".join(commands["state_capture"]))
-        self.assertIn("never mutate", commands["restore_rules"]["system_locales"])
-        self.assertIn(
-            "ui_night_mode",
-            " ".join(commands["restore_command_templates"]),
-        )
-        self.assertIn("byte-for-byte", " ".join(commands["post_restore_guards"]))
+        strings = []
+        for key in (
+            "session_guards",
+            "package_snapshot",
+            "state_capture",
+            "state_mutation",
+            "restore_command_templates",
+            "post_restore_guards",
+        ):
+            strings.extend(str(item) for item in commands[key])
+        strings.extend(str(item) for item in commands["launch"].values())
+        strings.extend((commands["screenshot"], commands["hierarchy"]))
+        command_text = " ".join(strings)
+        self.assertNotIn("adb connect", command_text)
+        self.assertNotIn("am force-stop dev.meomeoplayer.root", command_text)
+        self.assertNotIn("pm grant", command_text)
+        self.assertNotIn("pm clear", command_text)
+        self.assertIn("wm size", command_text)
+        self.assertIn("wm density", command_text)
+        self.assertIn("font_scale", command_text)
+        self.assertIn("RootConsentService", command_text)
+        self.assertIn("dynamic-color", command_text)
 
-    def test_rtl_is_blocked_without_the_official_property_and_locale_refresh(self) -> None:
-        contract = self.plan["rtl_activation"]
-        self.assertEqual(contract["status"], "blocked_known_activation_limitation")
-        operations = " ".join(contract["official_operations"])
-        self.assertIn("Settings.Global.putInt", operations)
-        self.assertIn("DisplayProperties.debug_force_rtl", operations)
-        self.assertIn("LocalePicker.updateLocales", operations)
-        self.assertIn("not rendered coverage", self.plan["cases"][5]["reason"])
+    def test_orientation_contract_forbids_fake_host_pass(self) -> None:
+        contract = self.plan["orientation_contract"]
+        self.assertEqual(contract["status"], "blocked_host_presentation")
+        self.assertTrue(contract["do_not_fake_pass"])
+        self.assertIn("mm_surface_metadata_t.orientation", contract["transport_field_missing"])
+        self.assertIn("guest-only", contract["guest_only_policy"])
 
-    def test_validator_rejects_missing_portrait_limitation(self) -> None:
+    def test_validator_rejects_missing_requested_cases(self) -> None:
+        broken = json.loads(json.dumps(self.plan))
+        broken["cases"] = [
+            case for case in broken["cases"] if case["id"] != "low-density-120"
+        ]
+        with self.assertRaises(self.module.MatrixPlanError):
+            self.module.validate_plan(broken)
+
         broken = json.loads(json.dumps(self.plan))
         broken["cases"] = [
             case
             for case in broken["cases"]
-            if case["id"] != "portrait-known-abi-limitation"
+            if case["id"] != "portrait-900x1600-320"
         ]
         with self.assertRaises(self.module.MatrixPlanError):
             self.module.validate_plan(broken)

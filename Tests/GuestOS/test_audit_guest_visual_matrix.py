@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "Scripts/audit-guest-visual-matrix.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("audit_guest_visual_matrix", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class GuestVisualMatrixAuditTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = load_module()
+        cls.plan = cls.module.load_plan(ROOT, None)
+
+    def test_offline_report_is_readable_and_never_claims_a_required_pass(self) -> None:
+        report = self.module.offline_report(self.plan)
+        self.assertEqual(report["schema"], self.module.AUDIT_SCHEMA)
+        self.assertEqual(report["mode"], "offline-plan")
+        self.assertEqual(report["status"], "incomplete")
+        required = [
+            item
+            for item in report["cases"]
+            if item["case"]["status"] == "required"
+        ]
+        self.assertEqual(len(required), 6)
+        self.assertTrue(all(item["status"] == "incomplete" for item in required))
+        blocked = [
+            item
+            for item in report["cases"]
+            if item["case"]["status"] != "required"
+        ]
+        self.assertTrue(all(item["status"].startswith("blocked_") for item in blocked))
+        self.assertEqual(report["gates"]["host_presentation"], "not_claimed")
+        self.assertEqual(report["gates"]["visual_review"], "required")
+
+    def test_bounds_parser_detects_clipping_and_sibling_interactive_overlap(self) -> None:
+        xml = b"""<hierarchy>
+          <node bounds="[0,0][100,100]" class="root">
+            <node text="first" clickable="true" bounds="[0,0][60,60]" />
+            <node text="second" clickable="true" bounds="[50,50][120,100]" />
+            <node text="clipped" clickable="true" bounds="[-2,80][10,110]" />
+          </node>
+        </hierarchy>"""
+        result = self.module.audit_hierarchy(xml, 100, 100)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(len(result["clipped_nodes"]), 2)
+        self.assertEqual(len(result["interactive_overlap_pairs"]), 1)
+        self.assertEqual(result["interactive_overlap_pairs"][0]["intersection_area_px"], 100)
+
+    def test_bounds_parser_rejects_invalid_bounds_without_crashing(self) -> None:
+        xml = b"""<hierarchy>
+          <node bounds="[1,2][bad,4]" text="bad" clickable="true" />
+          <node bounds="[4,4][1,2]" text="reversed" clickable="true" />
+        </hierarchy>"""
+        result = self.module.audit_hierarchy(xml, 100, 100)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(len(result["invalid_bounds"]), 2)
+
+    def test_hierarchy_reports_48dp_targets_and_measured_labels(self) -> None:
+        xml = b"""<hierarchy>
+          <node bounds="[0,0][320,180]" class="android.view.ViewGroup">
+            <node text="Tiny action" content-desc="Tiny action" clickable="true" bounds="[8,8][40,40]" />
+            <node text="Readable label" bounds="[48,8][240,56]" />
+          </node>
+        </hierarchy>"""
+        result = self.module.audit_hierarchy(xml, 320, 180, density_dpi=160, font_scale=2.0)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["touch_target_min_dp"], 48)
+        self.assertEqual(len(result["touch_target_violations"]), 1)
+        self.assertEqual(result["touch_target_violations"][0]["width_dp"], 32.0)
+        self.assertTrue(result["label_metrics"])
+        self.assertFalse(result["font_metrics_available"])
+        self.assertIn("manual", result["label_notes"])
+
+    def test_png_dimensions_are_read_from_actual_png_header(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1600).to_bytes(4, "big") + (900).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+        self.assertEqual(self.module.png_dimensions(png), (1600, 900))
+        with self.assertRaises(self.module.AuditError):
+            self.module.png_dimensions(b"not-a-png")
+
+    def test_session_binding_rejects_default_adb_port_before_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "session.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "adb_path": "/tmp/adb",
+                        "adbServerPort": 5037,
+                        "session": {
+                            "adbSerial": "emulator-test",
+                            "deviceID": "device",
+                            "epoch": "epoch",
+                            "processID": 1,
+                            "startedAt": 2,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(self.module.AuditError):
+                self.module.bind_session(path, require_adb=False)
+
+    def test_cli_requires_explicit_mutation_gate_for_live_mode(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(ROOT), "--live"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--allow-mutations", result.stderr)
+
+    def test_source_has_no_unsafe_root_stop_or_adb_connect_operation(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("adb connect", source)
+        self.assertNotIn("am force-stop dev.meomeoplayer.root", source)
+        self.assertNotIn("pm grant", source)
+        self.assertNotIn("pm clear", source)
+        self.assertIn("restore_state", source)
+        self.assertIn("baseline_state", source)
+        self.assertIn("abort_after_restore_failure", source)
+        self.assertIn("finally:", source)
+        self.assertIn("session identity changed", source)
+        self.assertIn("captured_pending_visual_review", source)
+        self.assertIn("drawer_empty", source)
+        self.assertIn("drawer_filled", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

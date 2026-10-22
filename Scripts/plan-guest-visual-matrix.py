@@ -1,31 +1,49 @@
 #!/usr/bin/env python3
-"""Create and validate the smallest post-GPU Android visual QA matrix.
+"""Build the bounded, restore-first Android visual QA matrix.
 
-This module is deliberately an offline planner.  It never starts a guest,
-connects to ADB, changes a setting, captures a screenshot, or opens a UI.  A
-live worker can consume the command templates in the generated JSON after it
-has bound an explicit disposable guest session.
+The planner is offline.  It never starts a guest, connects to ADB, changes a
+guest setting, captures a screenshot, or opens a UI.  The opt-in audit worker
+(``Scripts/audit-guest-visual-matrix.py``) consumes this plan only after it has
+bound an explicit disposable session.
 
-The plan is intentionally smaller than the complete visual acceptance envelope
-in ``Documentation/GuestVisualDesign.md``.  It covers the high-risk pairwise
-interactions that caused the reported launcher overlap (low/high density,
-200% text, dark mode, RTL, and a restored baseline), while recording portrait
-as a known transport limitation.  The full six-density and system-surface
-matrix remains a later acceptance pass.
+The matrix is intentionally honest about two boundaries in this checkout:
+
+* portrait can be inspected through guest ADB, but the current native display
+  transport has no orientation metadata, so it cannot be accepted as a host
+  presentation pass;
+* the 320 x 180 dp stress workspace is below MeoMeoHome's 225 dp support floor
+  and is recorded as host-policy blocked rather than silently clamped or
+  counted as rendered acceptance.
+
+Every runnable case keeps Android's dynamic-color state intact.  The runner
+captures the existing Monet/overlay state and restores every state it mutates;
+it never installs a palette, changes a wallpaper, grants broad permissions,
+force-stops the Root watcher, wipes guest data, or reconfigures the VM.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, NoReturn
 
 
-PLAN_SCHEMA = "meomeoplayer.guest-visual-matrix-plan.v1"
+PLAN_SCHEMA = "meomeoplayer.guest-visual-matrix-plan.v2"
 EXPECTED_MEMBERSHIP_SCHEMA = "meomeoplayer.b629-image-membership-readonly.v1"
 EXPECTED_HOME = {
+    "package": "dev.meomeoplayer.home",
+    "version_name": "0.9.5",
+    "version_code": 2026102209,
+}
+# The immutable b629 membership receipt currently tracked in recovery still
+# contains Home 0.9.4.  Accept that receipt only as a legacy binding while the
+# parent composes the 0.9.5 image; the plan always reports the version read
+# from the actual receipt.  This prevents a stale receipt from being presented
+# as the new APK while keeping the offline planner runnable during the handoff.
+LEGACY_HOME = {
     "package": "dev.meomeoplayer.home",
     "version_name": "0.9.4",
     "version_code": 2026102208,
@@ -38,11 +56,29 @@ EXPECTED_ROOT = {
 DEFAULT_MEMBERSHIP = Path(
     "Documentation/PrivateRecovery/AndroidImageMembership-20261022.json"
 )
+
+# This is the product's compact accessibility envelope, not an Android
+# platform limitation.  The host's physical envelope is kept separately so a
+# case can be classified as blocked without pretending it passed.
 MIN_LOGICAL_EDGE_DP = 225
+MIN_PHYSICAL_WIDTH_PX = 320
+MIN_PHYSICAL_HEIGHT_PX = 240
+MAX_PHYSICAL_WIDTH_PX = 7680
+MAX_PHYSICAL_HEIGHT_PX = 4320
+ALLOWED_DENSITIES = {72, 120, 160, 240, 320, 480, 640}
+ALLOWED_FONT_SCALES = {1.0, 1.3, 2.0}
+REQUIRED_SURFACES = (
+    "home",
+    "drawer_empty",
+    "drawer_filled",
+    "root",
+    "quick_settings",
+)
+BLOCKED_ORIENTATION_SURFACES = REQUIRED_SURFACES
 
 
 class MatrixPlanError(RuntimeError):
-    """The offline plan or its image membership binding is incomplete."""
+    """The offline plan or its immutable image binding is incomplete."""
 
 
 def fail(message: str) -> NoReturn:
@@ -59,24 +95,44 @@ def _read_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def _expected_app(membership: dict[str, Any], key: str, expected: dict[str, Any]) -> dict[str, Any]:
+def _expected_app(
+    membership: dict[str, Any],
+    key: str,
+    expected: dict[str, Any],
+    legacy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     apps = membership.get("apps")
     if not isinstance(apps, list):
         fail("image membership has no apps list")
     matches = [
         item
         for item in apps
-        if isinstance(item, dict) and item.get("expected_package") == expected["package"]
+        if isinstance(item, dict)
+        and item.get("expected_package") == expected["package"]
     ]
     if len(matches) != 1:
         fail(f"image membership must contain one {key} app entry")
     item = matches[0]
-    for field in ("expected_version_name", "expected_version_code"):
-        if item.get(field) != expected[field.replace("expected_", "")]:
-            fail(
-                f"{key} membership {field} is {item.get(field)!r}; "
-                f"expected {expected[field.replace('expected_', '')]!r}"
+    expected_candidates = [expected] + ([legacy] if legacy is not None else [])
+    actual_candidate = next(
+        (
+            candidate
+            for candidate in expected_candidates
+            if all(
+                item.get(field) == candidate[field.replace("expected_", "")]
+                for field in ("expected_version_name", "expected_version_code")
             )
+        ),
+        None,
+    )
+    if actual_candidate is None:
+        fail(
+            f"{key} membership version is "
+            f"{item.get('expected_version_name')!r}/"
+            f"{item.get('expected_version_code')!r}; expected current "
+            f"{expected['version_name']!r}/{expected['version_code']!r}"
+        )
+    expected = actual_candidate
     observed = item.get("aapt_dump_badging")
     if not isinstance(observed, dict):
         fail(f"{key} membership has no aapt_dump_badging result")
@@ -99,11 +155,10 @@ def _expected_app(membership: dict[str, Any], key: str, expected: dict[str, Any]
 
 
 def load_membership(path: Path, root: Path) -> dict[str, Any]:
-    """Validate the tracked, read-only b629 image membership receipt.
+    """Bind the plan to the tracked, read-only b629 image membership receipt.
 
-    Only non-sensitive identity and digest fields are copied into the plan.
-    The receipt's absolute source/output paths are intentionally omitted so a
-    plan can be attached to a QA artifact without leaking a workstation path.
+    Absolute source paths are intentionally omitted from the returned plan so
+    a QA artifact cannot disclose a workstation path or a private build root.
     """
 
     membership_path = path.expanduser().resolve(strict=True)
@@ -120,14 +175,17 @@ def load_membership(path: Path, root: Path) -> dict[str, Any]:
     if not isinstance(image_sha, str) or len(image_sha) != 64:
         fail("image membership has no source image SHA-256")
 
-    home = _expected_app(membership, "home", EXPECTED_HOME)
+    home = _expected_app(membership, "home", EXPECTED_HOME, LEGACY_HOME)
     root_app = _expected_app(membership, "root", EXPECTED_ROOT)
     try:
         relative_membership = membership_path.relative_to(root.expanduser().resolve())
     except ValueError:
         relative_membership = Path(membership_path.name)
     return {
-        "release_label": "b629 / Home094 / Root058",
+        "release_label": (
+            f"b629 / Home{home['version_name'].replace('.', '')} / "
+            f"Root{root_app['version_name'].replace('.', '')}"
+        ),
         "source_image_sha256": image_sha,
         "membership_file": relative_membership.as_posix(),
         "home": home,
@@ -143,13 +201,15 @@ def _case(
     dpi: int,
     font_scale: float,
     theme: str,
-    rtl: bool,
     status: str = "required",
-    surfaces: tuple[str, ...] = ("home", "root"),
+    rtl: bool = False,
+    surfaces: tuple[str, ...] = REQUIRED_SURFACES,
+    guest_only_surfaces: tuple[str, ...] = (),
     reason: str | None = None,
 ) -> dict[str, Any]:
     logical_width = width * 160 / dpi
     logical_height = height * 160 / dpi
+    orientation = "portrait" if height > width else "landscape"
     value: dict[str, Any] = {
         "id": case_id,
         "status": status,
@@ -159,9 +219,11 @@ def _case(
             "density_dpi": dpi,
             "logical_width_dp": logical_width,
             "logical_height_dp": logical_height,
+            "orientation": orientation,
         },
         "font_scale": font_scale,
         "theme": theme,
+        "dynamic_color": "preserve_guest_state",
         "rtl": rtl,
         "target_state": {
             "wm_size": f"{width}x{height}",
@@ -170,8 +232,10 @@ def _case(
             "ui_night_mode": "yes" if theme == "dark" else "no",
             "debug_force_rtl": 1 if rtl else 0,
             "system_locales": "preserve-captured-value",
+            "dynamic_color": "preserve-captured-value",
         },
         "surfaces": list(surfaces),
+        "guest_only_surfaces": list(guest_only_surfaces),
         "restore_after_case": True,
     }
     if reason is not None:
@@ -180,7 +244,11 @@ def _case(
 
 
 def _commands() -> dict[str, Any]:
-    """Return shell templates for a live worker; this function never executes them."""
+    """Return safe command templates for a later live worker.
+
+    These strings are documentation in the offline plan.  The audit worker
+    invokes an argument list and never passes them through a shell.
+    """
 
     adb = '"${MEOMEOPLAYER_ADB}"'
     host = '"${MEOMEOPLAYER_ADB_HOST}"'
@@ -190,10 +258,10 @@ def _commands() -> dict[str, Any]:
     shell = f"{base} shell"
     return {
         "placeholders": {
-            "MEOMEOPLAYER_ADB": "canonical private ADB executable resolved from the bound session",
-            "MEOMEOPLAYER_ADB_HOST": "host recorded by the bound session; normally 127.0.0.1",
-            "MEOMEOPLAYER_ADB_SERVER_PORT": "private adbServerPort recorded by the bound session; never the default 5037",
-            "MEOMEOPLAYER_SERIAL": "serial from the same bound session; never a guessed emulator-5554",
+            "MEOMEOPLAYER_ADB": "ADB executable resolved from the bound session",
+            "MEOMEOPLAYER_ADB_HOST": "host recorded by the bound session",
+            "MEOMEOPLAYER_ADB_SERVER_PORT": "private adbServerPort; never the default 5037",
+            "MEOMEOPLAYER_SERIAL": "serial from the same bound session",
             "CASE_DIR": "per-case output directory created by the live worker",
         },
         "session_binding": {
@@ -203,15 +271,32 @@ def _commands() -> dict[str, Any]:
                 "session.adbSerial",
                 "session.deviceID",
                 "session.epoch",
+                "session.processID",
+                "session.startedAt",
             ],
-            "source_contract": "Documentation/ADB.md and Scripts/run-performance-workloads.py:429-471",
-            "private_port_guard": "Reject a missing, default (5037), non-integer, or session-mismatched adbServerPort before any command is built.",
+            "private_port_guard": (
+                "Reject a missing, default (5037), non-integer, or session-mismatched "
+                "adbServerPort before any command is built."
+            ),
+            "never_guess_serial": True,
         },
         "session_guards": [
             f"{shell} cat /proc/sys/kernel/random/boot_id",
             f"{shell} getprop ro.build.fingerprint",
-            f"{shell} cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME",
+            f"{shell} cmd package resolve-activity --brief dev.meomeoplayer.home",
             f"{shell} dumpsys activity services dev.meomeoplayer.root/.RootConsentService",
+        ],
+        "host_snapshot": [
+            "read the bound session.json without changing it",
+            "record host OS/architecture and session identity fields",
+            "record plan and membership hashes",
+        ],
+        "package_snapshot": [
+            f"{shell} dumpsys package dev.meomeoplayer.home",
+            f"{shell} dumpsys package dev.meomeoplayer.root",
+            f"{shell} pm path dev.meomeoplayer.home",
+            f"{shell} pm path dev.meomeoplayer.root",
+            "hash APK bytes through exec-out cat; record version/package identity",
         ],
         "state_capture": [
             f"{shell} wm size",
@@ -222,60 +307,73 @@ def _commands() -> dict[str, Any]:
             f"{shell} settings get global debug.force_rtl",
             f"{shell} getprop debug.force_rtl",
             f"{shell} settings get system system_locales",
+            f"{shell} cmd locale get --user 0",
+            f"{shell} settings get secure theme_customization_overlay_packages",
+            f"{shell} settings get secure theme_customization_color_source",
         ],
         "state_mutation": [
             f"{shell} wm size <WIDTH>x<HEIGHT>",
             f"{shell} wm density <DPI>",
             f"{shell} settings put system font_scale <FONT_SCALE>",
             f"{shell} cmd uimode night <yes|no>",
-            f"{shell} am force-stop dev.meomeoplayer.home",
+            "do not mutate locale, RTL, dynamic-color overlays, wallpaper, or permissions",
+            "do not force-stop dev.meomeoplayer.root or RootConsentService",
         ],
         "restore_command_templates": [
             f"{shell} wm size <CAPTURED_OVERRIDE_SIZE> OR {shell} wm size reset",
             f"{shell} wm density <CAPTURED_OVERRIDE_DENSITY> OR {shell} wm density reset",
             f"{shell} settings put system font_scale <CAPTURED_FONT_SCALE> OR {shell} settings delete system font_scale",
-            f"{shell} settings put secure ui_night_mode <CAPTURED_UI_NIGHT_MODE>",
-            f"{shell} settings put global debug.force_rtl <CAPTURED_DEBUG_FORCE_RTL> OR {shell} settings delete global debug.force_rtl",
-            f"{shell} setprop debug.force_rtl <CAPTURED_DEBUG_FORCE_RTL>",
+            f"{shell} cmd uimode night <CAPTURED_NIGHT_MODE>",
+            "verify settings get secure ui_night_mode and cmd uimode night exactly",
+            "never mutate system_locales, RTL properties, or dynamic-color values",
         ],
         "screenshot": (
             f"{base} exec-out screencap -p > \"${{CASE_DIR}}/<SURFACE>.png\""
         ),
+        "hierarchy": (
+            f"{shell} uiautomator dump /data/local/tmp/meomeo-visual-<CASE>.xml; "
+            f"{base} exec-out cat /data/local/tmp/meomeo-visual-<CASE>.xml"
+        ),
         "launch": {
-            "home": f"{shell} am start -W -n dev.meomeoplayer.home/.MainActivity",
-            "root": f"{shell} am start -W -n dev.meomeoplayer.root/.MainActivity",
+            "home": f"{shell} am start -W -a android.intent.action.MAIN -c android.intent.category.HOME",
+            "drawer_empty": (
+                "launch Home, tap the visible 'Search apps' affordance, focus its EditText, "
+                "enter a unique no-match query, then capture"
+            ),
+            "drawer_filled": (
+                "launch Home, tap the visible 'Search apps' affordance, focus its EditText, "
+                "enter 'Settings', then capture"
+            ),
+            "root": f"{shell} am start -W -n <RESOLVED_ROOT_ACTIVITY>",
+            "quick_settings": f"{shell} cmd statusbar expand-settings",
             "home_key": f"{shell} input keyevent KEYCODE_HOME",
+            "collapse_quick_settings": f"{shell} cmd statusbar collapse",
         },
         "restore_rules": {
             "wm_size": (
-                "if captured output contains an Override size, run `wm size <captured "
-                "override>`; otherwise run `wm size reset`"
+                "restore the captured Override size or run wm size reset, then compare "
+                "the complete raw wm size output"
             ),
             "wm_density": (
-                "if captured output contains an Override density, run `wm density "
-                "<captured override>`; otherwise run `wm density reset`"
+                "restore the captured Override density or run wm density reset, then "
+                "compare the complete raw wm density output"
             ),
             "font_scale": (
-                "if captured value is literal `null`, run `settings delete system "
-                "font_scale`; otherwise restore the exact captured value"
+                "restore the literal captured value; delete only when the captured value "
+                "was null"
             ),
-            "ui_night_mode": (
-                "run `settings put secure ui_night_mode <captured value>`, then "
-                "verify `settings get secure ui_night_mode` and `cmd uimode night`; "
-                "fail closed if the value is not recognized"
-            ),
-            "debug_force_rtl": (
-                "if captured value is literal `null`, run `settings delete global "
-                "debug.force_rtl`; otherwise restore the exact captured setting and "
-                "the captured `debug.force_rtl` property"
-            ),
-            "system_locales": "never mutate this key; compare exact captured bytes after every restore",
+            "ui_night_mode": "restore a recognized captured mode and compare both secure setting and cmd output",
+            "system_locales": "never mutate this key; compare exact captured output",
+            "rtl": "never mutate; compare both global setting and system property",
+            "dynamic_color": "never mutate; compare every captured overlay/color-source value",
+            "root_service": "must remain observable; never stop or restart it as cleanup",
         },
         "post_restore_guards": [
-            "wm size and wm density match the captured override/default state exactly",
-            "font_scale, ui_night_mode and debug.force_rtl match their captured values",
-            "system_locales is byte-for-byte equal to the preflight value",
+            "wm size, wm density, font_scale and night mode match captured values",
+            "system_locales, RTL and dynamic-color values are byte-for-byte equal",
             "boot_id and ro.build.fingerprint still match the bound session",
+            "session.json epoch/processID/deviceID/startedAt still match",
+            "RootConsentService remains present when it was present before the matrix",
         ],
     }
 
@@ -283,60 +381,91 @@ def _commands() -> dict[str, Any]:
 def _surfaces() -> dict[str, Any]:
     return {
         "home": {
-            "launch": "launch.home or launch.home_key",
-            "capture": "screenshot with SURFACE=home",
+            "launch": "launch.home",
+            "capture": "screenshot and uiautomator hierarchy after Home is visible",
+            "analysis": "bounds clipping, sibling interactive overlap, 48dp touch targets and measured labels",
+        },
+        "drawer_empty": {
+            "launch": "launch.home then use the Home Search apps affordance with a unique no-match query",
+            "capture": "screenshot and uiautomator hierarchy with the app drawer open and no matches",
+            "analysis": "drawer empty-state bounds, 48dp touch targets, search/empty labels and clipping",
+        },
+        "drawer_filled": {
+            "launch": "launch.home then use the Home Search apps affordance with the Settings query",
+            "capture": "screenshot and uiautomator hierarchy with filtered app results visible",
+            "analysis": "drawer result bounds, 48dp touch targets, result labels and clipping",
         },
         "root": {
-            "launch": "launch.root",
-            "capture": "screenshot with SURFACE=root",
+            "launch": "resolve dev.meomeoplayer.root with cmd package, then launch it",
+            "capture": "screenshot and uiautomator hierarchy after Root is visible",
+            "analysis": "bounds clipping, sibling interactive overlap, 48dp touch targets, measured labels and search affordance",
         },
-        "search_results": {
-            "interaction": "focus the native SearchView, enter a known installed-app query, then capture",
-            "capture": "screenshot with SURFACE=search-results",
-        },
-        "search_empty": {
-            "interaction": "focus the native SearchView, enter a query with no matches, then capture",
-            "capture": "screenshot with SURFACE=search-empty",
-        },
-        "consent": {
-            "interaction": "issue a real RootProbe request and capture the native Allow once/Always allow/Deny prompt; never auto-approve",
-            "capture": "screenshot with SURFACE=consent",
+        "quick_settings": {
+            "launch": "cmd statusbar expand-settings",
+            "capture": "screenshot and uiautomator hierarchy while the shade is expanded",
+            "analysis": "bounds clipping, interactive tile/control overlap, 48dp touch targets and measured labels",
         },
     }
 
 
-def _rtl_activation_contract() -> dict[str, Any]:
-    """Record the official activation sequence without pretending shell writes are enough."""
-
+def _orientation_contract() -> dict[str, Any]:
     return {
-        "status": "blocked_known_activation_limitation",
-        "source": "https://android.googlesource.com/platform/packages/apps/Settings/+/master/src/com/android/settings/development/RtlLayoutPreferenceController.java",
-        "official_operations": [
-            "Settings.Global.putInt(Settings.Global.DEVELOPMENT_FORCE_RTL, 1)",
-            "DisplayProperties.debug_force_rtl(true)",
-            "LocalePicker.updateLocales(current Configuration locales)",
-        ],
-        "why_shell_settings_put_is_insufficient": (
-            "The official controller performs the property write and locale/configuration "
-            "refresh in addition to the global setting. This checkout has no privileged "
-            "helper that invokes LocalePicker.updateLocales, and no live readback proving "
-            "that a shell-only sequence recreated every target process."
+        "status": "blocked_host_presentation",
+        "transport_field_missing": "mm_surface_metadata_t.orientation",
+        "source_contract": "Documentation/Android16-Expressive.md and Documentation/WorkQueue.md",
+        "guest_only_policy": (
+            "A live worker may capture ADB Home/Drawer/Root/Quick Settings for portrait as guest-only evidence, "
+            "but the case remains partial and cannot pass host presentation."
         ),
-        "required_readback": [
-            "settings get global debug.force_rtl equals 1",
-            "getprop debug.force_rtl equals 1",
-            "a freshly recreated Home and Root view reports RTL layout direction",
+        "do_not_fake_pass": True,
+        "required_before_host_acceptance": [
+            "carry orientation through the native surface ABI",
+            "rotate/compose the Metal presentation and input coordinates",
+            "capture an actual portrait host window with matching dimensions",
         ],
-        "allowed_until_fixed": "Keep RTL as blocked; do not count it as rendered coverage.",
+    }
+
+
+def _dynamic_color_contract() -> dict[str, Any]:
+    return {
+        "mode": "preserve_guest_state",
+        "no_gimmicks": True,
+        "mutates_wallpaper": False,
+        "mutates_overlay": False,
+        "mutates_theme_source": False,
+        "capture_keys": [
+            "secure.theme_customization_overlay_packages",
+            "secure.theme_customization_color_source",
+            "secure.theme_customization_color_source_previous",
+            "secure.theme_customization_color_source_preview",
+        ],
+        "acceptance": (
+            "Light and dark surfaces must consume the guest's existing Monet roles; "
+            "the matrix does not install a test palette or alter the supplied wallpaper."
+        ),
     }
 
 
 def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any]:
-    """Build a deterministic plan bound to the current b629 app identities."""
+    """Build a deterministic matrix bound to the current b629 app identities."""
 
     root = root.expanduser().resolve(strict=True)
-    membership = load_membership(
-        membership_path or (root / DEFAULT_MEMBERSHIP), root
+    membership = load_membership(membership_path or (root / DEFAULT_MEMBERSHIP), root)
+    portrait_reason = (
+        "The guest can expose portrait dimensions to ADB, but the current native "
+        "surface/input ABI has no orientation field and the host presentation remains "
+        "landscape. Capture this case only as guest-only evidence."
+    )
+    minimum_reason = (
+        "640x360 at 320 DPI derives a 320x180dp workspace. The host's documented "
+        f"{MIN_LOGICAL_EDGE_DP}dp logical-edge policy rejects it before launch; do not "
+        "clamp it or count a screenshot as acceptance."
+    )
+    rtl_reason = (
+        "AOSP Force RTL requires the global debug.force_rtl setting, the "
+        "debug.force_rtl system property, and LocalePicker.updateLocales. The current "
+        "checkout has no privileged matrix helper for the complete sequence, so RTL is "
+        "snapshotted and kept blocked."
     )
     cases = [
         _case(
@@ -346,8 +475,6 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             dpi=240,
             font_scale=1.0,
             theme="light",
-            rtl=False,
-            surfaces=("home", "search_results", "search_empty", "root", "consent"),
         ),
         _case(
             "baseline-dark",
@@ -356,18 +483,14 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             dpi=240,
             font_scale=1.0,
             theme="dark",
-            rtl=False,
-            surfaces=("home", "root", "consent"),
         ),
         _case(
-            "low-density",
+            "low-density-120",
             width=1600,
             height=900,
-            dpi=72,
+            dpi=120,
             font_scale=1.0,
             theme="light",
-            rtl=False,
-            surfaces=("home", "root"),
         ),
         _case(
             "high-density",
@@ -376,8 +499,6 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             dpi=640,
             font_scale=1.0,
             theme="light",
-            rtl=False,
-            surfaces=("home", "root"),
         ),
         _case(
             "high-density-font2",
@@ -386,69 +507,160 @@ def build_plan(root: Path, membership_path: Path | None = None) -> dict[str, Any
             dpi=640,
             font_scale=2.0,
             theme="light",
-            rtl=False,
-            surfaces=("home", "search_empty", "root"),
         ),
         _case(
-            "high-density-font2-dark-rtl",
-            width=1600,
-            height=900,
+            "high-density-paired-2560x1440",
+            width=2560,
+            height=1440,
             dpi=640,
-            font_scale=2.0,
-            theme="dark",
-            rtl=True,
-            status="blocked_known_activation_limitation",
-            surfaces=(),
-            reason=(
-                "AOSP Force RTL requires the global debug.force_rtl setting, the "
-                "debug.force_rtl system property, and LocalePicker.updateLocales; "
-                "the current checkout has no privileged helper or live readback "
-                "for that complete sequence, so this is not rendered coverage"
-            ),
+            font_scale=1.0,
+            theme="light",
         ),
         _case(
-            "portrait-known-abi-limitation",
+            "portrait-900x1600-320",
             width=900,
             height=1600,
+            dpi=320,
+            font_scale=1.0,
+            theme="light",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
+            "portrait-paired-1440x2560-640",
+            width=1440,
+            height=2560,
+            dpi=640,
+            font_scale=1.0,
+            theme="light",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
+            "physical-min-logical-320x180-font2",
+            width=640,
+            height=360,
+            dpi=320,
+            font_scale=2.0,
+            theme="light",
+            status="blocked_host_layout_policy",
+            surfaces=(),
+            reason=minimum_reason,
+        ),
+        _case(
+            "rtl-activation-blocked",
+            width=1600,
+            height=900,
             dpi=240,
             font_scale=1.0,
             theme="light",
-            rtl=False,
-            status="blocked_known_abi_limitation",
+            status="blocked_activation_contract",
+            rtl=True,
             surfaces=(),
-            reason=(
-                "mm_surface_metadata_t and the Swift Metal/input transport carry "
-                "width/height but no orientation; do not claim portrait visual or "
-                "touch acceptance until that ABI is extended"
-            ),
+            reason=rtl_reason,
         ),
     ]
     plan: dict[str, Any] = {
         "schema": PLAN_SCHEMA,
         "offline_only": True,
         "release": membership,
+        "matrix": {
+            "purpose": "bounded visual accessibility and modern-surface QA",
+            "coverage_boundary": (
+                "This is an executable bounded matrix for the listed surfaces, not an "
+                "exhaustive hardware, locale, app, or accessibility certification."
+            ),
+            "required_cases": [
+                "baseline-restored",
+                "baseline-dark",
+                "low-density-120",
+                "high-density",
+                "high-density-font2",
+                "high-density-paired-2560x1440",
+            ],
+            "blocked_cases_are_never_pass": True,
+        },
         "support_policy": {
             "minimum_logical_edge_dp": MIN_LOGICAL_EDGE_DP,
-            "allowed_density_endpoints": [72, 160, 240, 320, 480, 640],
-            "allowed_font_scales": [1.0, 1.3, 2.0],
-            "note": "This bounded plan is pairwise coverage, not the full six-density acceptance matrix.",
+            "minimum_interactive_target_dp": 48,
+            "automatic_visual_pass": False,
+            "manual_visual_review_required": True,
+            "label_metrics": (
+                "Record UIAutomator text/content-desc bounds and line counts; "
+                "font ascent/descent and glyph clipping remain a manual review item."
+            ),
+            "physical_bounds_px": {
+                "min_width": MIN_PHYSICAL_WIDTH_PX,
+                "min_height": MIN_PHYSICAL_HEIGHT_PX,
+                "max_width": MAX_PHYSICAL_WIDTH_PX,
+                "max_height": MAX_PHYSICAL_HEIGHT_PX,
+            },
+            "allowed_density_endpoints": sorted(ALLOWED_DENSITIES),
+            "allowed_font_scales": sorted(ALLOWED_FONT_SCALES),
+            "physical_min_stress_case": "640x360@320 => 320x180dp; blocked by logical edge policy",
+            "note": "The host reports unsupported logical workspace instead of silently clamping it.",
         },
         "state_contract": {
+            "capture_host_config_before_first_case": True,
+            "capture_guest_identity_before_first_case": True,
+            "capture_package_and_apk_identity_before_first_case": True,
             "capture_before_first_case": True,
             "restore_after_every_case": True,
+            "restore_in_finally": True,
             "abort_on_restore_guard_failure": True,
-            "locale_policy": "capture and compare system_locales; no case mutates locale",
+            "locale_policy": "capture and compare system_locales and cmd locale output; no case mutates locale",
+            "rtl_policy": "capture setting and property; no case mutates RTL",
+            "dynamic_color_policy": "capture Monet overlay/color-source values; no case mutates them",
+            "root_service_policy": "capture service state; never force-stop or restart RootConsentService",
+            "data_policy": "no data wipe, package uninstall, broad permission grant, or VM reconfiguration",
             "commands": _commands(),
         },
-        "rtl_activation": _rtl_activation_contract(),
+        "orientation_contract": _orientation_contract(),
+        "dynamic_color": _dynamic_color_contract(),
         "surfaces": _surfaces(),
+        "evidence_contract": {
+            "host": [
+                "host_config",
+                "session.json identity and private endpoint",
+                "plan and image membership SHA-256",
+            ],
+            "guest": [
+                "boot_id",
+                "ro.build.fingerprint",
+                "Home and Root package version/name/code and APK SHA-256",
+                "wm size",
+                "wm density",
+                "font_scale",
+                "system_locales",
+                "RTL setting and property",
+                "dynamic-color overlay/source values",
+                "RootConsentService state",
+            ],
+            "surface": [
+                "Home screenshot plus uiautomator hierarchy",
+                "Home app drawer empty-state screenshot plus uiautomator hierarchy",
+                "Home app drawer filtered-result screenshot plus uiautomator hierarchy",
+                "Root screenshot plus uiautomator hierarchy",
+                "Quick Settings screenshot plus uiautomator hierarchy",
+                "PNG dimensions and SHA-256",
+                "bounds clipping, sibling interactive-overlap and 48dp touch-target analysis",
+                "measured text/content-desc bounds with a manual font-metrics review note",
+            ],
+        },
         "cases": cases,
         "acceptance_gates": [
-            "Every required case has actual rendered screenshots for each listed surface.",
-            "Every case has pre/post state JSON and the post-restore guard passes.",
-            "Record image identity, guest build fingerprint, boot_id and runtime epoch per case.",
-            "Do not treat a screenshot as evidence of GPU stability, 240 FPS, Play Integrity, or long-run memory behavior.",
-            "Portrait remains untestable under the current display/input ABI and must stay blocked rather than silently skipped.",
+            "Every required case captures Home, an empty app drawer, a filtered app drawer, Root and Quick Settings.",
+            "Every required case has a parsed hierarchy with clipping/overlap analysis.",
+            "Every hierarchy records 48dp target checks and measured label bounds; visual acceptance remains a manual review gate.",
+            "Every case has pre/post state JSON and restore guards pass exactly.",
+            "Every output records host config, image identity, package/APK versions, boot_id and session epoch.",
+            "Portrait cases remain partial guest-only evidence until orientation transport is repaired.",
+            "The logical 320x180 stress case remains blocked by host policy and cannot be counted as a pass.",
+            "Do not treat this matrix as GPU stability, physical 240 FPS, Play Integrity, or third-party app acceptance.",
         ],
     }
     validate_plan(plan)
@@ -459,6 +671,10 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _equal_float(actual: Any, expected: float) -> bool:
+    return _is_number(actual) and math.isclose(float(actual), expected, rel_tol=0, abs_tol=1e-6)
+
+
 def validate_plan(plan: dict[str, Any]) -> None:
     """Validate matrix completeness without touching a runtime."""
 
@@ -467,12 +683,51 @@ def validate_plan(plan: dict[str, Any]) -> None:
     if plan.get("offline_only") is not True:
         fail("planner output must be explicitly offline_only")
     release = plan.get("release")
-    if not isinstance(release, dict) or release.get("release_label") != "b629 / Home094 / Root058":
-        fail("plan is not bound to b629 / Home094 / Root058")
+    if not isinstance(release, dict):
+        fail("plan has no image release binding")
+    home = release.get("home")
+    root_app = release.get("root")
+    if not isinstance(home, dict) or not isinstance(root_app, dict):
+        fail("plan image release binding has no Home and Root identities")
+    accepted_home = {
+        (LEGACY_HOME["package"], LEGACY_HOME["version_name"], LEGACY_HOME["version_code"]),
+        (EXPECTED_HOME["package"], EXPECTED_HOME["version_name"], EXPECTED_HOME["version_code"]),
+    }
+    observed_home = (
+        home.get("package"),
+        home.get("version_name"),
+        home.get("version_code"),
+    )
+    if observed_home not in accepted_home:
+        fail(f"plan Home identity is not a tracked release: {observed_home!r}")
+    observed_root = (
+        root_app.get("package"),
+        root_app.get("version_name"),
+        root_app.get("version_code"),
+    )
+    expected_root_identity = (
+        EXPECTED_ROOT["package"],
+        EXPECTED_ROOT["version_name"],
+        EXPECTED_ROOT["version_code"],
+    )
+    if observed_root != expected_root_identity:
+        fail(f"plan Root identity is not the tracked release: {observed_root!r}")
+    expected_label = (
+        f"b629 / Home{str(home['version_name']).replace('.', '')} / "
+        f"Root{str(root_app['version_name']).replace('.', '')}"
+    )
+    if release.get("release_label") != expected_label:
+        fail(f"release label does not match its app identities: {release.get('release_label')!r}")
     cases = plan.get("cases")
     if not isinstance(cases, list) or not cases:
         fail("visual matrix has no cases")
     ids: set[str] = set()
+    allowed_statuses = {
+        "required",
+        "blocked_orientation_transport",
+        "blocked_host_layout_policy",
+        "blocked_activation_contract",
+    }
     for case in cases:
         if not isinstance(case, dict):
             fail("visual matrix case must be an object")
@@ -490,16 +745,21 @@ def validate_plan(plan: dict[str, Any]) -> None:
             fail(f"case {case_id} has invalid display dimensions")
         logical_width = width * 160 / dpi
         logical_height = height * 160 / dpi
-        if logical_width < MIN_LOGICAL_EDGE_DP or logical_height < MIN_LOGICAL_EDGE_DP:
-            fail(f"case {case_id} violates the {MIN_LOGICAL_EDGE_DP}dp logical edge floor")
-        if display.get("logical_width_dp") != logical_width or display.get("logical_height_dp") != logical_height:
-            fail(f"case {case_id} has stale logical dimensions")
-        if dpi not in {72, 160, 240, 320, 480, 640}:
+        if not _equal_float(display.get("logical_width_dp"), logical_width):
+            fail(f"case {case_id} has stale logical width")
+        if not _equal_float(display.get("logical_height_dp"), logical_height):
+            fail(f"case {case_id} has stale logical height")
+        expected_orientation = "portrait" if height > width else "landscape"
+        if display.get("orientation") != expected_orientation:
+            fail(f"case {case_id} has stale orientation")
+        if dpi not in ALLOWED_DENSITIES:
             fail(f"case {case_id} uses an undocumented density endpoint: {dpi}")
-        if case.get("font_scale") not in {1.0, 1.3, 2.0}:
+        if case.get("font_scale") not in ALLOWED_FONT_SCALES:
             fail(f"case {case_id} uses an undocumented font scale")
         if case.get("theme") not in {"light", "dark"}:
             fail(f"case {case_id} has no light/dark theme")
+        if case.get("dynamic_color") != "preserve_guest_state":
+            fail(f"case {case_id} must preserve dynamic color")
         if not isinstance(case.get("rtl"), bool):
             fail(f"case {case_id} has no boolean RTL state")
         target_state = case.get("target_state")
@@ -512,76 +772,173 @@ def validate_plan(plan: dict[str, Any]) -> None:
             "ui_night_mode": "yes" if case["theme"] == "dark" else "no",
             "debug_force_rtl": 1 if case["rtl"] else 0,
             "system_locales": "preserve-captured-value",
+            "dynamic_color": "preserve-captured-value",
         }
         if target_state != expected_target:
             fail(f"case {case_id} target state does not match its flags")
-        if case.get("status") not in {
-            "required",
-            "blocked_known_abi_limitation",
-            "blocked_known_activation_limitation",
-        }:
+        if case.get("status") not in allowed_statuses:
             fail(f"case {case_id} has an unknown status")
+        if not isinstance(case.get("surfaces"), list) or not isinstance(case.get("guest_only_surfaces"), list):
+            fail(f"case {case_id} has invalid surface lists")
+        for surface in (*case["surfaces"], *case["guest_only_surfaces"]):
+            if surface not in REQUIRED_SURFACES:
+                fail(f"case {case_id} has unsupported surface {surface!r}")
         if case.get("restore_after_case") is not True:
             fail(f"case {case_id} must restore state before the next case")
-        if str(case.get("status", "")).startswith("blocked_") and case.get("surfaces"):
-            fail(f"blocked case {case_id} cannot claim rendered surfaces")
-        if str(case.get("status", "")).startswith("blocked_") and not case.get("reason"):
-            fail(f"blocked case {case_id} must state its blocking reason")
+        status = case["status"]
+        if status == "required":
+            if case["display"]["orientation"] != "landscape":
+                fail(f"required case {case_id} must be landscape until orientation is repaired")
+            if width < MIN_PHYSICAL_WIDTH_PX or height < MIN_PHYSICAL_HEIGHT_PX:
+                fail(f"required case {case_id} is below the host physical envelope")
+            if logical_width < MIN_LOGICAL_EDGE_DP or logical_height < MIN_LOGICAL_EDGE_DP:
+                fail(f"required case {case_id} violates the logical edge floor")
+            if case["surfaces"] != list(REQUIRED_SURFACES):
+                fail(
+                    f"required case {case_id} must capture Home, both drawer states, "
+                    "Root and Quick Settings"
+                )
+            if case["guest_only_surfaces"]:
+                fail(f"required case {case_id} cannot have guest-only surfaces")
+        elif status == "blocked_orientation_transport":
+            if case["display"]["orientation"] != "portrait":
+                fail(f"orientation-blocked case {case_id} is not portrait")
+            if case["surfaces"]:
+                fail(f"orientation-blocked case {case_id} cannot claim host surfaces")
+            if case["guest_only_surfaces"] != list(BLOCKED_ORIENTATION_SURFACES):
+                fail(f"orientation-blocked case {case_id} must declare guest-only surfaces")
+            if not case.get("reason"):
+                fail(f"orientation-blocked case {case_id} needs a reason")
+        elif status == "blocked_host_layout_policy":
+            if case["surfaces"] or case["guest_only_surfaces"]:
+                fail(f"host-policy case {case_id} cannot claim rendered surfaces")
+            if logical_width >= MIN_LOGICAL_EDGE_DP and logical_height >= MIN_LOGICAL_EDGE_DP:
+                fail(f"host-policy case {case_id} does not violate the logical edge floor")
+            if not case.get("reason"):
+                fail(f"host-policy case {case_id} needs a reason")
+        elif status == "blocked_activation_contract":
+            if not case["rtl"] or case["surfaces"] or case["guest_only_surfaces"]:
+                fail(f"RTL activation case {case_id} must be blocked without surfaces")
+            if not case.get("reason"):
+                fail(f"RTL activation case {case_id} needs a reason")
 
-    required = {case["id"] for case in cases if case.get("status") == "required"}
     required_ids = {
         "baseline-restored",
         "baseline-dark",
-        "low-density",
+        "low-density-120",
         "high-density",
         "high-density-font2",
+        "high-density-paired-2560x1440",
     }
-    if not required_ids.issubset(required):
-        fail(f"matrix is missing required pairwise cases: {sorted(required_ids - required)}")
+    required = {case["id"] for case in cases if case.get("status") == "required"}
+    if required != required_ids:
+        fail(f"required matrix cases differ: expected {sorted(required_ids)}, got {sorted(required)}")
     if not any(
-        case["display"]["height_px"] > case["display"]["width_px"]
-        and case.get("status") == "blocked_known_abi_limitation"
+        case.get("status") == "blocked_orientation_transport"
+        and case["display"]["width_px"] == 900
+        and case["display"]["height_px"] == 1600
+        and case["display"]["density_dpi"] == 320
         for case in cases
     ):
-        fail("portrait must be recorded as a blocked ABI case")
-    if not any(case["display"]["density_dpi"] == 72 for case in cases):
-        fail("matrix has no low-density endpoint")
-    if not any(case["display"]["density_dpi"] == 640 for case in cases):
-        fail("matrix has no high-density endpoint")
-    if not any(case["font_scale"] == 2.0 for case in cases):
-        fail("matrix has no font-scale-2 stress case")
-    rtl_cases = [case for case in cases if case["rtl"]]
-    if not rtl_cases:
-        fail("matrix has no RTL stress case")
-    if any(case.get("status") == "required" for case in rtl_cases):
-        fail("RTL cannot be required until the official activation sequence is available")
-    if not all(case.get("status") == "blocked_known_activation_limitation" for case in rtl_cases):
-        fail("RTL stress cases must be explicitly blocked when activation is unavailable")
+        fail("matrix must include the requested 900x1600@320 portrait case")
+    if not any(
+        case.get("status") == "blocked_host_layout_policy"
+        and _equal_float(case["display"]["logical_width_dp"], 320)
+        and _equal_float(case["display"]["logical_height_dp"], 180)
+        and case["font_scale"] == 2.0
+        for case in cases
+    ):
+        fail("matrix must include the requested 320x180dp/font2 stress case")
     if not any(case["theme"] == "dark" for case in cases):
         fail("matrix has no dark-theme case")
     if not any(case["theme"] == "light" for case in cases):
         fail("matrix has no light-theme case")
+    if not any(case["display"]["density_dpi"] == 120 for case in cases):
+        fail("matrix has no 120 DPI low-density case")
+    if not any(case["display"]["density_dpi"] == 640 for case in cases):
+        fail("matrix has no 640 DPI high-density case")
+    if not any(case["font_scale"] == 2.0 for case in cases):
+        fail("matrix has no font-scale-2 stress case")
     if not isinstance(plan.get("state_contract"), dict):
         fail("matrix has no state contract")
-    commands = plan["state_contract"].get("commands")
+    contract = plan["state_contract"]
+    for required_flag in (
+        "capture_host_config_before_first_case",
+        "capture_guest_identity_before_first_case",
+        "capture_package_and_apk_identity_before_first_case",
+        "capture_before_first_case",
+        "restore_after_every_case",
+        "restore_in_finally",
+        "abort_on_restore_guard_failure",
+    ):
+        if contract.get(required_flag) is not True:
+            fail(f"matrix state contract lacks {required_flag}")
+    commands = contract.get("commands")
     if not isinstance(commands, dict):
         fail("matrix state contract has no commands")
-    for key in ("state_capture", "state_mutation", "restore_rules", "post_restore_guards"):
+    for key in (
+        "session_guards",
+        "host_snapshot",
+        "package_snapshot",
+        "state_capture",
+        "state_mutation",
+        "restore_command_templates",
+        "post_restore_guards",
+    ):
         if not commands.get(key):
             fail(f"matrix state contract has no {key}")
-    if plan["state_contract"].get("locale_policy") != "capture and compare system_locales; no case mutates locale":
-        fail("matrix must preserve locale rather than silently changing it")
-    rtl_contract = plan.get("rtl_activation")
-    if not isinstance(rtl_contract, dict) or rtl_contract.get("status") != "blocked_known_activation_limitation":
-        fail("matrix must keep RTL blocked until its activation contract is implemented")
-    official_operations = " ".join(rtl_contract.get("official_operations", []))
-    for operation in (
-        "Settings.Global.putInt",
-        "DisplayProperties.debug_force_rtl",
-        "LocalePicker.updateLocales",
+    command_strings: list[str] = []
+    for key in (
+        "session_guards",
+        "package_snapshot",
+        "state_capture",
+        "state_mutation",
+        "restore_command_templates",
+        "post_restore_guards",
     ):
-        if operation not in official_operations:
-            fail(f"RTL contract is missing official operation {operation}")
+        command_strings.extend(str(item) for item in commands[key])
+    command_strings.append(commands["screenshot"])
+    command_strings.append(commands["hierarchy"])
+    command_strings.extend(str(item) for item in commands["launch"].values())
+    for command in command_strings:
+        if "${MEOMEOPLAYER_ADB}" not in command:
+            continue
+        if ' -P "${MEOMEOPLAYER_ADB_SERVER_PORT}" ' not in command:
+            fail(f"command is not bound to the private ADB endpoint: {command}")
+    command_text = " ".join(command_strings)
+    if "adb connect" in command_text:
+        fail("matrix must not use adb connect")
+    if "am force-stop dev.meomeoplayer.root" in command_text:
+        fail("matrix must not force-stop the Root package")
+    if "pm grant" in command_text or "pm clear" in command_text or "wipe-data" in command_text:
+        fail("matrix must not grant broad permissions or wipe guest data")
+    if contract.get("locale_policy") != "capture and compare system_locales and cmd locale output; no case mutates locale":
+        fail("matrix must preserve locale rather than silently changing it")
+    if contract.get("dynamic_color_policy") != "capture Monet overlay/color-source values; no case mutates them":
+        fail("matrix must preserve dynamic-color state")
+    orientation = plan.get("orientation_contract")
+    if not isinstance(orientation, dict) or orientation.get("status") != "blocked_host_presentation":
+        fail("matrix must keep portrait host presentation blocked")
+    if orientation.get("do_not_fake_pass") is not True:
+        fail("orientation contract must forbid a fake pass")
+    dynamic_color = plan.get("dynamic_color")
+    if not isinstance(dynamic_color, dict) or dynamic_color.get("no_gimmicks") is not True:
+        fail("matrix must declare the no-gimmicks dynamic-color policy")
+    matrix = plan.get("matrix")
+    if not isinstance(matrix, dict) or matrix.get("blocked_cases_are_never_pass") is not True:
+        fail("matrix must mark blocked cases as non-passing")
+    support = plan.get("support_policy")
+    if not isinstance(support, dict):
+        fail("matrix has no support policy")
+    if support.get("minimum_interactive_target_dp") != 48:
+        fail("matrix must measure 48dp interactive targets")
+    if support.get("automatic_visual_pass") is not False:
+        fail("matrix must not treat screenshots as an automatic visual pass")
+    if support.get("manual_visual_review_required") is not True:
+        fail("matrix must require manual visual review")
+    surfaces = plan.get("surfaces")
+    if not isinstance(surfaces, dict) or set(surfaces) != set(REQUIRED_SURFACES):
+        fail("matrix surface catalog is incomplete")
 
 
 def _default_root() -> Path:

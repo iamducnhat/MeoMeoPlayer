@@ -1,0 +1,1239 @@
+#!/usr/bin/env python3
+"""Run the bounded guest visual matrix against one explicit ADB session.
+
+The default mode is a readable offline report: required cases are marked
+``incomplete`` because no runtime was inspected, while policy-blocked cases
+retain their reason.  Live execution is opt-in and requires both ``--live``
+and ``--allow-mutations``.  That second switch is an intentional review gate
+because the worker changes only the guest's display size, density, font scale,
+and night mode between captures.
+
+The live worker is session-fenced.  It reads the private ``session.json``
+record, rejects the default ADB port and guessed serials, checks the engine
+epoch/process/device identity before each case, and restores the exact state
+in a ``finally`` block.  It never wipes data, reconfigures the VM, grants
+permissions, changes locale/RTL/dynamic-color state, or force-stops the Root
+foreground service.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import time
+from typing import Any, Iterable, Mapping, Sequence
+from urllib.parse import unquote, urlparse
+import uuid
+import xml.etree.ElementTree as ET
+
+
+AUDIT_SCHEMA = "meomeoplayer.guest-visual-matrix-audit.v1"
+DEFAULT_SETTLE_SECONDS = 0.7
+ADB_DEFAULT_PORT = 5037
+REQUIRED_PACKAGES = ("dev.meomeoplayer.home", "dev.meomeoplayer.root")
+STATE_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("wm_size", ("wm", "size")),
+    ("wm_density", ("wm", "density")),
+    ("font_scale", ("settings", "get", "system", "font_scale")),
+    ("ui_night_mode_setting", ("settings", "get", "secure", "ui_night_mode")),
+    ("ui_night_mode_command", ("cmd", "uimode", "night")),
+    ("rtl_setting", ("settings", "get", "global", "debug.force_rtl")),
+    ("rtl_property", ("getprop", "debug.force_rtl")),
+    ("system_locales", ("settings", "get", "system", "system_locales")),
+    ("locale_command", ("cmd", "locale", "get", "--user", "0")),
+    (
+        "dynamic_color_overlay_packages",
+        ("settings", "get", "secure", "theme_customization_overlay_packages"),
+    ),
+    (
+        "dynamic_color_source",
+        ("settings", "get", "secure", "theme_customization_color_source"),
+    ),
+    (
+        "dynamic_color_previous",
+        ("settings", "get", "secure", "theme_customization_color_source_previous"),
+    ),
+    (
+        "dynamic_color_preview",
+        ("settings", "get", "secure", "theme_customization_color_source_preview"),
+    ),
+)
+
+
+class AuditError(RuntimeError):
+    """A live audit cannot continue without making an unsafe assumption."""
+
+
+def utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace(
+        "+00:00", "Z"
+    )
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise AuditError(f"cannot read JSON {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise AuditError(f"JSON must be an object: {path}")
+    return value
+
+
+def load_planner(root: Path) -> Any:
+    path = root / "Scripts" / "plan-guest-visual-matrix.py"
+    spec = importlib.util.spec_from_file_location("meomeo_guest_visual_matrix_plan", path)
+    if spec is None or spec.loader is None:
+        raise AuditError(f"cannot import matrix planner: {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_plan(root: Path, path: Path | None) -> dict[str, Any]:
+    planner = load_planner(root)
+    if path is None:
+        plan = planner.build_plan(root)
+    else:
+        plan = read_json(path.expanduser().resolve(strict=True))
+        planner.validate_plan(plan)
+    return plan
+
+
+def file_url_path(raw: str) -> Path:
+    parsed = urlparse(raw)
+    if parsed.scheme and parsed.scheme != "file":
+        raise AuditError(f"session path must be a local file URL or path: {raw!r}")
+    value = unquote(parsed.path if parsed.scheme == "file" else raw)
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise AuditError(f"session path must be absolute: {raw!r}")
+    return path
+
+
+class SessionBinding:
+    def __init__(
+        self,
+        session_path: Path,
+        adb_path: Path,
+        adb_host: str,
+        adb_port: int,
+        serial: str,
+        identity: dict[str, Any],
+        raw_session: dict[str, Any],
+    ) -> None:
+        self.session_path = session_path
+        self.adb_path = adb_path
+        self.adb_host = adb_host
+        self.adb_port = adb_port
+        self.serial = serial
+        self.identity = identity
+        self.raw_session = raw_session
+
+    @property
+    def public_identity(self) -> dict[str, Any]:
+        return {
+            "session_file": str(self.session_path),
+            "adb_host": self.adb_host,
+            "adb_server_port": self.adb_port,
+            "adb_serial": self.serial,
+            "deviceID": self.identity["deviceID"],
+            "epoch": self.identity["epoch"],
+            "processID": self.identity["processID"],
+            "startedAt": self.identity["startedAt"],
+        }
+
+
+def bind_session(path: Path, *, require_adb: bool = True) -> SessionBinding:
+    session_path = path.expanduser().resolve(strict=True)
+    record = read_json(session_path)
+    raw_adb = record.get("adb_path")
+    if not isinstance(raw_adb, str) or not raw_adb:
+        raise AuditError("session has no adb_path")
+    adb_path = file_url_path(raw_adb)
+    if require_adb and (not adb_path.is_file() or not adb_path.stat().st_mode & 0o111):
+        raise AuditError(f"session adb_path is not executable: {adb_path}")
+    raw_port = record.get("adbServerPort")
+    if isinstance(raw_port, bool):
+        raise AuditError("session adbServerPort is boolean")
+    try:
+        adb_port = int(raw_port)
+    except (TypeError, ValueError) as exc:
+        raise AuditError("session adbServerPort is not an integer") from exc
+    if not 1 <= adb_port <= 65535 or adb_port == ADB_DEFAULT_PORT:
+        raise AuditError(f"session adbServerPort is unsafe: {adb_port}")
+    session = record.get("session")
+    if not isinstance(session, dict):
+        raise AuditError("session record has no nested session identity")
+    required = ("adbSerial", "deviceID", "epoch", "processID", "startedAt")
+    missing = [key for key in required if key not in session or session[key] in (None, "")]
+    if missing:
+        raise AuditError(f"session identity is incomplete: {', '.join(missing)}")
+    serial = session["adbSerial"]
+    if not isinstance(serial, str) or not serial or serial in {"emulator-5554", "unknown"}:
+        # A serial may be emulator-5554 in a real session, but the project
+        # requires the value to come from this record.  It is rejected only
+        # when it is absent/placeholder; the exact value is not guessed.
+        if serial in (None, "", "unknown"):
+            raise AuditError("session adbSerial is missing or a placeholder")
+    host = record.get("adbServerHost") or record.get("adb_host") or "127.0.0.1"
+    if not isinstance(host, str) or not host:
+        raise AuditError("session adb host is invalid")
+    return SessionBinding(
+        session_path=session_path,
+        adb_path=adb_path,
+        adb_host=host,
+        adb_port=adb_port,
+        serial=serial,
+        identity={key: session[key] for key in required},
+        raw_session=record,
+    )
+
+
+class CommandResult:
+    def __init__(self, argv: tuple[str, ...], returncode: int, stdout: bytes, stderr: bytes) -> None:
+        self.argv = argv
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+    @property
+    def stdout_text(self) -> str:
+        return self.stdout.decode("utf-8", errors="replace")
+
+    @property
+    def stderr_text(self) -> str:
+        return self.stderr.decode("utf-8", errors="replace")
+
+
+class ADB:
+    def __init__(self, binding: SessionBinding, *, timeout: float = 30.0) -> None:
+        self.binding = binding
+        self.timeout = timeout
+
+    def run(self, args: Sequence[str], *, check: bool = True, timeout: float | None = None) -> CommandResult:
+        argv = (
+            str(self.binding.adb_path),
+            "-H",
+            self.binding.adb_host,
+            "-P",
+            str(self.binding.adb_port),
+            "-s",
+            self.binding.serial,
+            *(str(arg) for arg in args),
+        )
+        try:
+            completed = subprocess.run(
+                argv,
+                check=False,
+                capture_output=True,
+                timeout=self.timeout if timeout is None else timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise AuditError(f"ADB command failed to execute: {' '.join(argv[:7])}: {exc}") from exc
+        result = CommandResult(tuple(argv), completed.returncode, completed.stdout, completed.stderr)
+        if check and result.returncode != 0:
+            raise AuditError(
+                f"ADB command returned {result.returncode}: {' '.join(argv[7:])}: "
+                f"{result.stderr_text.strip() or result.stdout_text.strip()}"
+            )
+        return result
+
+    def shell(self, args: Sequence[str], *, check: bool = True) -> CommandResult:
+        return self.run(("shell", *args), check=check)
+
+    def shell_text(self, args: Sequence[str], *, check: bool = True) -> str:
+        return self.shell(args, check=check).stdout_text.strip()
+
+    def exec_out(self, args: Sequence[str], *, check: bool = True) -> CommandResult:
+        return self.run(("exec-out", *args), check=check)
+
+
+def session_identity(path: Path) -> dict[str, Any]:
+    record = read_json(path)
+    session = record.get("session")
+    if not isinstance(session, dict):
+        raise AuditError("session.json nested session identity disappeared")
+    return {key: session.get(key) for key in ("adbSerial", "deviceID", "epoch", "processID", "startedAt")}
+
+
+def assert_session_fence(binding: SessionBinding) -> None:
+    current = session_identity(binding.session_path)
+    expected = {"adbSerial": binding.serial, **binding.identity}
+    if current != expected:
+        raise AuditError(f"session identity changed: expected {expected!r}, observed {current!r}")
+
+
+def result_record(result: CommandResult) -> dict[str, Any]:
+    return {
+        "returncode": result.returncode,
+        "stdout": result.stdout_text,
+        "stderr": result.stderr_text,
+    }
+
+
+def capture_state(adb: ADB) -> dict[str, Any]:
+    state: dict[str, Any] = {}
+    for key, command in STATE_COMMANDS:
+        result = adb.shell(command, check=False)
+        state[key] = result_record(result)
+    return state
+
+
+def state_stdout(state: Mapping[str, Any], key: str) -> str:
+    value = state.get(key)
+    return str(value.get("stdout", "")).strip() if isinstance(value, Mapping) else ""
+
+
+def state_equal(before: Mapping[str, Any], after: Mapping[str, Any], keys: Iterable[str] | None = None) -> bool:
+    compare_keys = tuple(keys) if keys is not None else tuple(STATE_COMMANDS[i][0] for i in range(len(STATE_COMMANDS)))
+    return all(before.get(key) == after.get(key) for key in compare_keys)
+
+
+def parse_override(raw: str, label: str) -> str | None:
+    match = re.search(rf"Override {re.escape(label)}:\s*(\d+x\d+|\d+)", raw, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def parse_night_mode(raw: str) -> str | None:
+    match = re.search(r"(?:night mode|mode)\s*[:=]\s*(yes|no)", raw, re.IGNORECASE)
+    if match:
+        return match.group(1).lower()
+    lower = raw.lower()
+    if "yes" in lower:
+        return "yes"
+    if "no" in lower:
+        return "no"
+    return None
+
+
+def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
+    actions: list[dict[str, Any]] = []
+
+    size_override = parse_override(state_stdout(baseline, "wm_size"), "size")
+    command = ("wm", "size", size_override) if size_override else ("wm", "size", "reset")
+    actions.append(result_record(adb.shell(command, check=False)))
+
+    density_override = parse_override(state_stdout(baseline, "wm_density"), "density")
+    command = ("wm", "density", density_override) if density_override else ("wm", "density", "reset")
+    actions.append(result_record(adb.shell(command, check=False)))
+
+    font_scale = state_stdout(baseline, "font_scale")
+    command = (
+        ("settings", "delete", "system", "font_scale")
+        if font_scale in {"", "null"}
+        else ("settings", "put", "system", "font_scale", font_scale)
+    )
+    actions.append(result_record(adb.shell(command, check=False)))
+
+    night_mode = parse_night_mode(state_stdout(baseline, "ui_night_mode_command"))
+    if night_mode is None:
+        night_mode = parse_night_mode(state_stdout(baseline, "ui_night_mode_setting"))
+    if night_mode is None:
+        raise AuditError("captured night mode is not recognizable; refusing unsafe restore")
+    actions.append(result_record(adb.shell(("cmd", "uimode", "night", night_mode), check=False)))
+    actions.append(result_record(adb.shell(("cmd", "statusbar", "collapse"), check=False)))
+    actions.append(result_record(adb.shell(("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)))
+    time.sleep(0.35)
+    after = capture_state(adb)
+    immutable_keys = tuple(key for key, _ in STATE_COMMANDS if key not in {"wm_size", "wm_density", "font_scale", "ui_night_mode_setting", "ui_night_mode_command"})
+    restore_ok = state_equal(baseline, after, immutable_keys)
+    restore_ok = restore_ok and state_stdout(baseline, "wm_size") == state_stdout(after, "wm_size")
+    restore_ok = restore_ok and state_stdout(baseline, "wm_density") == state_stdout(after, "wm_density")
+    restore_ok = restore_ok and state_stdout(baseline, "font_scale") == state_stdout(after, "font_scale")
+    restore_ok = restore_ok and state_stdout(baseline, "ui_night_mode_setting") == state_stdout(after, "ui_night_mode_setting")
+    restore_ok = restore_ok and parse_night_mode(state_stdout(baseline, "ui_night_mode_command")) == parse_night_mode(state_stdout(after, "ui_night_mode_command"))
+    return {
+        "status": "pass" if restore_ok else "incomplete",
+        "actions": actions,
+        "state_after": after,
+        "exact_match": restore_ok,
+    }
+
+
+def capture_guest_identity(adb: ADB) -> dict[str, Any]:
+    boot = adb.shell(("cat", "/proc/sys/kernel/random/boot_id"), check=False)
+    fingerprint = adb.shell(("getprop", "ro.build.fingerprint"), check=False)
+    home_activity = adb.shell(("cmd", "package", "resolve-activity", "--brief", "dev.meomeoplayer.home"), check=False)
+    root_activity = adb.shell(("cmd", "package", "resolve-activity", "--brief", "dev.meomeoplayer.root"), check=False)
+    root_service = adb.shell(("dumpsys", "activity", "services", "dev.meomeoplayer.root/.RootConsentService"), check=False)
+    return {
+        "boot_id": result_record(boot),
+        "fingerprint": result_record(fingerprint),
+        "home_activity": result_record(home_activity),
+        "root_activity": result_record(root_activity),
+        "root_service": result_record(root_service),
+    }
+
+
+def guest_identity_value(identity: Mapping[str, Any], key: str) -> str:
+    value = identity.get(key)
+    return str(value.get("stdout", "")).strip() if isinstance(value, Mapping) else ""
+
+
+def assert_guest_fence(adb: ADB, baseline: Mapping[str, Any]) -> None:
+    boot = guest_identity_value(baseline, "boot_id")
+    observed = adb.shell_text(("cat", "/proc/sys/kernel/random/boot_id"), check=False)
+    if not boot or observed != boot:
+        raise AuditError(f"guest boot identity changed: expected {boot!r}, observed {observed!r}")
+    fingerprint = guest_identity_value(baseline, "fingerprint")
+    observed_fingerprint = adb.shell_text(("getprop", "ro.build.fingerprint"), check=False)
+    if fingerprint and observed_fingerprint != fingerprint:
+        raise AuditError("guest build fingerprint changed during matrix")
+
+
+def parse_version(dumpsys: str) -> tuple[str | None, int | None]:
+    name_match = re.search(r"versionName[=:]([^\s]+)", dumpsys)
+    code_match = re.search(r"versionCode[=:](\d+)", dumpsys)
+    return (name_match.group(1) if name_match else None, int(code_match.group(1)) if code_match else None)
+
+
+def package_snapshot(adb: ADB, package: str) -> dict[str, Any]:
+    dump = adb.shell(("dumpsys", "package", package), check=False)
+    path_result = adb.shell(("pm", "path", package), check=False)
+    apk_path = None
+    for line in path_result.stdout_text.splitlines():
+        if line.startswith("package:"):
+            apk_path = line.split(":", 1)[1].strip()
+            break
+    apk_sha = None
+    apk_bytes = None
+    if apk_path:
+        apk = adb.exec_out(("cat", apk_path), check=False)
+        if apk.returncode == 0 and apk.stdout:
+            apk_bytes = len(apk.stdout)
+            apk_sha = sha256_bytes(apk.stdout)
+    version_name, version_code = parse_version(dump.stdout_text)
+    return {
+        "package": package,
+        "version_name": version_name,
+        "version_code": version_code,
+        "apk_path": apk_path,
+        "apk_bytes": apk_bytes,
+        "apk_sha256": apk_sha,
+        "dumpsys_returncode": dump.returncode,
+        "pm_path_returncode": path_result.returncode,
+        "apk_readable": apk_sha is not None,
+    }
+
+
+def host_config(binding: SessionBinding, plan: Mapping[str, Any]) -> dict[str, Any]:
+    release = plan.get("release") if isinstance(plan.get("release"), Mapping) else {}
+    return {
+        "platform": platform.system(),
+        "platform_release": platform.release(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "session": binding.public_identity,
+        "plan_schema": plan.get("schema"),
+        "image_membership": {
+            "release_label": release.get("release_label"),
+            "source_image_sha256": release.get("source_image_sha256"),
+            "membership_file": release.get("membership_file"),
+        },
+    }
+
+
+def png_dimensions(data: bytes) -> tuple[int, int]:
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise AuditError("screenshot is not a valid PNG with an IHDR")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if width <= 0 or height <= 0:
+        raise AuditError("screenshot has invalid dimensions")
+    return width, height
+
+
+def parse_bounds(raw: str | None) -> tuple[int, int, int, int] | None:
+    if not isinstance(raw, str):
+        return None
+    match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", raw.strip())
+    if not match:
+        return None
+    left, top, right, bottom = (int(value) for value in match.groups())
+    if right < left or bottom < top:
+        return None
+    return left, top, right, bottom
+
+
+def intersection_area(first: tuple[int, int, int, int], second: tuple[int, int, int, int]) -> int:
+    left = max(first[0], second[0])
+    top = max(first[1], second[1])
+    right = min(first[2], second[2])
+    bottom = min(first[3], second[3])
+    return max(0, right - left) * max(0, bottom - top)
+
+
+def _meaningful(element: ET.Element) -> bool:
+    return any(
+        element.attrib.get(key, "").strip()
+        for key in ("text", "content-desc", "resource-id", "class")
+    )
+
+
+def audit_hierarchy(
+    xml_bytes: bytes,
+    width: int,
+    height: int,
+    *,
+    density_dpi: int = 160,
+    font_scale: float = 1.0,
+) -> dict[str, Any]:
+    """Measure bounds and accessibility geometry from a UIAutomator dump.
+
+    UIAutomator exposes rendered bounds and labels, but it does not expose
+    font ascent/descent or the final rasterized glyph metrics.  The report
+    therefore records measured label bounds and explicitly leaves font
+    metrics for manual visual/instrumentation review.
+    """
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        return {"status": "incomplete", "parse_error": str(exc), "node_count": 0}
+    nodes: list[dict[str, Any]] = []
+    label_metrics: list[dict[str, Any]] = []
+    touch_target_violations: list[dict[str, Any]] = []
+    invalid_bounds: list[dict[str, Any]] = []
+    if not isinstance(density_dpi, int) or density_dpi <= 0:
+        density_dpi = 160
+    if not isinstance(font_scale, (int, float)) or not math.isfinite(float(font_scale)):
+        font_scale = 1.0
+
+    def px_to_dp(value: int) -> float:
+        return value * 160.0 / density_dpi
+
+    def visit(element: ET.Element, path: tuple[int, ...], parent_path: tuple[int, ...]) -> None:
+        raw_bounds = element.attrib.get("bounds")
+        bounds = parse_bounds(raw_bounds)
+        if raw_bounds and bounds is None:
+            invalid_bounds.append({"path": "/".join(map(str, path)), "bounds": raw_bounds})
+        if bounds is not None and element.attrib.get("visible-to-user", "true") != "false":
+            children = list(element)
+            interactive = element.attrib.get("clickable") == "true" or element.attrib.get("focusable") == "true"
+            leaf_label = _meaningful(element) and not any(_meaningful(child) for child in children)
+            text = element.attrib.get("text", "").strip()
+            content_desc = element.attrib.get("content-desc", "").strip()
+            resource_id = element.attrib.get("resource-id", "").strip()
+            label = text or content_desc or resource_id or element.attrib.get("class", "")
+            width_px = max(0, bounds[2] - bounds[0])
+            height_px = max(0, bounds[3] - bounds[1])
+            if interactive and (
+                px_to_dp(width_px) < 48.0 or px_to_dp(height_px) < 48.0
+            ):
+                touch_target_violations.append(
+                    {
+                        "path": "/".join(map(str, path)),
+                        "label": label[:160],
+                        "bounds": bounds,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "width_dp": round(px_to_dp(width_px), 3),
+                        "height_dp": round(px_to_dp(height_px), 3),
+                        "density_dpi": density_dpi,
+                    }
+                )
+            if text or content_desc or resource_id:
+                label_metrics.append(
+                    {
+                        "path": "/".join(map(str, path)),
+                        "text": text or None,
+                        "content_desc": content_desc or None,
+                        "resource_id": resource_id or None,
+                        "class": element.attrib.get("class", "") or None,
+                        "bounds": bounds,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "width_dp": round(px_to_dp(width_px), 3),
+                        "height_dp": round(px_to_dp(height_px), 3),
+                        "line_count": max(
+                            len((text or content_desc).splitlines()), 1
+                        ),
+                        "character_count": len(text or content_desc),
+                        "font_scale": float(font_scale),
+                    }
+                )
+            if interactive or leaf_label:
+                nodes.append(
+                    {
+                        "path": "/".join(map(str, path)),
+                        "parent_path": "/".join(map(str, parent_path)),
+                        "bounds": bounds,
+                        "clickable": interactive,
+                        "label": label[:160],
+                    }
+                )
+        for index, child in enumerate(element):
+            visit(child, (*path, index), path)
+
+    visit(root, (), ())
+    clipped = [
+        {"path": node["path"], "label": node["label"], "bounds": node["bounds"]}
+        for node in nodes
+        if node["bounds"][0] < 0
+        or node["bounds"][1] < 0
+        or node["bounds"][2] > width
+        or node["bounds"][3] > height
+    ]
+    overlap_pairs: list[dict[str, Any]] = []
+    by_parent: dict[str, list[dict[str, Any]]] = {}
+    for node in nodes:
+        if node["clickable"]:
+            by_parent.setdefault(node["parent_path"], []).append(node)
+    for siblings in by_parent.values():
+        for index, first in enumerate(siblings):
+            for second in siblings[index + 1 :]:
+                area = intersection_area(first["bounds"], second["bounds"])
+                if area:
+                    overlap_pairs.append(
+                        {
+                            "first": {"path": first["path"], "label": first["label"], "bounds": first["bounds"]},
+                            "second": {"path": second["path"], "label": second["label"], "bounds": second["bounds"]},
+                            "intersection_area_px": area,
+                        }
+                    )
+    status = (
+        "pass"
+        if not invalid_bounds
+        and not clipped
+        and not overlap_pairs
+        and not touch_target_violations
+        else "incomplete"
+    )
+    return {
+        "status": status,
+        "screen": {"width_px": width, "height_px": height},
+        "density_dpi": density_dpi,
+        "font_scale": float(font_scale),
+        "node_count": len(nodes),
+        "interactive_node_count": sum(1 for node in nodes if node["clickable"]),
+        "invalid_bounds": invalid_bounds,
+        "clipped_nodes": clipped,
+        "interactive_overlap_pairs": overlap_pairs,
+        "touch_target_min_dp": 48,
+        "touch_target_violations": touch_target_violations,
+        "label_metrics": label_metrics,
+        "font_metrics_available": False,
+        "label_notes": (
+            "UIAutomator provides text/content-desc and rendered bounds only; "
+            "font ascent, descent, baseline and glyph clipping require manual "
+            "visual review or guest instrumentation."
+        ),
+    }
+
+
+def dump_hierarchy(adb: ADB) -> tuple[bytes, dict[str, Any]]:
+    """Return one current UIAutomator XML dump and its command evidence."""
+    remote = f"/data/local/tmp/meomeo-visual-interaction-{uuid.uuid4().hex}.xml"
+    dump = adb.shell(("uiautomator", "dump", "--compressed", remote), check=False)
+    xml_result = adb.exec_out(("cat", remote), check=False)
+    adb.shell(("rm", "-f", remote), check=False)
+    if dump.returncode != 0 or xml_result.returncode != 0 or not xml_result.stdout:
+        raise AuditError(
+            "uiautomator interaction dump failed: "
+            f"dump={dump.returncode}, cat={xml_result.returncode}"
+        )
+    return xml_result.stdout, {
+        "dump": result_record(dump),
+        "cat": result_record(xml_result),
+    }
+
+
+def visible_nodes(
+    xml_bytes: bytes,
+    *,
+    content_desc: str | None = None,
+    class_suffix: str | None = None,
+    clickable: bool | None = None,
+    focusable: bool | None = None,
+) -> list[tuple[tuple[int, int, int, int], ET.Element]]:
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse interaction hierarchy: {exc}") from exc
+    matches: list[tuple[tuple[int, int, int, int], ET.Element]] = []
+    for element in root.iter():
+        if element.attrib.get("visible-to-user", "true") == "false":
+            continue
+        if content_desc is not None and element.attrib.get("content-desc", "") != content_desc:
+            continue
+        if class_suffix is not None and not element.attrib.get("class", "").endswith(class_suffix):
+            continue
+        if clickable is not None and (element.attrib.get("clickable") == "true") != clickable:
+            continue
+        if focusable is not None and (element.attrib.get("focusable") == "true") != focusable:
+            continue
+        bounds = parse_bounds(element.attrib.get("bounds"))
+        if bounds is None:
+            continue
+        matches.append((bounds, element))
+    return matches
+
+
+def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
+    left, top, right, bottom = bounds
+    if right <= left or bottom <= top:
+        raise AuditError(f"cannot tap a zero-area node: {bounds!r}")
+    x = (left + right) // 2
+    y = (top + bottom) // 2
+    result = adb.shell(("input", "tap", str(x), str(y)), check=False)
+    if result.returncode != 0:
+        raise AuditError(f"input tap failed at {x},{y}: {result.stderr_text.strip()}")
+    return {"command": ["input", "tap", str(x), str(y)], **result_record(result)}
+
+
+def open_drawer_and_query(adb: ADB, query: str) -> list[dict[str, Any]]:
+    """Open the real Home drawer, enter a query, and dismiss the IME."""
+    actions: list[dict[str, Any]] = []
+    start = adb.shell(
+        ("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"),
+        check=False,
+    )
+    actions.append({"step": "launch_home", **result_record(start)})
+    time.sleep(0.25)
+    xml, dump_record = dump_hierarchy(adb)
+    actions.append({"step": "find_home_search", **dump_record})
+    search_nodes = visible_nodes(xml, content_desc="Search apps", clickable=True)
+    if not search_nodes:
+        raise AuditError("Home Search apps affordance was not found in the hierarchy")
+    actions.append({"step": "tap_home_search", **tap_node(adb, search_nodes[0][0])})
+    time.sleep(0.25)
+    xml, dump_record = dump_hierarchy(adb)
+    actions.append({"step": "find_drawer_search", **dump_record})
+    field_nodes = visible_nodes(
+        xml,
+        content_desc="Search apps",
+        class_suffix="EditText",
+        focusable=True,
+    )
+    if not field_nodes:
+        raise AuditError("app drawer Search apps EditText was not found")
+    actions.append({"step": "focus_drawer_search", **tap_node(adb, field_nodes[0][0])})
+    time.sleep(0.1)
+    entered = adb.shell(("input", "text", query), check=False)
+    if entered.returncode != 0:
+        raise AuditError(f"drawer query input failed: {entered.stderr_text.strip()}")
+    actions.append({"step": "enter_query", "query": query, **result_record(entered)})
+    time.sleep(0.25)
+    # Keep the drawer and its filtered state visible while excluding the IME
+    # from the surface screenshot.  A normal Back key is reversible and does
+    # not stop Home or the Root watcher.
+    hide_ime = adb.shell(("input", "keyevent", "KEYCODE_BACK"), check=False)
+    actions.append({"step": "dismiss_ime", **result_record(hide_ime)})
+    time.sleep(0.2)
+    return actions
+
+
+def write_bytes(path: Path, data: bytes) -> dict[str, Any]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return {"path": str(path), "bytes": len(data), "sha256": sha256_bytes(data)}
+
+
+def capture_surface(
+    adb: ADB,
+    case_dir: Path,
+    surface: str,
+    *,
+    identity_before: Mapping[str, Any],
+    density_dpi: int = 160,
+    font_scale: float = 1.0,
+) -> dict[str, Any]:
+    assert_guest_fence(adb, identity_before)
+    remote = f"/data/local/tmp/meomeo-visual-{uuid.uuid4().hex}.xml"
+    dump = adb.shell(("uiautomator", "dump", "--compressed", remote), check=False)
+    xml_result = adb.exec_out(("cat", remote), check=False)
+    adb.shell(("rm", "-f", remote), check=False)
+    screenshot = adb.exec_out(("screencap", "-p"), check=False)
+    if screenshot.returncode != 0:
+        raise AuditError(f"screenshot failed for {surface}: {screenshot.stderr_text.strip()}")
+    width, height = png_dimensions(screenshot.stdout)
+    png_record = write_bytes(case_dir / f"{surface}.png", screenshot.stdout)
+    xml_record = write_bytes(case_dir / f"{surface}.xml", xml_result.stdout)
+    bounds = audit_hierarchy(
+        xml_result.stdout,
+        width,
+        height,
+        density_dpi=density_dpi,
+        font_scale=font_scale,
+    )
+    capture_ok = (
+        dump.returncode == 0
+        and xml_result.returncode == 0
+        and bool(xml_result.stdout)
+        and bounds["status"] == "pass"
+    )
+    return {
+        "surface": surface,
+        "status": "captured_pending_visual_review" if capture_ok else "incomplete",
+        "automatic_visual_pass": False,
+        "manual_visual_review_required": True,
+        "uiautomator_dump_returncode": dump.returncode,
+        "screenshot": png_record,
+        "hierarchy": xml_record,
+        "bounds": bounds,
+    }
+
+
+def resolve_root_activity(adb: ADB) -> str:
+    result = adb.shell(("cmd", "package", "resolve-activity", "--brief", "dev.meomeoplayer.root"), check=False)
+    lines = [line.strip() for line in result.stdout_text.splitlines() if line.strip()]
+    for line in reversed(lines):
+        if line.startswith("dev.meomeoplayer.root/"):
+            return line
+    raise AuditError(f"could not resolve Root activity: {result.stdout_text.strip()}")
+
+
+def configure_case(adb: ADB, case: Mapping[str, Any]) -> list[dict[str, Any]]:
+    display = case["display"]
+    actions: list[dict[str, Any]] = []
+    for command in (
+        ("wm", "size", f"{display['width_px']}x{display['height_px']}"),
+        ("wm", "density", str(display["density_dpi"])),
+        ("settings", "put", "system", "font_scale", str(case["font_scale"])),
+        ("cmd", "uimode", "night", "yes" if case["theme"] == "dark" else "no"),
+    ):
+        result = adb.shell(command, check=False)
+        actions.append({"command": list(command), **result_record(result)})
+        if result.returncode != 0:
+            raise AuditError(f"case state mutation failed: {' '.join(command)}")
+    return actions
+
+
+def state_density_dpi(state: Mapping[str, Any]) -> int:
+    raw = state_stdout(state, "wm_density")
+    override = parse_override(raw, "density")
+    if override is not None:
+        return int(override)
+    physical = re.search(r"Physical density:\s*(\d+)", raw, re.IGNORECASE)
+    return int(physical.group(1)) if physical else 160
+
+
+def state_font_scale(state: Mapping[str, Any]) -> float:
+    raw = state_stdout(state, "font_scale")
+    match = re.search(r"\d+(?:\.\d+)?", raw)
+    if match is None:
+        return 1.0
+    value = float(match.group(0))
+    return value if math.isfinite(value) and value > 0 else 1.0
+
+
+def run_surface(adb: ADB, surface: str, root_activity: str | None) -> list[dict[str, Any]]:
+    if surface == "home":
+        result = adb.shell(("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)
+        actions = [{"step": "launch_home", **result_record(result)}]
+    elif surface == "drawer_empty":
+        actions = open_drawer_and_query(adb, "NoSuchMeoMeoApp999")
+    elif surface == "drawer_filled":
+        actions = open_drawer_and_query(adb, "Settings")
+    elif surface == "root":
+        if root_activity is None:
+            root_activity = resolve_root_activity(adb)
+        result = adb.shell(("am", "start", "-W", "-n", root_activity), check=False)
+        actions = [{"step": "launch_root", "activity": root_activity, **result_record(result)}]
+    elif surface == "quick_settings":
+        result = adb.shell(("cmd", "statusbar", "expand-settings"), check=False)
+        actions = [{"step": "expand_quick_settings", **result_record(result)}]
+    else:
+        raise AuditError(f"unknown visual surface: {surface}")
+    time.sleep(0.2)
+    return actions
+
+
+def finish_surface(adb: ADB, surface: str) -> None:
+    if surface == "quick_settings":
+        adb.shell(("cmd", "statusbar", "collapse"), check=False)
+    elif surface in {"drawer_empty", "drawer_filled"}:
+        # Return to Home before the next surface.  This leaves the launcher in
+        # a deterministic state without force-stopping either system app.
+        adb.shell(("input", "keyevent", "KEYCODE_HOME"), check=False)
+        time.sleep(0.1)
+
+
+def run_case(
+    adb: ADB,
+    case: Mapping[str, Any],
+    output_root: Path,
+    identity_before: Mapping[str, Any],
+    baseline_state: Mapping[str, Any],
+    *,
+    settle_seconds: float,
+) -> dict[str, Any]:
+    case_id = str(case["id"])
+    case_dir = output_root / "cases" / case_id
+    case_dir.mkdir(parents=True, exist_ok=True)
+    result: dict[str, Any] = {
+        "id": case_id,
+        "status": "incomplete",
+        "case": case,
+        "started_at": utc_now(),
+        "case_directory": str(case_dir),
+        "mutations": [],
+        "surfaces": [],
+    }
+    try:
+        assert_guest_fence(adb, identity_before)
+        result["mutations"] = configure_case(adb, case)
+        time.sleep(max(0.0, settle_seconds))
+        state_after_mutation = capture_state(adb)
+        result["state_after_mutation"] = state_after_mutation
+        density_dpi = state_density_dpi(state_after_mutation)
+        font_scale = state_font_scale(state_after_mutation)
+        result["measurement_context"] = {
+            "density_dpi": density_dpi,
+            "font_scale": font_scale,
+            "touch_target_min_dp": 48,
+            "font_metrics_available": False,
+        }
+        root_activity = None
+        if "root" in case["surfaces"]:
+            root_activity = resolve_root_activity(adb)
+            result["root_activity"] = root_activity
+        for surface in case["surfaces"]:
+            setup_actions = run_surface(adb, surface, root_activity)
+            try:
+                surface_result = capture_surface(
+                    adb,
+                    case_dir,
+                    surface,
+                    identity_before=identity_before,
+                    density_dpi=density_dpi,
+                    font_scale=font_scale,
+                )
+                surface_result["setup_actions"] = setup_actions
+                result["surfaces"].append(surface_result)
+            finally:
+                finish_surface(adb, surface)
+        surface_ok = bool(result["surfaces"]) and all(
+            item["status"] == "captured_pending_visual_review"
+            for item in result["surfaces"]
+        )
+        result["status"] = "captured_pending_visual_review" if surface_ok else "incomplete"
+    except (AuditError, OSError) as exc:
+        result["status"] = "incomplete"
+        result["error"] = str(exc)
+    finally:
+        try:
+            result["restore"] = restore_state(adb, baseline_state)
+        except (AuditError, OSError) as exc:
+            result["restore"] = {
+                "status": "incomplete",
+                "exact_match": False,
+                "error": str(exc),
+            }
+        if result.get("restore", {}).get("status") != "pass":
+            result["status"] = "incomplete"
+            result["abort_after_restore_failure"] = True
+    result["ended_at"] = utc_now()
+    return result
+
+
+def blocked_case_result(case: Mapping[str, Any], *, include_guest_only: bool) -> dict[str, Any]:
+    status = str(case["status"])
+    if status == "blocked_orientation_transport" and include_guest_only:
+        return {
+            "id": case["id"],
+            "status": "guest_only_pending",
+            "case": case,
+            "reason": "guest-only portrait capture is opt-in; host presentation remains blocked",
+            "surfaces": [],
+        }
+    return {
+        "id": case["id"],
+        "status": status,
+        "case": case,
+        "reason": case.get("reason", "blocked by matrix contract"),
+        "surfaces": [],
+    }
+
+
+def initial_report(plan: Mapping[str, Any], *, mode: str) -> dict[str, Any]:
+    return {
+        "schema": AUDIT_SCHEMA,
+        "status": "incomplete",
+        "mode": mode,
+        "started_at": utc_now(),
+        "plan_schema": plan.get("schema"),
+        "plan_sha256": sha256_bytes((json.dumps(plan, sort_keys=True) + "\n").encode("utf-8")),
+        "cases": [],
+        "gates": {
+            "required_cases": "incomplete",
+            "visual_review": "required",
+            "blocked_cases": "not_a_pass",
+            "host_presentation": "not_claimed",
+            "physical_240_fps": "not_claimed",
+        },
+    }
+
+
+def write_report(path: Path, report: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def offline_report(plan: Mapping[str, Any]) -> dict[str, Any]:
+    report = initial_report(plan, mode="offline-plan")
+    report["reason"] = "live execution was not requested; no guest or ADB was touched"
+    for case in plan["cases"]:
+        if case["status"] == "required":
+            report["cases"].append(
+                {
+                    "id": case["id"],
+                    "status": "incomplete",
+                    "case": case,
+                    "reason": "live execution was not requested",
+                    "surfaces": [],
+                }
+            )
+        else:
+            report["cases"].append(blocked_case_result(case, include_guest_only=False))
+    report["ended_at"] = utc_now()
+    report["counts"] = {
+        "required_pass": 0,
+        "required_incomplete": sum(1 for case in report["cases"] if case["status"] == "incomplete"),
+        "blocked": sum(1 for case in report["cases"] if str(case["status"]).startswith("blocked_")),
+    }
+    return report
+
+
+def live_report(
+    plan: Mapping[str, Any],
+    binding: SessionBinding,
+    output_root: Path,
+    *,
+    include_guest_only: bool,
+    settle_seconds: float,
+    selected_case_ids: set[str] | None,
+) -> dict[str, Any]:
+    report = initial_report(plan, mode="live-session-fenced")
+    report["host_config"] = host_config(binding, plan)
+    report["session"] = binding.public_identity
+    adb = ADB(binding)
+    baseline_state: dict[str, Any] | None = None
+    baseline_identity: dict[str, Any] | None = None
+    try:
+        assert_session_fence(binding)
+        baseline_identity = capture_guest_identity(adb)
+        baseline_state = capture_state(adb)
+        report["preflight"] = {
+            "session_fence": "pass",
+            "guest_identity": baseline_identity,
+            "state_before": baseline_state,
+            "packages": {package: package_snapshot(adb, package) for package in REQUIRED_PACKAGES},
+        }
+        root_activity = resolve_root_activity(adb)
+        report["preflight"]["root_activity"] = root_activity
+        for case in plan["cases"]:
+            if selected_case_ids is not None and case["id"] not in selected_case_ids:
+                report["cases"].append(
+                    {
+                        "id": case["id"],
+                        "status": "not_selected",
+                        "case": case,
+                        "surfaces": [],
+                    }
+                )
+                continue
+            status = case["status"]
+            if status != "required":
+                if status == "blocked_orientation_transport" and include_guest_only:
+                    # Guest-only portrait execution is still opt-in, and its
+                    # result is always partial rather than a host pass.
+                    guest_case = dict(case)
+                    guest_case["surfaces"] = list(case["guest_only_surfaces"])
+                    result = run_case(
+                        adb,
+                        guest_case,
+                        output_root,
+                        baseline_identity,
+                        baseline_state,
+                        settle_seconds=settle_seconds,
+                    )
+                    if not result.get("abort_after_restore_failure"):
+                        result["status"] = (
+                            "partial_guest_only"
+                            if result["status"] == "captured_pending_visual_review"
+                            else "incomplete"
+                        )
+                    result["host_presentation"] = "blocked_orientation_transport"
+                    report["cases"].append(result)
+                    if result.get("abort_after_restore_failure"):
+                        report["gates"]["required_cases"] = "incomplete"
+                        break
+                else:
+                    report["cases"].append(blocked_case_result(case, include_guest_only=False))
+                write_report(output_root / "audit-report.json", report)
+                continue
+            report["cases"].append(
+                run_case(
+                    adb,
+                    case,
+                    output_root,
+                    baseline_identity,
+                    baseline_state,
+                    settle_seconds=settle_seconds,
+                )
+            )
+            write_report(output_root / "audit-report.json", report)
+            if report["cases"][-1].get("abort_after_restore_failure"):
+                report["gates"]["required_cases"] = "incomplete"
+                for remaining in plan["cases"]:
+                    if remaining["id"] not in {item.get("id") for item in report["cases"]}:
+                        report["cases"].append(
+                            {
+                                "id": remaining["id"],
+                                "status": "incomplete" if remaining["status"] == "required" else remaining["status"],
+                                "case": remaining,
+                                "reason": "aborted after restore guard failure",
+                                "surfaces": [],
+                            }
+                        )
+                break
+        seen_case_ids = {item.get("id") for item in report["cases"]}
+        for remaining in plan["cases"]:
+            if remaining["id"] not in seen_case_ids:
+                report["cases"].append(
+                    {
+                        "id": remaining["id"],
+                        "status": "incomplete" if remaining["status"] == "required" else remaining["status"],
+                        "case": remaining,
+                        "reason": "aborted before this case because a restore guard failed",
+                        "surfaces": [],
+                    }
+                )
+        required = [item for item in report["cases"] if item.get("case", {}).get("status") == "required"]
+        if required and all(
+            item["status"] == "captured_pending_visual_review" for item in required
+        ):
+            report["gates"]["required_cases"] = "pending_visual_review"
+        else:
+            report["gates"]["required_cases"] = "incomplete"
+    except (AuditError, OSError) as exc:
+        report["preflight_error"] = str(exc)
+        report["gates"]["required_cases"] = "incomplete"
+        for case in plan["cases"]:
+            if case["id"] not in {item.get("id") for item in report["cases"]}:
+                report["cases"].append(
+                    {
+                        "id": case["id"],
+                        "status": "incomplete" if case["status"] == "required" else case["status"],
+                        "case": case,
+                        "reason": "preflight failed before this case" if case["status"] == "required" else case.get("reason"),
+                        "surfaces": [],
+                    }
+                )
+    finally:
+        if baseline_state is not None:
+            try:
+                report["restore"] = restore_state(adb, baseline_state)
+            except (AuditError, OSError) as exc:
+                report["restore"] = {"status": "incomplete", "exact_match": False, "error": str(exc)}
+            if report.get("restore", {}).get("status") != "pass":
+                report["gates"]["required_cases"] = "incomplete"
+        report["ended_at"] = utc_now()
+        report["counts"] = {
+            "pass": sum(1 for item in report["cases"] if item.get("status") == "pass"),
+            "captured_pending_visual_review": sum(
+                1
+                for item in report["cases"]
+                if item.get("status") == "captured_pending_visual_review"
+            ),
+            "partial_guest_only": sum(1 for item in report["cases"] if item.get("status") == "partial_guest_only"),
+            "incomplete": sum(1 for item in report["cases"] if item.get("status") == "incomplete"),
+            "blocked": sum(1 for item in report["cases"] if str(item.get("status", "")).startswith("blocked_")),
+        }
+        report["status"] = (
+            "pass"
+            if report["gates"]["required_cases"] == "pass"
+            and report.get("restore", {}).get("status") == "pass"
+            and report["gates"].get("visual_review") == "pass"
+            else "incomplete"
+        )
+        write_report(output_root / "audit-report.json", report)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--plan", type=Path, help="validated matrix JSON; default builds it offline")
+    parser.add_argument("--session", type=Path, help="explicit runtime session.json for --live")
+    parser.add_argument("--output", type=Path, help="report directory in live mode or report JSON path offline")
+    parser.add_argument("--live", action="store_true", help="enable guest/ADB execution")
+    parser.add_argument("--allow-mutations", action="store_true", help="explicit review gate for display/theme mutations")
+    parser.add_argument("--include-guest-only-portrait", action="store_true", help="capture portrait through ADB but retain partial status")
+    parser.add_argument("--case-id", action="append", help="run only this case; may be repeated")
+    parser.add_argument("--settle-seconds", type=float, default=DEFAULT_SETTLE_SECONDS)
+    args = parser.parse_args(argv)
+    if args.settle_seconds < 0 or not math.isfinite(args.settle_seconds):
+        parser.error("--settle-seconds must be a finite non-negative number")
+    root = args.root.expanduser().resolve(strict=True)
+    try:
+        plan = load_plan(root, args.plan)
+    except AuditError as exc:
+        print(f"audit-guest-visual-matrix: error: {exc}", file=sys.stderr)
+        return 2
+    if not args.live:
+        report = offline_report(plan)
+        encoded = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.output:
+            destination = args.output.expanduser()
+            if destination.suffix == ".json":
+                destination.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                destination.mkdir(parents=True, exist_ok=True)
+                destination = destination / "audit-report.json"
+            destination.write_text(encoded, encoding="utf-8")
+        else:
+            sys.stdout.write(encoded)
+        return 0
+    if not args.allow_mutations:
+        print("audit-guest-visual-matrix: --live requires --allow-mutations after plan review", file=sys.stderr)
+        return 2
+    if args.session is None:
+        print("audit-guest-visual-matrix: --live requires --session session.json", file=sys.stderr)
+        return 2
+    if args.output is None or args.output.suffix == ".json":
+        print("audit-guest-visual-matrix: --live requires --output directory", file=sys.stderr)
+        return 2
+    try:
+        binding = bind_session(args.session, require_adb=True)
+        output_root = args.output.expanduser()
+        output_root.mkdir(parents=True, exist_ok=True)
+        report = live_report(
+            plan,
+            binding,
+            output_root,
+            include_guest_only=args.include_guest_only_portrait,
+            settle_seconds=args.settle_seconds,
+            selected_case_ids=set(args.case_id) if args.case_id else None,
+        )
+    except AuditError as exc:
+        print(f"audit-guest-visual-matrix: error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({"status": report.get("status"), "report": str(output_root / "audit-report.json")}, indent=2))
+    return 0 if report.get("status") == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
