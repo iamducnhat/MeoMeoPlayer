@@ -1080,3 +1080,72 @@ Host GPU workload; integrated Root/Store checks on the final image; orientation
 metadata and matching display/input transforms; and the remaining accessibility,
 keyboard, IME, simultaneous-input and animation checks. A normal Home frame,
 an offline native positive control or a build exit code cannot replace them.
+
+## Checkpoint — 22 October 2026, 14:17 UTC
+
+GPU0038r1 observed a render target being reset and assigned new native texture
+storage while the final draw still used the previous Metal render-pass view.
+GPU0039 adds attachment-generation tracking and refreshes the render pass after
+texture synchronization when its attachment changes. It preserves Host GPU
+and the IOSurface production path. The repair passed all eight strict native
+blur cases on the earlier diagnostic image and on the complete b629 image;
+the latest metrics-enabled b629 run recorded eight passes, zero failures and
+zero skips in 481 ms. See the GPU0039 runtime verdict and final b629
+composition receipts under `NativeRuntime/AndroidEngine/patches/`.
+
+The disposable integrated instance contains the b629 image, GPU0039 and
+Host016, with a 240 FPS guest target. Actual Home and Quick Settings screenshots
+were captured with normal blur enabled. An authenticated separate IOSurface
+snapshot also showed Quick Settings. These captures establish rendered guest
+and transport output; they do not establish visible Mac-window presentation.
+The volume-labelled snapshot in this phase shows Quick Settings without the
+volume overlay, so volume acceptance remains open.
+
+Root and Play Store were checked together on this integrated instance. An
+ordinary untrusted probe received a native consent dialog. Allow once returned
+UID 0 and read its own 32-byte native canary; the next Deny returned exit 125
+without attempting the memory read. Android-only reboot preserved the engine
+identity. The immediate boot-completed query did not yet find the root consent
+service; a later query found its foreground watcher before Root Manager was
+opened. The resumed post-reboot canary and Store sign-in checks passed, and a
+further visual recheck captured the actual native consent dialog. These are
+own-app memory and Store sign-in results, not account/download, arbitrary
+process memory or Play Integrity acceptance. The earlier wrong-probe phase is
+retained separately as partial evidence. See
+`final-b629-root-store-acceptance-runtime-verdict.json`.
+
+The first long-workload invocation stopped at preflight because the runner
+looked only in the canonical instance directory. It executed no workload.
+The runner now accepts an explicit fixture app bundle while retaining exact
+executable, PID, start-time, hash, session and guest-boot fences. Its self-test
+and 16 offline unit tests passed. The retry is running eight 120-second
+asynchronous GPU workloads, with separate host metrics and process observations.
+It has no completed long-run verdict at this checkpoint. AppKit currently
+reports the test window as occluded and its valid presented-frame counter is
+zero. Do not count this as the required visible 900-second gate or a 240 FPS
+result. The actual built-in display reports 120 Hz.
+
+Host016's packaged 512 MB failure state was inspected separately and rejected
+before VM creation. Its RAM source/test contract now matches the 1024 MB
+minimum. Full Keyboard Access remains unverified. The canonical D53 engine was
+later observed stopped, with graceful shutdown lines ending at 13:47:38 UTC;
+the trigger was not attributed. This supersedes the earlier running-state
+checkpoint only. Its devices-store hash remained unchanged. The final candidate
+has not been installed over the canonical instance.
+
+The remaining gates include stable visible presentation, the completed long
+GPU workload, configuration/accessibility surfaces, real keyboard/IME and
+simultaneous input checks, and the known orientation-metadata/display-input
+gap. Source plans and offline tests do not close those runtime gates.
+
+### Long-workload reader failure — 14:18 UTC
+
+The metrics-enabled retry did not complete its first measurement. This image
+keeps production adbd at UID 2000, while PerformanceProbe v5 is deliberately
+non-debuggable. The runner selected `run-as`, whose output reported “package
+not debuggable” despite `exec-out` returning zero, and eventually hit its poll
+deadline. Keep this as an incomplete measurement-reader result, not a GPU
+correctness failure or a completed 960-second pass. The engine/session stayed
+constant in the separate observer; presentation remained occluded and no
+positive presented frame was recorded. A result-only export from the owned
+non-debuggable probe is being implemented without widening adbd/root policy.
