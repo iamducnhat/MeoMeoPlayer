@@ -633,11 +633,13 @@ unchanged guest system image and managed-system manifest are
 `52aaab84e8b47ae904dab8faa971b125d7f460016dd32decd946716437473b6a`.
 These are artifact-integrity results and do not establish a runtime fix.
 
-The parent issued native Stop at approximately `09:57` UTC. Process and
-session-removal verification was still pending when this entry was written;
-no cleanup pass is claimed here. GPU0029 changed no production path and does
-not establish a root cause, a blur fix, a 900-second stability pass or a 240
-FPS result.
+The parent issued native Stop at approximately `09:57` UTC. The clean-stop
+verdict at `2026-10-22T09:58:18.211072Z` confirms engine PID `10369` absent,
+the session removed, and the canonical devices store unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is `final44-gpu0029-final-gl-error-probe-20261022/parent-clean-stop-verdict.json`.
+GPU0029 changed no production path and does not establish a root cause, a blur
+fix, a 900-second stability pass or a 240 FPS result.
 
 ## Remaining acceptance queue after GPU0029
 
