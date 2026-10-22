@@ -1296,7 +1296,7 @@ resource checks do not substitute for those runtime observations.
 ## GPU-MODEL-001 — Preset and custom guest GPU models
 
 - Requested: 23 October 2026, following the MuMu Device settings example.
-- Status: **GPU UI/configuration implemented; Host024 old-engine runtime checks passed; GPU0041 candidate guest validation and paired runs pending.**
+- Status: **GPU UI/configuration implemented; Host024 old-engine runtime checks passed; final GPU0041 adapter linked and signed; final default and Custom guest component validation passed; Ultra and GUI integration remain open.**
 - Host GPU remains the rendering backend. The new profile changes only the
   requested guest GLES renderer/vendor name; it does not select physical GPU
   hardware, alter capability limits, or override Vulkan properties.
@@ -1310,19 +1310,52 @@ resource checks do not substitute for those runtime observations.
   JSON readback changed only `gpuProfile` in configuration and preserved
   identity fields.
 - The native render-control TU compiles and its shared production-helper probe
-  passes. The strict GPU0041 adapter link also passes with the macOS 27 SDK,
-  exact 27-symbol export set, `dlsym` probe, code-sign verification, and no
-  shared AEMU runtime or dynamic lookup. The receipt is
-  `/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-adapter-0041/receipt.json`.
-  This is a link/loading result only. The new candidate has not yet completed
-  the in-guest GL probe, and no selected renderer/vendor has been observed from
-  it. An explicit profile therefore remains blocked until its capability
-  marker and guest behavior are validated.
+  passes. The final GPU0041 adapter link passes with the macOS 27 SDK, exact
+  27-symbol export set, `dlsym`/RTLD_NOW loading, strict ad-hoc code-sign
+  verification, `@loader_path` relocation, and no shared AEMU runtime. The
+  final signed arm64 dylib is
+  `/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib`,
+  SHA-256
+  `ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437`.
+  Its renderer-state adapter uses `gfxstream::host::AddressSpaceGraphicsContext`
+  and carries the full GPL-2.0-only notice. The final artifact retains the
+  source-backed GL-server and GLES translator layers recorded in
+  `gl_lineage_audit` (`441b2321bbfb21e200ca49b61a488e7e7a4a85166de2a9dbb16b23e103c673dd`
+  and
+  `4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075`). An
+  isolated System0041 marker contains the signed final hash, but it is scoped
+  to that disposable QA clone and is not a canonical product installation. The
+  System0041 host SDK clone was staged only and never activated; the original
+  host SDK/data remain untouched.
 - A real default-profile baseline on a disposable APFS clone completed the
   30-second GLES workload with zero GL errors, 51 indexed extensions, eleven
   measured limits and complete EGL configuration. Host logs and loaded-library
   paths verified ANGLE Metal on M3 Pro. This does not validate a selected GPU
   model or long-duration stability.
+- The superseded correct-ASG GPU0041 component pair is recorded at
+  `direct-engine-qa/runs/angle-metal-20261023-053726-9c6c7c26` (30-second
+  default) and `direct-engine-qa/runs/angle-metal-20261023-053849-68c3cd88`
+  (120-second Ultra). The Ultra guest reported `Adreno (TM) 850` from
+  `Qualcomm`; comparison passed with 51 indexed extensions, eleven limits,
+  unchanged EGL configuration, zero GL errors, and clean exit. Those results
+  belong to superseded revision `30f8c48`, whose GL server and GLES translator
+  did not include the later retained layers; they do not accept the final
+  `ec156299` artifact or Custom runtime.
+- The first final-lineage attempt
+  `direct-engine-qa/runs/angle-metal-20261023-054512-17904bdd` stopped before
+  boot at the host storage guard. After storage recovery, the final default
+  retry `direct-engine-qa/runs/angle-metal-20261023-054822-a82c996a` booted and
+  completed its 30-second workload with zero GL errors and clean exit. The
+  first final Custom attempt stopped at the same host storage guard before GPU
+  initialization; after recovery, the normal 2 GiB guard allowed a Custom
+  retry to start at 05:52:30. It completed 30 seconds with zero GL errors and
+  clean exit, reporting `MeoMeo Custom GPU 2026` from `MeoMeo QA`. Comparison
+  with the final default passed for all 51 extensions, eleven limits, and EGL
+  configuration; the receipt is
+  `qa/gpu-model-20261023/final0041-custom-comparison.json`. The final Ultra
+  attempt started at 05:53:54 but stopped at the host storage guard when free
+  space fell below 1 GiB; no GPU error was recorded and no Ultra result is
+  accepted.
 - Host024 revalidated the old GPU0039/b629 runtime after the authority-order
   fix. The guest reached Home with ADB UID 0 during the required system checks,
   reported `qemu.hw.mainkeys=1`, resolved navigation mode 0 with
@@ -1334,10 +1367,11 @@ resource checks do not substitute for those runtime observations.
   This validates the old engine's startup/navigation/root boundary; it does not
   validate a selected GPU profile or the new GPU0041 candidate.
 - The associated Store capture shows only the unauthenticated sign-in page;
-  no account login, download, or Play Integrity verdict was tested. Candidate
-  boot, direct in-guest GL vendor/renderer/version and capability comparison,
-  component-paired runs, Host GPU workload/stability, and primary rollout
-  remain open. VoiceOver/Full Keyboard Access and the observed grouped-label
-  AX staleness/window reopening behavior also remain unaccepted.
+  no account login, download, or Play Integrity verdict was tested. Final
+  direct in-guest GL validation for the remaining profiles, component-paired
+  runs, Host GPU workload/stability, GUI integration, snapshot behavior,
+  long-duration soak, and primary rollout remain open. VoiceOver/Full Keyboard
+  Access and the observed grouped-label AX staleness/window reopening behavior
+  also remain unaccepted.
 - Detail: [GPU model profiles](GPUModelProfiles.md) and
   [native candidate](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).

@@ -1,6 +1,6 @@
 # GPU model profiles
 
-Status: host implementation built; strict native adapter link passed; selected-profile guest validation pending, 23 October 2026.
+Status: host implementation built; final signed GPU0041 adapter linked with retained GL lineage; final default and Custom guest component validation passed, with Ultra/GUI integration still pending, 23 October 2026.
 
 The Device settings pane separates the GPU name reported to Android OpenGL ES
 apps from the graphics backend selected in Performance. Host GPU continues to
@@ -98,17 +98,32 @@ before reopening through Sky. These observations remain follow-up items rather
 than claims of complete accessibility/window-lifecycle acceptance.
 
 The native `rcGetGLString` translation unit compiled and the probe using its
-shared production helper passed. The source patch dry-run passed. The strict
-GPU0041 adapter link also passed with the macOS 27 SDK, exact 27-symbol export
-set, `dlsym` probe, code-sign verification, and no shared AEMU runtime or
-dynamic lookup. Its receipt is
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-adapter-0041/receipt.json`.
-This is a link and loading result, not a guest acceptance result: the new
-candidate has not yet booted through the in-guest GL probe, and no selected
-renderer/vendor has been observed from that candidate. The old GPU0039 engine
-therefore remains the only runtime engine covered by the current acceptance
-record; explicit-profile rollout stays blocked until the candidate and its
-capability contract are validated. See [the native candidate record](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
+shared production helper passed. The source patch dry-run passed. The final
+GPU0041 adapter link passed with the macOS 27 SDK, exact 27-symbol export set,
+`dlsym`/RTLD_NOW loading, strict ad-hoc code-sign verification, and
+`@loader_path` relocation without the shared AEMU runtime. The final signed
+arm64 dylib is
+`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib`,
+SHA-256
+`ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437`, with
+27 shipped exports. Its renderer-state adapter uses
+`gfxstream::host::AddressSpaceGraphicsContext`; the source carries the full
+GPL-2.0-only notice. The final artifact retains the source-backed GL-server
+layer `441b2321bbfb21e200ca49b61a488e7e7a4a85166de2a9dbb16b23e103c673dd`
+and GLES translator layer
+`4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075`.
+The candidate metadata keeps this provenance in `gl_lineage_audit`.
+
+An isolated System0041 QA clone has a capability marker containing the exact
+signed `ec156299` library hash. It is scoped to that disposable clone; no
+canonical package installation or production promotion has occurred. The
+superseded correct-ASG revision did observe the selected identity. The final
+retained-lineage default guest run then completed its 30-second workload with
+zero GL errors and clean exit. The final Custom guest component run also
+completed 30 seconds with zero GL errors and clean exit; its comparison with the
+final default passed. The final Ultra run and host GUI application remain open,
+so product rollout is still blocked. See [the native candidate
+record](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
 
 Runtime acceptance must read glGetString(GL_VENDOR), GL_RENDERER and GL_VERSION
 inside the guest, compare extensions and limits with the default profile, and
@@ -127,6 +142,37 @@ exited cleanly; the eight recorded source engine/configuration hashes remained
 unchanged after the run. The run is retained locally as
 `qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-043019-27b4ea48`.
 
+The superseded correct-ASG GPU0041 component pair is retained for audit at
+`qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-053726-9c6c7c26`
+and
+`qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-053849-68c3cd88`.
+The default run covered 30 seconds and the Ultra run 120 seconds. The Ultra
+guest reported `Adreno (TM) 850` from `Qualcomm`; comparison passed with 51
+indexed extensions, eleven limits, unchanged EGL configuration, zero GL
+errors, and clean exit. Those observations belong to the superseded `30f8c48`
+revision because its GL server and GLES translator omitted the later retained
+layers. They are evidence for the earlier revision, not final acceptance of
+`ec156299` or of the Custom runtime path.
+
+The first final-lineage attempt
+`qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-054512-17904bdd`
+stopped before boot because the host storage guard found about 1 GiB free.
+After storage recovery, the final default retry
+`qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-054822-a82c996a`
+booted and completed its 30-second workload with zero GL errors and clean exit.
+The first final Custom attempt stopped at the same host storage guard before
+GPU initialization; after recovery, the normal 2 GiB guard allowed a Custom
+retry to start at 05:52:30. It completed a 30-second workload with zero GL
+errors and clean exit, reporting renderer `MeoMeo Custom GPU 2026` and vendor
+`MeoMeo QA`. Comparison with the final default passed for all 51 extensions,
+eleven limits, and EGL configuration; the receipt is
+`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/final0041-custom-comparison.json`.
+The final Ultra attempt started at 05:53:54 but stopped at the host storage
+guard when free space fell below 1 GiB; no GPU error was recorded and no Ultra
+result is accepted. Host GUI application, snapshot behavior, and long-duration
+soak remain unverified. The System0041 host SDK clone is staged only and has
+not been activated; the original host SDK/data remain untouched.
+
 Host024 revalidated the old GPU0039/b629 runtime after the authority-order fix.
 The guest reached Home with ADB UID 0 during the required system checks,
 reported `qemu.hw.mainkeys=1`, resolved navigation mode 0 with
@@ -137,8 +183,10 @@ runtime stopped cleanly before the host app quit. The bounded record is
 This validates the old engine's startup/navigation/root boundary; it does not
 validate a selected GPU profile or the new GPU0041 candidate. The associated
 Store capture shows only the unauthenticated sign-in page; no account login,
-download, or Play Integrity verdict was tested. Component-paired runs remain
-pending.
+download, or Play Integrity verdict was tested. The final Custom run used an
+explicit vendor; the empty-vendor Custom path remains unverified. Host Settings
+application, native surface integration, the final Ultra run, snapshot behavior,
+long-duration soak, and final component-paired runs also remain unverified.
 
 A reproducible comparison command for two completed, distinct GPU runs is:
 
