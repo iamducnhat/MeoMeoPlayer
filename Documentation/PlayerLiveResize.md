@@ -220,3 +220,26 @@ counts, and positive `presentedTime` values separately from receive and draw
 callbacks. Run the geometry tests and the macOS UI policy check, then repeat
 the checks against the signed player. Do not convert a source inspection,
 process sample, or black/occluded capture into a jank or 240 FPS claim.
+
+
+## Host017 runtime check, 2026-10-22
+
+Host017 was built from `06abcd0830ffcaf4f6b07f1049598c3b922639ba` and
+installed in the owned b629/GPU0039 QA instance after a verified clean stop.
+The canonical application was not changed. The thin instance kept its bundle
+identity, UUID, nonce, authored Device icon, data directory, and IOSurface
+settings; its manager resource reference advanced to the signed Host017
+artifact. All 2,282 regular manager artifact files matched their manifest.
+The source test run passed 17 geometry and six AppKit coordinator cases.
+
+Android reached `sys.boot_completed=1`. Native AX zoom produced a 1,512 by
+940 point frame, with 52 points of top chrome and 37 points of bottom chrome.
+The calculated guest-plus-chrome frame was 1,512 by 939.5 points, within native
+rounding. This verifies that state only; it is not a mouse-drag timing result.
+
+The actual updated window capture had a black guest canvas while macOS
+reported the window as occluded. The bounded observer recorded no positive
+presentation sample. A subsequent Sky drag returned success without a changed
+geometry payload. Therefore live-resize smoothness, rendered-edge acceptance,
+keyboard focus, and failure-state acceptance remain incomplete. The scoped
+receipt is [Host017LiveResizeQa-20261022.json](PrivateRecovery/Host017LiveResizeQa-20261022.json).
