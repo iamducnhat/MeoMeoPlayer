@@ -693,12 +693,58 @@ separate Host014 broken-backend failure-path pass documented above.
 GPU0030 changed no production path and does not establish encoder identity, a
 blur fix, normal presentation, a 900-second stability pass or a 240 FPS result.
 
-## Remaining acceptance queue after GPU0030
+## GPU0031 active render-pass descriptor probe — 22 October 2026
 
-- Run GPU0031's direct-stderr Metal encoder-identity probe against the isolated
-  Host GPU candidate, recording both the actual active encoder description and
-  the requested renderer description; GPU0030 did not produce valid identity
-  telemetry. Keep this separate from the production path.
+GPU0031 ran the sealed ANGLE/Metal active-descriptor candidate on session epoch
+`C0B18B28-5953-4D72-B28C-573B204023BD`, engine PID `16231` and boot ID
+`1a3b04a8-1502-4c4c-95a1-d5a21d1020a4`. The fixture binding stayed stable.
+This run used the old sealed fixture manifest SHA-256
+`d7203afcce86d36b43b1cab043dab330c2026affdec33212671c2cffdf23df59`; it is
+not the newer null-safe `280377` candidate. The positive control was armed,
+software rendering was not requested, and the guest probe was removed after
+the test.
+
+The targeted
+`HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase` test still
+produced one failure, zero skips and a duration of **217 ms**. The final sample
+remained a sharp red/green edge (`255,0,0` and `0,255,0`) instead of satisfying
+the mixed-edge assertion. This remains a bounded correctness failure, not a
+performance result. The test process was PID `2340`; its binding and XML
+verdict are in `parent-radius51-metal-active-encoder/`.
+
+The direct probe output captured ten render-pass transition rows. On every
+valid `after` row, the active descriptor matched the requested descriptor:
+native descriptor `0x781d78ef80`, wrapper `0x781783e900`, size `160x90`,
+format `0x46`, one sample, and the color/texture/pass checks all set. The
+`before` rows during restart correctly showed no active attachment. The
+`encoder` field itself remained `0x0`; the verdict treats a nil native encoder
+pointer with a valid deferred wrapper/native descriptor as the normal deferred
+state, not as an error.
+
+This is only a render-pass transition observation. The verdict explicitly has
+`final_draw_checkpoint_observed: false`, so it does not conclusively prove
+which attachment was used by the final draw and cannot exclude a wrong final
+attachment. It therefore does not establish a final Metal encoder identity, an
+end-to-end blur fix or production readiness. Evidence is
+`final44-gpu0031-angle-metal-active-encoder-probe-20261022/parent-radius51-metal-active-encoder/encoder-lines.txt`,
+`encoder-verdict.json`, `binding-verdict.json`, `result.xml` and `stdout.txt`.
+
+The parent issued native Stop after the probe. The clean-stop verdict at
+`2026-10-22T10:26:38.702667Z` confirms engine PID `16231` absent, the session
+removed and the canonical devices store unchanged at SHA-256
+`e5569f8c410de4650aac76780627caedbf795f5b0530563c0350fa9fd36d72d1`.
+Evidence is `final44-gpu0031-angle-metal-active-encoder-probe-20261022/parent-clean-stop-verdict.json`.
+
+GPU0031 changed no production path and does not establish final attachment
+correctness, a blur fix, a 900-second stability pass or a 240 FPS result.
+
+## Remaining acceptance queue after GPU0031
+
+- Broaden the next isolated probe across the setup-draw guard and texture
+  binding, and capture an exact final-draw checkpoint. GPU0031's active and
+  requested transition descriptors matched, but the missing final checkpoint
+  leaves the final attachment unresolved. Keep this separate from the
+  production path and preserve the deferred nil-encoder interpretation.
 - Identify and repair the final-blur correctness failure without enabling
   software rendering or reintroducing CPU readback into the production path.
 - Re-run normal-blur SystemUI acceptance and the 900-second Host GPU stability
