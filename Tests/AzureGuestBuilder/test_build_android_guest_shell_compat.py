@@ -20,6 +20,10 @@ PRODUCT_BEGIN = "# BEGIN PRODUCT_OUT_NORMALIZATION"
 PRODUCT_END = "# END PRODUCT_OUT_NORMALIZATION"
 SEPOLICY_BEGIN = "# BEGIN SELINUX_NEVERALLOW_GATE"
 SEPOLICY_END = "# END SELINUX_NEVERALLOW_GATE"
+STAGING_BEGIN = "# BEGIN OWNED_SOURCE_STAGING"
+STAGING_END = "# END OWNED_SOURCE_STAGING"
+TIMESTAMP_BEGIN = "# BEGIN OWNED_SOURCE_TIMESTAMPS"
+TIMESTAMP_END = "# END OWNED_SOURCE_TIMESTAMPS"
 
 
 def helper_from_builder() -> str:
@@ -43,14 +47,130 @@ def sepolicy_gate_from_builder() -> str:
     return source[start:end]
 
 
+def staging_from_builder() -> str:
+    source = BUILDER.read_text(encoding="utf-8")
+    start = source.index(STAGING_BEGIN)
+    end = source.index(STAGING_END, start) + len(STAGING_END)
+    return source[start:end]
+
+
+def timestamps_from_builder() -> str:
+    source = BUILDER.read_text(encoding="utf-8")
+    start = source.index(TIMESTAMP_BEGIN)
+    end = source.index(TIMESTAMP_END, start) + len(TIMESTAMP_END)
+    return source[start:end]
+
+
+def source_snapshot(path: Path) -> dict[str, tuple[int, str, str | None]]:
+    """Capture mode and content without following links in an input tree."""
+    snapshot: dict[str, tuple[int, str, str | None]] = {}
+    for current, directories, files in os.walk(path, followlinks=False):
+        current_path = Path(current)
+        for name in sorted(directories + files):
+            item = current_path / name
+            relative = str(item.relative_to(path))
+            stat_result = item.lstat()
+            kind = "directory" if item.is_dir() else "file" if item.is_file() else "other"
+            digest = hashlib.sha256(item.read_bytes()).hexdigest() if kind == "file" else None
+            snapshot[relative] = (stat_result.st_mode & 0o7777, kind, digest)
+    return snapshot
+
+
+def freeze_tree_readonly(path: Path) -> None:
+    for item in sorted(path.rglob("*"), key=lambda value: len(value.parts), reverse=True):
+        os.chmod(item, 0o555 if item.is_dir() else 0o444)
+    os.chmod(path, 0o555)
+
+
 class AOSPShellCompatibilityTests(unittest.TestCase):
+    def test_owned_source_staging_preserves_frozen_inputs_and_reopens_managed_destination(self) -> None:
+        staging = staging_from_builder()
+        timestamps = timestamps_from_builder()
+        fixture = f"""#!/usr/bin/env bash
+set -Eeuo pipefail
+die() {{ printf 'fixture: %s\\n' "$*" >&2; exit 1; }}
+{timestamps}
+{staging}
+stage_owned_sources "$1" "$2" "$3" "$4" fixture-tag
+"""
+        with tempfile.TemporaryDirectory(prefix="meomeo-stage-permissions-") as directory:
+            root = Path(directory)
+            overlay = root / "overlay"
+            home = root / "home"
+            guest_root = root / "root"
+            destination = root / "aosp" / "device" / "meomeo" / "meomeo_arm64"
+            for source in (overlay, home, guest_root):
+                (source / "nested").mkdir(parents=True)
+                (source / "nested" / "source.txt").write_text(f"{source.name}-source\\n", encoding="utf-8")
+            (home / "AndroidManifest.xml").write_text("<manifest/>\\n", encoding="utf-8")
+            (guest_root / "protocol" / "meomeo_root_protocol.h").parent.mkdir()
+            (guest_root / "protocol" / "meomeo_root_protocol.h").write_text("#define FIXTURE 1\\n", encoding="utf-8")
+            for source in (overlay, home, guest_root):
+                for item in source.rglob("*"):
+                    os.chmod(item, 0o555 if item.is_dir() else 0o444)
+                os.chmod(source, 0o555)
+            before = {str(source): source_snapshot(source) for source in (overlay, home, guest_root)}
+
+            script = root / "stage.sh"
+            script.write_text(fixture, encoding="utf-8")
+            script.chmod(0o700)
+            first = subprocess.run(
+                ["/bin/bash", str(script), str(destination), str(overlay), str(home), str(guest_root)],
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+            self.assertEqual(first.returncode, 0, first.stdout)
+
+            # The transport freezes staged source modes between runs.  The
+            # second invocation must make the marked product writable before
+            # removing it, then recreate writable Home/Root trees.
+            freeze_tree_readonly(destination)
+            second = subprocess.run(
+                ["/bin/bash", str(script), str(destination), str(overlay), str(home), str(guest_root)],
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+            self.assertEqual(second.returncode, 0, second.stdout)
+            self.assertTrue((destination / "MeoMeoHome" / "AndroidManifest.xml").is_file())
+            self.assertTrue((destination / "MeoMeoRoot" / "protocol" / "meomeo_root_protocol.h").is_file())
+            self.assertIn("managed-by=MeoMeoPlayer", (destination / ".meomeoplayer-managed").read_text(encoding="utf-8"))
+            for item in destination.rglob("*"):
+                mode = item.stat().st_mode
+                if item.is_dir():
+                    self.assertTrue(mode & 0o700 == 0o700, item)
+                elif item.is_file():
+                    self.assertTrue(mode & 0o600 == 0o600, item)
+            for source in (overlay, home, guest_root):
+                self.assertEqual(source_snapshot(source), before[str(source)])
+
+            # A symlink at the managed root is rejected even when dangling.
+            symlink_destination = root / "aosp" / "device" / "meomeo" / "symlinked"
+            symlink_destination.parent.mkdir(parents=True, exist_ok=True)
+            symlink_destination.symlink_to(root / "missing-target", target_is_directory=True)
+            rejected = subprocess.run(
+                ["/bin/bash", str(script), str(symlink_destination), str(overlay), str(home), str(guest_root)],
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+            self.assertIn("symlink", rejected.stdout)
+
     @unittest.skipUnless(shutil.which("ninja"), "requires Ninja for incremental dependency regression")
     def test_epoch_sources_invalidate_cached_ninja_output_after_owned_staging(self) -> None:
         builder = BUILDER.read_text(encoding="utf-8")
         start = builder.index("# BEGIN OWNED_SOURCE_TIMESTAMPS")
         end = builder.index("# END OWNED_SOURCE_TIMESTAMPS", start)
         helper = builder[start:end]
-        self.assertIn('refresh_staged_source_timestamps "$STAGED_DEVICE_DIR"', builder)
+        self.assertIn('refresh_staged_source_timestamps "$staged_device_dir"', builder)
         with tempfile.TemporaryDirectory(prefix="meomeo-epoch-cache-") as directory:
             root = Path(directory)
             source = root / "transport"

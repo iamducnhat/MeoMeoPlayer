@@ -112,6 +112,59 @@ refresh_staged_source_timestamps() {
 }
 # END OWNED_SOURCE_TIMESTAMPS
 
+# BEGIN OWNED_SOURCE_STAGING
+# Frozen source archives intentionally have read-only modes.  Keep that
+# immutability at the source boundary, but make the product-owned destination
+# writable before AOSP/Ninja add generated files below it.  This helper only
+# accepts the generated device directory; it never chmods an input tree or the
+# surrounding AOSP checkout.
+make_staged_tree_writable() {
+    local path="$1"
+    [[ -d "$path" ]] || die "staged product directory is not a directory: ${path}"
+    [[ ! -L "$path" ]] || die "refusing a symlink as the staged product directory: ${path}"
+    chmod -R u+rwX "$path" || die "could not make staged product tree writable: ${path}"
+}
+
+stage_owned_sources() {
+    local staged_device_dir="$1"
+    local overlay_src="$2"
+    local guest_home_src="$3"
+    local guest_root_src="$4"
+    local aosp_tag="$5"
+    local stage_marker="${staged_device_dir}/.meomeoplayer-managed"
+
+    # A symlink must never turn the managed-tree cleanup into a write or
+    # deletion through an unrelated path.  Check it before -e so dangling
+    # symlinks are rejected as well.
+    [[ ! -L "$staged_device_dir" ]] || die "refusing a symlink as the staged product directory: ${staged_device_dir}"
+    if [[ -e "$staged_device_dir" ]]; then
+        [[ ! -L "$stage_marker" ]] || die "refusing a symlink as the stage marker: ${stage_marker}"
+        [[ -f "$stage_marker" ]] || die "refusing to overwrite an unmarked existing path: ${staged_device_dir}"
+        # The previous run may have been frozen read-only by the source
+        # transport.  Restore owner write/search permission before rm -rf.
+        make_staged_tree_writable "$staged_device_dir"
+        rm -rf "$staged_device_dir"
+    fi
+
+    mkdir -p "$staged_device_dir"
+    cp -a "${overlay_src}/." "$staged_device_dir/"
+    # cp -a preserves the immutable source modes.  Normalize only the
+    # generated destination before adding the separately owned Home/Root trees.
+    make_staged_tree_writable "$staged_device_dir"
+    cp -a "$guest_home_src" "$staged_device_dir/MeoMeoHome"
+    mkdir -p "$staged_device_dir/MeoMeoRoot"
+    cp -a "${guest_root_src}/." "$staged_device_dir/MeoMeoRoot"
+
+    # Keep every generated product path writable for later AOSP staging and
+    # generated policy/resource files.  The marker is written after this pass
+    # and included in one final normalization before timestamp invalidation.
+    make_staged_tree_writable "$staged_device_dir"
+    printf 'managed-by=MeoMeoPlayer\nsource-tag=%s\n' "$aosp_tag" > "$stage_marker"
+    make_staged_tree_writable "$staged_device_dir"
+    refresh_staged_source_timestamps "$staged_device_dir"
+}
+# END OWNED_SOURCE_STAGING
+
 # BEGIN PRODUCT_OUT_NORMALIZATION
 # AOSP's PRODUCT_OUT is relative to the checkout on Android 16. Normalize both
 # relative and absolute forms, resolve existing symlinks, and accept only the
@@ -624,24 +677,7 @@ GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256="$(git -C device/generic/goldfish diff HEAD --
 # carry the marker created below; otherwise the script refuses to overwrite an
 # unrelated AOSP device tree.
 STAGED_DEVICE_DIR="${AOSP_ROOT}/device/meomeo/meomeo_arm64"
-STAGE_MARKER="${STAGED_DEVICE_DIR}/.meomeoplayer-managed"
-if [[ -e "$STAGED_DEVICE_DIR" && ! -f "$STAGE_MARKER" ]]; then
-    die "refusing to overwrite an unmarked existing path: ${STAGED_DEVICE_DIR}"
-fi
-if [[ -f "$STAGE_MARKER" ]]; then
-    rm -rf "$STAGED_DEVICE_DIR"
-fi
-mkdir -p "$STAGED_DEVICE_DIR"
-cp -a "${OVERLAY_SRC}/." "$STAGED_DEVICE_DIR/"
-cp -a "$GUEST_HOME_SRC" "$STAGED_DEVICE_DIR/MeoMeoHome"
-mkdir -p "$STAGED_DEVICE_DIR/MeoMeoRoot"
-# RootManager is product-overlay-owned because its Android manifest and app
-# policy are reviewed together with the fixed product. GuestTools owns the
-# native broker/client/protocol sources and is copied into the same staged
-# MeoMeoRoot namespace; no second UI tree is accepted.
-cp -a "${GUEST_ROOT_SRC}/." "$STAGED_DEVICE_DIR/MeoMeoRoot"
-printf 'managed-by=MeoMeoPlayer\nsource-tag=%s\n' "$AOSP_TAG" > "$STAGE_MARKER"
-refresh_staged_source_timestamps "$STAGED_DEVICE_DIR"
+stage_owned_sources "$STAGED_DEVICE_DIR" "$OVERLAY_SRC" "$GUEST_HOME_SRC" "$GUEST_ROOT_SRC" "$AOSP_TAG"
 
 # These release values select implementations already present in the pinned
 # Android 16 tree. Validate resource/flag names before materializing them; a
