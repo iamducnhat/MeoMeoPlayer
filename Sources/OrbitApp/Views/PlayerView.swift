@@ -13,6 +13,7 @@ struct PlayerView: View {
     @State private var showLocation = false
     @State private var showControlsHelp = false
     @State private var showControlsSettings = false
+    @State private var showControlsEditor = false
     @State private var showMacroManager = false
     @State private var showMedia = false
     @StateObject private var controlProfileStore: ControlProfilesStore
@@ -273,7 +274,7 @@ struct PlayerView: View {
                     }
                     Divider()
                     Button {
-                        openWindow(id: "device-settings", value: id)
+                        showControlsEditor = true
                     } label: {
                         MeoLabel("Edit Key Mappings…", icon: "cursor-click")
                     }
@@ -320,6 +321,18 @@ struct PlayerView: View {
         .sheet(isPresented: $showLocation) { LocationSheet(id: id) }
         .sheet(isPresented: $showControlsHelp) { ControlsHelpSheet(id: id) }
         .sheet(isPresented: $showControlsSettings) { ControlsSettingsView(id: id).environmentObject(model) }
+        .sheet(isPresented: $showControlsEditor) {
+            GameControlsEditorView(
+                deviceID: id,
+                deviceName: model.device(id)?.name ?? "Android device",
+                store: controlProfileStore,
+                frameSize: model.bridges[id]?.frameSize ?? CGSize(width: playerGuestSize.width, height: playerGuestSize.height),
+                frameStore: model.bridges[id]?.frameStore,
+                bridge: model.bridges[id],
+                onApply: applyControlsProfile
+            )
+            .environmentObject(model)
+        }
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
         .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
         .onAppear {
@@ -342,6 +355,12 @@ struct PlayerView: View {
             syncControlHints()
         }
         .onChange(of: showControlsSettings) { _, isPresented in
+            if !isPresented {
+                controlProfileStore.load()
+                syncControlHints()
+            }
+        }
+        .onChange(of: showControlsEditor) { _, isPresented in
             if !isPresented {
                 controlProfileStore.load()
                 syncControlHints()
@@ -447,6 +466,26 @@ struct PlayerView: View {
     private func setBattery(_ level: Int) {
         guard let client = model.client(id) else { return }
         Task { do { try await client.setBatteryLevel(level) } catch { model.report(error, id: id) } }
+    }
+
+    private func applyControlsProfile(_ profile: HostControlProfile) {
+        guard var device = model.device(id) else {
+            model.error = "This device is no longer available. The control profile was kept on this Mac."
+            return
+        }
+
+        device.configuration.keyMappings = profile.legacyKeyMappings
+        device.configuration.keyMappingEnabled = profile.mappingEnabled
+        do {
+            try model.saveDevice(device)
+            if var active = model.activeConfigurations[id] {
+                active.keyMappings = profile.legacyKeyMappings
+                active.keyMappingEnabled = profile.mappingEnabled
+                model.activeConfigurations[id] = active
+            }
+        } catch {
+            model.error = "The control profile was saved, but the device mapping could not be updated: \(error.localizedDescription)"
+        }
     }
 }
 
