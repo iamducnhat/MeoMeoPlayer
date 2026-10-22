@@ -35,6 +35,17 @@ final class GuestGPUProfileTests: XCTestCase {
         }
     }
 
+    func testEveryTierDefaultCanBeSelectedAndSaved() throws {
+        for mode in GuestGPUProfile.Mode.allCases where mode.requiresPreset {
+            let preset = try XCTUnwrap(GuestGPUProfile.defaultPreset(for: mode))
+            XCTAssertTrue(GuestGPUProfile.presets(in: mode).contains(preset))
+            var configuration = DeviceConfiguration()
+            configuration.gpuProfile = GuestGPUProfile(mode: mode, presetID: preset.id)
+            XCTAssertNoThrow(try configuration.validate(), "Default for \(mode.rawValue) must be valid")
+            XCTAssertEqual(try configuration.gpuProfile.validatedOverride()?.renderer, preset.renderer)
+        }
+    }
+
     func testPresetResolvesRendererAndVendorWithoutChangingHostBackend() throws {
         var configuration = DeviceConfiguration()
         let originalBackend = configuration.graphics

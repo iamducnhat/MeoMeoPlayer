@@ -122,7 +122,7 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
         Preset(id: "adreno_619", name: "Adreno (TM) 619", tier: .medium, renderer: "Adreno (TM) 619", vendor: "Qualcomm", version: "6xx"),
         Preset(id: "adreno_620", name: "Adreno (TM) 620", tier: .medium, renderer: "Adreno (TM) 620", vendor: "Qualcomm", version: "6xx"),
         Preset(id: "adreno_640", name: "Adreno (TM) 640", tier: .high, renderer: "Adreno (TM) 640", vendor: "Qualcomm", version: "6xx"),
-        Preset(id: "adreno_650", name: "Adreno (TM) 650", tier: .high, renderer: "Adreno (TM) 650", vendor: "Qualcomm", version: "6xx"),
+        Preset(id: "adreno_650", name: "Adreno (TM) 650", tier: .medium, renderer: "Adreno (TM) 650", vendor: "Qualcomm", version: "6xx"),
         Preset(id: "adreno_660", name: "Adreno (TM) 660", tier: .high, renderer: "Adreno (TM) 660", vendor: "Qualcomm", version: "6xx"),
         Preset(id: "adreno_730", name: "Adreno (TM) 730", tier: .high, renderer: "Adreno (TM) 730", vendor: "Qualcomm", version: "7xx"),
         Preset(id: "adreno_735", name: "Adreno (TM) 735", tier: .high, renderer: "Adreno (TM) 735", vendor: "Qualcomm", version: "7xx"),
