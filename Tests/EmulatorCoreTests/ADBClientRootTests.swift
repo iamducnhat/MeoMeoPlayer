@@ -100,6 +100,24 @@ final class ADBClientRootTests: XCTestCase {
         XCTAssertEqual(calls.filter { $0.last == "'id'" }.count, 1)
     }
 
+    func testZeroExitProductionDenialReturnsObservedNonRootStatus() async throws {
+        let runner = RootTransitionFixtureRunner(
+            rootRequest: ADBProcessResult(
+                exitCode: 0,
+                stdout: Data("adbd cannot run as root in production builds\n".utf8)
+            ),
+            identities: [shellIdentity]
+        )
+        let client = client(runner: runner)
+
+        let status = try await client.root()
+
+        XCTAssertEqual(status.uid, 2000)
+        XCTAssertFalse(status.isRoot)
+        let calls = await runner.calls()
+        XCTAssertEqual(calls.filter { $0.last == "'id'" }.count, 1)
+    }
+
     func testRootRejectsBootFenceChangeAfterUIDReadback() async throws {
         let session = MemorySessionFence(
             instanceID: UUID(),

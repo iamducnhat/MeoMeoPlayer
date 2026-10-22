@@ -294,6 +294,7 @@ public actor ADBClient {
     /// hundreds of ADB transports to one bounded shell request.
     private static let processStatBatchCommand = #"for d in /proc/[0-9]*; do p=${d##*/}; if IFS= read -r stat < "$d/stat"; then printf "%s\t%s\n" "$p" "$stat"; fi; done 2>/dev/null"#
     private static let rootTransitionTimeout: TimeInterval = 10
+    private static let adbRootDenialMessage = "adbd cannot run as root in production builds"
 
     public let adb: URL
     public let serial: String
@@ -401,6 +402,10 @@ public actor ADBClient {
         let expectedFence = managedRootReadinessFenceSnapshot()
         try await verifyManagedRootReadinessFence(expectedFence)
         let request = try await executeRaw(["root"], maxOutputBytes: 64 * 1024)
+        // AOSP's adb client returns success when the daemon sends a
+        // non-restarting response. Production adbd uses that path for its
+        // root denial, so the exit code alone is not an authority signal.
+        let requestDenied = request.exitCode != 0 || Self.isADBRootDenial(request)
         let deadline = ProcessInfo.processInfo.systemUptime + Self.rootTransitionTimeout
         var lastError: Error?
         var lastStatus: ADBRootStatus?
@@ -420,7 +425,7 @@ public actor ADBClient {
                 // actual current identity to callers. They can then show the
                 // correct non-root state instead of treating an adb error as
                 // proof that the guest is unavailable.
-                if request.exitCode != 0 {
+                if requestDenied {
                     return status
                 }
                 if status.uid == 0, status.isRoot {
@@ -448,6 +453,9 @@ public actor ADBClient {
             // readable identity response. Preserve adb's original denial,
             // rather than manufacturing a root result.
             throw commandError(arguments: ["root"], result: request)
+        }
+        if requestDenied {
+            throw OrbitError.message("Android denied the ADB root request.")
         }
         if let lastError {
             throw lastError
@@ -940,6 +948,17 @@ public actor ADBClient {
             return .permissionDenied
         }
         return .commandFailed(arguments: arguments, exitCode: result.exitCode, stderr: stderr)
+    }
+
+    private static func isADBRootDenial(_ result: ADBProcessResult) -> Bool {
+        let stdout = String(decoding: result.stdout, as: UTF8.self)
+        let stderr = String(decoding: result.stderr, as: UTF8.self)
+        return (stdout + "\n" + stderr)
+            .split(whereSeparator: \.isNewline)
+            .contains { line in
+                line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(adbRootDenialMessage) == .orderedSame
+            }
     }
 
     private func makeRootStatus(identity: String, properties: [String: String], bootID: String?) -> ADBRootStatus {
