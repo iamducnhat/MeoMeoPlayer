@@ -49,9 +49,11 @@ public struct PlayerWindowRect: Equatable, Sendable {
 /// still restore a previously persisted minimum frame, including a frame that
 /// is technically valid but too small to be a useful player window. This
 /// policy keeps that recovery decision independent from AppKit and makes the
-/// one-shot nature explicit: a valid restored frame is preserved, while an
-/// invalid or near-minimum frame may be promoted to the preferred launch
-/// budget.
+/// one-shot nature explicit: a valid restored frame keeps its saved scale
+/// and origin as the starting point, while an invalid or near-minimum frame
+/// may be promoted to the preferred launch budget. The host adapter may still
+/// fit a valid restoration once to the guest aspect and measured chrome so the
+/// Android canvas has no letterbox gutter.
 public struct PlayerWindowLaunchFramePolicy: Equatable, Sendable {
     public static let defaultPreferredFrameSize = PlayerWindowSize(width: 1160, height: 800)
 
@@ -86,18 +88,17 @@ public struct PlayerWindowLaunchFramePolicy: Equatable, Sendable {
         self.nearMinimumTolerance = nearMinimumTolerance
     }
 
-    /// Returns `.repair` only for invalid/zero frames or frames that are at
-    /// the native minimum in both axes. A narrow but intentionally resized
-    /// window with a meaningful height remains a valid user choice. AppKit
-    /// does not expose whether a restored minimum frame was intentional, so
-    /// the exact-minimum case is an explicit usability heuristic rather than
-    /// a claim about the user's prior intent.
+    /// Returns the repair outcome for invalid/zero frames or a frame that
+    /// has been restored to the native minimum on either axis. AppKit can add
+    /// title-bar and toolbar chrome while restoring a minimum content frame,
+    /// so checking both outer-frame axes would miss that state. The one-axis
+    /// rule is a bounded launch heuristic; it does not run after a user resize.
     public func disposition(for restoredFrame: PlayerWindowRect) -> RestoredFrameDisposition {
         guard restoredFrame.isFinite, restoredFrame.isPositive else { return .repair }
 
         let nearMinimumWidth = restoredFrame.width <= minimumFrameSize.width + nearMinimumTolerance
         let nearMinimumHeight = restoredFrame.height <= minimumFrameSize.height + nearMinimumTolerance
-        return nearMinimumWidth && nearMinimumHeight ? .repair : .preserve
+        return nearMinimumWidth || nearMinimumHeight ? .repair : .preserve
     }
 
     /// Produces the aspect- and screen-aware launch target.

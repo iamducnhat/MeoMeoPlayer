@@ -77,6 +77,15 @@ final class PlayerWindowGeometryTests: XCTestCase {
             ),
             .preserve
         )
+        // AppKit may expand the other axis when it restores a minimum
+        // content frame to a complete window frame. The minimum-width axis
+        // must still trigger the bounded launch repair.
+        XCTAssertEqual(
+            policy.disposition(
+                for: PlayerWindowRect(minX: 20, minY: 700, width: 323, height: 700)
+            ),
+            .repair
+        )
     }
 
     func testLaunchFrameTargetUsesGuestAspectChromeAndScreenBound() {

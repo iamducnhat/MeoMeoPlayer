@@ -177,7 +177,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private weak var launchFrameWindow: NSWindow?
         private var proxy: PlayerWindowDelegateProxy?
         private var originalContentMinSize: NSSize?
-        private var guestSize = PlayerWindowSize(width: 1, height: 1)
+        private var guestSize = PlayerWindowSize(width: 0, height: 0)
         private var chrome = PlayerWindowChrome()
         private var isApplyingFrame = false
         private var liveResizeAxis: PlayerWindowGeometryPolicy.ResizeAxis?
@@ -186,6 +186,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var geometryRefreshGeneration: UInt = 0
         private var fullScreenRefreshGeneration: UInt = 0
         private var launchFrameEvaluationPending = true
+        private var launchFrameRestoredFrame: PlayerWindowRect?
         private var launchFrameRepairTarget: NSRect?
         private var launchFrameVerificationScheduled = false
         private var launchFrameVerificationUsed = false
@@ -222,6 +223,10 @@ struct PlayerWindowSizingView: NSViewRepresentable {
 
             guard let nextWindow, guestSizeChanged || chromeChanged else { return }
             applyMinimumSize(on: nextWindow)
+            // SwiftUI can attach the bridge before its first real guest size
+            // is available. Retry the bounded launch decision when the first
+            // configured size arrives; later unchanged updates are inert.
+            _ = repairLaunchFrameIfNeeded(on: nextWindow)
             reconcileFrameIfNeeded()
         }
 
@@ -244,15 +249,14 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 install(on: nextWindow)
             }
             applyMinimumSize(on: nextWindow)
-            let launchOutcome = attachedNewWindow
-                ? repairLaunchFrameIfNeeded(on: nextWindow)
-                : .notNeeded
-            // A valid restored frame is a user choice. Do not immediately
-            // normalize it against the preferred launch budget; only a
-            // min-sized/invalid restoration is promoted on this one pass.
-            if launchOutcome != .preserved {
-                reconcileFrameIfNeeded()
+            if attachedNewWindow {
+                _ = repairLaunchFrameIfNeeded(on: nextWindow)
             }
+            // A valid restoration keeps its saved scale and origin, then the
+            // first configured guest update fits the canvas once to the guest
+            // aspect and measured chrome. A zero-sized pre-layout attachment
+            // is intentionally deferred until that guest update arrives.
+            reconcileFrameIfNeeded()
         }
 
         func detach() {
@@ -295,6 +299,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 launchFrameWindow = nil
                 launchFrameRepairGeneration &+= 1
                 launchFrameEvaluationPending = true
+                launchFrameRestoredFrame = nil
                 launchFrameRepairTarget = nil
                 launchFrameVerificationScheduled = false
                 launchFrameVerificationUsed = false
@@ -305,6 +310,12 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             launchFrameRepairGeneration &+= 1
             launchFrameWindow = window
             launchFrameEvaluationPending = true
+            launchFrameRestoredFrame = PlayerWindowRect(
+                minX: Double(window.frame.minX),
+                minY: Double(window.frame.minY),
+                width: Double(window.frame.width),
+                height: Double(window.frame.height)
+            )
             launchFrameRepairTarget = nil
             launchFrameVerificationScheduled = false
             launchFrameVerificationUsed = false
@@ -377,7 +388,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 preferredFrameSize: PlayerWindowLaunchFramePolicy.defaultPreferredFrameSize,
                 minimumFrameSize: minimumFrameSize
             )
-            let restoredFrame = PlayerWindowRect(
+            let restoredFrame = launchFrameRestoredFrame ?? PlayerWindowRect(
                 minX: Double(window.frame.minX),
                 minY: Double(window.frame.minY),
                 width: Double(window.frame.width),
@@ -409,7 +420,8 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 height: repaired.height
             )
             launchFrameRepairTarget = target
-            if applyLaunchFrameIfNeeded(target, on: window) {
+            let applied = applyLaunchFrameIfNeeded(target, on: window)
+            if applied {
                 scheduleLaunchFrameVerification(for: window)
             }
             return .repaired
@@ -481,7 +493,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 guard launchPolicy.disposition(for: currentFrame) == .repair else { return }
                 // Reuse the original target so this bounded pass cannot
                 // drift with a late frame measurement or alternate axis.
-                self.applyLaunchFrameIfNeeded(target, on: window)
+                _ = self.applyLaunchFrameIfNeeded(target, on: window)
             }
         }
 

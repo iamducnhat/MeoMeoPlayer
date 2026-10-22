@@ -223,7 +223,7 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(window.setFrameCallCount, firstPassCount)
     }
 
-    func testLaunchRepairPreservesValidRestoredFrameWithoutOscillation() {
+    func testLaunchRepairFitsValidRestoredFrameToGuestAspectWithoutOscillation() {
         let coordinator = PlayerWindowSizingView.Coordinator(environment: [:])
         let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
         let restoredFrame = NSRect(x: 120, y: 700, width: 1083, height: 699)
@@ -250,8 +250,42 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         )
         drainMainQueue()
         let firstPassCount = window.setFrameCallCount
+        let fittedFrame = window.frame
 
-        XCTAssertEqual(window.frame, restoredFrame)
+        XCTAssertNotEqual(fittedFrame.size, restoredFrame.size)
+        let contentRect = window.contentRect(forFrameRect: fittedFrame)
+        let contentRectWindow = window.convertFromScreen(contentRect)
+        let nativeChrome = PlayerWindowChrome.measured(
+            contentRect: PlayerWindowRect(
+                minX: contentRectWindow.minX,
+                minY: contentRectWindow.minY,
+                width: contentRectWindow.width,
+                height: contentRectWindow.height
+            ),
+            layoutRect: PlayerWindowRect(
+                minX: window.contentLayoutRect.minX,
+                minY: window.contentLayoutRect.minY,
+                width: window.contentLayoutRect.width,
+                height: window.contentLayoutRect.height
+            )
+        )
+        let policy = PlayerWindowGeometryPolicy(
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37).adding(nativeChrome)
+        )
+        let desiredContent = policy.frameSizeFittingCanvas(
+            PlayerWindowSize(width: contentRect.width, height: contentRect.height)
+        )
+        let expectedFrameSize = window.frameRect(
+            forContentRect: NSRect(
+                origin: .zero,
+                size: NSSize(width: desiredContent.width, height: desiredContent.height)
+            )
+        ).size
+        // AppKit converts the content rect to a complete frame in points and
+        // rounds the result at the native window boundary.
+        XCTAssertEqual(fittedFrame.width, expectedFrameSize.width, accuracy: 1.0)
+        XCTAssertEqual(fittedFrame.height, expectedFrameSize.height, accuracy: 1.0)
 
         coordinator.update(
             view: anchor,
@@ -260,7 +294,7 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         )
         drainMainQueue()
 
-        XCTAssertEqual(window.frame, restoredFrame)
+        XCTAssertEqual(window.frame, fittedFrame)
         XCTAssertEqual(window.setFrameCallCount, firstPassCount)
     }
 
