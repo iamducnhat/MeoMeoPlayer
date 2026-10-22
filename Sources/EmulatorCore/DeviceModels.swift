@@ -44,6 +44,9 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
     #else
     public var graphics = "auto"
     #endif
+    /// Guest-visible renderer identity. This remains separate from
+    /// `graphics`, which selects the host rendering backend.
+    public var gpuProfile = GuestGPUProfile()
     public var rootEnabled = true
     public var writableSystem = false
     public var quickBoot = true
@@ -69,7 +72,7 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case cpuCount, memoryMB, diskGB, imagePackage, devicePreset
-        case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics
+        case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics, gpuProfile
         case rootEnabled, writableSystem, quickBoot
         case audioEnabled, microphoneEnabled, cameraEnabled, clipboardEnabled
         case keepAwake, showDeviceFrame, launchAtLogin, openPlayerOnStart
@@ -95,6 +98,9 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
         fontScale = try container.decodeIfPresent(Double.self, forKey: .fontScale) ?? Self.defaultFontScale
         maxFPS = try container.decode(Int.self, forKey: .maxFPS)
         graphics = try container.decode(String.self, forKey: .graphics)
+        // Profiles created before guest GPU identity selection use the native
+        // renderer identity and must remain readable without migration.
+        gpuProfile = try container.decodeIfPresent(GuestGPUProfile.self, forKey: .gpuProfile) ?? GuestGPUProfile()
         rootEnabled = try container.decode(Bool.self, forKey: .rootEnabled)
         writableSystem = try container.decode(Bool.self, forKey: .writableSystem)
         quickBoot = try container.decode(Bool.self, forKey: .quickBoot)
@@ -131,6 +137,7 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
         try container.encode(fontScale, forKey: .fontScale)
         try container.encode(maxFPS, forKey: .maxFPS)
         try container.encode(graphics, forKey: .graphics)
+        try container.encode(gpuProfile, forKey: .gpuProfile)
         try container.encode(rootEnabled, forKey: .rootEnabled)
         try container.encode(writableSystem, forKey: .writableSystem)
         try container.encode(quickBoot, forKey: .quickBoot)

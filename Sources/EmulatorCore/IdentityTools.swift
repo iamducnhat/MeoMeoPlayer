@@ -241,7 +241,7 @@ public extension DeviceIdentity {
 
 public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
     case cpuCount, memoryMB, diskGB, imagePackage, devicePreset
-    case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics
+    case displayWidth, displayHeight, displayDPI, fontScale, maxFPS, graphics, gpuProfile
     case rootEnabled, writableSystem, quickBoot
     case audioEnabled, microphoneEnabled, cameraEnabled, clipboardEnabled
     case keepAwake, showDeviceFrame, launchAtLogin, openPlayerOnStart
@@ -251,7 +251,7 @@ public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
     public var requiresStopped: Bool {
         switch self {
         case .cpuCount, .memoryMB, .diskGB, .imagePackage, .devicePreset,
-             .displayWidth, .displayHeight, .displayDPI, .fontScale, .maxFPS, .graphics,
+             .displayWidth, .displayHeight, .displayDPI, .fontScale, .maxFPS, .graphics, .gpuProfile,
              .rootEnabled, .writableSystem, .quickBoot, .locale, .timeZone,
              .networkSpeed, .networkLatency, .advanced:
             return true
@@ -266,6 +266,7 @@ public enum DeviceConfigurationField: String, Codable, CaseIterable, Sendable {
 
 public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable, Sendable {
     case invalidValue(field: DeviceConfigurationField, value: String, allowed: String)
+    case invalidGPUProfile(GuestGPUProfileValidationError)
     case logicalWorkspaceTooSmall(widthDP: Double, heightDP: Double, minimumDP: Double)
     case invalidKeyMapping(row: Int, key: String, issue: KeyMappingValidationIssue)
     case requiresStopped(fields: [DeviceConfigurationField], phase: DevicePhase)
@@ -294,6 +295,8 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
                 break
             }
             return "Invalid \(field.rawValue)=\(value); allowed \(allowed)."
+        case let .invalidGPUProfile(error):
+            return "GPU profile is invalid: \(error.localizedDescription)"
         case let .logicalWorkspaceTooSmall(widthDP, heightDP, minimumDP):
             let width = String(format: "%.1f", widthDP)
             let height = String(format: "%.1f", heightDP)
@@ -320,6 +323,7 @@ private extension DeviceConfigurationField {
         case .displayHeight: return "display height"
         case .displayDPI: return "display DPI"
         case .fontScale: return "font scale"
+        case .gpuProfile: return "guest GPU profile"
         default: return rawValue
         }
     }
@@ -401,6 +405,15 @@ public extension DeviceConfiguration {
             }
         }
         check(.maxFPS, maxFPS, Self.maxFPSRange)
+        do {
+            _ = try gpuProfile.validatedOverride()
+        } catch let error as GuestGPUProfileValidationError {
+            errors.append(.invalidGPUProfile(error))
+        } catch {
+            // `validatedOverride()` currently exposes only the typed profile
+            // error. Keep validation total if that contract grows later.
+            errors.append(.invalidValue(field: .gpuProfile, value: "invalid", allowed: "a valid GPU profile"))
+        }
         if Self.windowScaleRange.contains(windowScale) == false {
             errors.append(.invalidValue(field: .windowScale, value: String(windowScale), allowed: "0.5...3.0"))
         }
@@ -443,6 +456,7 @@ public extension DeviceConfiguration {
         if fontScale != old.fontScale { fields.append(.fontScale) }
         if maxFPS != old.maxFPS { fields.append(.maxFPS) }
         if graphics != old.graphics { fields.append(.graphics) }
+        if gpuProfile != old.gpuProfile { fields.append(.gpuProfile) }
         if rootEnabled != old.rootEnabled { fields.append(.rootEnabled) }
         if writableSystem != old.writableSystem { fields.append(.writableSystem) }
         if quickBoot != old.quickBoot { fields.append(.quickBoot) }
