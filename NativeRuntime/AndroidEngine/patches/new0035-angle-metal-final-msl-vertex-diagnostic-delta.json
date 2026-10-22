@@ -1,0 +1,63 @@
+{
+  "base": {
+    "artifact_path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "4ef4d20dfd3d2fd0aa7f5920114ef469f42ab4af1613ecc3a2415c116e54a030",
+    "guest_system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "host_gpu_backend_path": "emulator/lib64/libgfxstream_backend.dylib",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "release_id": "meomeo-final44-gpu0033-angle-metal-fragment-binding-dimension-filter-candidate-20261022",
+    "system_manifest_sha256": "fb6018ff15bc21246c8320bbee44ae3ec7e3efa2eafbcd2966179ca5b6758a0a"
+  },
+  "candidate_only": true,
+  "derived": {
+    "artifact_path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+    "artifact_sha256": "410fc893f6733fa0b13914c9669c075b680baaf22af93a6a75b901eb6aeea308",
+    "guest_preserved": true,
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_manifest_sha256": "d72580a98cd82907208ce7cff73a3cdd91a56cc7105436ba6d22efb2fcfaf2ca"
+  },
+  "diagnostic_contract": {
+    "environment": {
+      "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC_LIMIT": "4"
+    },
+    "filter": "Only final draw state with viewport exactly 160x90; at most four final diagnostic channels/events.",
+    "msl": "Active translated vertex/fragment MSL bounded raw text plus length/hash.",
+    "native_state": "Cached RenderCommandEncoder viewport/scissor/pipeline/cull/winding/fill/depth-stencil/color-write/blend state at the filtered draw.",
+    "no_gl_finish_or_wait": true,
+    "no_gpu_readback": true,
+    "no_per_frame_cpu_copy": true,
+    "no_production_behavior_change": true,
+    "scissor_expectation": "Expected cached native scissor is full 160x90; probe records actual state and does not change it.",
+    "vertex_state": "Native attribute format/slot/offset/step/stride/buffer pointer/offset/length and at most 64 CPU-visible bytes; inline setBytes payloads bounded to 64 bytes."
+  },
+  "fixture": {
+    "display_name": "MeoMeo Shader QA 35",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-20261022",
+    "prepared_stopped": true,
+    "requested_data_disk_gb": 4,
+    "runtime_result_pending_parent": true
+  },
+  "offline_gates": {
+    "arm64_compile": true,
+    "codesign": true,
+    "managed_system_verify": "files_verified",
+    "rtld_now_dlopen_package": true,
+    "rtld_now_dlopen_source": true
+  },
+  "parent_layer": "derived_raster_contract_0026_layer",
+  "production_rollout_accepted": false,
+  "release_id": "meomeo-final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-candidate-20261022",
+  "schema": "meomeoplayer.managed-android-host-angle-metal-final-msl-vertex-diagnostic-delta.v1",
+  "source_patch": {
+    "changed_files": [
+      "src/libANGLE/renderer/metal/ContextMtl.mm",
+      "src/libANGLE/renderer/metal/ProgramMtl.mm",
+      "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h",
+      "src/libANGLE/renderer/metal/mtl_command_buffer.h",
+      "src/libANGLE/renderer/metal/mtl_command_buffer.mm"
+    ],
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0035-angle-metal-final-msl-vertex-diagnostic-20261022/build-new0035-angle-metal-final-msl-vertex-diagnostic.patch",
+    "sha256": "479fa14be064d7bda281e4798bf1323e9d558755fd0a463b2c047feaad83b70a"
+  }
+}

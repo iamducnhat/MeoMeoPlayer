@@ -1,0 +1,417 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -26,6 +26,7 @@
+ #include "libANGLE/renderer/metal/CompilerMtl.h"
+ #include "libANGLE/renderer/metal/DisplayMtl.h"
+ #include "libANGLE/renderer/metal/FrameBufferMtl.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/ProgramMtl.h"
+ #include "libANGLE/renderer/metal/QueryMtl.h"
+ #include "libANGLE/renderer/metal/RenderBufferMtl.h"
+@@ -184,6 +185,193 @@
+         std::fflush(stderr);
+     }
+ 
++    // GPU0035: capture the native state which will be consumed by the final
++    // 160x90 Metal draw.  This is deliberately a read-only, opt-in probe. It
++    // records ANGLE's already-cached command state and CPU-visible buffer
++    // storage; it does not ask Metal to read back pixels, wait for the GPU, or
++    // alter the command stream.  In particular, the cached native scissor is
++    // recorded because a stale 40x23 rectangle would leave the final target's
++    // untouched edge looking exactly like the observed sharp source.
++    static void recordFinalBindings(const mtl::RenderPipelineDesc &pipelineDesc,
++                                    const mtl::RenderCommandEncoder &encoder,
++                                    const MTLViewport &viewport,
++                                    const ProgramMtl *program,
++                                    GLint firstVertex,
++                                    GLsizei vertexOrIndexCount,
++                                    gl::PrimitiveMode mode,
++                                    gl::DrawElementsType indexTypeOrNone,
++                                    GLsizei instances)
++    {
++        if (!meomeo_metal_probe::finalDiagnosticEnabled() || viewport.width != 160.0 ||
++            viewport.height != 90.0 ||
++            !meomeo_metal_probe::allowFinalDiagnosticChannel<1>())
++        {
++            return;
++        }
++
++        const mtl::RenderCommandEncoderStates &state = encoder.meomeoProbeStateCache();
++        const bool scissorValid = state.scissorRect.valid();
++        const MTLScissorRect scissor = scissorValid ? state.scissorRect.value()
++                                                      : MTLScissorRect{0, 0, 0, 0};
++        const auto &output = pipelineDesc.outputDescriptor;
++        const auto &color = output.colorAttachments[0];
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=native_state "
++            "program=0x%llx first=%d count=%d mode=%u index_type=%u instances=%d "
++            "viewport=%g,%g,%g,%g "
++            "scissor_valid=%d scissor=%lu,%lu,%lu,%lu "
++            "pipeline=0x%llx pipeline_set=%d cull=%u winding=%u fill=%u "
++            "depth_stencil=0x%llx depth_bias=%g depth_slope=%g depth_clamp=%g "
++            "output_count=%u output_format=0x%x output_write_mask=0x%x "
++            "output_blend=%d output_rgb_op=%u output_alpha_op=%u "
++            "output_src_rgb=%u output_dst_rgb=%u output_src_alpha=%u output_dst_alpha=%u\n",
++            meomeo_metal_probe::ptr(program),
++            firstVertex,
++            vertexOrIndexCount,
++            static_cast<unsigned int>(mode),
++            static_cast<unsigned int>(indexTypeOrNone),
++            instances,
++            viewport.originX,
++            viewport.originY,
++            viewport.width,
++            viewport.height,
++            scissorValid ? 1 : 0,
++            static_cast<unsigned long>(scissor.x),
++            static_cast<unsigned long>(scissor.y),
++            static_cast<unsigned long>(scissor.width),
++            static_cast<unsigned long>(scissor.height),
++            meomeo_metal_probe::ptr(state.renderPipeline),
++            encoder.meomeoProbePipelineStateSet() ? 1 : 0,
++            static_cast<unsigned int>(state.cullMode),
++            static_cast<unsigned int>(state.winding),
++            static_cast<unsigned int>(state.triangleFillMode),
++            meomeo_metal_probe::ptr(state.depthStencilState),
++            static_cast<double>(state.depthBias),
++            static_cast<double>(state.depthSlopeScale),
++            static_cast<double>(state.depthClamp),
++            static_cast<unsigned int>(output.numColorAttachments),
++            static_cast<unsigned int>(color.pixelFormat),
++            static_cast<unsigned int>(color.writeMask),
++            color.blendingEnabled ? 1 : 0,
++            static_cast<unsigned int>(color.rgbBlendOperation),
++            static_cast<unsigned int>(color.alphaBlendOperation),
++            static_cast<unsigned int>(color.sourceRGBBlendFactor),
++            static_cast<unsigned int>(color.destinationRGBBlendFactor),
++            static_cast<unsigned int>(color.sourceAlphaBlendFactor),
++            static_cast<unsigned int>(color.destinationAlphaBlendFactor));
++
++        const mtl::RenderCommandEncoderShaderStates &vertex =
++            state.perShaderStates[gl::ShaderType::Vertex];
++        for (size_t attributeIndex = 0;
++             attributeIndex < static_cast<size_t>(pipelineDesc.vertexDescriptor.numAttribs) &&
++             attributeIndex < mtl::kMaxVertexAttribs;
++             ++attributeIndex)
++        {
++            const mtl::VertexAttributeDesc &attribute =
++                pipelineDesc.vertexDescriptor.attributes[attributeIndex];
++            if (attribute.format == static_cast<uint8_t>(MTLVertexFormatInvalid))
++            {
++                continue;
++            }
++
++            const uint32_t slot = attribute.bufferIndex;
++            if (slot >= mtl::kMaxShaderBuffers)
++            {
++                continue;
++            }
++
++            const mtl::VertexBufferLayoutDesc &layout =
++                pipelineDesc.vertexDescriptor.layouts[slot];
++            const id<MTLBuffer> buffer = vertex.buffers[slot];
++            const uint32_t bufferOffset = vertex.bufferOffsets[slot];
++            const uint8_t *inlineBytes = vertex.inlineBytes[slot];
++            const uint32_t inlineSize = vertex.inlineByteSizes[slot];
++            const size_t stride = layout.stride;
++            const size_t attributeOffset = attribute.offset;
++            const size_t sampleStart =
++                static_cast<size_t>(bufferOffset) + (21u * stride) + attributeOffset;
++            const size_t sampleBytes = stride == 20u ? 80u : std::min<size_t>(80u, stride * 4u);
++
++            const uint8_t *bytes = nullptr;
++            size_t available = 0;
++            size_t storageLength = 0;
++            if (buffer != nil)
++            {
++                storageLength = static_cast<size_t>([buffer length]);
++                const void *contents = [buffer contents];
++                if (contents != nullptr && sampleStart < storageLength)
++                {
++                    bytes = static_cast<const uint8_t *>(contents) + sampleStart;
++                    available = std::min(sampleBytes, storageLength - sampleStart);
++                }
++            }
++            else if (inlineBytes != nullptr && sampleStart < inlineSize)
++            {
++                bytes = inlineBytes + sampleStart;
++                available = std::min(sampleBytes, static_cast<size_t>(inlineSize) - sampleStart);
++            }
++
++            std::fprintf(
++                stderr,
++                "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=vertex_attribute "
++                "attribute=%zu format=%u slot=%u attr_offset=%u step_function=%u step_rate=%u "
++                "stride=%u buffer=0x%llx buffer_offset=%u buffer_length=%zu "
++                "inline_ptr=0x%llx inline_size=%u sample_start=%zu sample_size=%zu "
++                "sample_available=%zu sample_hash=0x%llx sample_hex=",
++                attributeIndex,
++                static_cast<unsigned int>(attribute.format),
++                slot,
++                static_cast<unsigned int>(attribute.offset),
++                static_cast<unsigned int>(layout.stepFunction),
++                layout.stepRate,
++                layout.stride,
++                meomeo_metal_probe::ptr(buffer),
++                bufferOffset,
++                storageLength,
++                meomeo_metal_probe::ptr(inlineBytes),
++                inlineSize,
++                sampleStart,
++                sampleBytes,
++                available,
++                available != 0 ? meomeo_metal_probe::fnv1a64(bytes, available) : 0ull);
++            if (available != 0)
++            {
++                meomeo_metal_probe::writeHex(stderr, bytes, std::min<size_t>(available, 64u));
++            }
++            std::fprintf(stderr, "\n");
++        }
++
++        for (gl::ShaderType shaderType : gl::AllShaderTypes())
++        {
++            const mtl::RenderCommandEncoderShaderStates &shader =
++                state.perShaderStates[shaderType];
++            const char *stage = shaderType == gl::ShaderType::Vertex ? "vertex" : "fragment";
++            for (size_t slot = 0; slot < mtl::kMaxShaderBuffers; ++slot)
++            {
++                const uint8_t *bytes = shader.inlineBytes[slot];
++                const size_t size = shader.inlineByteSizes[slot];
++                if (bytes == nullptr || size == 0)
++                {
++                    continue;
++                }
++                const size_t sampleSize = std::min<size_t>(size, 64u);
++                std::fprintf(
++                    stderr,
++                    "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=inline_payload "
++                    "stage=%s slot=%zu ptr=0x%llx size=%zu hash=0x%llx bytes=",
++                    stage,
++                    slot,
++                    meomeo_metal_probe::ptr(bytes),
++                    size,
++                    meomeo_metal_probe::fnv1a64(bytes, size));
++                meomeo_metal_probe::writeHex(stderr, bytes, sampleSize);
++                std::fprintf(stderr, "\n");
++            }
++        }
++        std::fflush(stderr);
++    }
++
+     // The provoking-vertex path already maps the generated index buffer for
+     // setupDraw. Read the six generated uint32 values from that existing
+     // mapping only for the known 4-vertex triangle-strip diagnostic. This is a
+@@ -2601,6 +2789,10 @@
+     ANGLE_TRY(mProgram->setupDraw(context, &mRenderEncoder, mRenderPipelineDesc,
+                                   isPipelineDescChanged, textureChanged, uniformBuffersDirty));
+ 
++    MeoMeoAngleMetalEncoderProbe::recordFinalBindings(
++        mRenderPipelineDesc, mRenderEncoder, mViewport, mProgram, firstVertex,
++        vertexOrIndexCount, mode, indexTypeOrNone, instances);
++
+     return angle::Result::Continue;
+ }
+ 
+--- a/src/libANGLE/renderer/metal/ProgramMtl.mm
++++ b/src/libANGLE/renderer/metal/ProgramMtl.mm
+@@ -1230,6 +1230,58 @@
+             pipelineDesc.rasterizationEnabled()
+                 ? &mFragmentShaderVariants[pipelineDesc.emulateCoverageMask]
+                 : nullptr;
++    }
++
++    // GPU0035: dump the exact translated MSL source associated with the
++    // active shader variants for the bounded 160x90 draw.  The production path
++    // never enters this block unless the explicit diagnostic environment guard
++    // is set; the source is written directly without making a copy or changing
++    // the pipeline.
++    const auto &probeState = cmdEncoder->meomeoProbeStateCache();
++    if (meomeo_metal_probe::finalDiagnosticEnabled() && probeState.viewport.valid() &&
++        probeState.viewport.value().width == 160.0 &&
++        probeState.viewport.value().height == 90.0 &&
++        meomeo_metal_probe::allowFinalDiagnosticChannel<0>())
++    {
++        for (gl::ShaderType shaderType : gl::kAllGLES2ShaderTypes)
++        {
++            const ProgramShaderObjVariantMtl *variant = mCurrentShaderVariants[shaderType];
++            const mtl::TranslatedShaderInfo *translated =
++                variant != nullptr ? variant->translatedSrcInfo : nullptr;
++            const std::string *source = translated != nullptr ? &translated->metalShaderSource
++                                                                : nullptr;
++            const size_t sourceLength = source != nullptr ? source->size() : 0u;
++            const size_t dumpLength = std::min<size_t>(sourceLength, 32768u);
++            const char *stage = shaderType == gl::ShaderType::Vertex ? "vertex" : "fragment";
++
++            std::fprintf(
++                stderr,
++                "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=msl stage=%s "
++                "program=0x%llx variant=0x%llx function=0x%llx translated=0x%llx "
++                "length=%zu dump_length=%zu hash=0x%llx\n",
++                stage,
++                meomeo_metal_probe::ptr(this),
++                meomeo_metal_probe::ptr(variant),
++                variant != nullptr ? meomeo_metal_probe::ptr(variant->metalShader) : 0ull,
++                meomeo_metal_probe::ptr(translated),
++                sourceLength,
++                dumpLength,
++                source != nullptr
++                    ? meomeo_metal_probe::fnv1a64(
++                          reinterpret_cast<const uint8_t *>(source->data()), sourceLength)
++                    : 0ull);
++            std::fprintf(stderr,
++                         "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=msl_begin stage=%s\n",
++                         stage);
++            if (source != nullptr && dumpLength != 0)
++            {
++                std::fwrite(source->data(), 1, dumpLength, stderr);
++            }
++            std::fprintf(stderr,
++                         "\nMEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=msl_end stage=%s\n",
++                         stage);
++        }
++        std::fflush(stderr);
+     }
+ 
+     ANGLE_TRY(commitUniforms(context, cmdEncoder));
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.h
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.h
+@@ -284,6 +284,11 @@
+ 
+     std::array<id<MTLBuffer>, kMaxShaderBuffers> buffers;
+     std::array<uint32_t, kMaxShaderBuffers> bufferOffsets;
++    // GPU0035 diagnostic metadata for setBytes payloads.  This is a pointer
++    // into ANGLE-owned command data and is never read unless the opt-in final
++    // diagnostic guard is enabled.  Production rendering remains unchanged.
++    std::array<const uint8_t *, kMaxShaderBuffers> inlineBytes;
++    std::array<uint32_t, kMaxShaderBuffers> inlineByteSizes;
+     std::array<id<MTLSamplerState>, kMaxShaderSamplers> samplers;
+     std::array<Optional<std::pair<float, float>>, kMaxShaderSamplers> samplerLodClamps;
+     std::array<id<MTLTexture>, kMaxShaderSamplers> textures;
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.mm
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.mm
+@@ -1093,6 +1093,16 @@
+         offset = 0;
+     }
+ 
++    for (const uint8_t *&bytes : inlineBytes)
++    {
++        bytes = nullptr;
++    }
++
++    for (uint32_t &size : inlineByteSizes)
++    {
++        size = 0;
++    }
++
+     for (id<MTLSamplerState> &sampler : samplers)
+     {
+         sampler = nil;
+@@ -1641,6 +1651,8 @@
+                                                             uint32_t index)
+ {
+     RenderCommandEncoderShaderStates &shaderStates = mStateCache.perShaderStates[shaderType];
++    shaderStates.inlineBytes[index]     = nullptr;
++    shaderStates.inlineByteSizes[index] = 0;
+     if (shaderStates.buffers[index] == mtlBuffer)
+     {
+         if (shaderStates.bufferOffsets[index] == offset)
+@@ -1682,6 +1694,14 @@
+     RenderCommandEncoderShaderStates &shaderStates = mStateCache.perShaderStates[shaderType];
+     shaderStates.buffers[index]                    = nil;
+     shaderStates.bufferOffsets[index]              = 0;
++    shaderStates.inlineBytes[index]                = nullptr;
++    shaderStates.inlineByteSizes[index]            = 0;
++    if (meomeo_metal_probe::finalDiagnosticEnabled())
++    {
++        shaderStates.inlineBytes[index] = bytes;
++        shaderStates.inlineByteSizes[index] =
++            size > static_cast<size_t>(UINT32_MAX) ? UINT32_MAX : static_cast<uint32_t>(size);
++    }
+ 
+     mCommands.push(static_cast<CmdType>(mSetBytesCmds[shaderType]))
+         .push(size)
+--- a/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -60,6 +60,81 @@
+     return value;
+ }
+ 
++// GPU0035 is a separate, opt-in diagnostic channel.  It is intentionally
++// independent from the fragment-binding probe so that the native pipeline
++// observations can be enabled without widening the existing stage budgets.
++inline bool finalDiagnosticEnabled()
++{
++    static const bool value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC");
++        const bool on   = raw != nullptr && std::strcmp(raw, "1") == 0;
++        if (on)
++        {
++            const char *limitRaw =
++                std::getenv("MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC_LIMIT");
++            std::fprintf(stderr,
++                         "MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC event=armed guard=1 "
++                         "limit=%s\n",
++                         limitRaw != nullptr ? limitRaw : "default");
++            std::fflush(stderr);
++        }
++        return on;
++    }();
++    return value;
++}
++
++inline uint32_t finalDiagnosticLimit()
++{
++    static const uint32_t value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_FINAL_DIAGNOSTIC_LIMIT");
++        if (raw == nullptr || *raw == '\0')
++        {
++            return 4u;
++        }
++
++        char *end = nullptr;
++        const unsigned long parsed = std::strtoul(raw, &end, 10);
++        if (end == raw || *end != '\0')
++        {
++            return 4u;
++        }
++        return static_cast<uint32_t>(std::min<unsigned long>(parsed, 16ul));
++    }();
++    return value;
++}
++
++template <int Channel>
++inline bool allowFinalDiagnosticChannel()
++{
++    if (!finalDiagnosticEnabled())
++    {
++        return false;
++    }
++
++    static std::atomic<uint64_t> count{0};
++    const uint64_t call = count.fetch_add(1, std::memory_order_relaxed) + 1;
++    return call <= finalDiagnosticLimit();
++}
++
++inline uint64_t fnv1a64(const uint8_t *bytes, size_t size)
++{
++    uint64_t hash = 1469598103934665603ull;
++    for (size_t index = 0; index < size; ++index)
++    {
++        hash ^= static_cast<uint64_t>(bytes[index]);
++        hash *= 1099511628211ull;
++    }
++    return hash;
++}
++
++inline void writeHex(FILE *stream, const uint8_t *bytes, size_t size)
++{
++    for (size_t index = 0; index < size; ++index)
++    {
++        std::fprintf(stream, "%02x", static_cast<unsigned int>(bytes[index]));
++    }
++}
++
+ template <int Channel>
+ inline bool allowChannel()
+ {
