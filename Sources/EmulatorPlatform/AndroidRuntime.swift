@@ -227,6 +227,43 @@ internal struct AndroidRuntimeStartupLogCursor: Equatable, Sendable {
     }
 }
 
+/// Snapshot identity helpers are kept pure so the profile/Quick Boot contract
+/// can be exercised without launching a VM.
+internal enum AndroidRuntimeGPUProfilePolicy {
+    internal static func fingerprint(for profile: GuestGPUProfile) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(profile)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    internal static func shouldBlockSnapshotLoad(
+        appliedFingerprint: String?,
+        requestedFingerprint: String,
+        profile: GuestGPUProfile
+    ) -> Bool {
+        if let appliedFingerprint {
+            return appliedFingerprint != requestedFingerprint
+        }
+        // Legacy receipts predate GPU profile persistence. Automatic preserves
+        // the old native Quick Boot behavior; an explicit identity must cold
+        // boot until a trusted receipt exists.
+        return profile.mode != .automatic
+    }
+
+    internal static func snapshotArguments(
+        profile: GuestGPUProfile,
+        quickBoot: Bool,
+        snapshotLoadBlocked: Bool
+    ) -> [String] {
+        // Explicit guest identities never load or save a graphics snapshot.
+        // This keeps a labelled profile from contaminating Automatic state.
+        guard profile.mode == .automatic else { return ["-no-snapshot"] }
+        guard quickBoot else { return ["-no-snapshot"] }
+        return snapshotLoadBlocked ? ["-no-snapshot-load"] : []
+    }
+}
+
 @MainActor
 public final class AndroidRuntime: ObservableObject {
     public let baseDirectory: URL
@@ -940,6 +977,15 @@ public final class AndroidRuntime: ObservableObject {
         // so fail before creating or mutating an AVD when the logical display
         // workspace is too small for the guest's native controls.
         try instance.configuration.validate()
+        // Preflight the selected guest GPU identity before creating an AVD or
+        // allocating its data partition.  The same policy is evaluated again
+        // immediately before Process launch so an engine replaced in between
+        // cannot silently ignore an explicit profile.
+        _ = try HostGraphicsPolicy.environment(
+            renderer: instance.configuration.graphics,
+            gpuProfile: instance.configuration.gpuProfile,
+            engineDirectory: sdk.emulator.deletingLastPathComponent()
+        )
         guard sessionLifecycleOperations[instance.id] == nil else {
             throw OrbitError.message("The runtime session is still completing a lifecycle operation")
         }
@@ -1012,6 +1058,9 @@ public final class AndroidRuntime: ObservableObject {
 
         let configURL = paths.avdDirectory.appendingPathComponent("config.ini")
         let appliedConfigURL = paths.runtimeDirectory.appendingPathComponent("applied-config.json")
+        let requestedGPUProfileFingerprint = try AndroidRuntimeGPUProfilePolicy.fingerprint(
+            for: instance.configuration.gpuProfile
+        )
         let existingHasUserData = hasUserData(in: paths.avdDirectory)
         if let existing = try? String(contentsOf: configURL, encoding: .utf8),
            let existingImagePath = imagePath(from: existing),
@@ -1021,8 +1070,14 @@ public final class AndroidRuntime: ObservableObject {
         }
 
         var hostMigration: HostOnlyMigrationPlan?
+        var snapshotLoadBlocked = false
         if existingHasUserData {
             let applied = try readAppliedConfiguration(at: appliedConfigURL, requested: distribution)
+            snapshotLoadBlocked = AndroidRuntimeGPUProfilePolicy.shouldBlockSnapshotLoad(
+                appliedFingerprint: applied?.gpuProfileFingerprint,
+                requestedFingerprint: requestedGPUProfileFingerprint,
+                profile: instance.configuration.gpuProfile
+            )
             if let requested = distribution,
                let applied,
                let existing = applied.distributionIdentity,
@@ -1093,6 +1148,7 @@ public final class AndroidRuntime: ObservableObject {
                 image: image,
                 config: config,
                 distribution: distribution,
+                gpuProfile: instance.configuration.gpuProfile,
                 to: appliedConfigURL
             )
             if let hostMigration {
@@ -1125,7 +1181,9 @@ public final class AndroidRuntime: ObservableObject {
                 ),
                 logURL: paths.runtimeDirectory.appendingPathComponent("emulator.log"),
                 sessionURL: paths.runtimeDirectory.appendingPathComponent("session.json"),
-                appliedConfigURL: appliedConfigURL
+                appliedConfigURL: appliedConfigURL,
+                snapshotLoadBlocked: snapshotLoadBlocked,
+                gpuProfileFingerprint: requestedGPUProfileFingerprint
             )
             retainedLaunchLease = true
         } catch {
@@ -1301,6 +1359,7 @@ public final class AndroidRuntime: ObservableObject {
                 image: plannedCandidate.image,
                 config: config,
                 distribution: plannedCandidate.distribution,
+                gpuProfile: stagedInstance.configuration.gpuProfile,
                 to: stagedAppliedURL
             )
 
@@ -2017,7 +2076,22 @@ public final class AndroidRuntime: ObservableObject {
         lastNetsimCleanupReports.removeValue(forKey: instance.id)
         lastNetsimCleanupErrors.removeValue(forKey: instance.id)
 
-        if preparedDevices[instance.id] == nil {
+        let requestedGPUProfileFingerprint = try AndroidRuntimeGPUProfilePolicy.fingerprint(
+            for: instance.configuration.gpuProfile
+        )
+        if let prepared = preparedDevices[instance.id],
+           prepared.process == nil,
+           prepared.gpuProfileFingerprint != requestedGPUProfileFingerprint {
+            // A settings edit can arrive between prepare and start. Rebuild
+            // only the AVD metadata and snapshot fence; userdata is retained.
+            try await prepare(
+                instance: instance,
+                sdk: sdk,
+                image: image,
+                engineIdentity: engineIdentity,
+                distribution: distribution
+            )
+        } else if preparedDevices[instance.id] == nil {
             try await prepare(
                 instance: instance,
                 sdk: sdk,
@@ -2102,6 +2176,7 @@ public final class AndroidRuntime: ObservableObject {
         launchEnvironment["MEOMEOPLAYER_AVD_HOME"] = prepared.avdHome.path
         launchEnvironment.merge(try HostGraphicsPolicy.environment(
             renderer: instance.configuration.graphics,
+            gpuProfile: instance.configuration.gpuProfile,
             engineDirectory: sdk.emulator.deletingLastPathComponent()
         )) { _, graphicsValue in graphicsValue }
         try await startADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
@@ -2738,6 +2813,12 @@ public final class AndroidRuntime: ObservableObject {
         let logURL: URL
         let sessionURL: URL
         let appliedConfigURL: URL
+        /// True when the saved graphics state was created under a different
+        /// guest GPU identity, or when an explicit profile has no trusted
+        /// prior fingerprint. Userdata remains intact; only snapshot loading
+        /// is fenced.
+        let snapshotLoadBlocked: Bool
+        let gpuProfileFingerprint: String
 
         init(
             deviceID: UUID,
@@ -2759,7 +2840,9 @@ public final class AndroidRuntime: ObservableObject {
             privateValidationTemporaryDirectory: URL,
             logURL: URL,
             sessionURL: URL,
-            appliedConfigURL: URL
+            appliedConfigURL: URL,
+            snapshotLoadBlocked: Bool,
+            gpuProfileFingerprint: String
         ) {
             self.deviceID = deviceID
             self.avdName = avdName
@@ -2781,6 +2864,8 @@ public final class AndroidRuntime: ObservableObject {
             self.logURL = logURL
             self.sessionURL = sessionURL
             self.appliedConfigURL = appliedConfigURL
+            self.snapshotLoadBlocked = snapshotLoadBlocked
+            self.gpuProfileFingerprint = gpuProfileFingerprint
         }
 
         deinit {
@@ -3086,6 +3171,10 @@ public final class AndroidRuntime: ObservableObject {
         var imageDirectory: URL
         var appliedAt: Date
         var distributionIdentity: AndroidRuntimeDistributionIdentity? = nil
+        /// Canonical fingerprint of the requested guest GPU profile. It is
+        /// optional for metadata written by older builds; an explicit profile
+        /// then takes a cold boot until a trusted receipt is written.
+        var gpuProfileFingerprint: String? = nil
     }
 
     private struct HostOnlyMigrationPlan: Sendable {
@@ -3755,15 +3844,18 @@ public final class AndroidRuntime: ObservableObject {
         image: AndroidSystemImage,
         config: String,
         distribution: AndroidRuntimeDistributionIdentity?,
+        gpuProfile: GuestGPUProfile,
         to url: URL
     ) throws {
         let digest = SHA256.hash(data: Data(config.utf8)).map { String(format: "%02x", $0) }.joined()
+        let gpuProfileFingerprint = try AndroidRuntimeGPUProfilePolicy.fingerprint(for: gpuProfile)
         let applied = AppliedConfiguration(
             revision: digest,
             imagePackage: image.package,
             imageDirectory: image.directory,
             appliedAt: Date(),
-            distributionIdentity: distribution
+            distributionIdentity: distribution,
+            gpuProfileFingerprint: gpuProfileFingerprint
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -4726,9 +4818,11 @@ public final class AndroidRuntime: ObservableObject {
         if !configuration.audioEnabled {
             arguments.append("-no-audio")
         }
-        if !configuration.quickBoot {
-            arguments.append("-no-snapshot")
-        }
+        arguments += AndroidRuntimeGPUProfilePolicy.snapshotArguments(
+            profile: configuration.gpuProfile,
+            quickBoot: configuration.quickBoot,
+            snapshotLoadBlocked: prepared.snapshotLoadBlocked
+        )
         if configuration.writableSystem {
             arguments.append("-writable-system")
         }
