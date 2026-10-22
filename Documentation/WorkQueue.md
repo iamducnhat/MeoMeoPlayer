@@ -1296,32 +1296,48 @@ resource checks do not substitute for those runtime observations.
 ## GPU-MODEL-001 — Preset and custom guest GPU models
 
 - Requested: 23 October 2026, following the MuMu Device settings example.
-- Status: **GPU UI/configuration implemented and tested; native static recovery and selected-profile guest acceptance pending.**
+- Status: **GPU UI/configuration implemented; Host024 old-engine runtime checks passed; GPU0041 candidate guest validation and paired runs pending.**
 - Host GPU remains the rendering backend. The new profile changes only the
   requested guest GLES renderer/vendor name; it does not select physical GPU
   hardware, alter capability limits, or override Vulkan properties.
 - Device settings now offer Actual Host GPU, Low, Medium, High, Ultra and
   Custom, with 28 presets. Custom has a required model and optional vendor.
-- Twenty focused XCTest checks pass. Actual isolated UI captures verify the
-  menu, Medium persistence, Ultra model list, empty-Custom validation, keyboard
-  entry/Tab focus, and Custom persistence. JSON readback changed only
-  `gpuProfile` in configuration and preserved identity fields.
+- The GPU-specific focused XCTest bundle passes 20 tests. The combined Host024
+  focused run passes 36 tests: 8 GPU-profile, 8 graphics-policy, 4 runtime, 3
+  managed-system-access, 8 navigation-policy, and 5 ADB-root tests. Actual
+  isolated UI captures verify the menu, Medium persistence, Ultra model list,
+  empty-Custom validation, keyboard entry/Tab focus, and Custom persistence.
+  JSON readback changed only `gpuProfile` in configuration and preserved
+  identity fields.
 - The native render-control TU compiles and its shared production-helper probe
-  passes. Full backend linking needs recovery of the removed historical
-  dependency tree. No capability marker is issued for the old engine, so an
-  explicit profile fails before launch rather than being ignored.
+  passes. The strict GPU0041 adapter link also passes with the macOS 27 SDK,
+  exact 27-symbol export set, `dlsym` probe, code-sign verification, and no
+  shared AEMU runtime or dynamic lookup. The receipt is
+  `/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-adapter-0041/receipt.json`.
+  This is a link/loading result only. The new candidate has not yet completed
+  the in-guest GL probe, and no selected renderer/vendor has been observed from
+  it. An explicit profile therefore remains blocked until its capability
+  marker and guest behavior are validated.
 - A real default-profile baseline on a disposable APFS clone completed the
   30-second GLES workload with zero GL errors, 51 indexed extensions, eleven
   measured limits and complete EGL configuration. Host logs and loaded-library
   paths verified ANGLE Metal on M3 Pro. This does not validate a selected GPU
   model or long-duration stability.
-- Actual startup found that the protected navigation property is readable by
-  root ADB but empty for UID 2000. Fenced authority setup and restoration are
-  implemented; the navigation guard remains enforced. Rebuilt-host startup and
-  recovery checks remain required.
-- Remaining: linked/signed candidate, direct in-guest GL vendor/renderer/version
-  and capability comparison, Host GPU workload/stability check, and primary
-  rollout. VoiceOver/Full Keyboard Access and the observed grouped-label AX
-  staleness/window reopening behavior also remain unaccepted.
+- Host024 revalidated the old GPU0039/b629 runtime after the authority-order
+  fix. The guest reached Home with ADB UID 0 during the required system checks,
+  reported `qemu.hw.mainkeys=1`, resolved navigation mode 0 with
+  `config_showNavigationBar=false`, and reported the managed root broker
+  enabled. Host Back, Home and Recent were observed through
+  `topResumedActivity`, and the runtime stopped cleanly before the host app
+  quit. The bounded record is
+  `/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/host024-runtime-validation.json`.
+  This validates the old engine's startup/navigation/root boundary; it does not
+  validate a selected GPU profile or the new GPU0041 candidate.
+- The associated Store capture shows only the unauthenticated sign-in page;
+  no account login, download, or Play Integrity verdict was tested. Candidate
+  boot, direct in-guest GL vendor/renderer/version and capability comparison,
+  component-paired runs, Host GPU workload/stability, and primary rollout
+  remain open. VoiceOver/Full Keyboard Access and the observed grouped-label
+  AX staleness/window reopening behavior also remain unaccepted.
 - Detail: [GPU model profiles](GPUModelProfiles.md) and
   [native candidate](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).

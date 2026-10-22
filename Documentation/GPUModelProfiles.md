@@ -1,6 +1,6 @@
 # GPU model profiles
 
-Status: host implementation built; native backend integration pending, 23 October 2026.
+Status: host implementation built; strict native adapter link passed; selected-profile guest validation pending, 23 October 2026.
 
 The Device settings pane separates the GPU name reported to Android OpenGL ES
 apps from the graphics backend selected in Performance. Host GPU continues to
@@ -75,16 +75,19 @@ features. Unconfirmed model numbers must not enter the catalog as official facts
 
 ## Verification boundaries
 
-The focused XCTest bundle passed 20 tests with zero failures, including every
-tier's default being selectable and valid, legacy decoding, Custom validation,
-marker/backend/hash checks, inherited environment clearing, and snapshot
-transitions. The macOS host app built with the macOS 27 SDK. Actual before
-screenshots cover normal, validation-error and keyboard states in the isolated
-no-system Host021 fixture. After screenshots cover the native menu, Medium,
-Ultra, Custom validation error and keyboard focus. Medium and Custom both saved
-and reopened; JSON readback changed only `gpuProfile` in configuration and kept
-all identity fields unchanged. The isolated fixture was returned to automatic
-and the QA app was quit. The actual UI record is outside the repository at
+The GPU-specific focused XCTest bundle passed 20 tests with zero failures,
+including every tier's default being selectable and valid, legacy decoding,
+Custom validation, marker/backend/hash checks, inherited environment clearing,
+and snapshot transitions. The combined Host024 focused run passed 36 tests:
+8 GPU-profile, 8 graphics-policy, 4 runtime, 3 managed-system-access, 8
+navigation-policy, and 5 ADB-root tests. The macOS host app built with the
+macOS 27 SDK. Actual before screenshots cover normal, validation-error and
+keyboard states in the isolated no-system Host021 fixture. After screenshots
+cover the native menu, Medium, Ultra, Custom validation error and keyboard
+focus. Medium and Custom both saved and reopened; JSON readback changed only
+`gpuProfile` in configuration and kept all identity fields unchanged. The
+isolated fixture was returned to automatic and the QA app was quit. The actual
+UI record is outside the repository at
 `qa/gpu-model-20261023/actual-ui-validation.json` in the local evidence root.
 
 VoiceOver, Full Keyboard Access, light mode and Increase Contrast were not
@@ -95,17 +98,17 @@ before reopening through Sky. These observations remain follow-up items rather
 than claims of complete accessibility/window-lifecycle acceptance.
 
 The native `rcGetGLString` translation unit compiled and the probe using its
-shared production helper passed. The source patch dry-run passed. The first
-full-link attempt encountered 151 missing historical dependency inputs. Source
-recovery has since rebuilt core, graphics, texture and Vulkan archives, the
-pinned protobuf compiler, and generated headers. A strict diagnostic link using
-an additional shared AEMU library is deliberately not accepted: it changes
-renderer-related state ownership. The static recovery path is still incomplete;
-no production-qualified signed backend or capability marker has been issued. See
-[the native candidate record](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
-The host therefore rejects explicit profiles on the existing engine instead of
-silently ignoring the selection. No GPU model override has been observed inside
-a running Android guest in this task yet.
+shared production helper passed. The source patch dry-run passed. The strict
+GPU0041 adapter link also passed with the macOS 27 SDK, exact 27-symbol export
+set, `dlsym` probe, code-sign verification, and no shared AEMU runtime or
+dynamic lookup. Its receipt is
+`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-adapter-0041/receipt.json`.
+This is a link and loading result, not a guest acceptance result: the new
+candidate has not yet booted through the in-guest GL probe, and no selected
+renderer/vendor has been observed from that candidate. The old GPU0039 engine
+therefore remains the only runtime engine covered by the current acceptance
+record; explicit-profile rollout stays blocked until the candidate and its
+capability contract are validated. See [the native candidate record](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
 
 Runtime acceptance must read glGetString(GL_VENDOR), GL_RENDERER and GL_VERSION
 inside the guest, compare extensions and limits with the default profile, and
@@ -124,13 +127,18 @@ exited cleanly; the eight recorded source engine/configuration hashes remained
 unchanged after the run. The run is retained locally as
 `qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-043019-27b4ea48`.
 
-The actual Host023 startup also exposed a separate authority-order problem:
-unprivileged ADB UID 2000 read `qemu.hw.mainkeys` as empty, while a bounded
-diagnostic root transition read `1` from the same guest, then restored UID 2000.
-The source fix performs fenced system-level navigation verification before
-display connection and restores temporary authority during recovery. It does
-not remove the navigation guard or change Android application grants. Product
-startup must still be revalidated with the rebuilt host.
+Host024 revalidated the old GPU0039/b629 runtime after the authority-order fix.
+The guest reached Home with ADB UID 0 during the required system checks,
+reported `qemu.hw.mainkeys=1`, resolved navigation mode 0 with
+`config_showNavigationBar=false`, and reported the managed root broker enabled.
+Host Back, Home and Recent were observed through `topResumedActivity`, and the
+runtime stopped cleanly before the host app quit. The bounded record is
+`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/host024-runtime-validation.json`.
+This validates the old engine's startup/navigation/root boundary; it does not
+validate a selected GPU profile or the new GPU0041 candidate. The associated
+Store capture shows only the unauthenticated sign-in page; no account login,
+download, or Play Integrity verdict was tested. Component-paired runs remain
+pending.
 
 A reproducible comparison command for two completed, distinct GPU runs is:
 
