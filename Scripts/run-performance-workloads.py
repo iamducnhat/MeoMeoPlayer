@@ -257,20 +257,67 @@ class PlayerIdentity:
         }
 
 
-def player_paths(session: SessionIdentity) -> tuple[Path, Path]:
-    """Return the canonical bundle and executable for this instance."""
-    instance_root = (
-        Path.home() / "Library/Application Support/MeoMeoPlayer/Instances"
-        / session.device_id.lower()
-    )
+def player_paths(
+    session: SessionIdentity, player_bundle: Path | None = None,
+) -> tuple[Path, Path]:
+    """Return the selected bundle and its exact MeoMeoPlayer executable.
+
+    With no override this retains the original per-instance lookup under
+    ``~/Library/Application Support/MeoMeoPlayer/Instances``.  An explicit
+    bundle is only an alternate root for a caller-owned disposable fixture;
+    the executable name and ``Contents/MacOS`` relationship remain fixed so
+    process discovery still uses the exact executable identity fence.
+    """
+    if player_bundle is None:
+        instance_root = (
+            Path.home() / "Library/Application Support/MeoMeoPlayer/Instances"
+            / session.device_id.lower()
+        )
+        try:
+            instance_root = instance_root.resolve(strict=True)
+            bundle_path = (instance_root / PLAYER_BUNDLE_NAME).resolve(strict=True)
+        except OSError as error:
+            raise RunnerError("selected instance display bundle is unavailable") from error
+    else:
+        if not isinstance(player_bundle, Path):
+            raise RunnerError("--player-bundle is not a filesystem path")
+        if not player_bundle.is_absolute():
+            raise RunnerError("--player-bundle must be an absolute path")
+        if player_bundle.suffix != ".app":
+            raise RunnerError("--player-bundle must point to a .app bundle")
+        try:
+            bundle_path = player_bundle.resolve(strict=True)
+        except OSError as error:
+            raise RunnerError("--player-bundle does not exist") from error
+        if not bundle_path.is_dir():
+            raise RunnerError("--player-bundle is not a directory bundle")
+        if bundle_path.suffix != ".app":
+            raise RunnerError("--player-bundle resolves outside a .app bundle")
+
+    executable_candidate = bundle_path / "Contents" / "MacOS" / PLAYER_EXECUTABLE_NAME
     try:
-        instance_root = instance_root.resolve(strict=True)
-        bundle_path = (instance_root / PLAYER_BUNDLE_NAME).resolve(strict=True)
-        executable_path = (bundle_path / "Contents/MacOS" / PLAYER_EXECUTABLE_NAME).resolve(strict=True)
+        executable_path = executable_candidate.resolve(strict=True)
     except OSError as error:
-        raise RunnerError("selected instance display bundle is unavailable") from error
-    if not bundle_path.is_dir() or not executable_path.is_file() or not os.access(executable_path, os.X_OK):
-        raise RunnerError("selected instance display executable is unavailable")
+        if player_bundle is None:
+            raise RunnerError("selected instance display executable is unavailable") from error
+        raise RunnerError(
+            "--player-bundle path mismatch: expected "
+            f"Contents/MacOS/{PLAYER_EXECUTABLE_NAME}"
+        ) from error
+    if player_bundle is not None:
+        try:
+            executable_path.relative_to(bundle_path)
+        except ValueError as error:
+            raise RunnerError(
+                "--player-bundle path mismatch: executable resolves outside the bundle"
+            ) from error
+    if not executable_path.is_file() or not os.access(executable_path, os.X_OK):
+        if player_bundle is None:
+            raise RunnerError("selected instance display executable is unavailable")
+        raise RunnerError(
+            "--player-bundle path mismatch: expected an executable "
+            f"at Contents/MacOS/{PLAYER_EXECUTABLE_NAME}"
+        )
     return bundle_path, executable_path
 
 
@@ -341,9 +388,12 @@ def parse_player_process_payload(
     return parse_player_process_rows("".join(safe_rows), executable_path)
 
 
-def discover_player(session: SessionIdentity, *, include_hash: bool = True) -> PlayerIdentity:
+def discover_player(
+    session: SessionIdentity, *, include_hash: bool = True,
+    player_bundle: Path | None = None,
+) -> PlayerIdentity:
     """Discover the exact per-instance child process using host-only checks."""
-    _bundle_path, executable_path = player_paths(session)
+    _bundle_path, executable_path = player_paths(session, player_bundle)
     try:
         result = subprocess.run(
             ["ps", "-axo", "pid=,ppid=,lstart=,command="],
@@ -617,6 +667,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--apk", type=Path)
     parser.add_argument("--session", type=Path, default=DEFAULT_SESSION)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--player-bundle", type=Path, default=None,
+        help=(
+            "explicit absolute .app bundle for a caller-owned disposable "
+            "fixture; the bundle must contain Contents/MacOS/MeoMeoPlayer"
+        ),
+    )
     parser.add_argument("--duration", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=3)
@@ -655,6 +712,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.player_bundle is not None:
+        if not args.player_bundle.is_absolute():
+            parser.error("--player-bundle must be an absolute path")
+        if args.player_bundle.suffix != ".app":
+            parser.error("--player-bundle must point to a .app bundle")
     if args.self_test:
         return
     if not 30 <= args.duration <= 120:
@@ -700,6 +762,9 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "schema": SCHEMA, "mode": "plan", "live_required": True,
         "apk": str(args.apk.expanduser()) if args.apk else None,
+        "player_bundle": (
+            str(args.player_bundle) if args.player_bundle is not None else None
+        ),
         "installed_probe_receipt": (
             str(args.owned_install_receipt.expanduser())
             if args.owned_install_receipt else None
@@ -715,6 +780,9 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             "async_only": bool(args.async_only),
             "cleanup_probe": bool(args.cleanup_probe),
             "require_player": bool(args.require_player),
+            "player_bundle": (
+                str(args.player_bundle) if args.player_bundle is not None else None
+            ),
         },
         "workload_count": len(workload_specs(args)),
         "side_effects": [
@@ -1480,7 +1548,9 @@ def run_one(
     try:
         if expected_player is not None:
             try:
-                current_player = discover_player(client.session, include_hash=True)
+                current_player = discover_player(
+                    client.session, include_hash=True, player_bundle=args.player_bundle,
+                )
                 player_context["before"] = current_player.public_dict()
                 if not expected_player.matches(current_player):
                     raise RunnerError("selected instance display process identity changed before workload")
@@ -1523,7 +1593,9 @@ def run_one(
                 verify_host_process(current)
                 if expected_player is not None:
                     try:
-                        current_player = discover_player(current, include_hash=False)
+                        current_player = discover_player(
+                            current, include_hash=False, player_bundle=args.player_bundle,
+                        )
                         player_context["host_checks"] += 1
                         player_context["last_host_check"] = current_player.public_dict()
                         if args.require_player and not expected_player.matches(current_player):
@@ -1584,7 +1656,9 @@ def run_one(
         client.verify_fence()
         if expected_player is not None:
             try:
-                current_player = discover_player(client.session, include_hash=True)
+                current_player = discover_player(
+                    client.session, include_hash=True, player_bundle=args.player_bundle,
+                )
                 player_context["after"] = current_player.public_dict()
                 if not expected_player.matches(current_player):
                     raise RunnerError("selected instance display process identity changed after workload")
@@ -1669,7 +1743,9 @@ def run_live(args: argparse.Namespace) -> int:
         session = load_session(args.session)
         observed_process = verify_host_process(session)
         try:
-            expected_player = discover_player(session, include_hash=True)
+            expected_player = discover_player(
+                session, include_hash=True, player_bundle=args.player_bundle,
+            )
             report["player_context"]["expected"] = expected_player.public_dict()
             report["player_context"]["initial"] = expected_player.public_dict()
         except RunnerError as error:
@@ -1743,7 +1819,9 @@ def run_live(args: argparse.Namespace) -> int:
         client.verify_fence()
         if expected_player is not None:
             try:
-                final_player = discover_player(session, include_hash=True)
+                final_player = discover_player(
+                    session, include_hash=True, player_bundle=args.player_bundle,
+                )
                 report["player_context"]["final"] = final_player.public_dict()
                 player_gate_passed = expected_player.matches(final_player)
                 if not player_gate_passed:
@@ -1798,6 +1876,49 @@ def run_self_test() -> None:
     assert required_args.require_player is True
     required_plan = make_plan(required_args)
     assert required_plan["requested"]["require_player"] is True
+    with tempfile.TemporaryDirectory(prefix="meomeo-player-bundle-self-test-") as temporary:
+        fixture_root = Path(temporary)
+        fixture_bundle = fixture_root / "Disposable Player.app"
+        fixture_executable = fixture_bundle / "Contents" / "MacOS" / PLAYER_EXECUTABLE_NAME
+        fixture_executable.parent.mkdir(parents=True)
+        fixture_executable.write_bytes(b"player bundle fixture")
+        fixture_executable.chmod(0o755)
+        selected_bundle, selected_executable = player_paths(None, fixture_bundle)  # type: ignore[arg-type]
+        assert selected_bundle == fixture_bundle.resolve()
+        assert selected_executable == fixture_executable.resolve()
+        try:
+            player_paths(None, Path("relative.app"))  # type: ignore[arg-type]
+        except RunnerError as error:
+            assert "absolute path" in str(error)
+        else:
+            raise AssertionError("relative player bundle path was accepted")
+        try:
+            player_paths(None, fixture_root / "missing.app")  # type: ignore[arg-type]
+        except RunnerError as error:
+            assert "does not exist" in str(error)
+        else:
+            raise AssertionError("missing player bundle was accepted")
+        malformed_bundle = fixture_root / "Malformed.app"
+        malformed_bundle.mkdir()
+        try:
+            player_paths(None, malformed_bundle)  # type: ignore[arg-type]
+        except RunnerError as error:
+            assert "path mismatch" in str(error)
+        else:
+            raise AssertionError("malformed player bundle was accepted")
+        outside_executable = fixture_root / PLAYER_EXECUTABLE_NAME
+        outside_executable.write_bytes(b"outside fixture executable")
+        outside_executable.chmod(0o755)
+        escaped_bundle = fixture_root / "Escaped.app"
+        escaped_executable = escaped_bundle / "Contents" / "MacOS" / PLAYER_EXECUTABLE_NAME
+        escaped_executable.parent.mkdir(parents=True)
+        escaped_executable.symlink_to(outside_executable)
+        try:
+            player_paths(None, escaped_bundle)  # type: ignore[arg-type]
+        except RunnerError as error:
+            assert "resolves outside" in str(error)
+        else:
+            raise AssertionError("bundle with escaped executable was accepted")
     player_executable = Path(
         "/Users/test/Library/Application Support/MeoMeoPlayer/Instances/"
         "d53b5e9d-2953-4c9f-aab0-2b74824b9e73/MeoMeo Android Device.app/"

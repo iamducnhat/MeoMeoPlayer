@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -19,6 +20,57 @@ spec.loader.exec_module(module)
 
 
 class PerformanceWorkloadRunnerTests(unittest.TestCase):
+    def test_explicit_player_bundle_is_absolute_app_and_exact_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "Disposable Player.app"
+            executable = bundle / "Contents" / "MacOS" / "MeoMeoPlayer"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"fixture executable")
+            executable.chmod(0o755)
+
+            selected_bundle, selected_executable = module.player_paths(
+                SimpleNamespace(device_id="ignored"), bundle
+            )
+            self.assertEqual(selected_bundle, bundle.resolve())
+            self.assertEqual(selected_executable, executable.resolve())
+
+            with self.assertRaisesRegex(module.RunnerError, "absolute path"):
+                module.player_paths(SimpleNamespace(device_id="ignored"), Path("relative.app"))
+            with self.assertRaisesRegex(module.RunnerError, "does not exist"):
+                module.player_paths(SimpleNamespace(device_id="ignored"), root / "missing.app")
+            with self.assertRaisesRegex(module.RunnerError, r"\.app bundle"):
+                module.player_paths(SimpleNamespace(device_id="ignored"), root / "not-an-app")
+
+    def test_explicit_player_bundle_rejects_missing_or_escaped_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            missing = root / "Missing.app"
+            (missing / "Contents" / "MacOS").mkdir(parents=True)
+            with self.assertRaisesRegex(module.RunnerError, "path mismatch"):
+                module.player_paths(SimpleNamespace(device_id="ignored"), missing)
+
+            escaped = root / "Escaped.app"
+            target = root / "outside-player"
+            target.write_bytes(b"outside executable")
+            target.chmod(0o755)
+            executable = escaped / "Contents" / "MacOS" / "MeoMeoPlayer"
+            executable.parent.mkdir(parents=True)
+            executable.symlink_to(target)
+            with self.assertRaisesRegex(module.RunnerError, "resolves outside"):
+                module.player_paths(SimpleNamespace(device_id="ignored"), escaped)
+
+    def test_player_bundle_cli_is_recorded_without_changing_default(self) -> None:
+        parser = module.build_parser()
+        default = parser.parse_args(["--self-test"])
+        self.assertIsNone(default.player_bundle)
+        explicit = "/tmp/disposable-final/MeoMeo Android Device.app"
+        args = parser.parse_args(["--player-bundle", explicit, "--self-test"])
+        self.assertEqual(str(args.player_bundle), explicit)
+        plan = module.make_plan(args)
+        self.assertEqual(plan["player_bundle"], explicit)
+        self.assertEqual(plan["requested"]["player_bundle"], explicit)
+
     def test_require_player_flag_is_explicit_and_in_plan(self) -> None:
         parser = module.build_parser()
         default_args = parser.parse_args(["--self-test"])
