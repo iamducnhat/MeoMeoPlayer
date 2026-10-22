@@ -64,16 +64,16 @@ struct GameControlsEditorView: View {
                 HSplitView {
                     preview
                         // Keep the editor usable at its 940pt minimum window
-                        // size. The sidebar and inspector need room first;
-                        // ControlAnnotationCanvas already preserves the guest
-                        // aspect ratio as this pane gets narrower.
-                        .frame(minWidth: 320, idealWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
+                        // size. The split view owns the horizontal budget;
+                        // the canvas preserves the guest aspect ratio as this
+                        // pane gets narrower.
+                        .frame(minWidth: 300, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
                     inspector
-                        // Protect the native Form from being pushed beyond
-                        // the sheet when HSplitView negotiates a compact
-                        // width. Its controls remain keyboard and pointer
-                        // accessible while the preview absorbs compression.
-                        .frame(minWidth: 360, idealWidth: 400, maxWidth: 460, maxHeight: .infinity)
+                        // Keep a native Form wide enough for labels and fields
+                        // while leaving the split view enough room at its
+                        // minimum sheet width. The Form scrolls vertically
+                        // when the selected marker has many fields.
+                        .frame(minWidth: 320, idealWidth: 380, maxWidth: 460, maxHeight: .infinity)
                         .layoutPriority(1)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -87,7 +87,8 @@ struct GameControlsEditorView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(-1)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Button("Cancel") { cancelDraft() }
                         .keyboardShortcut(.cancelAction)
                         .fixedSize()
@@ -101,7 +102,11 @@ struct GameControlsEditorView: View {
             }
             .navigationTitle(draft.name)
         }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 300)
+        // 180 + 300 + 320 leaves 140pt for the split divider and content
+        // insets inside the fixed 940pt sheet. The previous 210 + 320 + 360
+        // minimums let the split view negotiate a wider layout than the sheet,
+        // which clipped the trailing Apply button.
+        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 250)
         .frame(minWidth: 940, idealWidth: 1_180, minHeight: 640, idealHeight: 760)
         .onAppear {
             reloadDraft()
