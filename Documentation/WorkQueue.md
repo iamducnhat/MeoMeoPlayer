@@ -530,24 +530,26 @@ session file was removed after teardown. Evidence is retained in
 `parent-failure-session-observations.json`. This is a completed failure-path
 acceptance for Host013. It does not establish normal guest rendering.
 
-The Host013 normal boot path did complete with the Host GPU enabled, but the
-rendered UI gate remains pending. The normal-boot capture was black while the
-player had not been activated and allowed to receive a frame; occlusion was
-therefore not ruled out. The captures
+At the first Host013 normal-boot checkpoint, the rendered UI gate remained
+pending. That normal-boot capture was black while the player had not been
+activated and allowed to receive a frame; occlusion was therefore not ruled
+out. The captures
 `final44-gpu0028-final-raster-state-probe-20261022/parent-host013-normal-boot.jpeg`,
 `parent-host013-after-home-action.jpeg` and `parent-host013-after-raise.jpeg`
-must not be described as proof that the Home UI rendered. Host GPU acceptance,
+are historical evidence for that incomplete checkpoint and must not be
+described as proof that the Home UI rendered. A later separate reboot produced
+the first visible Home checkpoint recorded below. Host GPU acceptance,
 long-run stability, and normal-blur visual acceptance remain open.
 
 Host014 was built from source commit `5b26631` with the inactive-placeholder
 contrast fix and concise Host GPU startup copy. Its receipt records 122/122
 focused tests, macOS 27 policy pass, SDK 27.0, and deep strict codesign at
 `AppBuild-finalhost014-20261022/finalhost014-receipt.json`. The artifact has
-not completed runtime QA yet. The stopped failure fixture was repointed to the
-Host014 executable while keeping the failed backend and guest package
-unchanged; `host013-startup-failure-qa-20261022/parent-host014-override.json`
-records that preparation. Do not call it an actual Host014 failure result
-until that fixture is launched and observed.
+since completed the isolated failure-path runtime check. The stopped failure
+fixture was repointed to the Host014 executable while keeping the failed
+backend and guest package unchanged; preparation is recorded in
+`host013-startup-failure-qa-20261022/parent-host014-override.json`, and the
+actual result is recorded below.
 
 The GPU0028 final-raster probe ran the native Host GPU path with one test,
 zero skips, one failure and a 0.233-second duration. The binding remained
@@ -569,3 +571,36 @@ not prove actual window keyboard focus or FKA behavior. In the relevant check,
 Tab remained focused on the window. Do not claim a focus transition or full
 keyboard-navigation acceptance until a fresh active-window interaction proves
 it.
+
+## Latest Host014 failure and visible normal Home checkpoint — 22 October 2026
+
+At `2026-10-22T09:46:50.373775Z`, the Host014 executable passed the deliberately
+broken-backend failure-path check. The inactive window showed the short graphics
+renderer error and readable native **Try Again** and **Open Runtime Log**
+controls on the semantic light background. The engine process check for PID
+8569 returned exit 1, the session file was removed, and the original sampler
+symbol diagnostic and startup-fatal evidence remained in the runtime log. No
+software-rendering fallback was added. The verdict is
+`host013-startup-failure-qa-20261022/parent-host014-failure-verdict.json`, with
+the actual capture at `parent-host014-failure-current.jpeg`. This proves the
+Host014 failure UI and teardown path for the isolated broken backend; it does
+not prove normal guest presentation.
+
+At `2026-10-22T09:47:29.874416Z`, a separate reboot of the Host013 normal
+instance produced a visible, clean Home checkpoint. The session used epoch
+`863F6BD5-78AE-476B-9C35-47955A2442A0`, engine PID 8343 and boot ID
+`cbfef450-4baa-4ed1-a8b6-9ceb9377e763`; keep this session separate from the
+native blur probe's epoch beginning `8E42`. The actual IOSurface presentation
+checkpoint reported CPU pixel copies 0, received 168, presented 298, errors 0,
+and `windowOcclusionVisible: true`. The screenshot showed the Home wallpaper,
+four installed app icons, search and the Home dock; the still image after the
+transition had no duplicate icons. Evidence is
+`final44-gpu0028-final-raster-state-probe-20261022/parent-visible-host013-verdict.json`
+and `parent-visible-idle-after-transition.jpeg`.
+
+The transitional ghost image is retained as separate evidence and does not
+establish animation smoothness. The presentation counters are checkpoint
+counters, not a 240 FPS benchmark. Normal-blur SystemUI acceptance, the
+900-second stability gate and full GPU rollout acceptance remain open. The
+keyboard focus/FKA limitation also remains unchanged: no successful Tab focus
+transition was observed.
