@@ -85,7 +85,7 @@ user's text scale; they do not clamp `fontScale` or replace application text.
 
 The same compact landscape profile sets the non-interactive
 `qs_header_system_icons_area_height` and `qs_brightness_margin_top` gaps to
-zero.  This leaves the expressive QS tile's 56dp toggle target and the 48dp
+zero.  This leaves the expressive QS tile's 72dp row and the 48dp
 footer action target unchanged.  `values-h300dp-land/` restores only the
 non-interactive landscape spacing for regular-height displays while retaining
 the font-scale-aware header.  `values-h300dp/` restores the Android 16 r4
@@ -105,6 +105,44 @@ The source contract is checked by:
 python3 GuestOS/systemui/validate-overlay.py --aosp-root /path/to/aosp-android-16
 python3 -m unittest Tests/GuestOS/test_systemui_compact_height_policy.py
 ```
+
+### Compose compact-height patch
+
+The resource contract cannot by itself constrain the Android 16 Compose QS
+pager.  On a 400x225dp landscape surface, the weighted scroll viewport can be
+shorter than one tile while the tile child keeps its intrinsic height.
+The reviewed r4 source patch at
+`patches/android-16.0.0_r4-compact-qs.patch` keeps one bounded QS viewport
+with an unbounded vertical scroll content node, clips that viewport, and gives
+the paginated tile pager a 72dp minimum row height.  The footer remains a fixed
+sibling, while the larger content becomes reachable by the existing outer
+scroll and accessibility scroll actions.  It does not clamp `fontScale`,
+change density, shrink interaction targets, or select a software renderer.
+
+The patch is applied only by the pinned helper:
+
+```sh
+python3 GuestOS/systemui/apply-compact-qs-patch.py \
+  --aosp-root /path/to/aosp-android-16 \
+  --report /path/to/aosp-android-16/.meomeoplayer-systemui-compact-qs-patch.json
+```
+
+The helper requires `frameworks/base` revision
+`45034f0663f960d9ee5fb0a101a4732b71f6e2f4`, verifies the patch SHA-256
+`eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a`, and
+accepts only the recorded before/after SHA-256 values for
+`QSFragmentCompose.kt` and `PaginatedGridLayout.kt`.  A second invocation
+reports `already_applied`; any other source state fails before `patch` runs.
+The JSON receipt is source-application evidence.  `runtime_verified` remains
+false until a Linux image is built and high-DPI/font-scale UIAutomator and
+accessibility tests are run.
+
+The receipt declares the producer roles consumed by the guest packager:
+`systemui-compact-qs-patch`, `systemui-compact-qs-patch-script`,
+`systemui-compact-qs-patch-report`, and
+`systemui-compact-qs-patch-report-export`.  The corresponding product export
+is `meomeoplayer-systemui-compact-qs-patch.json`; the Android build records
+its digest beside the existing guest artifact inventory.
 
 ## Phosphor system glyph layer
 

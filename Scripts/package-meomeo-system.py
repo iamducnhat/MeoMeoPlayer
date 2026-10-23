@@ -98,6 +98,55 @@ QUICKSTEP_NAVIGATION_SOURCE_BEFORE_SHA256 = (
 QUICKSTEP_NAVIGATION_SOURCE_AFTER_SHA256 = (
     "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea"
 )
+SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME = "meomeoplayer-systemui-compact-qs-patch.json"
+SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_SCHEMA = "meomeoplayer.android16-systemui-compact-qs-patch.v1"
+SYSTEMUI_COMPACT_QS_PATCH_RELATIVE = (
+    "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
+)
+SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/apply-compact-qs-patch.py"
+SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE = ".meomeoplayer-systemui-compact-qs-patch.json"
+SYSTEMUI_COMPACT_QS_PATCH_REPORT_EXPORT_RELATIVE = SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
+SYSTEMUI_COMPACT_QS_PATCH_SHA256 = "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
+SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256 = "b64310b78ae60d7570593f145455bcfe0f110241eca89e89f8b1393f0dbb4c9d"
+SYSTEMUI_COMPACT_QS_SOURCE_PROJECT = "frameworks/base"
+SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+SYSTEMUI_COMPACT_QS_SOURCE_FILES = (
+    {
+        "path": (
+            "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/"
+            "composefragment/QSFragmentCompose.kt"
+        ),
+        "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+        "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+        "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+    },
+    {
+        "path": (
+            "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/"
+            "panels/ui/compose/PaginatedGridLayout.kt"
+        ),
+        "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+        "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+        "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+    },
+)
+SYSTEMUI_COMPACT_QS_LAYOUT_CONTRACT = {
+    "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement",
+    "fixed_footer": True,
+    "pager_minimum_tile_height_dp": 72,
+    "pager_content_measurement": "unbounded_vertical_wrap_content",
+    "pager_clips_to_viewport": True,
+    "nested_vertical_scroll": False,
+    "font_scale_clamped": False,
+    "renderer_changed": False,
+    "interaction_target_floor_dp": 48,
+}
+SYSTEMUI_COMPACT_QS_SOURCE_INVENTORY_ROLES = {
+    "patch": "systemui-compact-qs-patch",
+    "helper": "systemui-compact-qs-patch-script",
+    "checkout_report": "systemui-compact-qs-patch-report",
+    "exported_report": "systemui-compact-qs-patch-report-export",
+}
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -127,6 +176,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "quickstep_navigation_patch_report_export",
         "quickstep_navigation_patch_report_export",
         QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "systemui_compact_qs_patch_report_export",
+        "systemui_compact_qs_patch_report_export",
+        SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -926,6 +980,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "quickstep-navigation-patch": QUICKSTEP_NAVIGATION_PATCH_RELATIVE,
     "quickstep-navigation-patch-report": QUICKSTEP_NAVIGATION_PATCH_REPORT_RELATIVE,
     "quickstep-navigation-patch-report-export": QUICKSTEP_NAVIGATION_PATCH_REPORT_EXPORT_RELATIVE,
+    "systemui-compact-qs-patch": SYSTEMUI_COMPACT_QS_PATCH_RELATIVE,
+    "systemui-compact-qs-patch-script": SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE,
+    "systemui-compact-qs-patch-report": SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE,
+    "systemui-compact-qs-patch-report-export": SYSTEMUI_COMPACT_QS_PATCH_REPORT_EXPORT_RELATIVE,
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
@@ -939,6 +997,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "quickstep-navigation-patch",
     "quickstep-navigation-patch-report",
     "quickstep-navigation-patch-report-export",
+    "systemui-compact-qs-patch",
+    "systemui-compact-qs-patch-script",
+    "systemui-compact-qs-patch-report",
+    "systemui-compact-qs-patch-report-export",
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
@@ -950,6 +1012,14 @@ QUICKSTEP_SOURCE_ROLES = frozenset(
         "quickstep-navigation-patch",
         "quickstep-navigation-patch-report",
         "quickstep-navigation-patch-report-export",
+    }
+)
+SYSTEMUI_COMPACT_QS_SOURCE_ROLES = frozenset(
+    {
+        "systemui-compact-qs-patch",
+        "systemui-compact-qs-patch-script",
+        "systemui-compact-qs-patch-report",
+        "systemui-compact-qs-patch-report-export",
     }
 )
 
@@ -1018,6 +1088,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes Quickstep navigation records must be complete; "
             f"missing {missing_quickstep[0]}"
+        )
+    systemui_present = SYSTEMUI_COMPACT_QS_SOURCE_ROLES & set(result)
+    if systemui_present and systemui_present != SYSTEMUI_COMPACT_QS_SOURCE_ROLES:
+        missing_systemui = sorted(SYSTEMUI_COMPACT_QS_SOURCE_ROLES - systemui_present)
+        fail(
+            "guest source hashes SystemUI compact QS records must be complete; "
+            f"missing {missing_systemui[0]}"
         )
     return result
 
@@ -1326,6 +1403,172 @@ def validate_quickstep_navigation_patch_receipt(
     return value
 
 
+def validate_systemui_compact_qs_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional pinned SystemUI compact-QS patch receipt.
+
+    The receipt is source-application evidence from the Android 16 r4
+    ``frameworks/base`` checkout.  Its patch/helper hashes, source revision,
+    per-file before/after contract, layout contract, and producer role map are
+    all reviewed inputs.  The package boundary repeats those checks so a
+    self-consistent but modified SystemUI export cannot be promoted.
+    """
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
+        "SystemUI compact QS patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    recorded_export_sha = required_hash(
+        guest_fields.get("systemui_compact_qs_patch_report_export_sha256"),
+        "guest provenance systemui_compact_qs_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != recorded_export_sha:
+        fail(
+            "SystemUI compact QS patch receipt export SHA-256 mismatch: "
+            f"expected {recorded_export_sha}, got {actual_receipt_sha}"
+        )
+    inventory_export_sha = required_hash(
+        source_records.get("systemui-compact-qs-patch-report-export"),
+        "guest source hashes systemui-compact-qs-patch-report-export",
+    )
+    if actual_receipt_sha != inventory_export_sha:
+        fail(
+            "SystemUI compact QS patch receipt does not match the source inventory: "
+            f"expected {inventory_export_sha}, got {actual_receipt_sha}"
+        )
+    artifact_export_sha = artifact_hashes.get(SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME)
+    if artifact_export_sha is None:
+        fail(
+            "guest artifact hashes is missing "
+            f"{SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME}"
+        )
+    if actual_receipt_sha != artifact_export_sha:
+        fail(
+            "SystemUI compact QS patch receipt does not match the artifact inventory: "
+            f"expected {artifact_export_sha}, got {actual_receipt_sha}"
+        )
+
+    expected_source_hashes = {
+        "systemui-compact-qs-patch": SYSTEMUI_COMPACT_QS_PATCH_SHA256,
+        "systemui-compact-qs-patch-script": SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256,
+    }
+    for role, field in (
+        ("systemui-compact-qs-patch", "systemui_compact_qs_patch_sha256"),
+        ("systemui-compact-qs-patch-script", "systemui_compact_qs_patch_script_sha256"),
+        ("systemui-compact-qs-patch-report", "systemui_compact_qs_patch_report_sha256"),
+        (
+            "systemui-compact-qs-patch-report-export",
+            "systemui_compact_qs_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field),
+            f"guest provenance {field}",
+        )
+        source_hash = required_hash(
+            source_records.get(role),
+            f"guest source hashes {role}",
+        )
+        expected_source_hash = expected_source_hashes.get(role)
+        if expected_source_hash is not None and source_hash != expected_source_hash:
+            fail(
+                f"guest source hashes {role} does not match the reviewed SystemUI source: "
+                f"expected {expected_source_hash}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    value = load_json(receipt, "SystemUI compact QS patch receipt")
+    if value.get("schema") != SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_SCHEMA:
+        fail(
+            "SystemUI compact QS patch receipt has an unsupported schema: "
+            f"{value.get('schema')!r}"
+        )
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("SystemUI compact QS patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI compact QS patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != SYSTEMUI_COMPACT_QS_SOURCE_PROJECT:
+        fail("SystemUI compact QS patch receipt has an unexpected source project")
+    if value.get("source_project_revision") != SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION:
+        fail(
+            "SystemUI compact QS patch receipt has an unexpected source project revision: "
+            f"{value.get('source_project_revision')!r}"
+        )
+    if guest_fields.get("systemui_compact_qs_source_revision") != SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION:
+        fail(
+            "guest provenance systemui_compact_qs_source_revision does not match the "
+            "reviewed SystemUI revision"
+        )
+    if guest_fields.get("systemui_compact_qs_patch_status") not in {"applied", "already_applied"}:
+        fail("guest provenance systemui_compact_qs_patch_status is not an applied status")
+    if guest_fields.get("systemui_compact_qs_runtime_verified") != "false":
+        fail(
+            "guest provenance systemui_compact_qs_runtime_verified must be false for "
+            "the not-boot-verified guest export"
+        )
+
+    source_files = value.get("source_files")
+    expected_source_files = [dict(record) for record in SYSTEMUI_COMPACT_QS_SOURCE_FILES]
+    if source_files != expected_source_files:
+        fail(
+            "SystemUI compact QS patch receipt source_files do not match the reviewed "
+            "before/after source contract"
+        )
+
+    patch = value.get("patch")
+    if not isinstance(patch, dict):
+        fail("SystemUI compact QS patch receipt is missing its patch record")
+    if patch.get("path") != SYSTEMUI_COMPACT_QS_PATCH_RELATIVE:
+        fail(
+            "SystemUI compact QS patch receipt has an unexpected patch path: "
+            f"{patch.get('path')!r}"
+        )
+    patch_sha = required_hash(
+        patch.get("sha256"),
+        "SystemUI compact QS patch receipt patch.sha256",
+    )
+    if patch_sha != SYSTEMUI_COMPACT_QS_PATCH_SHA256:
+        fail(
+            "SystemUI compact QS patch receipt patch.sha256 does not match the "
+            f"reviewed patch: expected {SYSTEMUI_COMPACT_QS_PATCH_SHA256}, got {patch_sha}"
+        )
+    source_patch_sha = required_hash(
+        source_records.get("systemui-compact-qs-patch"),
+        "guest source hashes systemui-compact-qs-patch",
+    )
+    if patch_sha != source_patch_sha:
+        fail(
+            "SystemUI compact QS patch receipt patch hash does not match the source "
+            "inventory"
+        )
+
+    if value.get("layout_contract") != SYSTEMUI_COMPACT_QS_LAYOUT_CONTRACT:
+        fail(
+            "SystemUI compact QS patch receipt layout_contract does not match the "
+            "reviewed compact-height contract"
+        )
+    if value.get("source_inventory_roles") != SYSTEMUI_COMPACT_QS_SOURCE_INVENTORY_ROLES:
+        fail(
+            "SystemUI compact QS patch receipt source_inventory_roles does not match "
+            "the reviewed producer contract"
+        )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "SystemUI compact QS patch receipt runtime_verified must be false for "
+            "the not-boot-verified guest export"
+        )
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -1430,6 +1673,77 @@ def require_guest_provenance(
             fields.get("quickstep_navigation_patch_report_export_sha256"),
             "guest provenance quickstep_navigation_patch_report_export_sha256",
         )
+    systemui_fields = (
+        "systemui_compact_qs_patch_script",
+        "systemui_compact_qs_patch_script_sha256",
+        "systemui_compact_qs_patch",
+        "systemui_compact_qs_patch_sha256",
+        "systemui_compact_qs_patch_status",
+        "systemui_compact_qs_source_revision",
+        "systemui_compact_qs_patch_report",
+        "systemui_compact_qs_patch_report_sha256",
+        "systemui_compact_qs_patch_report_export",
+        "systemui_compact_qs_patch_report_export_sha256",
+        "systemui_compact_qs_runtime_verified",
+    )
+    systemui_present = [fields.get(field) is not None for field in systemui_fields]
+    if any(systemui_present) and not all(systemui_present):
+        fail(
+            "guest provenance SystemUI compact QS patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(systemui_present):
+        recorded_guest_path(
+            fields.get("systemui_compact_qs_patch_script"),
+            "systemui_compact_qs_patch_script",
+            SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_qs_patch_script_sha256"),
+            "guest provenance systemui_compact_qs_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_qs_patch"),
+            "systemui_compact_qs_patch",
+            SYSTEMUI_COMPACT_QS_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_qs_patch_sha256"),
+            "guest provenance systemui_compact_qs_patch_sha256",
+        )
+        if fields.get("systemui_compact_qs_patch_status") not in {"applied", "already_applied"}:
+            fail(
+                "guest provenance systemui_compact_qs_patch_status must be applied "
+                "or already_applied"
+            )
+        if fields.get("systemui_compact_qs_source_revision") != SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION:
+            fail(
+                "guest provenance systemui_compact_qs_source_revision does not match "
+                "the reviewed SystemUI revision"
+            )
+        recorded_guest_path(
+            fields.get("systemui_compact_qs_patch_report"),
+            "systemui_compact_qs_patch_report",
+            SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_qs_patch_report_sha256"),
+            "guest provenance systemui_compact_qs_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_qs_patch_report_export"),
+            "systemui_compact_qs_patch_report_export",
+            SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("systemui_compact_qs_patch_report_export_sha256"),
+            "guest provenance systemui_compact_qs_patch_report_export_sha256",
+        )
+        if fields.get("systemui_compact_qs_runtime_verified") != "false":
+            fail(
+                "guest provenance systemui_compact_qs_runtime_verified must be false "
+                "for the not-boot-verified guest export"
+            )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -2061,6 +2375,9 @@ def write_guest_wrapper(
     quickstep_receipt_path: str | None,
     quickstep_receipt_sha256: str | None,
     quickstep_source_hashes: dict[str, str] | None,
+    systemui_receipt_path: str | None,
+    systemui_receipt_sha256: str | None,
+    systemui_source_hashes: dict[str, str] | None,
     input_bindings: dict[str, dict[str, str]],
     google: dict[str, Any] | None,
     development_without_google: bool,
@@ -2147,6 +2464,16 @@ def write_guest_wrapper(
         }
     elif quickstep_receipt_sha256 is not None or quickstep_source_hashes is not None:
         fail("Quickstep navigation patch hash bindings require a receipt path")
+    if systemui_receipt_path is not None:
+        if systemui_receipt_sha256 is None or systemui_source_hashes is None:
+            fail("SystemUI compact QS patch receipt is missing its hash bindings")
+        wrapper["systemui_compact_qs_patch"] = {
+            "receipt_path": systemui_receipt_path,
+            "receipt_sha256": systemui_receipt_sha256,
+            "source_hashes": systemui_source_hashes,
+        }
+    elif systemui_receipt_sha256 is not None or systemui_source_hashes is not None:
+        fail("SystemUI compact QS patch hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -2319,6 +2646,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest Quickstep navigation source inventory and provenance "
                 "records must be present together"
             )
+        systemui_source_recorded = bool(
+            SYSTEMUI_COMPACT_QS_SOURCE_ROLES & set(guest_source_records)
+        )
+        systemui_provenance_recorded = (
+            "systemui_compact_qs_patch_report_export" in guest_fields
+        )
+        if systemui_source_recorded != systemui_provenance_recorded:
+            fail(
+                "guest SystemUI compact QS source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -2359,6 +2697,34 @@ def package(args: argparse.Namespace) -> Path:
                     "quickstep-navigation-patch-report-export"
                 ],
             }
+        systemui_receipt_path: Path | None = None
+        systemui_source_hashes: dict[str, str] | None = None
+        if "systemui_compact_qs_patch_report_export" in guest_fields:
+            systemui_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
+                "SystemUI compact QS patch receipt",
+            )
+            validate_systemui_compact_qs_patch_receipt(
+                systemui_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            systemui_source_hashes = {
+                "systemui-compact-qs-patch": guest_source_records[
+                    "systemui-compact-qs-patch"
+                ],
+                "systemui-compact-qs-patch-script": guest_source_records[
+                    "systemui-compact-qs-patch-script"
+                ],
+                "systemui-compact-qs-patch-report": guest_source_records[
+                    "systemui-compact-qs-patch-report"
+                ],
+                "systemui-compact-qs-patch-report-export": guest_source_records[
+                    "systemui-compact-qs-patch-report-export"
+                ],
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -2387,6 +2753,8 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths["wallpaper_resources"] = wallpaper_resources_path
         if quickstep_receipt_path is not None:
             guest_input_paths["quickstep_navigation_patch_report_export"] = quickstep_receipt_path
+        if systemui_receipt_path is not None:
+            guest_input_paths["systemui_compact_qs_patch_report_export"] = systemui_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -2454,6 +2822,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_wallpaper_resources_dest = staging / "provenance" / "guest" / WALLPAPER_RESOURCE_PROOF_FILENAME
         guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
         guest_quickstep_dest = staging / "provenance" / "guest" / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
+        guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -2491,6 +2860,15 @@ def package(args: argparse.Namespace) -> Path:
                     "Quickstep navigation patch receipt",
                 ),
             )
+        if systemui_receipt_path is not None:
+            provenance_copies.insert(
+                7,
+                (
+                    systemui_receipt_path,
+                    guest_systemui_dest,
+                    "SystemUI compact QS patch receipt",
+                ),
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(source, dest, label)
         if emulator_inputs_path is not None:
@@ -2512,6 +2890,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "quickstep_navigation_patch_report_export"
             ] = f"provenance/guest/{QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME}"
+        if systemui_receipt_path is not None:
+            package_input_paths[
+                "systemui_compact_qs_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -2524,6 +2906,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "quickstep_navigation_patch_report_export"
             ] = guest_quickstep_dest
+        if systemui_receipt_path is not None:
+            package_input_destinations[
+                "systemui_compact_qs_patch_report_export"
+            ] = guest_systemui_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -2574,6 +2960,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_quickstep_dest),
             quickstep_source_hashes,
+            (
+                f"provenance/guest/{SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME}"
+                if systemui_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_systemui_dest),
+            systemui_source_hashes,
             packaged_input_bindings,
             google,
             args.development_without_google,

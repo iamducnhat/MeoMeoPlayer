@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import copy
 from pathlib import Path
 import tempfile
 import unittest
@@ -254,6 +255,12 @@ class QuickstepProvenanceContractTests(unittest.TestCase):
             "quickstep-navigation-patch-report": "d" * 64,
             "quickstep-navigation-patch-report-export": "e" * 64,
         }
+        systemui_hashes = {
+            "systemui-compact-qs-patch": self.module.SYSTEMUI_COMPACT_QS_PATCH_SHA256,
+            "systemui-compact-qs-patch-script": self.module.SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256,
+            "systemui-compact-qs-patch-report": "f" * 64,
+            "systemui-compact-qs-patch-report-export": "g" * 64,
+        }
         self.module.write_guest_wrapper(
             destination,
             "provenance/guest/aosp-build-provenance.txt",
@@ -278,6 +285,9 @@ class QuickstepProvenanceContractTests(unittest.TestCase):
             "provenance/guest/meomeoplayer-quickstep-hidden-navigation-patch.json",
             "7" * 64,
             quickstep_hashes,
+            "provenance/guest/meomeoplayer-systemui-compact-qs-patch.json",
+            "8" * 64,
+            systemui_hashes,
             {},
             None,
             False,
@@ -287,6 +297,177 @@ class QuickstepProvenanceContractTests(unittest.TestCase):
             wrapper["quickstep_navigation_patch"]["source_hashes"]["navigation"],
             "c" * 64,
         )
+        self.assertEqual(
+            wrapper["systemui_compact_qs_patch"]["source_hashes"][
+                "systemui-compact-qs-patch-script"
+            ],
+            self.module.SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256,
+        )
+
+
+class SystemUICompactQSProvenanceContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = load_packager()
+        self.temp = tempfile.TemporaryDirectory(prefix="meomeo-systemui-compact-qs-contract-")
+        self.root = Path(self.temp.name)
+        self.source_inventory = self.root / "meomeoplayer-source.sha256"
+        required = {
+            **self.module.GUEST_SOURCE_TREE_PATHS,
+            **self.module.GUEST_SOURCE_FILE_PATHS,
+        }
+        rows = [
+            f"{role} {'a' * 64}  {suffix}\n"
+            for role, suffix in required.items()
+        ]
+        rows.extend(
+            [
+                "systemui-compact-qs-patch "
+                + self.module.SYSTEMUI_COMPACT_QS_PATCH_SHA256
+                + "  /srv/meomeoplayer/source/GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch\n",
+                "systemui-compact-qs-patch-script "
+                + self.module.SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256
+                + "  /srv/meomeoplayer/source/GuestOS/systemui/apply-compact-qs-patch.py\n",
+                "systemui-compact-qs-patch-report "
+                + "e" * 64
+                + "  /srv/meomeoplayer/source/.meomeoplayer-systemui-compact-qs-patch.json\n",
+                "systemui-compact-qs-patch-report-export "
+                + "f" * 64
+                + "  /srv/meomeoplayer/out/meomeoplayer-systemui-compact-qs-patch.json\n",
+            ]
+        )
+        self.source_inventory.write_text("".join(rows), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def _valid_receipt_payload(self) -> dict[str, object]:
+        return {
+            "aosp_tag": self.module.AOSP_TAG,
+            "layout_contract": dict(self.module.SYSTEMUI_COMPACT_QS_LAYOUT_CONTRACT),
+            "patch": {
+                "path": self.module.SYSTEMUI_COMPACT_QS_PATCH_RELATIVE,
+                "sha256": self.module.SYSTEMUI_COMPACT_QS_PATCH_SHA256,
+            },
+            "runtime_verified": False,
+            "schema": self.module.SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_SCHEMA,
+            "source_files": [
+                dict(record) for record in self.module.SYSTEMUI_COMPACT_QS_SOURCE_FILES
+            ],
+            "source_inventory_roles": dict(
+                self.module.SYSTEMUI_COMPACT_QS_SOURCE_INVENTORY_ROLES
+            ),
+            "source_project": self.module.SYSTEMUI_COMPACT_QS_SOURCE_PROJECT,
+            "source_project_revision": self.module.SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION,
+            "status": "applied",
+        }
+
+    def _validation_inputs(
+        self,
+        payload: dict[str, object],
+        *,
+        patch_hash: str | None = None,
+        script_hash: str | None = None,
+    ) -> tuple[Path, dict[str, str], dict[str, str], dict[str, str]]:
+        if patch_hash is not None:
+            patch = payload["patch"]
+            assert isinstance(patch, dict)
+            patch["sha256"] = patch_hash
+        receipt = self.root / self.module.SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
+        receipt.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        records = self.module.parse_guest_source_inventory(self.source_inventory)
+        records["systemui-compact-qs-patch-report-export"] = receipt_sha
+        records["systemui-compact-qs-patch-report"] = "e" * 64
+        if patch_hash is not None:
+            records["systemui-compact-qs-patch"] = patch_hash
+        if script_hash is not None:
+            records["systemui-compact-qs-patch-script"] = script_hash
+        guest_fields = {
+            "systemui_compact_qs_patch_script": "/srv/meomeoplayer/source/GuestOS/systemui/apply-compact-qs-patch.py",
+            "systemui_compact_qs_patch_script_sha256": records[
+                "systemui-compact-qs-patch-script"
+            ],
+            "systemui_compact_qs_patch": "/srv/meomeoplayer/source/GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+            "systemui_compact_qs_patch_sha256": records["systemui-compact-qs-patch"],
+            "systemui_compact_qs_patch_status": "applied",
+            "systemui_compact_qs_source_revision": self.module.SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION,
+            "systemui_compact_qs_patch_report": "/srv/meomeoplayer/source/.meomeoplayer-systemui-compact-qs-patch.json",
+            "systemui_compact_qs_patch_report_sha256": records[
+                "systemui-compact-qs-patch-report"
+            ],
+            "systemui_compact_qs_patch_report_export": "/srv/meomeoplayer/out/meomeoplayer-systemui-compact-qs-patch.json",
+            "systemui_compact_qs_patch_report_export_sha256": receipt_sha,
+            "systemui_compact_qs_runtime_verified": "false",
+        }
+        artifacts = {self.module.SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME: receipt_sha}
+        return receipt, records, artifacts, guest_fields
+
+    def test_accepts_full_systemui_receipt_contract(self) -> None:
+        receipt, records, artifacts, guest_fields = self._validation_inputs(
+            self._valid_receipt_payload()
+        )
+        validated = self.module.validate_systemui_compact_qs_patch_receipt(
+            receipt,
+            records,
+            artifacts,
+            guest_fields,
+        )
+        self.assertEqual(validated["status"], "applied")
+
+    def test_accepts_legacy_inventory_without_systemui_rows(self) -> None:
+        source = self.source_inventory.read_text(encoding="utf-8")
+        source = "".join(
+            line
+            for line in source.splitlines(keepends=True)
+            if not line.startswith("systemui-compact-qs-")
+        )
+        self.source_inventory.write_text(source, encoding="utf-8")
+        records = self.module.parse_guest_source_inventory(self.source_inventory)
+        self.assertNotIn("systemui-compact-qs-patch", records)
+
+    def test_rejects_self_consistent_modified_systemui_patch_and_helper(self) -> None:
+        cases = (
+            ("patch", {"patch_hash": "1" * 64}),
+            ("helper", {"script_hash": "2" * 64}),
+        )
+        for name, overrides in cases:
+            with self.subTest(name=name):
+                receipt, records, artifacts, guest_fields = self._validation_inputs(
+                    self._valid_receipt_payload(),
+                    **overrides,
+                )
+                with self.assertRaisesRegex(self.module.PackagingError, "reviewed SystemUI source"):
+                    self.module.validate_systemui_compact_qs_patch_receipt(
+                        receipt,
+                        records,
+                        artifacts,
+                        guest_fields,
+                    )
+
+    def test_rejects_unreviewed_systemui_receipt_contract(self) -> None:
+        cases = (
+            ("source_project_revision", "0" * 40, "source project revision"),
+            ("source_files", [], "source_files"),
+            ("layout_contract", {"fixed_footer": False}, "layout_contract"),
+            (
+                "source_inventory_roles",
+                {"patch": "unreviewed"},
+                "source_inventory_roles",
+            ),
+            ("runtime_verified", True, "runtime_verified"),
+        )
+        for field, value, message in cases:
+            with self.subTest(field=field):
+                payload = copy.deepcopy(self._valid_receipt_payload())
+                payload[field] = value
+                receipt, records, artifacts, guest_fields = self._validation_inputs(payload)
+                with self.assertRaisesRegex(self.module.PackagingError, message):
+                    self.module.validate_systemui_compact_qs_patch_receipt(
+                        receipt,
+                        records,
+                        artifacts,
+                        guest_fields,
+                    )
 
 
 if __name__ == "__main__":

@@ -406,6 +406,9 @@ ROOT_MANAGER_SRC="${OVERLAY_SRC}/MeoMeoRoot/RootManager"
 QUICKSTEP_NAVIGATION_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-quickstep-hidden-navigation.py"
 QUICKSTEP_NAVIGATION_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-hidden-navigation.patch"
 QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256="bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5"
+SYSTEMUI_COMPACT_QS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-compact-qs-patch.py"
+SYSTEMUI_COMPACT_QS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
+SYSTEMUI_COMPACT_QS_PATCH_EXPECTED_SHA256="eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -429,6 +432,12 @@ QUICKSTEP_NAVIGATION_PATCH_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH" | a
 [[ "$QUICKSTEP_NAVIGATION_PATCH_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256" ]] || die "Quickstep navigation patch hash changed: ${QUICKSTEP_NAVIGATION_PATCH_SHA256}"
 QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep navigation patch helper"
+[[ -f "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" ]] || die "missing SystemUI compact QS patch helper: ${SYSTEMUI_COMPACT_QS_PATCH_SCRIPT}"
+[[ -f "$SYSTEMUI_COMPACT_QS_PATCH" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH" ]] || die "missing SystemUI compact QS source patch: ${SYSTEMUI_COMPACT_QS_PATCH}"
+SYSTEMUI_COMPACT_QS_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_QS_PATCH" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_QS_PATCH_SHA256" == "$SYSTEMUI_COMPACT_QS_PATCH_EXPECTED_SHA256" ]] || die "SystemUI compact QS patch hash changed: ${SYSTEMUI_COMPACT_QS_PATCH_SHA256}"
+SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact QS patch helper"
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
@@ -711,6 +720,24 @@ python3 "${REPO_ROOT}/GuestOS/systemui/phosphor/validate-phosphor.py" --aosp-roo
 python3 "${REPO_ROOT}/GuestOS/systemui/rectangular-profile/validate-rectangular-profile.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/statusbar/validate-statusbar-accessibility.py" --aosp-root "$AOSP_ROOT"
 python3 "${REPO_ROOT}/GuestOS/systemui/stage-releaseflags.py" --aosp-root "$AOSP_ROOT"
+SYSTEMUI_COMPACT_QS_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-systemui-compact-qs-patch.json"
+SYSTEMUI_COMPACT_QS_PATCH_INFO="$(python3 "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --patch "$SYSTEMUI_COMPACT_QS_PATCH" \
+    --report "$SYSTEMUI_COMPACT_QS_PATCH_REPORT")" || die "could not apply the pinned SystemUI compact QS patch"
+SYSTEMUI_COMPACT_QS_PATCH_STATUS=""
+SYSTEMUI_COMPACT_QS_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) SYSTEMUI_COMPACT_QS_PATCH_STATUS="$value" ;;
+        source_revision) SYSTEMUI_COMPACT_QS_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$SYSTEMUI_COMPACT_QS_PATCH_INFO"
+[[ "$SYSTEMUI_COMPACT_QS_PATCH_STATUS" == "applied" || "$SYSTEMUI_COMPACT_QS_PATCH_STATUS" == "already_applied" ]] || die "SystemUI compact QS patch did not report a verified status"
+[[ "$SYSTEMUI_COMPACT_QS_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] || die "SystemUI compact QS patch did not report the pinned source revision"
+[[ -f "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" ]] || die "SystemUI compact QS patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_QS_PATCH_REPORT}"
+SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact QS patch receipt"
 log "validating framework default wallpaper overlay qualifiers"
 python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
     --overlay-root "$OVERLAY_SRC" \
@@ -879,6 +906,13 @@ cp -- "$QUICKSTEP_NAVIGATION_PATCH_REPORT" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
 QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" ]] || die "Quickstep navigation patch export receipt does not match the checkout receipt"
 
+SYSTEMUI_COMPACT_QS_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-systemui-compact-qs-patch.json"
+[[ -f "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" ]] || die "SystemUI compact QS patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_QS_PATCH_REPORT}"
+[[ ! -L "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT" ]] || die "refusing a symlink at the SystemUI compact QS patch export path: ${SYSTEMUI_COMPACT_QS_PATCH_EXPORT}"
+cp -- "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT"
+SYSTEMUI_COMPACT_QS_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT_SHA256" == "$SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256" ]] || die "SystemUI compact QS patch export receipt does not match the checkout receipt"
+
 if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
     [[ -f "$GFXSTREAM_BIND_SYNC_REPORT" && ! -L "$GFXSTREAM_BIND_SYNC_REPORT" ]] || die "gfxstream ColorBuffer patch receipt is missing or a symlink: ${GFXSTREAM_BIND_SYNC_REPORT}"
@@ -947,6 +981,8 @@ log "validating compiled MeoMeoHome/MeoMeoRoot APK resources and platform signer
 python3 "${REPO_ROOT}/Scripts/validate-meomeo-app-resources.py" \
     --home-apk "$HOME_APK_PATH" \
     --root-apk "$ROOT_APK_PATH" \
+    --home-manifest "${GUEST_HOME_SRC}/AndroidManifest.xml" \
+    --root-manifest "${ROOT_MANAGER_SRC}/AndroidManifest.xml" \
     --aapt2 "$AAPT2_PATH" \
     --apksigner "$APKSIGNER_PATH" \
     --expected-platform-cert-sha256 "$PLATFORM_CERT_SHA256" \
@@ -1013,6 +1049,10 @@ hash_tree() {
     printf 'quickstep-navigation-patch %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SHA256" "$QUICKSTEP_NAVIGATION_PATCH"
     printf 'quickstep-navigation-patch-report %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_REPORT"
     printf 'quickstep-navigation-patch-report-export %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
+    printf 'systemui-compact-qs-patch %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH"
+    printf 'systemui-compact-qs-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT"
+    printf 'systemui-compact-qs-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH_REPORT"
+    printf 'systemui-compact-qs-patch-report-export %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT"
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
@@ -1032,6 +1072,7 @@ done) > "$EMULATOR_INPUT_HASHES"
 for artifact in \
     meomeoplayer-safety-center-patch.json \
     meomeoplayer-quickstep-hidden-navigation-patch.json \
+    meomeoplayer-systemui-compact-qs-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     boot.img \
     ramdisk.img \
@@ -1080,6 +1121,17 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'quickstep_navigation_patch_report_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256"
     printf 'quickstep_navigation_patch_report_export=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
     printf 'quickstep_navigation_patch_report_export_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256"
+    printf 'systemui_compact_qs_patch_script=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT"
+    printf 'systemui_compact_qs_patch_script_sha256=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256"
+    printf 'systemui_compact_qs_patch=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH"
+    printf 'systemui_compact_qs_patch_sha256=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SHA256"
+    printf 'systemui_compact_qs_patch_status=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_STATUS"
+    printf 'systemui_compact_qs_source_revision=%s\n' "$SYSTEMUI_COMPACT_QS_SOURCE_REVISION"
+    printf 'systemui_compact_qs_patch_report=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_REPORT"
+    printf 'systemui_compact_qs_patch_report_sha256=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256"
+    printf 'systemui_compact_qs_patch_report_export=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT"
+    printf 'systemui_compact_qs_patch_report_export_sha256=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT_SHA256"
+    printf 'systemui_compact_qs_runtime_verified=false\n'
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
     printf 'gfxstream_bind_sync_patch=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH"

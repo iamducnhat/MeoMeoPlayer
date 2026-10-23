@@ -79,6 +79,18 @@ alongside the four typed producer rows. Older exports without these optional
 rows remain supported; unknown roles, incomplete Quickstep field sets, and
 mismatched hashes are rejected.
 
+The compact-height SystemUI Compose patch follows the same optional export
+contract. When present, `meomeoplayer-source.sha256` carries the four typed
+`systemui-compact-qs-patch` rows and the raw guest provenance carries the
+matching path/hash, status, source-revision, and `runtime_verified=false`
+fields. The packager pins the reviewed helper and patch digests, the
+`frameworks/base` revision, both reviewed source-file blob/before/after
+records, the layout contract, and the producer role map before copying
+`meomeoplayer-systemui-compact-qs-patch.json` into package provenance. Its
+receipt remains source-application evidence; it does not establish booted or
+rendered SystemUI behavior. Older exports without these SystemUI rows remain
+valid.
+
 The export must carry the canonical emulator boot support inputs as well:
 `VerifiedBootParams.textproto`, `advancedFeatures.ini`, `encryptionkey.img`,
 `kernel_cmdline.txt`, `NOTICE.txt`, `system/build.prop`, and a `data/`
@@ -243,7 +255,8 @@ The resulting private directory has this shape:
     guest/{managed-guest-provenance.json,aosp-build-provenance.txt,
            aosp-manifest.lock.xml,aosp-source.sha256,aosp-artifacts.sha256,
            aosp-emulator-inputs.sha256,
-           meomeoplayer-quickstep-hidden-navigation-patch.json}
+           meomeoplayer-quickstep-hidden-navigation-patch.json,
+           meomeoplayer-systemui-compact-qs-patch.json}
     host/{managed-host-provenance.json,engine-receipt.json,
           engine-build-provenance.json,engine-source-provenance.json,
           engine-pinned-manifest.xml}
