@@ -81,3 +81,38 @@ being silently clamped or counted as passed.
 Guest captures do not prove native Metal presentation. Native host controls,
 window resizing, and presentation counters require their own actual-window
 checks under `macOS-27-UI-Guidelines.md`.
+
+## Recorded 24 October follow-up
+
+The fresh `4f8` fixture with a signed Root 0.5.10 update produced actual PNG/XML
+pairs for all six required landscape cases: light and dark at 240 DPI,
+120 DPI, 640 DPI, 640 DPI with font scale 2.0, and 2560 × 1440 at 640 DPI.
+Every case restored its captured display/theme settings exactly. These runs
+used the explicit runtime binding and installed Home/Root APK hashes.
+
+Manual review viewed all thirty primary images. Home kept five columns and
+its dock within the screen. At font scale 2.0, the existing launcher policy
+ellipsized some visual labels while preserving their full accessibility
+labels. Root and compact Quick Settings showed partial scroll content in the
+first frame; this must be assessed with reachability evidence rather than
+screen-edge bounds alone. Root's native SearchView parent is larger than its
+36dp text child, so the child's XML bounds alone do not prove its effective
+touch area. Likewise, Home's full-screen drawer backdrop intentionally
+covers an underlying grid; sibling rectangle overlap is not by itself an
+input-routing failure.
+
+One dark empty-drawer PNG showed Home despite the matching XML describing an
+open drawer. That original capture remains excluded from visual acceptance.
+Three separate recaptures then showed the correct dark empty drawer; they
+do not establish that the intermittent capture mismatch has been eliminated.
+The carrier label is selected in the XML and changes its visible substring
+across static captures. Marquee versus unintended truncation remains
+unresolved without a time sequence or the exact compiled layout behavior.
+
+The runner now checks surface-specific anchors, waits for stable semantic
+samples, and can retry a lost Quick Settings expansion once. Root manager
+anchors exclude consent dialogs from manager captures. A screenshot is
+bracketed by semantic XML checks and a session fence, and PNG chunks/CRC/zlib
+are validated. These checks do not synchronize pixels and XML to one frame;
+manual image review is still required. No-op Home scrolls are not accepted as
+reachability evidence when content actually overflows.

@@ -30,14 +30,19 @@ import re
 import subprocess
 import sys
 import time
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import unquote, urlparse
 import uuid
 import xml.etree.ElementTree as ET
+import zlib
 
 
 AUDIT_SCHEMA = "meomeoplayer.guest-visual-matrix-audit.v1"
 DEFAULT_SETTLE_SECONDS = 0.7
+READINESS_TIMEOUT_SECONDS = 15.0
+READINESS_MAX_ATTEMPTS = 6
+READINESS_POLL_SECONDS = 0.05
+READINESS_STABLE_SAMPLES = 2
 ADB_DEFAULT_PORT = 5037
 REQUIRED_PACKAGES = ("dev.meomeoplayer.home", "dev.meomeoplayer.root")
 STATE_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -844,12 +849,86 @@ def host_config(binding: SessionBinding, plan: Mapping[str, Any]) -> dict[str, A
 
 
 def png_dimensions(data: bytes) -> tuple[int, int]:
-    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
-        raise AuditError("screenshot is not a valid PNG with an IHDR")
-    width = int.from_bytes(data[16:20], "big")
-    height = int.from_bytes(data[20:24], "big")
-    if width <= 0 or height <= 0:
-        raise AuditError("screenshot has invalid dimensions")
+    """Validate a complete PNG stream and return its IHDR dimensions.
+
+    The old check only inspected the first 24 bytes.  A truncated screenshot
+    could therefore be reported as valid even though the image had no IEND,
+    a bad chunk CRC, or an incomplete zlib stream.  This remains dependency
+    free and deliberately validates the bytes that ``screencap -p`` returned;
+    it is not a visual-quality assertion.
+    """
+    signature = b"\x89PNG\r\n\x1a\n"
+    if len(data) < len(signature) or data[:8] != signature:
+        raise AuditError("screenshot is not a PNG signature")
+
+    offset = 8
+    seen_ihdr = False
+    seen_idat = False
+    seen_iend = False
+    width: int | None = None
+    height: int | None = None
+    idat_parts: list[bytes] = []
+    while offset < len(data):
+        if len(data) - offset < 12:
+            raise AuditError("screenshot PNG is truncated inside a chunk header")
+        length = int.from_bytes(data[offset : offset + 4], "big")
+        chunk_type = data[offset + 4 : offset + 8]
+        chunk_end = offset + 12 + length
+        if chunk_end > len(data):
+            raise AuditError(
+                f"screenshot PNG chunk {chunk_type!r} exceeds the returned byte stream"
+            )
+        chunk_data = data[offset + 8 : offset + 8 + length]
+        stored_crc = int.from_bytes(data[offset + 8 + length : chunk_end], "big")
+        computed_crc = zlib.crc32(chunk_type + chunk_data) & 0xFFFFFFFF
+        if stored_crc != computed_crc:
+            raise AuditError(
+                f"screenshot PNG chunk {chunk_type.decode('latin1', errors='replace')!r} "
+                "has an invalid CRC"
+            )
+        if seen_iend:
+            raise AuditError("screenshot PNG contains bytes after IEND")
+        if not all(32 <= value <= 126 for value in chunk_type):
+            raise AuditError("screenshot PNG contains an invalid chunk type")
+        if chunk_type == b"IHDR":
+            if seen_ihdr or offset != 8 or length != 13:
+                raise AuditError("screenshot PNG has an invalid IHDR position or length")
+            seen_ihdr = True
+            width = int.from_bytes(chunk_data[0:4], "big")
+            height = int.from_bytes(chunk_data[4:8], "big")
+            if width <= 0 or height <= 0:
+                raise AuditError("screenshot PNG has invalid dimensions")
+            bit_depth = chunk_data[8]
+            color_type = chunk_data[9]
+            compression = chunk_data[10]
+            filtering = chunk_data[11]
+            interlace = chunk_data[12]
+            if bit_depth not in {1, 2, 4, 8, 16}:
+                raise AuditError("screenshot PNG has an invalid bit depth")
+            if color_type not in {0, 2, 3, 4, 6}:
+                raise AuditError("screenshot PNG has an invalid color type")
+            if compression != 0 or filtering != 0 or interlace not in {0, 1}:
+                raise AuditError("screenshot PNG has unsupported IHDR compression/filtering")
+        elif chunk_type == b"IDAT":
+            if not seen_ihdr or seen_iend:
+                raise AuditError("screenshot PNG has IDAT outside the image stream")
+            seen_idat = True
+            idat_parts.append(chunk_data)
+        elif chunk_type == b"IEND":
+            if not seen_ihdr or not seen_idat or length != 0:
+                raise AuditError("screenshot PNG has an invalid IEND")
+            seen_iend = True
+        offset = chunk_end
+
+    if not seen_ihdr or not seen_idat or not seen_iend or offset != len(data):
+        raise AuditError("screenshot PNG is missing a complete IHDR/IDAT/IEND stream")
+    try:
+        decoded = zlib.decompress(b"".join(idat_parts))
+    except zlib.error as exc:
+        raise AuditError(f"screenshot PNG IDAT stream is incomplete or corrupt: {exc}") from exc
+    if not decoded:
+        raise AuditError("screenshot PNG decoded to an empty image stream")
+    assert width is not None and height is not None
     return width, height
 
 
@@ -1366,29 +1445,461 @@ def home_state_observation(xml_bytes: bytes) -> dict[str, Any]:
     drawer_text_nodes = exact_text_nodes(xml_bytes, "App drawer")
     search_fields = search_field_nodes(xml_bytes)
     search_pills = visible_nodes(xml_bytes, content_desc="Search apps", clickable=True)
+    favorite_apps = visible_nodes(xml_bytes, content_desc="Favorite apps")
+    labeled_clickables = [
+        (bounds, element)
+        for bounds, element in visible_nodes(xml_bytes, clickable=True)
+        if any(
+            element.attrib.get(key, "").strip()
+            for key in ("text", "content-desc")
+        )
+        and element.attrib.get("content-desc", "")
+        not in {"Search apps", "App drawer", "Favorite apps"}
+    ]
     return {
         "drawer_visible": bool(drawer_nodes or drawer_text_nodes),
         "search_field_visible": bool(search_fields),
         "search_pill_visible": bool(search_pills),
+        "favorite_apps_visible": bool(favorite_apps),
+        "labeled_clickable_node_count": len(labeled_clickables),
         "drawer_node_count": len(drawer_nodes) + len(drawer_text_nodes),
         "search_field_node_count": len(search_fields),
         "search_pill_node_count": len(search_pills),
+        "favorite_apps_node_count": len(favorite_apps),
     }
 
 
-def assert_home_hierarchy(xml_bytes: bytes) -> dict[str, Any]:
-    """Require an actual launcher surface, rather than a stale drawer capture."""
+def assert_home_hierarchy(
+    xml_bytes: bytes,
+    *,
+    require_search_pill: bool = True,
+) -> dict[str, Any]:
+    """Require an actual launcher surface, rather than a stale drawer capture.
+
+    A scrolled Home capture may legitimately move the search pill out of the
+    viewport.  It still has to expose a launcher-owned anchor (the Favorite
+    apps dock or a labeled app cell), and it must never be accepted merely
+    because its package is ``dev.meomeoplayer.home``.
+    """
     observation = home_state_observation(xml_bytes)
     if observation["drawer_visible"] or observation["search_field_visible"]:
         raise AuditError(
             "Home verification found an open app drawer or Search apps EditText"
         )
-    if not observation["search_pill_visible"]:
+    if require_search_pill and not observation["search_pill_visible"]:
         raise AuditError("Home verification found no clickable Search apps affordance")
+    if not require_search_pill and not (
+        observation["search_pill_visible"]
+        or observation["favorite_apps_visible"]
+        or observation["labeled_clickable_node_count"] > 0
+    ):
+        raise AuditError(
+            "scrolled Home verification found no launcher anchor after the search pill moved"
+        )
     return observation
 
 
-def start_and_verify_home(adb: ADB) -> list[dict[str, Any]]:
+def root_main_activity_observation(xml_bytes: bytes) -> dict[str, Any]:
+    """Find the real RootManager MainActivity anchors.
+
+    ``dev.meomeoplayer.root`` also owns ConsentActivity.  Package identity and
+    a nonempty node count therefore cannot distinguish the manager from a
+    consent dialog or a decor-only window.  MainActivity deliberately exposes
+    a stable title plus either its native SearchView description or its
+    visible root-access switch.  The SearchView can be outside the captured
+    viewport at high density, so requiring it unconditionally would reject a
+    valid MainActivity hierarchy.
+    """
+    title_nodes = exact_text_nodes(xml_bytes, "MeoMeo Root")
+    compact_title_nodes = visible_nodes(
+        xml_bytes,
+        content_desc="MeoMeo Root, App permissions",
+    )
+    search_nodes = visible_nodes(
+        xml_bytes,
+        content_desc="Search installed apps by name, package name, or UID",
+    )
+    root_access_switch_nodes = visible_nodes(
+        xml_bytes,
+        content_desc="Root access for apps",
+    )
+    visible_anchors: list[str] = []
+    if title_nodes or compact_title_nodes:
+        visible_anchors.append("title")
+    if search_nodes:
+        visible_anchors.append("search")
+    if root_access_switch_nodes:
+        visible_anchors.append("root_access_switch")
+    return {
+        "title_visible": bool(title_nodes or compact_title_nodes),
+        "title_node_count": len(title_nodes) + len(compact_title_nodes),
+        "search_visible": bool(search_nodes),
+        "search_node_count": len(search_nodes),
+        "root_access_switch_visible": bool(root_access_switch_nodes),
+        "root_access_switch_node_count": len(root_access_switch_nodes),
+        "visible_anchors": visible_anchors,
+        "title_bounds": [bounds for bounds, _ in (title_nodes or compact_title_nodes)],
+        "search_bounds": [bounds for bounds, _ in search_nodes],
+        "root_access_switch_bounds": [
+            bounds for bounds, _ in root_access_switch_nodes
+        ],
+    }
+
+
+def _surface_family(surface: str) -> str:
+    normalized = surface.replace("_", "-")
+    if normalized == "home" or normalized.startswith("home-"):
+        return "home"
+    if normalized.startswith("drawer"):
+        return "drawer"
+    if normalized.startswith("quick-settings"):
+        return "quick-settings"
+    if normalized == "root" or normalized.startswith("root-"):
+        return "root"
+    raise AuditError(f"unknown visual surface for readiness: {surface}")
+
+
+def _hierarchy_surface_identity(xml_bytes: bytes) -> dict[str, Any]:
+    """Read the visible top-level package and stable resource anchors."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise AuditError(f"cannot parse readiness hierarchy: {exc}") from exc
+    top = next(iter(root), None)
+    if top is None:
+        return {
+            "package": "",
+            "root_bounds": None,
+            "resource_ids": [],
+            "resource_bounds": {},
+            "meaningful_visible_count": 0,
+        }
+    resource_ids: set[str] = set()
+    resource_bounds: dict[str, list[tuple[int, int, int, int]]] = {}
+    meaningful_visible_count = 0
+
+    def visit(element: ET.Element, ancestor_visible: bool) -> None:
+        nonlocal meaningful_visible_count
+        visible = ancestor_visible and element.attrib.get("visible-to-user", "true") != "false"
+        if visible:
+            resource_id = element.attrib.get("resource-id", "").strip()
+            if resource_id:
+                resource_ids.add(resource_id)
+                bounds = parse_bounds(element.attrib.get("bounds"))
+                if bounds is not None:
+                    resource_bounds.setdefault(resource_id, []).append(bounds)
+            if any(
+                element.attrib.get(key, "").strip()
+                for key in ("text", "content-desc", "resource-id")
+            ):
+                meaningful_visible_count += 1
+        for child in element:
+            visit(child, visible)
+
+    visit(top, True)
+    return {
+        "package": top.attrib.get("package", "").strip(),
+        "root_bounds": parse_bounds(top.attrib.get("bounds")),
+        "resource_ids": sorted(resource_ids),
+        "resource_bounds": resource_bounds,
+        "meaningful_visible_count": meaningful_visible_count,
+    }
+
+
+def surface_readiness(
+    xml_bytes: bytes,
+    surface: str,
+    *,
+    query: str | None = None,
+    expect_empty: bool | None = None,
+) -> dict[str, Any]:
+    """Return a semantic readiness observation for one guest surface.
+
+    A UIAutomator dump may be syntactically valid while still describing the
+    previous app during SystemUI/launcher recreation.  The top-level package
+    and stable surface anchors are therefore part of the capture contract.
+    Transient clock/status text is deliberately excluded from the signature.
+    """
+    family = _surface_family(surface)
+    identity = _hierarchy_surface_identity(xml_bytes)
+    package = identity["package"]
+    expected_package = {
+        "home": "dev.meomeoplayer.home",
+        "drawer": "dev.meomeoplayer.home",
+        "quick-settings": "com.android.systemui",
+        "root": "dev.meomeoplayer.root",
+    }[family]
+    base: dict[str, Any] = {
+        "surface": surface,
+        "family": family,
+        "status": "not_ready",
+        "package": package,
+        "expected_package": expected_package,
+        "root_bounds": identity["root_bounds"],
+        "resource_ids": identity["resource_ids"],
+    }
+
+    def finish(
+        status: str,
+        *,
+        reason: str | None = None,
+        semantic: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        observation = dict(base)
+        observation["status"] = status
+        if reason:
+            observation["reason"] = reason
+        if semantic:
+            observation.update(semantic)
+        signature_values = {
+            "family": family,
+            "package": package,
+            "root_bounds": identity["root_bounds"],
+            "semantic": semantic or {},
+        }
+        # Keep the signature stable across changing clock, date, battery and
+        # signal text while retaining the state needed to distinguish Home,
+        # drawer, Root and Quick Settings.
+        observation["signature"] = json.dumps(
+            signature_values,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return observation
+
+    if package != expected_package:
+        return finish(
+            "not_ready",
+            reason=(
+                f"top-level package is {package or '<missing>'!r}; "
+                f"expected {expected_package!r}"
+            ),
+        )
+    if identity["root_bounds"] is None:
+        return finish("not_ready", reason="top-level surface has no valid bounds")
+
+    if family == "home":
+        home_observation: dict[str, Any] = {}
+        try:
+            home_observation = assert_home_hierarchy(
+                xml_bytes,
+                require_search_pill=surface.replace("_", "-") == "home",
+            )
+        except AuditError as exc:
+            return finish("not_ready", reason=str(exc))
+        return finish("ready", semantic={"home": home_observation})
+
+    if family == "drawer":
+        fields = search_field_nodes(xml_bytes)
+        if not fields:
+            return finish("not_ready", reason="drawer Search apps EditText is not visible")
+        observed_query = edit_text_query(fields[0][1])
+        if query is not None and observed_query != query:
+            return finish(
+                "not_ready",
+                reason=(
+                    f"drawer query is {observed_query!r}; expected {query!r}"
+                ),
+                semantic={"observed_query": observed_query},
+            )
+        empty_visible = bool(exact_text_nodes(xml_bytes, "No matching apps"))
+        settings_visible = bool(
+            exact_text_nodes(xml_bytes, "Settings", exclude_class_suffix="EditText")
+        )
+        normalized_surface = surface.replace("_", "-")
+        if normalized_surface == "drawer-empty" and not empty_visible:
+            return finish("not_ready", reason="drawer empty state is not visible")
+        if normalized_surface == "drawer-filled" and not settings_visible:
+            return finish("not_ready", reason="drawer Settings result is not visible")
+        if expect_empty is True and not empty_visible:
+            return finish("not_ready", reason="drawer expected an empty state")
+        if expect_empty is False and not settings_visible:
+            return finish("not_ready", reason="drawer expected a Settings result")
+        return finish(
+            "ready",
+            semantic={
+                "observed_query": observed_query,
+                "empty_state_visible": empty_visible,
+                "settings_result_visible": settings_visible,
+            },
+        )
+
+    if family == "quick-settings":
+        resource_ids = set(identity["resource_ids"])
+        required_anchors = {
+            "com.android.systemui:id/qs_frame",
+            "com.android.systemui:id/quick_settings_container",
+        }
+        visible_anchors = sorted(resource_ids.intersection(required_anchors))
+        if not visible_anchors:
+            return finish(
+                "not_ready",
+                reason="Quick Settings anchors are not visible in SystemUI hierarchy",
+            )
+        return finish(
+            "ready",
+            semantic={
+                "quick_settings_anchors": visible_anchors,
+                "quick_settings_anchor_bounds": {
+                    resource_id: identity["resource_bounds"].get(resource_id, [])
+                    for resource_id in visible_anchors
+                },
+            },
+        )
+
+    root_observation = root_main_activity_observation(xml_bytes)
+    missing: list[str] = []
+    if not root_observation["title_visible"]:
+        missing.append("MainActivity title 'MeoMeo Root'")
+    if not (
+        root_observation["search_visible"]
+        or root_observation["root_access_switch_visible"]
+    ):
+        missing.append(
+            "MainActivity SearchView description or root-access switch description"
+        )
+    if missing:
+        return finish(
+            "not_ready",
+            reason="Root package is visible but MainActivity anchors are missing: "
+            + ", ".join(missing),
+            semantic={"root_main_activity": root_observation},
+        )
+    return finish("ready", semantic={"root_main_activity": root_observation})
+
+
+ReadyHierarchy = tuple[bytes, dict[str, Any], dict[str, Any]]
+
+
+def wait_for_surface_ready(
+    adb: ADB,
+    surface: str,
+    *,
+    compressed: bool = True,
+    query: str | None = None,
+    expect_empty: bool | None = None,
+    retry_action: Callable[[], Mapping[str, Any]] | None = None,
+    timeout_seconds: float = READINESS_TIMEOUT_SECONDS,
+    max_attempts: int = READINESS_MAX_ATTEMPTS,
+) -> ReadyHierarchy:
+    """Poll bounded semantic UI evidence and return the final ready dump.
+
+    Two consecutive matching semantic samples avoid accepting the first dump
+    emitted while a display-density or SystemUI recreation is still in flight.
+    The optional retry is intentionally one-shot and is used only for the
+    known lost Quick Settings expansion command.
+    """
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise AuditError("surface readiness timeout must be finite and positive")
+    if max_attempts < READINESS_STABLE_SAMPLES:
+        raise AuditError("surface readiness max_attempts is too small for stable samples")
+    deadline = time.monotonic() + timeout_seconds
+    attempts: list[dict[str, Any]] = []
+    previous_signature: str | None = None
+    stable_samples = 0
+    successful_dumps = 0
+    retry_used = False
+    last_xml: bytes | None = None
+    last_dump: dict[str, Any] | None = None
+    last_observation: dict[str, Any] | None = None
+
+    for attempt_number in range(1, max_attempts + 1):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            xml, dump_record = dump_hierarchy(adb, compressed=compressed)
+            successful_dumps += 1
+            last_xml = xml
+            last_dump = dump_record
+            observation = surface_readiness(
+                xml,
+                surface,
+                query=query,
+                expect_empty=expect_empty,
+            )
+            last_observation = observation
+            attempt_record: dict[str, Any] = {
+                "attempt": attempt_number,
+                "package": observation.get("package"),
+                "status": observation.get("status"),
+                "reason": observation.get("reason"),
+                "signature": observation.get("signature"),
+                # The final hierarchy is persisted by capture_surface.  Do
+                # not duplicate full XML stdout for every readiness poll in
+                # the JSON receipt; retain command-level evidence here.
+                "dump": {
+                    "compressed": dump_record.get("compressed"),
+                    "dump_returncode": dump_record.get("dump", {}).get("returncode"),
+                    "cat_returncode": dump_record.get("cat", {}).get("returncode"),
+                },
+            }
+            attempts.append(attempt_record)
+            if observation["status"] == "ready":
+                signature = str(observation["signature"])
+                if signature == previous_signature:
+                    stable_samples += 1
+                else:
+                    previous_signature = signature
+                    stable_samples = 1
+                if stable_samples >= READINESS_STABLE_SAMPLES:
+                    final_observation = dict(observation)
+                    final_observation.update(
+                        {
+                            "attempts": attempts,
+                            "stable_samples": stable_samples,
+                            "retry_used": retry_used,
+                        }
+                    )
+                    return xml, dump_record, final_observation
+            else:
+                previous_signature = None
+                stable_samples = 0
+                if (
+                    retry_action is not None
+                    and not retry_used
+                    and successful_dumps >= READINESS_STABLE_SAMPLES
+                ):
+                    try:
+                        retry_record = dict(retry_action())
+                    except Exception as exc:  # pragma: no cover - defensive live boundary
+                        retry_record = {"status": "failed", "error": str(exc)}
+                    attempt_record["retry_action"] = retry_record
+                    retry_used = True
+        except AuditError as exc:
+            attempts.append(
+                {
+                    "attempt": attempt_number,
+                    "status": "dump_error",
+                    "error": str(exc),
+                }
+            )
+            previous_signature = None
+            stable_samples = 0
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(READINESS_POLL_SECONDS, remaining))
+
+    diagnostic = {
+        "surface": surface,
+        "timeout_seconds": timeout_seconds,
+        "max_attempts": max_attempts,
+        "attempt_count": len(attempts),
+        "successful_dumps": successful_dumps,
+        "retry_used": retry_used,
+        "last_package": last_observation.get("package") if last_observation else None,
+        "last_reason": last_observation.get("reason") if last_observation else None,
+        "attempts": attempts,
+        "last_dump_available": last_dump is not None,
+        "last_xml_available": last_xml is not None,
+    }
+    raise AuditError(
+        "surface readiness timeout: "
+        + json.dumps(diagnostic, ensure_ascii=False, sort_keys=True)
+    )
+
+
+def start_and_verify_home_ready(adb: ADB) -> tuple[list[dict[str, Any]], ReadyHierarchy]:
     """Return Home to the launcher state and reject a stale open drawer."""
     actions: list[dict[str, Any]] = []
     home_key = adb.shell(("input", "keyevent", "KEYCODE_HOME"), check=False)
@@ -1398,11 +1909,17 @@ def start_and_verify_home(adb: ADB) -> list[dict[str, Any]]:
         check=False,
     )
     actions.append({"step": "launch_home", **result_record(start)})
-    time.sleep(0.3)
-    xml, dump_record = dump_hierarchy(adb)
+    ready = wait_for_surface_ready(adb, "home")
+    xml, dump_record, readiness = ready
     actions.append({"step": "verify_home_state", **dump_record})
-    observation = assert_home_hierarchy(xml)
-    actions.append({"step": "home_state_assertion", **observation})
+    actions.append({"step": "home_surface_readiness", **readiness})
+    actions.append({"step": "home_state_assertion", **assert_home_hierarchy(xml)})
+    return actions, ready
+
+
+def start_and_verify_home(adb: ADB) -> list[dict[str, Any]]:
+    """Compatibility wrapper returning only the recorded Home actions."""
+    actions, _ = start_and_verify_home_ready(adb)
     return actions
 
 
@@ -1418,24 +1935,26 @@ def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
     return {"command": ["input", "tap", str(x), str(y)], **result_record(result)}
 
 
-def open_drawer_and_query(
+def open_drawer_and_query_ready(
     adb: ADB,
     query: str,
     *,
     expect_empty: bool,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], ReadyHierarchy]:
     """Open Home's drawer, clear stale state, enter one exact query and verify it."""
     actions: list[dict[str, Any]] = []
-    actions.extend(start_and_verify_home(adb))
-    xml, dump_record = dump_hierarchy(adb)
+    home_actions, home_ready = start_and_verify_home_ready(adb)
+    actions.extend(home_actions)
+    xml, dump_record, _ = home_ready
     actions.append({"step": "find_home_search", **dump_record})
     search_nodes = visible_nodes(xml, content_desc="Search apps", clickable=True)
     if not search_nodes:
         raise AuditError("Home Search apps affordance was not found in the hierarchy")
     actions.append({"step": "tap_home_search", **tap_node(adb, search_nodes[0][0])})
-    time.sleep(0.25)
-    xml, dump_record = dump_hierarchy(adb)
+    drawer_ready = wait_for_surface_ready(adb, "drawer-search")
+    xml, dump_record, readiness = drawer_ready
     actions.append({"step": "find_drawer_search", **dump_record})
+    actions.append({"step": "drawer_search_readiness", **readiness})
     field_nodes = search_field_nodes(xml)
     if not field_nodes:
         raise AuditError("app drawer Search apps EditText was not found")
@@ -1459,9 +1978,10 @@ def open_drawer_and_query(
             actions.append({"step": "select_stale_query", **result_record(select_all)})
             delete = adb.shell(("input", "keyevent", "KEYCODE_DEL"), check=False)
             actions.append({"step": "delete_stale_query", **result_record(delete)})
-        time.sleep(0.2)
-        xml, clear_dump_record = dump_hierarchy(adb)
+        drawer_ready = wait_for_surface_ready(adb, "drawer-search", query="")
+        xml, clear_dump_record, clear_readiness = drawer_ready
         actions.append({"step": "verify_stale_query_cleared", **clear_dump_record})
+        actions.append({"step": "stale_query_clear_readiness", **clear_readiness})
         field_nodes = search_field_nodes(xml)
         if not field_nodes or edit_text_query(field_nodes[0][1]):
             raise AuditError("native drawer clear did not empty the stale query")
@@ -1471,20 +1991,32 @@ def open_drawer_and_query(
     if not field_nodes:
         raise AuditError("drawer Search apps EditText disappeared after clear")
     actions.append({"step": "focus_drawer_search", **tap_node(adb, field_nodes[0][0])})
-    time.sleep(0.1)
+    focus_ready = wait_for_surface_ready(adb, "drawer-search", query="")
+    xml, focus_dump_record, focus_readiness = focus_ready
+    actions.append({"step": "verify_drawer_search_focus", **focus_dump_record})
+    actions.append({"step": "drawer_search_focus_readiness", **focus_readiness})
+    field_nodes = search_field_nodes(xml)
+    if not field_nodes or edit_text_query(field_nodes[0][1]):
+        raise AuditError("drawer Search apps field changed before query input")
     entered = adb.shell(("input", "text", query), check=False)
     if entered.returncode != 0:
         raise AuditError(f"drawer query input failed: {entered.stderr_text.strip()}")
     actions.append({"step": "enter_query", "query": query, **result_record(entered)})
-    time.sleep(0.25)
     # Keep the drawer and its filtered state visible while excluding the IME
     # from the surface screenshot.  A normal Back key is reversible and does
     # not stop Home or the Root watcher.
     hide_ime = adb.shell(("input", "keyevent", "KEYCODE_BACK"), check=False)
     actions.append({"step": "dismiss_ime", **result_record(hide_ime)})
-    time.sleep(0.2)
-    final_xml, final_dump_record = dump_hierarchy(adb)
+    final_surface = "drawer-empty" if expect_empty else "drawer-filled"
+    final_ready = wait_for_surface_ready(
+        adb,
+        final_surface,
+        query=query,
+        expect_empty=expect_empty,
+    )
+    final_xml, final_dump_record, final_readiness = final_ready
     actions.append({"step": "verify_query_and_result", **final_dump_record})
+    actions.append({"step": "drawer_surface_readiness", **final_readiness})
     final_fields = search_field_nodes(final_xml)
     observed_query = edit_text_query(final_fields[0][1]) if final_fields else None
     if observed_query != query:
@@ -1519,6 +2051,17 @@ def open_drawer_and_query(
             "settings_result_bounds": settings_nodes[0][0],
         }
     actions.append({"step": "drawer_state_assertion", **validation})
+    return actions, final_ready
+
+
+def open_drawer_and_query(
+    adb: ADB,
+    query: str,
+    *,
+    expect_empty: bool,
+) -> list[dict[str, Any]]:
+    """Compatibility wrapper returning only drawer action evidence."""
+    actions, _ = open_drawer_and_query_ready(adb, query, expect_empty=expect_empty)
     return actions
 
 
@@ -1537,48 +2080,127 @@ def capture_surface(
     density_dpi: int = 160,
     font_scale: float = 1.0,
     hierarchy_compressed: bool = True,
+    ready: ReadyHierarchy | None = None,
 ) -> dict[str, Any]:
     assert_guest_fence(adb, identity_before)
-    remote = f"/data/local/tmp/meomeo-visual-{uuid.uuid4().hex}.xml"
-    dump_args: tuple[str, ...] = ("uiautomator", "dump")
-    if hierarchy_compressed:
-        dump_args += ("--compressed",)
-    dump_args += (remote,)
-    dump = adb.shell(dump_args, check=False)
-    xml_result = adb.exec_out(("cat", remote), check=False)
-    adb.shell(("rm", "-f", remote), check=False)
+    normalized_surface = surface.replace("_", "-")
+    query: str | None = None
+    expect_empty: bool | None = None
+    if normalized_surface == "drawer-empty":
+        query, expect_empty = "NoSuchMeoMeoApp999", True
+    elif normalized_surface == "drawer-filled":
+        query, expect_empty = "Settings", False
+    if ready is None:
+        ready = wait_for_surface_ready(
+            adb,
+            surface,
+            compressed=hierarchy_compressed,
+            query=query,
+            expect_empty=expect_empty,
+        )
+    xml, hierarchy_record, readiness = ready
     screenshot = adb.exec_out(("screencap", "-p"), check=False)
     if screenshot.returncode != 0:
         raise AuditError(f"screenshot failed for {surface}: {screenshot.stderr_text.strip()}")
     width, height = png_dimensions(screenshot.stdout)
     png_record = write_bytes(case_dir / f"{surface}.png", screenshot.stdout)
-    xml_record = write_bytes(case_dir / f"{surface}.xml", xml_result.stdout)
+    xml_record = write_bytes(case_dir / f"{surface}.xml", xml)
     bounds = audit_hierarchy(
-        xml_result.stdout,
+        xml,
         width,
         height,
         density_dpi=density_dpi,
         font_scale=font_scale,
     )
     home_assertion: dict[str, Any] | None = None
-    if surface == "home" and xml_result.stdout:
-        home_assertion = assert_home_hierarchy(xml_result.stdout)
+    if _surface_family(surface) == "home" and xml:
+        home_assertion = assert_home_hierarchy(
+            xml,
+            require_search_pill=normalized_surface == "home",
+        )
+
+    # A UIAutomator dump and ``screencap`` are separate channels.  Capture a
+    # second semantic dump after the screenshot so the receipt records a
+    # stable bracket around the pixels. This cannot prove an atomic same-frame
+    # correspondence; it only detects a visible-state transition across the
+    # bracket and keeps manual visual review mandatory.
+    post_xml: bytes | None = None
+    post_hierarchy_record: dict[str, Any] | None = None
+    post_readiness: dict[str, Any] | None = None
+    post_xml_record: dict[str, Any] | None = None
+    post_error: str | None = None
+    try:
+        post_xml, post_hierarchy_record = dump_hierarchy(
+            adb,
+            compressed=hierarchy_compressed,
+        )
+        post_readiness = surface_readiness(
+            post_xml,
+            surface,
+            query=query,
+            expect_empty=expect_empty,
+        )
+        post_xml_record = write_bytes(case_dir / f"{surface}-post.xml", post_xml)
+        assert_guest_fence(adb, identity_before)
+    except AuditError as exc:
+        post_error = str(exc)
+
+    pre_signature = readiness.get("signature") if isinstance(readiness, Mapping) else None
+    post_signature = post_readiness.get("signature") if isinstance(post_readiness, Mapping) else None
+    semantic_match = (
+        isinstance(readiness, Mapping)
+        and readiness.get("status") == "ready"
+        and isinstance(post_readiness, Mapping)
+        and post_readiness.get("status") == "ready"
+        and pre_signature == post_signature
+    )
+    semantic_bracket = {
+        "status": (
+            "stable_bracket"
+            if semantic_match
+            else ("incomplete" if post_error or post_readiness is None else "changed")
+        ),
+        "pre_screenshot": {
+            "status": readiness.get("status") if isinstance(readiness, Mapping) else None,
+            "signature": pre_signature,
+        },
+        "post_screenshot": {
+            "status": post_readiness.get("status") if isinstance(post_readiness, Mapping) else None,
+            "signature": post_signature,
+            "reason": post_readiness.get("reason") if isinstance(post_readiness, Mapping) else post_error,
+        },
+        "signature_match": semantic_match,
+        "same_frame_proven": False,
+        "note": (
+            "The XML dumps bracket screencap but are not atomic with it; a stable "
+            "bracket reduces state mismatch risk and does not replace manual pixel review."
+        ),
+    }
+    dump_record = hierarchy_record.get("dump", {})
+    cat_record = hierarchy_record.get("cat", {})
+    dump_returncode = dump_record.get("returncode")
+    cat_returncode = cat_record.get("returncode")
     capture_ok = (
-        dump.returncode == 0
-        and xml_result.returncode == 0
-        and bool(xml_result.stdout)
+        dump_returncode == 0
+        and cat_returncode == 0
+        and bool(xml)
         and bounds["status"] == "pass"
+        and semantic_match
     )
     result = {
         "surface": surface,
         "status": "captured_pending_visual_review" if capture_ok else "incomplete",
         "automatic_visual_pass": False,
         "manual_visual_review_required": True,
-        "uiautomator_dump_returncode": dump.returncode,
-        "hierarchy_compressed": hierarchy_compressed,
+        "uiautomator_dump_returncode": dump_returncode,
+        "hierarchy_compressed": hierarchy_record.get("compressed", hierarchy_compressed),
         "screenshot": png_record,
         "hierarchy": xml_record,
+        "post_hierarchy": post_xml_record,
         "bounds": bounds,
+        "readiness": readiness,
+        "post_readiness": post_readiness,
+        "semantic_bracket": semantic_bracket,
     }
     if home_assertion is not None:
         result["home_state_assertion"] = home_assertion
@@ -1852,6 +2474,41 @@ def hierarchy_root_bounds(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
     )
 
 
+def home_scroll_content_fingerprint(
+    xml_bytes: bytes,
+    scroll_bounds: tuple[int, int, int, int],
+) -> dict[str, Any]:
+    """Fingerprint labeled launcher cells inside one scroll viewport.
+
+    UIAutomator does not expose a portable ``scrollY`` attribute. Comparing
+    the accessible cell labels and rendered bounds before and after the
+    bounded gesture is the narrow evidence available to distinguish real
+    overflow movement from a no-op swipe. Status-bar text is outside this
+    scoped list and cannot satisfy the check.
+    """
+    cells = labeled_clickable_nodes_within(xml_bytes, scroll_bounds)
+    records = [
+        {
+            "label": str(cell.get("label", "")),
+            "bounds": tuple(cell.get("bounds", ())),
+        }
+        for cell in cells
+    ]
+    encoded = json.dumps(
+        records,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return {
+        "sha256": sha256_bytes(encoded),
+        "node_count": len(records),
+        "records": records,
+        "cells": cells,
+        "target_found": bool(records),
+    }
+
+
 def capture_home_scroll(
     adb: ADB,
     case_dir: Path,
@@ -1864,7 +2521,11 @@ def capture_home_scroll(
     # The compact launcher can omit its non-focusable outer ScrollView from a
     # compressed dump.  Use the full hierarchy for both state verification and
     # the scroll probe so a missing accessibility node is recorded honestly.
-    initial_xml, initial_dump = dump_hierarchy(adb, compressed=False)
+    initial_xml, initial_dump, _ = wait_for_surface_ready(
+        adb,
+        "home",
+        compressed=False,
+    )
     home_state = assert_home_hierarchy(initial_xml)
     root_bounds = hierarchy_root_bounds(initial_xml)
     logical_height_dp: float | None = None
@@ -1911,6 +2572,25 @@ def capture_home_scroll(
         (bounds for bounds, _ in scroll_nodes),
         key=lambda value: max(0, value[2] - value[0]) * max(0, value[3] - value[1]),
     )
+    scroll_element = max(
+        scroll_nodes,
+        key=lambda item: max(0, item[0][2] - item[0][0]) * max(0, item[0][3] - item[0][1]),
+    )[1]
+    scrollable = scroll_element.attrib.get("scrollable") == "true"
+    before_fingerprint = home_scroll_content_fingerprint(initial_xml, scroll_bounds)
+    if not scrollable:
+        return {
+            "status": "not_applicable_no_overflow",
+            "reason": "Home exposes the bounded ScrollView but reports no scrollable overflow",
+            "scroll_view_bounds": scroll_bounds,
+            "scrollable": False,
+            "initial_hierarchy": initial_dump,
+            "initial_content": before_fingerprint,
+            "home_state_assertion": home_state,
+            "root_bounds": root_bounds,
+            "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
+            "manual_visual_review_required": True,
+        }
     left, top, right, bottom = scroll_bounds
     if right - left < 20 or bottom - top < 96:
         return {
@@ -1941,7 +2621,6 @@ def capture_home_scroll(
         ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
         check=False,
     )
-    time.sleep(0.35)
     scrolled = capture_surface(
         adb,
         case_dir,
@@ -1953,7 +2632,13 @@ def capture_home_scroll(
     )
     scrolled_xml = (case_dir / "home-scrolled.xml").read_bytes()
     dock_nodes = visible_nodes(scrolled_xml, content_desc="Favorite apps")
-    full_cells = labeled_clickable_nodes_within(scrolled_xml, scroll_bounds)
+    after_fingerprint = home_scroll_content_fingerprint(scrolled_xml, scroll_bounds)
+    full_cells = after_fingerprint["cells"]
+    content_changed = (
+        before_fingerprint["target_found"]
+        and after_fingerprint["target_found"]
+        and before_fingerprint["sha256"] != after_fingerprint["sha256"]
+    )
     dock_bounds = dock_nodes[0][0] if dock_nodes else None
     screen_bounds = (
         0,
@@ -1972,15 +2657,16 @@ def capture_home_scroll(
         ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
         check=False,
     )
-    time.sleep(0.35)
-    top_xml, top_dump = dump_hierarchy(adb, compressed=False)
-    top_home_state = None
     try:
+        top_ready = wait_for_surface_ready(adb, "home", compressed=False)
+        top_xml, top_dump, top_readiness = top_ready
         top_home_state = assert_home_hierarchy(top_xml)
     except AuditError:
         # Keep the exact hierarchy evidence in the receipt; the result remains
         # incomplete and the caller can inspect the stale surface.
+        top_xml, top_dump = dump_hierarchy(adb, compressed=False)
         top_home_state = home_state_observation(top_xml)
+        top_readiness = {"status": "incomplete", "reason": "Home readiness timed out after reverse swipe"}
     restored_to_top = restore_top.returncode == 0 and top_home_state["search_pill_visible"] and not (
         top_home_state["drawer_visible"] or top_home_state["search_field_visible"]
     )
@@ -1990,18 +2676,23 @@ def capture_home_scroll(
         and bool(dock_nodes)
         and dock_in_screen
         and bool(full_cells)
+        and content_changed
         and restored_to_top
     )
-    return {
+    result = {
         "status": "captured_pending_visual_review" if scroll_capture_ok else "incomplete",
         "automatic_visual_pass": False,
         "manual_visual_review_required": True,
         "scroll_view_bounds": scroll_bounds,
+        "scrollable": True,
         "scroll_gesture": gesture,
         "home_state_assertion": home_state,
         "root_bounds": root_bounds,
         "logical_height_dp": round(logical_height_dp, 3) if logical_height_dp is not None else None,
         "scroll_view_class": "android.widget.ScrollView",
+        "initial_content": before_fingerprint,
+        "scrolled_content": after_fingerprint,
+        "content_changed_within_scroll_view": content_changed,
         "scroll_down": result_record(scroll_down),
         "scroll_capture": scrolled,
         "favorite_dock": {
@@ -2015,12 +2706,19 @@ def capture_home_scroll(
         "restore_to_top": {
             "gesture": result_record(restore_top),
             "hierarchy": top_dump,
+            "readiness": top_readiness,
             "home_state_assertion": top_home_state,
             "search_affordance_visible": top_home_state["search_pill_visible"],
             "restored_to_top": restored_to_top,
             "note": "UIAutomator has no scrollY field; top is checked through the restored Home Search affordance after the reverse gesture.",
         },
     }
+    if not scroll_capture_ok:
+        result["reason"] = (
+            "bounded Home swipe did not produce complete scoped evidence; "
+            "a real cell/bounds change and restoration to the top are required"
+        )
+    return result
 
 
 def capture_quick_settings_scroll(
@@ -2147,7 +2845,6 @@ def capture_quick_settings_scroll(
         ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
         check=False,
     )
-    time.sleep(0.35)
     after = capture_surface(
         adb,
         case_dir,
@@ -2184,8 +2881,15 @@ def capture_quick_settings_scroll(
         ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
         check=False,
     )
-    time.sleep(0.35)
-    restored_xml, restored_dump = dump_hierarchy(adb, compressed=False)
+    try:
+        restored_ready = wait_for_surface_ready(adb, "quick_settings", compressed=False)
+        restored_xml, restored_dump, restored_readiness = restored_ready
+    except AuditError:
+        restored_xml, restored_dump = dump_hierarchy(adb, compressed=False)
+        restored_readiness = {
+            "status": "incomplete",
+            "reason": "Quick Settings readiness timed out after reverse swipe",
+        }
     restored_target_info = quick_settings_scroll_target(restored_xml, screen_bounds)
     restored_to_container = restored_target_info["status"] == "ready"
     before_capture_ok = before.get("uiautomator_dump_returncode") == 0 and before.get("screenshot") and before.get("hierarchy")
@@ -2219,6 +2923,7 @@ def capture_quick_settings_scroll(
             "restore_to_initial_container": {
                 "gesture": result_record(restore_top),
                 "hierarchy": restored_dump,
+                "readiness": restored_readiness,
                 "target": restored_target_info,
                 "container_reexposed": restored_to_container,
                 "position_note": (
@@ -2280,28 +2985,55 @@ def state_font_scale(state: Mapping[str, Any]) -> float:
     return value if math.isfinite(value) and value > 0 else 1.0
 
 
-def run_surface(adb: ADB, surface: str, root_activity: str | None) -> list[dict[str, Any]]:
+def run_surface_ready(
+    adb: ADB,
+    surface: str,
+    root_activity: str | None,
+) -> tuple[list[dict[str, Any]], ReadyHierarchy]:
     if surface == "home":
-        actions = start_and_verify_home(adb)
+        return start_and_verify_home_ready(adb)
     elif surface == "drawer_empty":
-        actions = open_drawer_and_query(
+        return open_drawer_and_query_ready(
             adb,
             "NoSuchMeoMeoApp999",
             expect_empty=True,
         )
     elif surface == "drawer_filled":
-        actions = open_drawer_and_query(adb, "Settings", expect_empty=False)
+        return open_drawer_and_query_ready(adb, "Settings", expect_empty=False)
     elif surface == "root":
         if root_activity is None:
             root_activity = resolve_root_activity(adb)
         result = adb.shell(("am", "start", "-W", "-n", root_activity), check=False)
         actions = [{"step": "launch_root", "activity": root_activity, **result_record(result)}]
+        ready = wait_for_surface_ready(adb, "root")
+        actions.append({"step": "root_surface_readiness", **ready[2]})
+        return actions, ready
     elif surface == "quick_settings":
         result = adb.shell(("cmd", "statusbar", "expand-settings"), check=False)
         actions = [{"step": "expand_quick_settings", **result_record(result)}]
+        retry_command = ("cmd", "statusbar", "expand-settings")
+
+        def retry_expand() -> Mapping[str, Any]:
+            retry_result = adb.shell(retry_command, check=False)
+            return {
+                "step": "retry_expand_quick_settings",
+                **result_record(retry_result),
+            }
+
+        ready = wait_for_surface_ready(
+            adb,
+            "quick_settings",
+            retry_action=retry_expand,
+        )
+        actions.append({"step": "quick_settings_surface_readiness", **ready[2]})
+        return actions, ready
     else:
         raise AuditError(f"unknown visual surface: {surface}")
-    time.sleep(0.2)
+
+
+def run_surface(adb: ADB, surface: str, root_activity: str | None) -> list[dict[str, Any]]:
+    """Compatibility wrapper returning only surface setup actions."""
+    actions, _ = run_surface_ready(adb, surface, root_activity)
     return actions
 
 
@@ -2312,7 +3044,6 @@ def finish_surface(adb: ADB, surface: str) -> None:
         # Return to Home before the next surface.  This leaves the launcher in
         # a deterministic state without force-stopping either system app.
         adb.shell(("input", "keyevent", "KEYCODE_HOME"), check=False)
-        time.sleep(0.1)
 
 
 def run_case(
@@ -2344,6 +3075,9 @@ def run_case(
         # because restore_state itself writes wm/settings values.
         result["mutation_started"] = True
         result["mutations"] = configure_case(adb, case)
+        # This remains a small configurable grace period for display-state
+        # propagation.  Surface acceptance is performed by the semantic
+        # readiness gate below, never by this sleep alone.
         time.sleep(max(0.0, settle_seconds))
         state_after_mutation = capture_state(adb)
         result["state_after_mutation"] = state_after_mutation
@@ -2360,7 +3094,7 @@ def run_case(
             root_activity = resolve_root_activity(adb)
             result["root_activity"] = root_activity
         for surface in case["surfaces"]:
-            setup_actions = run_surface(adb, surface, root_activity)
+            setup_actions, ready = run_surface_ready(adb, surface, root_activity)
             try:
                 surface_result = capture_surface(
                     adb,
@@ -2369,6 +3103,7 @@ def run_case(
                     identity_before=identity_before,
                     density_dpi=density_dpi,
                     font_scale=font_scale,
+                    ready=ready,
                 )
                 if surface == "home":
                     surface_result["home_scroll"] = capture_home_scroll(

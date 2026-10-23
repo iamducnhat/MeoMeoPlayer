@@ -8,10 +8,34 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "Scripts/audit-guest-visual-matrix.py"
+
+
+def valid_png(width: int = 1600, height: int = 900) -> bytes:
+    """Return a complete tiny PNG stream with the requested IHDR size."""
+    signature = b"\x89PNG\r\n\x1a\n"
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            len(payload).to_bytes(4, "big")
+            + kind
+            + payload
+            + (zlib.crc32(kind + payload) & 0xFFFFFFFF).to_bytes(4, "big")
+        )
+
+    ihdr = (
+        width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
+        + b"\x08\x06\x00\x00\x00"
+    )
+    # The runner validates stream/chunk integrity; the fixture need not be a
+    # full-size raster because no visual decoder is part of this unit test.
+    idat = zlib.compress(b"\x00\x00\x00\x00")
+    return signature + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 def load_module():
@@ -107,6 +131,22 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
             len(self.module.visible_nodes(xml, class_suffix="ScrollView")),
             1,
         )
+
+    def test_home_scroll_fingerprint_requires_a_scoped_cell_or_bounds_change(self) -> None:
+        before = b"""<hierarchy>
+          <node class="android.widget.ScrollView" scrollable="true" bounds="[0,0][320,180]">
+            <node class="android.widget.ImageButton" content-desc="Files"
+                  clickable="true" bounds="[16,16][80,80]" />
+          </node>
+        </hierarchy>"""
+        after = before.replace(b"[16,16][80,80]", b"[16,0][80,64]")
+        no_op = before
+        first = self.module.home_scroll_content_fingerprint(before, (0, 0, 320, 180))
+        moved = self.module.home_scroll_content_fingerprint(after, (0, 0, 320, 180))
+        same = self.module.home_scroll_content_fingerprint(no_op, (0, 0, 320, 180))
+        self.assertNotEqual(first["sha256"], moved["sha256"])
+        self.assertEqual(first["sha256"], same["sha256"])
+        self.assertTrue(moved["target_found"])
 
     def test_home_scroll_gesture_stays_inside_a_32dp_edge_guard(self) -> None:
         gesture = self.module.interior_scroll_gesture(
@@ -326,6 +366,292 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         with self.assertRaises(self.module.AuditError):
             self.module.assert_home_hierarchy(drawer)
 
+    def test_scrolled_home_requires_a_launcher_anchor_even_without_search_pill(self) -> None:
+        scrolled = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" class="android.widget.FrameLayout"
+                bounds="[0,0][320,180]">
+            <node class="android.widget.ImageButton" content-desc="Settings"
+                  clickable="true" bounds="[32,32][96,96]" />
+          </node>
+        </hierarchy>"""
+        missing_anchor = scrolled.replace(b'content-desc="Settings"', b'content-desc=""')
+        self.assertEqual(
+            self.module.surface_readiness(scrolled, "home-scrolled")["status"],
+            "ready",
+        )
+        self.assertEqual(
+            self.module.surface_readiness(missing_anchor, "home-scrolled")["status"],
+            "not_ready",
+        )
+
+    def test_root_readiness_requires_main_activity_title_and_search(self) -> None:
+        consent = b"""<hierarchy>
+          <node package="dev.meomeoplayer.root" class="android.app.Dialog"
+                bounds="[0,0][320,180]">
+            <node text="Root access request" bounds="[16,16][304,48]" />
+          </node>
+        </hierarchy>"""
+        manager = b"""<hierarchy>
+          <node package="dev.meomeoplayer.root" class="android.widget.FrameLayout"
+                bounds="[0,0][320,180]">
+            <node text="MeoMeo Root" bounds="[16,16][200,48]" />
+            <node class="android.widget.SearchView"
+                  content-desc="Search installed apps by name, package name, or UID"
+                  focusable="true" bounds="[16,56][304,104]" />
+          </node>
+        </hierarchy>"""
+        self.assertEqual(
+            self.module.surface_readiness(consent, "root")["status"],
+            "not_ready",
+        )
+        ready = self.module.surface_readiness(manager, "root")
+        self.assertEqual(ready["status"], "ready")
+        self.assertTrue(ready["root_main_activity"]["title_visible"])
+        self.assertTrue(ready["root_main_activity"]["search_visible"])
+
+    def test_root_readiness_accepts_high_density_manager_with_switch_in_viewport(self) -> None:
+        high_density_manager = b"""<hierarchy>
+          <node package="dev.meomeoplayer.root" class="android.widget.FrameLayout"
+                bounds="[0,0][400,225]">
+            <node text="MeoMeo Root" bounds="[16,12][260,48]" />
+            <node text="App permissions" bounds="[16,52][320,86]" />
+            <node text="Root access" bounds="[16,104][240,140]" />
+            <node class="android.widget.Switch"
+                  content-desc="Root access for apps" clickable="true"
+                  bounds="[320,96][384,152]" />
+          </node>
+        </hierarchy>"""
+        ready = self.module.surface_readiness(high_density_manager, "root")
+        self.assertEqual(ready["status"], "ready")
+        observation = ready["root_main_activity"]
+        self.assertTrue(observation["title_visible"])
+        self.assertFalse(observation["search_visible"])
+        self.assertTrue(observation["root_access_switch_visible"])
+        self.assertEqual(observation["visible_anchors"], ["title", "root_access_switch"])
+
+    def test_surface_readiness_rejects_stale_home_for_quick_settings(self) -> None:
+        stale_home = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" class="android.widget.FrameLayout"
+                bounds="[0,0][1600,900]">
+            <node content-desc="Search apps" clickable="true"
+                  class="android.widget.LinearLayout" bounds="[512,112][1088,304]" />
+          </node>
+        </hierarchy>"""
+        observation = self.module.surface_readiness(stale_home, "quick_settings")
+        self.assertEqual(observation["status"], "not_ready")
+        self.assertEqual(observation["package"], "dev.meomeoplayer.home")
+        self.assertIn("com.android.systemui", observation["reason"])
+
+    def test_surface_readiness_accepts_qs_with_clock_change_after_two_samples(self) -> None:
+        first = b"""<hierarchy>
+          <node package="com.android.systemui"
+                resource-id="com.android.systemui:id/legacy_window_root"
+                class="android.widget.FrameLayout" bounds="[0,0][1600,900]">
+            <node package="com.android.systemui"
+                  resource-id="com.android.systemui:id/qs_frame"
+                  class="android.widget.FrameLayout" bounds="[0,128][1600,900]" />
+            <node package="com.android.systemui"
+                  resource-id="com.android.systemui:id/expanded_qs_scroll_view"
+                  class="android.widget.ScrollView" scrollable="true"
+                  bounds="[0,128][1600,660]" />
+            <node package="com.android.systemui" text="3:33"
+                  class="android.widget.TextView" bounds="[64,0][237,159]" />
+          </node>
+        </hierarchy>"""
+        second = first.replace(b'text="3:33"', b'text="3:34"')
+
+        class FakeADB:
+            pass
+
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        with mock.patch.object(
+            self.module,
+            "dump_hierarchy",
+            side_effect=[(first, dump_record), (second, dump_record)],
+        ), mock.patch.object(self.module.time, "sleep", return_value=None):
+            xml, _, readiness = self.module.wait_for_surface_ready(
+                FakeADB(),
+                "quick_settings",
+                timeout_seconds=1.0,
+                max_attempts=2,
+            )
+        self.assertEqual(xml, second)
+        self.assertEqual(readiness["status"], "ready")
+        self.assertEqual(readiness["stable_samples"], 2)
+        self.assertEqual(len(readiness["attempts"]), 2)
+
+    def test_quick_settings_readiness_retries_lost_expansion_once_after_two_dumps(self) -> None:
+        stale_home = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" class="android.widget.FrameLayout"
+                bounds="[0,0][1600,900]">
+            <node content-desc="Search apps" clickable="true"
+                  class="android.widget.LinearLayout" bounds="[512,112][1088,304]" />
+          </node>
+        </hierarchy>"""
+        ready_qs = b"""<hierarchy>
+          <node package="com.android.systemui"
+                resource-id="com.android.systemui:id/legacy_window_root"
+                class="android.widget.FrameLayout" bounds="[0,0][1600,900]">
+            <node package="com.android.systemui"
+                  resource-id="com.android.systemui:id/qs_frame"
+                  class="android.widget.FrameLayout" bounds="[0,128][1600,900]" />
+          </node>
+        </hierarchy>"""
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        retry_calls: list[int] = []
+
+        def retry() -> dict[str, object]:
+            retry_calls.append(1)
+            return {"returncode": 0, "step": "retry_expand_quick_settings"}
+
+        with mock.patch.object(
+            self.module,
+            "dump_hierarchy",
+            side_effect=[
+                (stale_home, dump_record),
+                (stale_home, dump_record),
+                (ready_qs, dump_record),
+                (ready_qs, dump_record),
+            ],
+        ), mock.patch.object(self.module.time, "sleep", return_value=None):
+            _, _, readiness = self.module.wait_for_surface_ready(
+                object(),
+                "quick_settings",
+                retry_action=retry,
+                timeout_seconds=1.0,
+                max_attempts=4,
+            )
+        self.assertEqual(retry_calls, [1])
+        self.assertTrue(readiness["retry_used"])
+        self.assertTrue(any("retry_action" in attempt for attempt in readiness["attempts"]))
+
+    def test_capture_surface_brackets_screencap_with_a_second_semantic_dump(self) -> None:
+        xml = b"""<hierarchy>
+          <node package="com.android.systemui"
+                resource-id="com.android.systemui:id/legacy_window_root"
+                class="android.widget.FrameLayout" bounds="[0,0][1600,900]">
+            <node package="com.android.systemui"
+                  resource-id="com.android.systemui:id/qs_frame"
+                  class="android.widget.FrameLayout" bounds="[0,128][1600,900]" />
+          </node>
+        </hierarchy>"""
+        png = valid_png()
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        readiness = self.module.surface_readiness(xml, "quick_settings")
+        module = self.module
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.exec_calls: list[tuple[str, ...]] = []
+
+            def exec_out(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.exec_calls.append(command)
+                return module.CommandResult(command, 0, png, b"")
+
+        adb = FakeADB()
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(
+            self.module, "assert_guest_fence", return_value=None
+        ), mock.patch.object(
+            self.module,
+            "dump_hierarchy",
+            side_effect=[(xml, dump_record)],
+        ):
+            result = self.module.capture_surface(
+                adb,
+                Path(temporary),
+                "quick_settings",
+                identity_before={},
+                ready=(xml, dump_record, readiness),
+            )
+        self.assertEqual(adb.exec_calls, [("screencap", "-p")])
+        self.assertEqual(result["hierarchy"]["bytes"], len(xml))
+        self.assertEqual(result["screenshot"]["bytes"], len(png))
+        self.assertEqual(result["readiness"]["status"], "ready")
+        self.assertEqual(result["semantic_bracket"]["status"], "stable_bracket")
+        self.assertFalse(result["semantic_bracket"]["same_frame_proven"])
+
+    def test_capture_surface_marks_xml_pixel_state_transition_incomplete(self) -> None:
+        before_xml = b"""<hierarchy>
+          <node package="com.android.systemui"
+                resource-id="com.android.systemui:id/legacy_window_root"
+                class="android.widget.FrameLayout" bounds="[0,0][1600,900]">
+            <node package="com.android.systemui"
+                  resource-id="com.android.systemui:id/qs_frame"
+                  class="android.widget.FrameLayout" bounds="[0,128][1600,900]" />
+          </node>
+        </hierarchy>"""
+        after_xml = before_xml.replace(b"[0,128][1600,900]", b"[0,160][1600,900]")
+        png = valid_png()
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        module = self.module
+
+        class FakeADB:
+            def exec_out(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                return module.CommandResult(tuple(str(value) for value in args), 0, png, b"")
+
+        readiness = module.surface_readiness(before_xml, "quick_settings")
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(
+            module, "assert_guest_fence", return_value=None
+        ), mock.patch.object(
+            module,
+            "dump_hierarchy",
+            return_value=(after_xml, dump_record),
+        ):
+            result = module.capture_surface(
+                FakeADB(),
+                Path(temporary),
+                "quick_settings",
+                identity_before={},
+                ready=(before_xml, dump_record, readiness),
+            )
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["semantic_bracket"]["status"], "changed")
+        self.assertFalse(result["semantic_bracket"]["signature_match"])
+
+    def test_surface_readiness_timeout_keeps_last_package_diagnostic(self) -> None:
+        stale_home = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" class="android.widget.FrameLayout"
+                bounds="[0,0][1600,900]" />
+        </hierarchy>"""
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        with mock.patch.object(
+            self.module,
+            "dump_hierarchy",
+            side_effect=[(stale_home, dump_record)] * 3,
+        ), mock.patch.object(self.module.time, "sleep", return_value=None):
+            with self.assertRaises(self.module.AuditError) as context:
+                self.module.wait_for_surface_ready(
+                    object(),
+                    "quick_settings",
+                    timeout_seconds=1.0,
+                    max_attempts=3,
+                )
+        message = str(context.exception)
+        self.assertIn("surface readiness timeout", message)
+        self.assertIn('"last_package": "dev.meomeoplayer.home"', message)
+        self.assertIn('"attempt_count": 3', message)
+
     def test_hierarchy_does_not_measure_descendants_of_hidden_ancestors(self) -> None:
         xml = b"""<hierarchy>
           <node bounds="[0,0][320,180]" visible-to-user="false">
@@ -338,10 +664,16 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(result["clipped_nodes"], [])
 
     def test_png_dimensions_are_read_from_actual_png_header(self) -> None:
-        png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1600).to_bytes(4, "big") + (900).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+        png = valid_png()
         self.assertEqual(self.module.png_dimensions(png), (1600, 900))
         with self.assertRaises(self.module.AuditError):
             self.module.png_dimensions(b"not-a-png")
+        with self.assertRaises(self.module.AuditError):
+            self.module.png_dimensions(png[:-12])
+        corrupted = bytearray(png)
+        corrupted[-5] ^= 0x01
+        with self.assertRaises(self.module.AuditError):
+            self.module.png_dimensions(bytes(corrupted))
 
     def test_session_binding_rejects_default_adb_port_before_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -395,6 +727,7 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertIn("restored_to_top", source)
         self.assertIn("hierarchy_compressed=False", source)
         self.assertIn("start_and_verify_home", source)
+        self.assertIn("surface_readiness", source)
         self.assertIn("class_suffix=\"ScrollView\"", source)
         self.assertIn("logical_height_dp < 360.0", source)
         self.assertIn("night_mode_backing_command", source)
