@@ -30,6 +30,7 @@ import stat
 import sys
 import uuid
 from typing import Any, NoReturn
+import xml.etree.ElementTree as ET
 
 
 SYSTEM_SCHEMA = "meomeoplayer.managed-android-system.v1"
@@ -68,6 +69,23 @@ GUEST_MANIFEST_FILENAME = "meomeoplayer-manifest.lock.xml"
 GUEST_SOURCE_HASHES_FILENAME = "meomeoplayer-source.sha256"
 GUEST_ARTIFACT_HASHES_FILENAME = "meomeoplayer-artifacts.sha256"
 APP_RESOURCE_PROOF_FILENAME = "meomeoplayer-app-resources.json"
+CANONICAL_APP_MANIFESTS = {
+    "home": Path("GuestTools/MeoMeoHome/AndroidManifest.xml"),
+    "root": Path(
+        "GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager/AndroidManifest.xml"
+    ),
+}
+CANONICAL_APP_PACKAGES = {
+    "home": "dev.meomeoplayer.home",
+    "root": "dev.meomeoplayer.root",
+}
+# Exports made before source-manifest provenance was added remain readable only
+# through this exact, bounded profile.  This is a compatibility profile for
+# existing 0.9.10 exports, not a version supplied by the input receipt.
+LEGACY_APP_VERSION_PROFILE = {
+    "home": (2026102214, "0.9.10"),
+    "root": (2026102301, "0.5.9"),
+}
 WALLPAPER_RESOURCE_PROOF_FILENAME = "meomeoplayer-wallpaper-resources.json"
 SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
 SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
@@ -357,6 +375,100 @@ def recorded_guest_path(value: Any, field: str, expected_basename: str) -> str:
     return raw
 
 
+def _android_component_name(package: str, raw_name: Any, label: str) -> str:
+    """Resolve an Android manifest component name to its binary name."""
+    name = required_string(raw_name, f"{label}.android:name")
+    if name.startswith("."):
+        return package + name
+    if "." not in name:
+        return package + "." + name
+    return name
+
+
+def canonical_app_contracts() -> dict[str, dict[str, Any]]:
+    """Read the package/version/launcher contract from this source checkout.
+
+    APK receipts are build evidence, not an authority for their own expected
+    version.  The packager therefore derives the current identity from the
+    checked-in manifests and binds the receipt's source-contract hashes to the
+    same files.  The manifest paths are deliberately resolved from this
+    script's repository root so a relocated guest export cannot redirect the
+    expected contract.
+    """
+    repository_root = Path(__file__).resolve().parents[1]
+    android_namespace = "{http://schemas.android.com/apk/res/android}"
+    contracts: dict[str, dict[str, Any]] = {}
+    for role, relative_path in CANONICAL_APP_MANIFESTS.items():
+        manifest = repository_root / relative_path
+        regular_file(manifest, f"canonical {role} app manifest")
+        try:
+            document = ET.parse(manifest)
+        except (ET.ParseError, OSError) as exc:
+            fail(f"canonical {role} app manifest cannot be parsed: {manifest}: {exc}")
+        root = document.getroot()
+        package = root.attrib.get("package", "")
+        expected_package = CANONICAL_APP_PACKAGES[role]
+        if package != expected_package:
+            fail(
+                f"canonical {role} app manifest package must be "
+                f"{expected_package!r}; got {package!r}"
+            )
+        version_code = root.attrib.get(f"{android_namespace}versionCode", "")
+        version_name = root.attrib.get(f"{android_namespace}versionName", "")
+        if not version_code.isdigit() or int(version_code) <= 0 or not version_name:
+            fail(
+                f"canonical {role} app manifest must declare a positive "
+                "versionCode and non-empty versionName"
+            )
+
+        launchers: set[str] = set()
+        for component in root.iter():
+            component_kind = component.tag.rsplit("}", 1)[-1]
+            if component_kind not in {"activity", "activity-alias"}:
+                continue
+            component_name = component.attrib.get(f"{android_namespace}name")
+            if component_name is None:
+                continue
+            for intent_filter in component:
+                if intent_filter.tag.rsplit("}", 1)[-1] != "intent-filter":
+                    continue
+                actions = {
+                    child.attrib.get(f"{android_namespace}name")
+                    for child in intent_filter
+                    if child.tag.rsplit("}", 1)[-1] == "action"
+                }
+                categories = {
+                    child.attrib.get(f"{android_namespace}name")
+                    for child in intent_filter
+                    if child.tag.rsplit("}", 1)[-1] == "category"
+                }
+                if (
+                    "android.intent.action.MAIN" in actions
+                    and "android.intent.category.LAUNCHER" in categories
+                ):
+                    launchers.add(
+                        _android_component_name(
+                            package,
+                            component_name,
+                            f"canonical {role} launcher",
+                        )
+                    )
+        if len(launchers) != 1:
+            fail(
+                f"canonical {role} app manifest must declare exactly one "
+                f"MAIN/LAUNCHER component; got {sorted(launchers)!r}"
+            )
+        contracts[role] = {
+            "package": package,
+            "version_code": int(version_code),
+            "version_name": version_name,
+            "activity": next(iter(launchers)),
+            "manifest_path": manifest,
+            "manifest_sha256": sha256_file(manifest),
+        }
+    return contracts
+
+
 def validate_app_resource_proof(
     path: Path,
     recorded_sha256: Any,
@@ -391,12 +503,8 @@ def validate_app_resource_proof(
     apps = value.get("apps")
     if not isinstance(apps, dict) or set(apps) != {"home", "root"}:
         fail(f"{label} must contain exactly Home and Root app records")
-    contracts = {
+    resource_contracts = {
         "home": {
-            "package": "dev.meomeoplayer.home",
-            "version_code": 2026102214,
-            "version_name": "0.9.10",
-            "activity": "dev.meomeoplayer.home.MainActivity",
             "resources": {
                 "drawable/meomeo_root",
                 "drawable/meomeo_settings",
@@ -423,10 +531,6 @@ def validate_app_resource_proof(
             },
         },
         "root": {
-            "package": "dev.meomeoplayer.root",
-            "version_code": 2026102301,
-            "version_name": "0.5.9",
-            "activity": "dev.meomeoplayer.root.MainActivity",
             "resources": {
                 "drawable/ic_root_foreground",
                 "drawable/phosphor_magnifying_glass_bold",
@@ -443,6 +547,77 @@ def validate_app_resource_proof(
             },
         },
     }
+    canonical = canonical_app_contracts()
+    contracts = {
+        role: {
+            **resource_contracts[role],
+            "package": canonical[role]["package"],
+            "version_code": canonical[role]["version_code"],
+            "version_name": canonical[role]["version_name"],
+            "activity": canonical[role]["activity"],
+        }
+        for role in ("home", "root")
+    }
+    legacy_contracts = {
+        role: {
+            **resource_contracts[role],
+            "package": canonical[role]["package"],
+            "version_code": LEGACY_APP_VERSION_PROFILE[role][0],
+            "version_name": LEGACY_APP_VERSION_PROFILE[role][1],
+            "activity": canonical[role]["activity"],
+        }
+        for role in ("home", "root")
+    }
+    if "source_contracts" not in value:
+        # The pre-source-manifest proof shape is accepted only for the exact
+        # reviewed legacy profile.  Its version is never read from the proof.
+        contracts = legacy_contracts
+    else:
+        source_contracts = value.get("source_contracts")
+        if not isinstance(source_contracts, dict) or set(source_contracts) != {"home", "root"}:
+            fail(f"{label} source_contracts must contain exactly Home and Root records")
+        expected_source_fields = {
+            "manifest_path",
+            "manifest_sha256",
+            "package",
+            "version_code",
+            "version_name",
+        }
+        for role, expected in canonical.items():
+            source = source_contracts[role]
+            if not isinstance(source, dict) or set(source) != expected_source_fields:
+                fail(f"{label} source_contracts.{role} has an invalid manifest contract")
+            recorded_guest_path(
+                source["manifest_path"],
+                f"{label} source_contracts.{role}.manifest_path",
+                "AndroidManifest.xml",
+            )
+            source_hash = required_hash(
+                source["manifest_sha256"],
+                f"{label} source_contracts.{role}.manifest_sha256",
+            )
+            if source_hash != expected["manifest_sha256"]:
+                fail(
+                    f"{label} source_contracts.{role} manifest SHA-256 does not "
+                    "match the canonical source manifest"
+                )
+            if (
+                source["package"] != expected["package"]
+                or source["version_code"] != expected["version_code"]
+                or source["version_name"] != expected["version_name"]
+            ):
+                fail(
+                    f"{label} source_contracts.{role} package/version does not "
+                    "match the canonical source manifest"
+                )
+        receipt_contract = value.get("contract")
+        if not isinstance(receipt_contract, dict):
+            fail(f"{label} has no compiled app contract record")
+        if (
+            receipt_contract.get("home_version_code") != contracts["home"]["version_code"]
+            or receipt_contract.get("root_version_code") != contracts["root"]["version_code"]
+        ):
+            fail(f"{label} contract versions do not match the canonical source manifests")
     for role, contract in contracts.items():
         record = apps[role]
         if not isinstance(record, dict):

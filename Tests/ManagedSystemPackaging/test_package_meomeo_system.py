@@ -480,6 +480,43 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             lines.append(line)
         self.guest_provenance.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    def use_current_app_resource_contract(self) -> None:
+        """Promote the synthetic proof to the current source-manifest profile."""
+        manifest_paths = {
+            "home": REPO / "GuestTools/MeoMeoHome/AndroidManifest.xml",
+            "root": REPO / (
+                "GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager/"
+                "AndroidManifest.xml"
+            ),
+        }
+        versions = {
+            "home": (2026102315, "0.9.14"),
+            "root": (2026102301, "0.5.9"),
+        }
+
+        def promote(value) -> None:
+            for role, manifest in manifest_paths.items():
+                version_code, version_name = versions[role]
+                value["apps"][role]["version_code"] = version_code
+                value["apps"][role]["version_name"] = version_name
+                value["contract"][f"{role}_version_code"] = version_code
+            value["source_contracts"] = {
+                role: {
+                    "manifest_path": str(manifest),
+                    "manifest_sha256": digest(manifest),
+                    "package": (
+                        "dev.meomeoplayer.home"
+                        if role == "home"
+                        else "dev.meomeoplayer.root"
+                    ),
+                    "version_code": versions[role][0],
+                    "version_name": versions[role][1],
+                }
+                for role, manifest in manifest_paths.items()
+            }
+
+        self.update_app_resource_proof(promote)
+
     def update_wallpaper_resource_proof(self, mutate) -> None:
         """Rewrite the wallpaper proof and keep its provenance hash in sync."""
         value = json.loads(self.wallpaper_resources.read_text(encoding="utf-8"))
@@ -1014,6 +1051,39 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         result = self.run_packager(output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package/version/activity does not match the export contract", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_accepts_current_home_0914_source_manifest_profile(self) -> None:
+        self.use_current_app_resource_contract()
+        output = self.root / "current-home-0914"
+        result = self.run_packager(output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_current_profile_with_wrong_home_version(self) -> None:
+        self.use_current_app_resource_contract()
+
+        def downgrade_home_only(value) -> None:
+            value["apps"]["home"]["version_code"] = 2026102314
+            value["apps"]["home"]["version_name"] = "0.9.13"
+
+        self.update_app_resource_proof(downgrade_home_only)
+        output = self.root / "wrong-current-home-version"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package/version/activity does not match the export contract", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_current_profile_with_tampered_home_manifest_hash(self) -> None:
+        self.use_current_app_resource_contract()
+
+        def tamper_home_manifest_hash(value) -> None:
+            value["source_contracts"]["home"]["manifest_sha256"] = "f" * 64
+
+        self.update_app_resource_proof(tamper_home_manifest_hash)
+        output = self.root / "tampered-current-home-manifest"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("manifest SHA-256 does not match", result.stderr)
         self.assertFalse(output.exists())
 
     def test_rejects_safety_center_receipt_when_resource_hash_is_tampered(self) -> None:
