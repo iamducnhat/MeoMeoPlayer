@@ -18,7 +18,8 @@ fi
 RUNTIME_ROOT="$ROOT/RuntimeBridge"
 PYTHON_ROOT="$RUNTIME_ROOT/python"
 BOOTSTRAP_PYTHON="$RUNTIME_ROOT/.runtime-venv/bin/python"
-RUNTIME_REQUIREMENTS="$PYTHON_ROOT/runtime-requirements.txt"
+RUNTIME_REQUIREMENTS="$RUNTIME_ROOT/runtime-requirements.txt"
+RUNTIME_REQUIREMENTS_PROVENANCE="$PYTHON_ROOT/runtime-requirements.txt"
 PYTHON_VERSION="${ORBIT_PYTHON_VERSION:-3.13}"
 
 if [[ ! -f "$RUNTIME_REQUIREMENTS" ]]; then
@@ -100,6 +101,10 @@ replace_relative_link() {
 # copying RuntimeBridge/python to another directory preserves execution.
 replace_relative_link "$STABLE_DIST_LINK" "$DIST_NAME"
 replace_relative_link "$STABLE_BIN_LINK" "$DIST_NAME/bin"
+
+# Keep the tracked source of the dependency contract beside RuntimeBridge and
+# copy it into the ignored runtime tree as provenance for the generated bundle.
+cp "$RUNTIME_REQUIREMENTS" "$RUNTIME_REQUIREMENTS_PROVENANCE"
 
 PYTHON="$PYTHON_ROOT/bin/python$PYTHON_VERSION"
 if [[ ! -x "$PYTHON" ]]; then
@@ -217,6 +222,7 @@ app bundle.
 - grpcio: $GRPC_VERSION_FULL
 - protobuf: $PROTOBUF_VERSION_FULL
 - Runtime interpreter: bin/python$PYTHON_VERSION
+- Pinned runtime requirements: ../runtime-requirements.txt (copied here for provenance)
 - Distribution source: https://github.com/astral-sh/python-build-standalone
 - Runtime license: licenses/python-build-standalone-LICENSE.txt
 - Python license: cpython-*/lib/python*/LICENSE.txt

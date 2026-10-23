@@ -1402,3 +1402,49 @@ resource checks do not substitute for those runtime observations.
   also remain unaccepted.
 - Detail: [GPU model profiles](GPUModelProfiles.md) and
   [native candidate](../NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.md).
+
+
+## Authorized storage recovery and GPU0041 follow-up — 23 October 2026
+
+The user's explicit QA-data cleanup authorization supersedes the earlier
+pending-approval storage blocker. Removed only 58 writable userdata/cache
+qcow2 files in 32 old QA fixtures, reclaimed 36.27 GiB, and rehashed all 1,805
+inventoried log/result/screenshot/configuration files unchanged. Canonical
+D53, current F and direct-GPU data, raw seeds, keys, backups and packages were
+preserved. Receipt: local `qa/authorized-cleanup-20261023/cleanup-receipt.json`.
+
+Final GPU0041 Ultra now passed 120 seconds with `Adreno (TM) 850` / `Qualcomm`,
+zero GL errors and clean exit. Empty-vendor Custom passed 30 seconds and kept
+the real ANGLE/Apple vendor. Both comparisons preserved all 51 extensions,
+eleven measured limits and EGL configuration. Those gates are no longer
+pending. Native IOSurface/GUI integration and long-session stability remain
+separate gates. See GPUModelProfiles.md for the exact runs and current clone
+binding guard; no software renderer or canonical rollout was used.
+
+
+Host025's independent fresh guest subsequently reached Running through normal
+prepare, retaining the distribution guard. ADB UID 0, Store/GMS/Root package
+availability and the selected Custom GLES strings were observed in one boot.
+The in-guest workload completed the probe's capped 120-second duration with
+zero GL errors and a passing comparison. Native Metal receive/present counters
+remain zero while macOS reports the player occluded. Therefore live display,
+control placement and long-session acceptance remain pending, not failed GPU
+producer conclusions and not a reason to select software rendering.
+
+
+Separate native IOSurface requests subsequently captured both splash and
+active-workload frames at 1920 × 1080. This clears the producer/IPC diagnostic
+gate only. Native Metal presentation and live control placement remain open.
+The first QA session's later stop was the 900-second gRPC idle watchdog, not
+an observed exit-status 11. Host025 was missing its packaged Python runtime,
+so its RuntimeBridge and periodic keepalive never started. Packaging and
+installation must reject that incomplete artifact; repair is in progress.
+
+
+Host026 fixes the missing packaged runtime and is installed. Build and install
+now share a standalone-Python/dependency validator; four focused tests passed,
+and an actual Host025 install attempt was rejected without changing the
+installed app. The independent QA boot now has a RuntimeBridge process,
+nonzero IOSurface frame receipt and successful keepalives. Its twenty-minute
+watchdog observation is in progress. Occluded-window presentation and live
+control placement remain unaccepted.

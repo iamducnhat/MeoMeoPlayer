@@ -1,0 +1,5 @@
+# Runtime-only dependencies for the bundled RuntimeBridge interpreter.
+# grpcio-tools stays in RuntimeBridge/.runtime-venv for stub generation and
+# is deliberately excluded from this relocatable runtime tree.
+grpcio==1.76.0
+protobuf==6.33.6

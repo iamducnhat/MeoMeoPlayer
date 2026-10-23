@@ -13,16 +13,19 @@ python3 "$ROOT/Scripts/check-macos-ui-policy.py"
 
 CONFIGURATION="release"
 CLEAN=0
+DIAGNOSTIC_INCOMPLETE_RUNTIME=0
 
 usage() {
     cat <<'EOF'
-Usage: Scripts/build-app.sh [--debug] [--clean]
+Usage: Scripts/build-app.sh [--debug] [--clean] [--diagnostic-incomplete-runtime]
 
 Build MeoMeoPlayer and package it in ~/Library/Developer/MeoMeoPlayer/AppBuild.
 Set ORBIT_BUILD_DIR to choose another local output directory.
 
   --debug  Build the debug SwiftPM configuration.
   --clean  Run SwiftPM package clean before building.
+  --diagnostic-incomplete-runtime  Keep an incomplete RuntimeBridge only as a
+                                   marked diagnostic artifact; never install it.
 EOF
 }
 
@@ -34,6 +37,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --clean)
             CLEAN=1
+            shift
+            ;;
+        --diagnostic-incomplete-runtime)
+            DIAGNOSTIC_INCOMPLETE_RUNTIME=1
             shift
             ;;
         -h|--help)
@@ -107,6 +114,40 @@ RUNTIME_PYTHON_SOURCE="$RUNTIME_SOURCE/python"
 RUNTIME_BUNDLE="$APP/Contents/Resources/RuntimeBridge"
 RUNTIME_VENV_BUNDLE="$RUNTIME_BUNDLE/.runtime-venv"
 RUNTIME_PYTHON_BUNDLE="$RUNTIME_BUNDLE/python"
+RUNTIME_VALIDATOR="$ROOT/Scripts/validate-runtime-bridge.py"
+RUNTIME_VALIDATOR_AVAILABLE=false
+RUNTIME_VALIDATION_STATUS="not_present"
+RUNTIME_VALIDATION_RECEIPT=""
+RUNTIME_INSTALLABLE_JSON=false
+
+if [[ -f "$RUNTIME_SOURCE/runtime_bridge.py" ]]; then
+    if [[ ! -f "$RUNTIME_VALIDATOR" ]]; then
+        if (( DIAGNOSTIC_INCOMPLETE_RUNTIME )); then
+            echo "[MeoMeoPlayer] RuntimeBridge validator is missing; keeping a diagnostic-incomplete artifact" >&2
+            RUNTIME_VALIDATION_STATUS="diagnostic_incomplete"
+        else
+            echo "build-app.sh: RuntimeBridge source exists but its validator is missing: $RUNTIME_VALIDATOR" >&2
+            exit 1
+        fi
+    else
+        RUNTIME_VALIDATOR_AVAILABLE=true
+        preflight_report="$(mktemp -t meomeo-runtime-bridge-preflight)"
+        if python3 "$RUNTIME_VALIDATOR" --source "$RUNTIME_SOURCE" --json-out "$preflight_report" >/dev/null; then
+            RUNTIME_VALIDATION_STATUS="passed"
+            echo "[MeoMeoPlayer] RuntimeBridge source validation passed"
+        elif (( DIAGNOSTIC_INCOMPLETE_RUNTIME )); then
+            RUNTIME_VALIDATION_STATUS="diagnostic_incomplete"
+            echo "[MeoMeoPlayer] RuntimeBridge source validation is incomplete; diagnostic mode was explicitly requested" >&2
+            cat "$preflight_report" >&2
+        else
+            echo "build-app.sh: RuntimeBridge source exists but has no usable self-contained Python/dependencies" >&2
+            cat "$preflight_report" >&2
+            /bin/rm -f "$preflight_report"
+            exit 1
+        fi
+        /bin/rm -f "$preflight_report"
+    fi
+fi
 
 # A dangling runtime alias survives ditto but breaks recursive metadata cleanup
 # and signing later. Report its source path before starting app assembly.
@@ -290,9 +331,9 @@ if [[ "$RUNTIME_BRIDGE_BUNDLED" == true ]]; then
 #!/bin/sh
 set -eu
 
-# This launcher is generated into the app bundle. It prefers the relocatable
-# standalone interpreter, then keeps explicit and development fallbacks for
-# local diagnostics.
+# This launcher is generated into the app bundle. Instance apps must use the
+# relocatable standalone interpreter; a host Python fallback would make an
+# incomplete signed app look usable until the first gRPC import.
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PYTHON=""
 USE_STANDALONE=0
@@ -302,14 +343,12 @@ if [ -x "$HERE/python/bin/python3.13" ]; then
     USE_STANDALONE=1
 elif [ -n "${ORBIT_RUNTIME_PYTHON:-}" ] && [ -x "${ORBIT_RUNTIME_PYTHON}" ]; then
     PYTHON="$ORBIT_RUNTIME_PYTHON"
-elif [ -x "$HERE/.runtime-venv/bin/python" ]; then
+elif [ -x "$HERE/.runtime-venv/bin/python" ] && [ "${ORBIT_RUNTIME_DIAGNOSTIC_INCOMPLETE:-0}" = "1" ]; then
     PYTHON="$HERE/.runtime-venv/bin/python"
-elif command -v python3 >/dev/null 2>&1; then
-    PYTHON=$(command -v python3)
 fi
 
 if [ -z "$PYTHON" ]; then
-    echo "MeoMeoPlayer RuntimeBridge: no Python interpreter is available" >&2
+    echo "MeoMeoPlayer RuntimeBridge: no bundled Python interpreter is available" >&2
     exit 127
 fi
 
@@ -336,6 +375,40 @@ exec "$PYTHON" -B "$HERE/runtime_bridge.py" "$@"
 EOF
     chmod 0755 "$RUNTIME_BUNDLE/run-runtime-bridge.sh"
     RUNTIME_BRIDGE_LAUNCHER="Contents/Resources/RuntimeBridge/run-runtime-bridge.sh"
+fi
+
+if [[ "$RUNTIME_BRIDGE_BUNDLED" == true ]]; then
+    RUNTIME_VALIDATION_RECEIPT="$APP/Contents/Resources/RuntimeBridgeValidation.json"
+    if [[ "$RUNTIME_VALIDATOR_AVAILABLE" == true ]] && python3 "$RUNTIME_VALIDATOR" --app "$APP" --json-out "$RUNTIME_VALIDATION_RECEIPT" >/dev/null; then
+        RUNTIME_VALIDATION_STATUS="passed"
+        echo "[MeoMeoPlayer] packaged RuntimeBridge validation passed"
+    elif [[ "$RUNTIME_VALIDATOR_AVAILABLE" != true && "$DIAGNOSTIC_INCOMPLETE_RUNTIME" == 1 ]]; then
+        RUNTIME_VALIDATION_STATUS="diagnostic_incomplete"
+        cat > "$RUNTIME_VALIDATION_RECEIPT" <<EOF
+{
+  "schema": "meomeoplayer.runtime-bridge-validation.v1",
+  "status": "failed",
+  "installable": false,
+  "mode": "app",
+  "errors": ["RuntimeBridge validator is missing: $RUNTIME_VALIDATOR"]
+}
+EOF
+        echo "[MeoMeoPlayer] packaged RuntimeBridge validator is missing; diagnostic mode was explicitly requested" >&2
+        cat "$RUNTIME_VALIDATION_RECEIPT" >&2
+    elif (( DIAGNOSTIC_INCOMPLETE_RUNTIME )); then
+        RUNTIME_VALIDATION_STATUS="diagnostic_incomplete"
+        echo "[MeoMeoPlayer] packaged RuntimeBridge validation is incomplete; diagnostic mode was explicitly requested" >&2
+        cat "$RUNTIME_VALIDATION_RECEIPT" >&2
+    else
+        echo "build-app.sh: packaged RuntimeBridge failed its self-contained runtime/dependency validation" >&2
+        cat "$RUNTIME_VALIDATION_RECEIPT" >&2
+        /bin/rm -rf "$APP"
+        exit 1
+    fi
+fi
+
+if [[ "$RUNTIME_VALIDATION_STATUS" == "passed" ]]; then
+    RUNTIME_INSTALLABLE_JSON=true
 fi
 
 GIT_REVISION="unknown"
@@ -368,6 +441,10 @@ cat > "$APP/Contents/Resources/MeoMeoPlayerBuildInfo.json" <<EOF
   "runtime_python_framework_bundled": $RUNTIME_PYTHON_FRAMEWORK_BUNDLED,
   "runtime_python_host_executable": "$RUNTIME_PYTHON_HOST_EXECUTABLE",
   "runtime_python_framework_host_path": "$RUNTIME_PYTHON_FRAMEWORK_HOST_PATH",
+  "runtime_validation_schema": "meomeoplayer.runtime-bridge-validation.v1",
+  "runtime_validation_status": "$RUNTIME_VALIDATION_STATUS",
+  "runtime_installable": $RUNTIME_INSTALLABLE_JSON,
+  "runtime_validation_receipt": "${RUNTIME_VALIDATION_RECEIPT:+Contents/Resources/RuntimeBridgeValidation.json}",
   "android_images_included": false,
   "proprietary_mumu_assets_included": false,
   "signing_mode": "development_ad_hoc",

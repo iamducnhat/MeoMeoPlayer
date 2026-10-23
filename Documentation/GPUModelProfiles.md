@@ -1,6 +1,6 @@
 # GPU model profiles
 
-Status: host implementation built; final signed GPU0041 adapter linked with retained GL lineage; final default and Custom guest component validation passed, with Ultra/GUI integration still pending, 23 October 2026.
+Status: host implementation built; final signed GPU0041 adapter linked with retained GL lineage; final default, Custom, Ultra and empty-vendor guest component validation passed; GUI integration remains pending, 23 October 2026.
 
 The Device settings pane separates the GPU name reported to Android OpenGL ES
 apps from the graphics backend selected in Performance. Host GPU continues to
@@ -203,3 +203,104 @@ self-check cases exercised the comparator's acceptance and rejection paths;
 these fixtures are not Android/GPU observations. A passing comparison still
 needs separate engine/backend logs and a real Host GPU workload before runtime
 acceptance.
+
+
+## After authorized QA-data cleanup — 23 October 2026
+
+The user explicitly authorized deletion of old agent-created QA guest data,
+with logs and measurement results retained. Cleanup removed 58 writable
+userdata/cache qcow2 files from 32 old allowlisted QA fixtures. The measured
+free-space increase was 36.27 GiB (1.86 to 38.13 GiB). SHA-256 verification
+confirmed that all 1,805 inventoried log/result/screenshot/configuration files
+remained unchanged. Raw seed images, keys, source packages, backups, the
+canonical D53 instance, and the current F/direct-GPU fixtures were preserved.
+The local `qa/authorized-cleanup-20261023/cleanup-receipt.json` records scope,
+preflight handle/process checks, files removed and preserved evidence hashes.
+
+With the normal storage guard intact, final `ec156299` Ultra completed its
+120-second GLES workload and exited with status 0. Run
+`angle-metal-20261023-071738-cc7fde6f` reported `Adreno (TM) 850` / `Qualcomm`.
+Its comparison against final default passed: 51 extensions, eleven measured
+limits and EGL configuration stayed unchanged, with zero GL errors. Final
+Custom with an empty vendor completed 30 seconds and exited with status 0.
+Run `angle-metal-20261023-072023-db9066d1` reported
+`MeoMeo Custom GPU 2026` and retained `Google (Google Inc. (Apple))` as vendor;
+the same comparison passed. Both runs independently checked the loaded
+backend path and ANGLE Metal host log. These are component observations, not
+native IOSurface display or long-session product acceptance.
+
+A separate Host025 QA fixture now has its own UUID and signed Device app.
+`system-verify` accepted its full GPU0041 manifest. The first boot was correctly
+rejected because copied userdata lacked a verified distribution binding.
+No guest launched in that attempt. That guard is retained; the fixture must be
+prepared through a valid binding-preserving clone or a fresh QA guest before
+native display/input acceptance. The temporary F package/configuration swap
+was restored before any F guest start; only the Host025 host executable update
+remains in F. No canonical package was promoted.
+
+
+The new Host025 fixture was then reset using only its newly copied QA guest
+data; F's source userdata stayed intact. Normal prepare generated the new
+instance's applied configuration and distribution binding without bypassing
+the guard. Android reached Running with ADB UID 0 and the Play Store, Google
+Play services and Root Manager packages present in the same boot. The guest
+SurfaceFlinger and an in-guest GLES probe observed the requested Custom
+renderer/vendor. The probe completed 120,000 ms of measured workload plus
+1,000 ms warm-up (121,003 ms total), with zero GL errors and a passing
+extension/limit/EGL comparison. Its requested 180,000 ms was normalized to the
+probe's existing 120,000 ms bound; this is not a three-minute measurement.
+
+Native presentation remains unaccepted: all collected samples have
+`windowOcclusionVisible=false`, `received=0` and `presented=0`. Both AX Raise
+and a title-bar coordinate attempt did not establish an unoccluded window.
+The IOSurface producer implementation is present in the final DSO; its
+`submit` path requires a client request. Initialization plus an occluded host
+is insufficient evidence of either successful presentation or a producer
+failure. A visible/unoccluded run with nonzero dimensions, receive/submit/
+present counters and the first producer `published=1 gpu_copies=1` log is still
+required. A user visibility request is pending. No display fallback or
+visibility-policy bypass was introduced.
+
+
+### Producer diagnostic and missing packaged bridge
+
+The first static-scene one-shot snapshot timed out. After restarting only the
+independent QA guest, two separate authenticated IOSurface snapshot requests
+succeeded: first an application splash, then a frame from the active GLES
+workload, both 1920 × 1080. The steady workload completed 120,000 ms plus
+warm-up (121,011 ms total), with a passing comparison against the distinct
+final default run. The comparator correctly rejected an initial comparison
+against the same Custom model; that rejected invocation is retained as a
+receipt and is not a runtime GPU failure. The successful separate-lease
+snapshot establishes producer/IPC operation, not native Metal presentation,
+zero-copy performance or control-editor acceptance.
+
+At 00:44:30 UTC the first integrated QA session stopped following the engine's
+`Idled to long, shutting down` message. The host config uses a 900-second
+authenticated gRPC idle watchdog. This event is not recorded as an exit-status
+11 crash. Inspection found no RuntimeBridge process: Host025 contained its
+Python sources and bindings but omitted the interpreter and dependencies
+required by the instance resource contract. Therefore the normal 30-second
+status keepalive was absent. The build/install runtime completeness gate and
+a complete replacement package are being prepared; increasing the watchdog
+or bypassing visibility is not the fix.
+
+
+Host026 now includes the recovered standalone Python 3.13.16 runtime with
+grpc 1.76.0 and protobuf 6.33.6. The shared packaging validator probes that
+exact interpreter, generated bindings and controller service, checks module
+locations and internal symlinks, and is required by both build and install.
+Incomplete diagnostic artifacts are explicitly marked non-installable. Four
+focused packaging tests passed with the donor integration enabled. A real
+negative installation of Host025 was rejected before staging or swap, with
+the installed executable hash and inode unchanged.
+
+Host026 built, passed packaged-runtime validation and strict deep codesign,
+and was installed through the guarded script. Only the QA child's validated
+manager-resource path changed; its UUID, nonce, bundle identity, authored icon
+and guest data were retained. The subsequent normal boot launched the bundled
+Python RuntimeBridge. Native metrics then recorded nonzero IOSurface receipt
+at 1920 × 1080 and successful authenticated keepalives with zero keepalive
+failures. The macOS window is still reported occluded and has zero presented
+frames. A bounded twenty-minute lifecycle/keepalive observation is running;
+its final result and visible control-editor acceptance remain pending.
