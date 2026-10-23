@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.9 app-facing consent and Android-only reboot verified on the disposable 6e guest with Host031's corrected APK resources; primary rollout pending the GPU and integrated UI gates**.
+- Status: **Root 0.5.10 compact consent verified as a signed APK update on the disposable 4f8 guest; complete-image rebuild and primary rollout remain gated. Earlier Root 0.5.9 Android-only reboot evidence remains historical.**
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -1573,3 +1573,59 @@ while the footer remains fixed outside it. Pager content measures its full
 height rather than the short remaining viewport. Patch application and the
 strict export provenance checks passed; an AOSP rebuild and high-DPI rendered
 verification are still required. This source receipt is not runtime proof.
+
+
+### 24 October compact SystemUI and Root follow-up
+
+The final `4f8a4c33-12ca-495e-98f0-3498c462d1ae` image booted in a new
+UUID with fresh writable data and Host GPU0041. Home 0.9.14 and Root 0.5.9
+matched their signed resource proof. The root consent service was already
+foreground before Root Manager was opened. The disposable fixture is
+`QA/host034-4f8a-compactqs-20261024`; its external
+`compact-surface-runtime-summary.json` binds the retained captures and results.
+
+Actual 1600 × 900 / 640-DPI captures now show the expanded Quick Settings
+content scrolling within its bounded viewport, while the footer stays at
+y=660…900. At font scale 1.0 the final row and the complete 48dp edit target
+are reachable. At font scale 2.0 the layout uses one tile column; the edit
+button was reached and opened the real tile editor with normal blur intact.
+An actual Mac-window capture also shows this SystemUI content. This checks
+the recorded page and actions, not every tile, media state or notification.
+An initial expansion command was lost during configuration recreation: its
+XML was Home. That attempt remains recorded and is not a QS pass. The matrix
+runner is being changed to wait for the actual semantic surface rather than
+assuming a shell acknowledgement or fixed delay means it has opened.
+
+The same check found a separate Root 0.5.9 defect at 225 × 400dp / font
+scale 2.0: the fixed native title ellipsized, and a horizontal icon/name row
+left only about 57dp for caller text. Root 0.5.10 moves the full title into
+the bounded native scroll content and stacks the caller identity for narrow
+windows or large text. It also removes the obsolete external-title height
+reservation. The caller, explanation and native decision controls can all
+be reached without changing the configured density or font scale.
+
+The signed Root 0.5.10 update was exercised on the disposable 4f8 guest.
+At 225 × 400dp / font scale 2.0, all three complete decision controls appear
+inside the y=128…1568 scroll viewport. At 400 × 225dp / font scale 2.0,
+they appear inside y=128…868; each target is at least 192 physical pixels
+(48dp) high. Allow once returned UID 0 and matched the ordinary requesting
+app's own 32-byte canary in both configurations. Deny returned exit 125 and
+made no memory read. A separate untouched request timed out with exit 125,
+dismissed its dialog, and made no memory read. Tab navigation focused the
+native Deny button and Enter denied the request. The final daemon status
+contains zero persistent grants. These are bounded observations, not full
+screen-reader or keyboard accessibility certification.
+
+Play Store reached its real sign-in screen again after these Root checks,
+with the same guest boot ID. No account login, download, game launch or
+attestation verdict was tested in this fixture. RootProbe's portrait request
+was temporarily ignored only for the explicit landscape layout test; the
+original orientation policy, free rotation, 320 DPI and font scale 1.0 were
+restored. Portrait captures remain guest-only evidence under the current
+native orientation transport limitation. Primary userdata was not changed.
+
+A new complete-image build now includes Root 0.5.10. Until its export and
+fresh-boot checks finish, the preceding Root acceptance describes an APK
+update on the 4f8 image. The build helper now derives its default version
+from the canonical manifest, preserving explicit CLI/environment overrides;
+normal resource validation still rejects a stale packaged app.

@@ -228,7 +228,6 @@ public final class ConsentActivity extends Activity {
         displayedRequestId = pending.requestId;
         scheduleStaleRequestCheck(pending.requestId, STALE_CHECK_DELAY_MS);
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("Root access request")
                 .setView(buildConsentContent(pending, caller))
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
                     @Override
@@ -278,17 +277,17 @@ public final class ConsentActivity extends Activity {
             int width = Math.min(maxWidth, availableWidth - sideMargin * 2);
             int availableHeight = metrics.getBounds().height() - insets.top - insets.bottom;
             boolean shortWindow = availableHeight < dp(560);
-            // Leave room for the native AlertDialog title and its window
-            // insets. The custom scroll view then grows naturally below this
-            // bound and scrolls the full caller identity/actions at any font
-            // scale instead of clipping them.
-            int contentHeight = Math.max(dp(1), availableHeight - dp(96));
+            // The title now lives inside the custom scroll view, so the old
+            // external-title reservation would leave a large blank tail in
+            // short portrait windows. Reserve only the dialog edge inset;
+            // the scroll view owns the complete title/caller/action surface.
+            int contentHeight = Math.max(dp(1), availableHeight - dp(16));
             if (consentScroll != null) consentScroll.setMaxHeight(contentHeight);
             if (width > 0) {
                 if (shortWindow) {
                     // Keep a small edge margin while respecting a genuinely
-                    // short logical viewport (for example 400x225dp at
-                    // landscape DPI 640/font scale 2).
+                    // short logical viewport (for example 225x400dp at
+                    // portrait DPI 640/font scale 2).
                     int height = availableHeight - dp(16);
                     if (height > 0) {
                         window.setLayout(width, height);
@@ -345,8 +344,28 @@ public final class ConsentActivity extends Activity {
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Keep the title in the same bounded scroll surface as the caller,
+        // explanation, and decisions.  The platform AlertDialog title panel
+        // is a sibling of the custom ScrollView and can ellipsize a long
+        // title at large font scales before the user can scroll to it.
+        TextView title = text("Root access request", 20,
+                color(android.R.attr.textColorPrimary, Color.WHITE));
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setSingleLine(false);
+        title.setMaxLines(Integer.MAX_VALUE);
+        title.setEllipsize(null);
+        title.setHorizontallyScrolling(false);
+        title.setContentDescription("Root access request");
+        title.setAccessibilityHeading(true);
+        title.setPaddingRelative(0, dp(4), 0, dp(16));
+        content.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        boolean stackIdentity = shouldStackIdentity();
         LinearLayout identity = new LinearLayout(this);
-        identity.setGravity(Gravity.CENTER_VERTICAL);
+        identity.setOrientation(stackIdentity
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        identity.setGravity(stackIdentity ? Gravity.START : Gravity.CENTER_VERTICAL);
         identity.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if (caller.icon != null) {
             ImageView icon = new ImageView(this);
@@ -354,14 +373,22 @@ public final class ConsentActivity extends Activity {
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             icon.setContentDescription("Icon for " + caller.label);
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(56), dp(56));
-            iconParams.setMarginEnd(dp(16));
+            if (stackIdentity) {
+                iconParams.gravity = Gravity.CENTER_HORIZONTAL;
+                iconParams.bottomMargin = dp(12);
+            } else {
+                iconParams.setMarginEnd(dp(16));
+            }
             identity.addView(icon, iconParams);
         }
 
         LinearLayout callerCopy = new LinearLayout(this);
         callerCopy.setOrientation(LinearLayout.VERTICAL);
-        callerCopy.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        callerCopy.setLayoutParams(stackIdentity
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView callerName = text(caller.label, 20, color(android.R.attr.textColorPrimary,
                 Color.WHITE));
         callerName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -425,6 +452,27 @@ public final class ConsentActivity extends Activity {
             addInlineAction(actions, alwaysAllowButton);
         }
         return scroll;
+    }
+
+    /**
+     * A horizontal icon/text row becomes unreadable when accessibility text
+     * scaling or a narrow portrait window leaves less than a useful label
+     * width.  Keep the icon and caller copy in one accessible header, but
+     * stack them before measuring the text so the caller name and package can
+     * wrap across the full content width.
+     */
+    private boolean shouldStackIdentity() {
+        float fontScale = getResources().getConfiguration().fontScale;
+        WindowManager manager = getSystemService(WindowManager.class);
+        if (manager == null) return fontScale >= 1.7f;
+        WindowMetrics metrics = manager.getCurrentWindowMetrics();
+        int width = metrics.getBounds().width();
+        Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        width -= insets.left + insets.right;
+        float density = getResources().getDisplayMetrics().density;
+        float widthDp = density <= 0f ? width : width / density;
+        return fontScale >= 1.7f || widthDp < 420f;
     }
 
     private Button decisionButton(String label, int role,

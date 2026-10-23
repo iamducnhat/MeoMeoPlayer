@@ -15,8 +15,11 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
-root_version_code="${MEOMEO_ROOT_VERSION_CODE:-2026102301}"
-root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-0.5.9}"
+# Keep explicit CLI/environment overrides authoritative.  When neither
+# override is supplied, the source manifest below is the single version
+# authority used by this build script.
+root_version_code="${MEOMEO_ROOT_VERSION_CODE:-}"
+root_version_name="${MEOMEOPLAYER_ROOT_VERSION_NAME:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -66,12 +69,37 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+manifest_path="$source_dir/AndroidManifest.xml"
+[[ -f "$manifest_path" ]] || {
+    echo "Root manager manifest is missing: $manifest_path" >&2
+    exit 2
+}
+if [[ -z "$root_version_code" || -z "$root_version_name" ]]; then
+    # The manifest is source-controlled input. Flattening its XML attributes
+    # lets this small native build script read the canonical version without
+    # adding Python/Gradle as a host dependency.
+    manifest_xml="$(tr '\n' ' ' < "$manifest_path")" || {
+        echo "Could not read the Root manager manifest: $manifest_path" >&2
+        exit 2
+    }
+    version_code_matches="$(printf '%s\n' "$manifest_xml" | grep -o 'android:versionCode="[^"]*"' | wc -l | tr -d '[:space:]')"
+    version_name_matches="$(printf '%s\n' "$manifest_xml" | grep -o 'android:versionName="[^"]*"' | wc -l | tr -d '[:space:]')"
+    [[ "$version_code_matches" == 1 && "$version_name_matches" == 1 ]] || {
+        echo "Root manager manifest must declare exactly one versionCode and versionName: $manifest_path" >&2
+        exit 2
+    }
+    manifest_version_code="$(printf '%s\n' "$manifest_xml" | sed -nE 's/.*android:versionCode="([^"]+)".*/\1/p')"
+    manifest_version_name="$(printf '%s\n' "$manifest_xml" | sed -nE 's/.*android:versionName="([^"]+)".*/\1/p')"
+    [[ -n "$root_version_code" ]] || root_version_code="$manifest_version_code"
+    [[ -n "$root_version_name" ]] || root_version_name="$manifest_version_name"
+fi
+
 [[ "$root_version_code" =~ ^[1-9][0-9]*$ ]] || {
     echo "The root manager version code must be a positive integer: $root_version_code" >&2
     exit 2
 }
-[[ -f "$source_dir/AndroidManifest.xml" ]] || {
-    echo "Root manager manifest is missing: $source_dir/AndroidManifest.xml" >&2
+[[ -n "$root_version_name" ]] || {
+    echo "The root manager version name must be non-empty" >&2
     exit 2
 }
 
@@ -117,7 +145,7 @@ if [[ -d "$source_dir/res" ]]; then
     resource_args=(-R "$work_dir/resources.zip")
 fi
 "$aapt2" link \
-    --manifest "$source_dir/AndroidManifest.xml" \
+    --manifest "$manifest_path" \
     --min-sdk-version 31 \
     --target-sdk-version 36 \
     --version-code "$root_version_code" \
