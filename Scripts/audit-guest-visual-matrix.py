@@ -111,13 +111,53 @@ def load_planner(root: Path) -> Any:
     return module
 
 
-def load_plan(root: Path, path: Path | None) -> dict[str, Any]:
+def load_plan(
+    root: Path,
+    path: Path | None,
+    runtime_binding_path: Path | None = None,
+) -> dict[str, Any]:
+    """Load a plan and, when requested, reopen its original runtime receipt.
+
+    A live runtime plan is never trusted as a standalone JSON export.  The
+    canonical planner must reread the source manifests and resource proof from
+    the explicit receipt, and the saved plan's release must match byte-for-
+    byte before ADB is contacted.
+    """
+
     planner = load_planner(root)
+    if runtime_binding_path is not None:
+        receipt_path = runtime_binding_path.expanduser().resolve(strict=True)
+        try:
+            canonical = planner.build_plan(root, runtime_binding_path=receipt_path)
+        except planner.MatrixPlanError as exc:
+            raise AuditError(f"runtime receipt cannot be reopened: {exc}") from exc
+        expected_hash = canonical.get("release", {}).get("runtime_binding_sha256")
+        observed_hash = sha256_file(receipt_path)
+        if expected_hash != observed_hash:
+            raise AuditError("runtime receipt hash changed while reopening the canonical release")
+        if path is None:
+            return canonical
+        plan = read_json(path.expanduser().resolve(strict=True))
+        try:
+            planner.validate_plan(plan)
+        except planner.MatrixPlanError as exc:
+            raise AuditError(f"saved plan is invalid: {exc}") from exc
+        saved_release = json.loads(json.dumps(plan.get("release"), sort_keys=True))
+        canonical_release = json.loads(json.dumps(canonical.get("release"), sort_keys=True))
+        if saved_release != canonical_release:
+            raise AuditError(
+                "saved runtime plan release differs from the canonical release rebuilt "
+                "from the explicit runtime receipt"
+            )
+        return plan
     if path is None:
         plan = planner.build_plan(root)
     else:
         plan = read_json(path.expanduser().resolve(strict=True))
-        planner.validate_plan(plan)
+        try:
+            planner.validate_plan(plan)
+        except planner.MatrixPlanError as exc:
+            raise AuditError(f"saved plan is invalid: {exc}") from exc
     return plan
 
 
@@ -457,19 +497,42 @@ def parse_version(dumpsys: str) -> tuple[str | None, int | None]:
 def package_snapshot(adb: ADB, package: str) -> dict[str, Any]:
     dump = adb.shell(("dumpsys", "package", package), check=False)
     path_result = adb.shell(("pm", "path", package), check=False)
-    apk_path = None
+    if dump.returncode != 0:
+        raise AuditError(
+            f"dumpsys package {package} returned {dump.returncode}; refusing an unverified package"
+        )
+    if path_result.returncode != 0:
+        raise AuditError(
+            f"pm path {package} returned {path_result.returncode}; refusing an unverified package"
+        )
+    apk_paths = []
     for line in path_result.stdout_text.splitlines():
-        if line.startswith("package:"):
-            apk_path = line.split(":", 1)[1].strip()
-            break
-    apk_sha = None
-    apk_bytes = None
-    if apk_path:
-        apk = adb.exec_out(("cat", apk_path), check=False)
-        if apk.returncode == 0 and apk.stdout:
-            apk_bytes = len(apk.stdout)
-            apk_sha = sha256_bytes(apk.stdout)
+        prefix, separator, value = line.partition(":")
+        if separator and prefix in {"package", "split"} and value.strip():
+            apk_paths.append(value.strip())
+    if not apk_paths:
+        raise AuditError(f"pm path {package} returned no APK path")
+    if len(apk_paths) != 1:
+        raise AuditError(
+            f"unsupported split APK layout for {package}: pm path returned {len(apk_paths)} paths"
+        )
+    apk_path = apk_paths[0]
+    package_match = re.search(r"(?m)^\s*Package\s+\[([^\]]+)\]", dump.stdout_text)
+    dumpsys_package_name = package_match.group(1).strip() if package_match else None
+    if dumpsys_package_name != package:
+        raise AuditError(
+            f"dumpsys package identity mismatch for {package}: observed {dumpsys_package_name!r}"
+        )
+    apk = adb.exec_out(("cat", apk_path), check=False)
+    if apk.returncode != 0 or not apk.stdout:
+        raise AuditError(
+            f"cannot read the single base APK for {package}: exec-out returned {apk.returncode}"
+        )
+    apk_bytes = len(apk.stdout)
+    apk_sha = sha256_bytes(apk.stdout)
     version_name, version_code = parse_version(dump.stdout_text)
+    if version_name is None or version_code is None:
+        raise AuditError(f"dumpsys package {package} has no parseable version identity")
     return {
         "package": package,
         "version_name": version_name,
@@ -480,24 +543,304 @@ def package_snapshot(adb: ADB, package: str) -> dict[str, Any]:
         "dumpsys_returncode": dump.returncode,
         "pm_path_returncode": path_result.returncode,
         "apk_readable": apk_sha is not None,
+        "pm_path_count": len(apk_paths),
+        "dumpsys_package_name": dumpsys_package_name,
+        "split_apk_supported": False,
     }
+
+
+def _is_sha256(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdefABCDEF" for character in value)
+    )
+
+
+def _session_distribution_identity(binding: SessionBinding) -> dict[str, Any]:
+    """Normalize the session producer's one canonical distribution record.
+
+    The current session schema calls the inventory fingerprint
+    ``distribution_identity.image_sha256``.  That field is explicitly
+    normalized to the runtime receipt's ``distribution_inventory_sha256``;
+    it is never treated as a raw ``system.img`` hash.  Top-level aliases and
+    alternate spellings are rejected so a stale or conflicting identity cannot
+    accidentally satisfy preflight.
+    """
+
+    record = binding.raw_session
+    forbidden_top_level = {
+        "system_image_sha256",
+        "systemImageSHA256",
+        "image_sha256",
+        "imageSHA256",
+        "distribution_inventory_sha256",
+    }
+    present = sorted(key for key in forbidden_top_level if key in record)
+    if present:
+        raise AuditError(
+            "session has ambiguous top-level distribution identity aliases: "
+            + ", ".join(present)
+        )
+    distribution = record.get("distribution_identity")
+    if not isinstance(distribution, Mapping):
+        raise AuditError("session has no distribution_identity object")
+    required = ("release_id", "manifest_sha256", "engine_sha256", "adb_sha256", "image_sha256", "package_root")
+    missing = [key for key in required if key not in distribution]
+    if missing:
+        raise AuditError("session distribution_identity is incomplete: " + ", ".join(missing))
+    forbidden_nested = {"system_image_sha256", "systemImageSHA256", "imageSHA256", "distribution_inventory_sha256"}
+    nested_aliases = sorted(key for key in forbidden_nested if key in distribution)
+    if nested_aliases:
+        raise AuditError(
+            "session distribution_identity has ambiguous aliases: " + ", ".join(nested_aliases)
+        )
+    for field in ("manifest_sha256", "engine_sha256", "adb_sha256", "image_sha256"):
+        if not _is_sha256(distribution.get(field)):
+            raise AuditError(f"session distribution_identity {field} is not a 256-bit digest")
+    for field in ("release_id", "package_root"):
+        if not isinstance(distribution.get(field), str) or not distribution[field].strip():
+            raise AuditError(f"session distribution_identity {field} is empty")
+    return {
+        "kind": "canonical_distribution_identity",
+        "release_id": distribution["release_id"],
+        "manifest_sha256": str(distribution["manifest_sha256"]).lower(),
+        "engine_sha256": str(distribution["engine_sha256"]).lower(),
+        "adb_sha256": str(distribution["adb_sha256"]).lower(),
+        "distribution_inventory_sha256": str(distribution["image_sha256"]).lower(),
+        "package_root": distribution["package_root"],
+    }
+
+
+def _recompute_session_distribution_inventory(
+    binding: SessionBinding,
+    distribution: Mapping[str, Any],
+) -> str:
+    """Recompute the Swift image-inventory digest from session metadata.
+
+    ``AndroidRuntimeDistributionBinding.imageInventorySHA256`` hashes the
+    ordered records under the session's image directory using path, kind,
+    size, lowercase content digest and optional target, separated by U+001F.
+    This is a metadata check; it does not reread multi-gigabyte image files.
+    """
+
+    package_root = file_url_path(distribution["package_root"])
+    manifest_path = package_root / "system.json"
+    image_directory_raw = binding.raw_session.get("imageDirectory")
+    image_directory = file_url_path(image_directory_raw)
+    try:
+        relative_image_directory = image_directory.relative_to(package_root).as_posix()
+    except ValueError as exc:
+        raise AuditError("session imageDirectory is outside distribution package_root") from exc
+    if not manifest_path.is_file():
+        raise AuditError(f"session distribution manifest is unavailable: {manifest_path}")
+    try:
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise AuditError(f"cannot read session distribution manifest: {exc}") from exc
+    if sha256_bytes(manifest_bytes).lower() != str(distribution["manifest_sha256"]).lower():
+        raise AuditError("session distribution manifest hash disagrees with distribution identity")
+    if not isinstance(manifest, Mapping) or not isinstance(manifest.get("files"), list):
+        raise AuditError("session distribution manifest has no files list")
+    prefix = relative_image_directory.rstrip("/") + "/"
+    records: list[str] = []
+    selected = []
+    for entry in manifest["files"]:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("path"), str):
+            raise AuditError("session distribution manifest contains an invalid file record")
+        if entry["path"] == relative_image_directory or entry["path"].startswith(prefix):
+            selected.append(entry)
+    for entry in sorted(selected, key=lambda item: str(item["path"])):
+        path = entry["path"]
+        kind = entry.get("kind")
+        size = entry.get("size")
+        digest = entry.get("sha256")
+        target = entry.get("target") or ""
+        if not isinstance(kind, str) or isinstance(size, bool) or not isinstance(size, (int, float)):
+            raise AuditError("session image inventory contains an invalid kind or size")
+        if not _is_sha256(digest):
+            raise AuditError("session image inventory contains an invalid SHA-256")
+        records.append("\x1f".join((path, kind, str(size), str(digest).lower(), str(target))))
+    return sha256_bytes("\n".join(records).encode("utf-8"))
+
+
+def preflight_runtime_binding(
+    plan: Mapping[str, Any],
+    binding: SessionBinding,
+    packages: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Verify the selected release and live package bytes before case 1.
+
+    This helper is deliberately read-only.  ``live_report`` invokes it after
+    identity/state/package snapshots and before resolving or configuring any
+    matrix case.  A mismatch raises ``AuditError``; callers must not restore or
+    mutate guest state for that pre-mutation failure.
+    """
+
+    release = plan.get("release")
+    if not isinstance(release, Mapping):
+        raise AuditError("plan has no release binding for runtime preflight")
+    binding_kind = release.get("binding_kind", "image_membership")
+    if binding_kind not in {"image_membership", "runtime_app_binding"}:
+        raise AuditError(f"unsupported release binding kind: {binding_kind!r}")
+    evidence: dict[str, Any] = {
+        "status": "pass",
+        "binding_kind": binding_kind,
+        "packages": {},
+    }
+    for key, package in (("home", REQUIRED_PACKAGES[0]), ("root", REQUIRED_PACKAGES[1])):
+        expected = release.get(key)
+        observed = packages.get(package)
+        if not isinstance(expected, Mapping):
+            raise AuditError(f"release has no expected {key} package identity")
+        if not isinstance(observed, Mapping):
+            raise AuditError(f"preflight did not capture {package} package identity")
+        checks = {
+            "package": observed.get("package") == expected.get("package") == package,
+            "version_name": observed.get("version_name") == expected.get("version_name"),
+            "version_code": observed.get("version_code") == expected.get("version_code"),
+            "dumpsys_returncode": observed.get("dumpsys_returncode") == 0,
+            "pm_path_returncode": observed.get("pm_path_returncode") == 0,
+            "dumpsys_package_name": observed.get("dumpsys_package_name") == package,
+            "pm_path_count": observed.get("pm_path_count") == 1,
+            "split_apk_supported": observed.get("split_apk_supported") is False,
+            "apk_sha256": (
+                _is_sha256(observed.get("apk_sha256"))
+                and str(observed.get("apk_sha256")).lower() == str(expected.get("apk_sha256", "")).lower()
+            ),
+            "apk_readable": observed.get("apk_readable") is True,
+        }
+        evidence["packages"][key] = {
+            "expected": {
+                "package": expected.get("package"),
+                "version_name": expected.get("version_name"),
+                "version_code": expected.get("version_code"),
+                "apk_sha256": expected.get("apk_sha256"),
+            },
+            "observed": {
+                "package": observed.get("package"),
+                "version_name": observed.get("version_name"),
+                "version_code": observed.get("version_code"),
+                "apk_sha256": observed.get("apk_sha256"),
+                "apk_readable": observed.get("apk_readable"),
+                "dumpsys_returncode": observed.get("dumpsys_returncode"),
+                "pm_path_returncode": observed.get("pm_path_returncode"),
+                "dumpsys_package_name": observed.get("dumpsys_package_name"),
+                "pm_path_count": observed.get("pm_path_count"),
+                "split_apk_supported": observed.get("split_apk_supported"),
+            },
+            "checks": checks,
+        }
+        failed = [name for name, passed in checks.items() if not passed]
+        if failed:
+            raise AuditError(
+                f"runtime package preflight mismatch for {package}: {', '.join(failed)}; "
+                "refusing the first case before any guest mutation"
+            )
+
+    if binding_kind == "runtime_app_binding":
+        expected_session = release.get("session_binding")
+        if not isinstance(expected_session, Mapping):
+            raise AuditError("runtime release has no session_binding for preflight")
+        expected_distribution = release.get("distribution_identity")
+        if not isinstance(expected_distribution, Mapping):
+            raise AuditError("runtime release has no distribution_identity for preflight")
+        observed_distribution = _session_distribution_identity(binding)
+        recomputed_inventory = _recompute_session_distribution_inventory(
+            binding,
+            observed_distribution,
+        )
+        observed_package_root = str(observed_distribution["package_root"]).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        expected_package_root = str(expected_distribution.get("package_root", "")).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        observed_session = {
+            "deviceID": binding.identity.get("deviceID"),
+            "epoch": binding.identity.get("epoch"),
+            "distribution_identity": observed_distribution,
+        }
+        session_checks = {
+            "deviceID": observed_session["deviceID"] == expected_session.get("deviceID"),
+            "epoch": observed_session["epoch"] == expected_session.get("epoch"),
+            "release_id": observed_distribution["release_id"] == expected_distribution.get("release_id") == release.get("release_id"),
+            "manifest_sha256": observed_distribution["manifest_sha256"] == str(expected_distribution.get("manifest_sha256", "")).lower(),
+            "engine_sha256": observed_distribution["engine_sha256"] == str(expected_distribution.get("engine_sha256", "")).lower(),
+            "adb_sha256": observed_distribution["adb_sha256"] == str(expected_distribution.get("adb_sha256", "")).lower(),
+            "distribution_inventory_sha256": (
+                observed_distribution["distribution_inventory_sha256"] == str(expected_session.get("distribution_inventory_sha256", "")).lower()
+                and observed_distribution["distribution_inventory_sha256"] == str(expected_distribution.get("distribution_inventory_sha256", "")).lower()
+                and recomputed_inventory == observed_distribution["distribution_inventory_sha256"]
+            ),
+            "package_root": observed_package_root == expected_package_root,
+        }
+        evidence["session"] = {
+            "expected": {
+                "deviceID": expected_session.get("deviceID"),
+                "epoch": expected_session.get("epoch"),
+                "distribution_identity": expected_distribution,
+            },
+            "observed": observed_session,
+            "recomputed_distribution_inventory_sha256": recomputed_inventory,
+            "checks": session_checks,
+        }
+        failed = [name for name, passed in session_checks.items() if not passed]
+        if failed:
+            raise AuditError(
+                "runtime session binding mismatch: "
+                f"{', '.join(failed)}; refusing the first case before any guest mutation"
+            )
+    return evidence
 
 
 def host_config(binding: SessionBinding, plan: Mapping[str, Any]) -> dict[str, Any]:
     release = plan.get("release") if isinstance(plan.get("release"), Mapping) else {}
-    return {
+    config = {
         "platform": platform.system(),
         "platform_release": platform.release(),
         "machine": platform.machine(),
         "python": platform.python_version(),
         "session": binding.public_identity,
         "plan_schema": plan.get("schema"),
-        "image_membership": {
+    }
+    if release.get("binding_kind", "image_membership") == "runtime_app_binding":
+        config["runtime_app_binding"] = {
+            "release_id": release.get("release_id"),
+            "release_label": release.get("release_label"),
+            "binding_schema": release.get("binding_schema"),
+            "runtime_binding_file": release.get("runtime_binding_file"),
+            "runtime_binding_sha256": release.get("runtime_binding_sha256"),
+            "distribution_identity": release.get("distribution_identity"),
+            "distribution_manifest": release.get("distribution_manifest"),
+            "raw_system_image": release.get("raw_system_image"),
+            "session_binding": release.get("session_binding"),
+            "source_contracts": release.get("source_contracts"),
+            "apps": {
+                key: {
+                    field: value
+                    for field, value in app.items()
+                    if field in {
+                        "package",
+                        "version_name",
+                        "version_code",
+                        "apk_sha256",
+                        "resource_proof_path",
+                        "resource_proof_file",
+                        "resource_proof_sha256",
+                        "signer_cert_sha256",
+                        "signer_source",
+                        "source_manifest_sha256",
+                    }
+                }
+                for key in ("home", "root")
+                if isinstance(app := release.get(key), Mapping)
+            },
+        }
+    else:
+        config["image_membership"] = {
             "release_label": release.get("release_label"),
             "source_image_sha256": release.get("source_image_sha256"),
             "membership_file": release.get("membership_file"),
-        },
-    }
+        }
+    return config
 
 
 def png_dimensions(data: bytes) -> tuple[int, int]:
@@ -1991,10 +2334,15 @@ def run_case(
         "started_at": utc_now(),
         "case_directory": str(case_dir),
         "mutations": [],
+        "mutation_started": False,
         "surfaces": [],
     }
     try:
         assert_guest_fence(adb, identity_before)
+        # This is the mutation boundary.  A fence failure above is a
+        # read-only preflight failure and must not trigger restore_state,
+        # because restore_state itself writes wm/settings values.
+        result["mutation_started"] = True
         result["mutations"] = configure_case(adb, case)
         time.sleep(max(0.0, settle_seconds))
         state_after_mutation = capture_state(adb)
@@ -2057,17 +2405,24 @@ def run_case(
         result["status"] = "incomplete"
         result["error"] = str(exc)
     finally:
-        try:
-            result["restore"] = restore_state(adb, baseline_state)
-        except (AuditError, OSError) as exc:
+        if result["mutation_started"]:
+            try:
+                result["restore"] = restore_state(adb, baseline_state)
+            except (AuditError, OSError) as exc:
+                result["restore"] = {
+                    "status": "incomplete",
+                    "exact_match": False,
+                    "error": str(exc),
+                }
+            if result.get("restore", {}).get("status") != "pass":
+                result["status"] = "incomplete"
+                result["abort_after_restore_failure"] = True
+        else:
             result["restore"] = {
-                "status": "incomplete",
-                "exact_match": False,
-                "error": str(exc),
+                "status": "not_run_pre_mutation_failure",
+                "exact_match": None,
+                "reason": "guest fence failed before any guest state mutation",
             }
-        if result.get("restore", {}).get("status") != "pass":
-            result["status"] = "incomplete"
-            result["abort_after_restore_failure"] = True
     result["ended_at"] = utc_now()
     return result
 
@@ -2155,16 +2510,29 @@ def live_report(
     adb = ADB(binding)
     baseline_state: dict[str, Any] | None = None
     baseline_identity: dict[str, Any] | None = None
+    mutations_started = False
     try:
         assert_session_fence(binding)
         baseline_identity = capture_guest_identity(adb)
         baseline_state = capture_state(adb)
+        package_records = {
+            package: package_snapshot(adb, package) for package in REQUIRED_PACKAGES
+        }
         report["preflight"] = {
             "session_fence": "pass",
             "guest_identity": baseline_identity,
             "state_before": baseline_state,
-            "packages": {package: package_snapshot(adb, package) for package in REQUIRED_PACKAGES},
+            "packages": package_records,
         }
+        # This is the last read-only gate before the first case.  In
+        # particular, a runtime_app_binding mismatch must not trigger the
+        # outer finally restore, because restore_state itself writes wm/settings
+        # values.  The exact evidence is retained only when all checks pass.
+        report["preflight"]["runtime_binding"] = preflight_runtime_binding(
+            plan,
+            binding,
+            package_records,
+        )
         root_activity = resolve_root_activity(adb)
         report["preflight"]["root_activity"] = root_activity
         for case in plan["cases"]:
@@ -2193,6 +2561,7 @@ def live_report(
                         baseline_state,
                         settle_seconds=settle_seconds,
                     )
+                    mutations_started = mutations_started or bool(result.get("mutation_started"))
                     if not result.get("abort_after_restore_failure"):
                         result["status"] = (
                             "partial_guest_only"
@@ -2208,16 +2577,19 @@ def live_report(
                     report["cases"].append(blocked_case_result(case, include_guest_only=False))
                 write_report(output_root / "audit-report.json", report)
                 continue
-            report["cases"].append(
-                run_case(
-                    adb,
-                    case,
-                    output_root,
-                    baseline_identity,
-                    baseline_state,
-                    settle_seconds=settle_seconds,
-                )
+            # run_case reports the mutation boundary after the guest fence has
+            # passed.  A fence failure remains read-only and must not make the
+            # outer finally write a restore state.
+            case_result = run_case(
+                adb,
+                case,
+                output_root,
+                baseline_identity,
+                baseline_state,
+                settle_seconds=settle_seconds,
             )
+            mutations_started = mutations_started or bool(case_result.get("mutation_started"))
+            report["cases"].append(case_result)
             write_report(output_root / "audit-report.json", report)
             if report["cases"][-1].get("abort_after_restore_failure"):
                 report["gates"]["required_cases"] = "incomplete"
@@ -2267,13 +2639,19 @@ def live_report(
                     }
                 )
     finally:
-        if baseline_state is not None:
+        if baseline_state is not None and mutations_started:
             try:
                 report["restore"] = restore_state(adb, baseline_state)
             except (AuditError, OSError) as exc:
                 report["restore"] = {"status": "incomplete", "exact_match": False, "error": str(exc)}
             if report.get("restore", {}).get("status") != "pass":
                 report["gates"]["required_cases"] = "incomplete"
+        elif baseline_state is not None:
+            report["restore"] = {
+                "status": "not_run_pre_mutation_failure",
+                "exact_match": None,
+                "reason": "preflight failed before any guest state mutation",
+            }
         report["ended_at"] = utc_now()
         report["counts"] = {
             "pass": sum(1 for item in report["cases"] if item.get("status") == "pass"),
@@ -2301,6 +2679,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--plan", type=Path, help="validated matrix JSON; default builds it offline")
+    parser.add_argument(
+        "--runtime-binding",
+        type=Path,
+        help="original runtime_app_binding receipt; required to reopen a live runtime release",
+    )
     parser.add_argument("--session", type=Path, help="explicit runtime session.json for --live")
     parser.add_argument("--output", type=Path, help="report directory in live mode or report JSON path offline")
     parser.add_argument("--live", action="store_true", help="enable guest/ADB execution")
@@ -2313,7 +2696,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--settle-seconds must be a finite non-negative number")
     root = args.root.expanduser().resolve(strict=True)
     try:
-        plan = load_plan(root, args.plan)
+        plan = load_plan(root, args.plan, args.runtime_binding)
     except AuditError as exc:
         print(f"audit-guest-visual-matrix: error: {exc}", file=sys.stderr)
         return 2
@@ -2333,6 +2716,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.allow_mutations:
         print("audit-guest-visual-matrix: --live requires --allow-mutations after plan review", file=sys.stderr)
+        return 2
+    if plan.get("release", {}).get("binding_kind") == "runtime_app_binding" and args.runtime_binding is None:
+        print(
+            "audit-guest-visual-matrix: --live requires --runtime-binding for a runtime_app_binding plan",
+            file=sys.stderr,
+        )
         return 2
     if args.session is None:
         print("audit-guest-visual-matrix: --live requires --session session.json", file=sys.stderr)

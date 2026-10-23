@@ -1,0 +1,83 @@
+# Guest visual validation
+
+The visual matrix checks one disposable Android session. It records the APKs
+actually installed in that session before changing display or theme settings.
+An offline plan, a successful build, and a rendered guest screenshot establish
+different things; the report keeps those results separate.
+
+## Choose a binding
+
+The historical b629 profile uses its immutable image-membership receipt. Keep
+that receipt unchanged when testing a newer build.
+
+For a current guest, use the `runtime_app_binding` profile. Its receipt binds:
+
+- the session's device UUID and epoch;
+- the managed distribution's release, manifest, engine, ADB and package root;
+- the ordered image-inventory fingerprint, computed with the native runtime's
+  algorithm;
+- a separate raw system-image artifact identity;
+- the canonical Home and Root manifests;
+- the installed base-APK hashes and verified resource/signing proof.
+
+The distribution-inventory fingerprint is not the raw `system.img` file hash.
+Installed APKs can also differ from the copies in the immutable image after a
+normal host refresh. A runtime binding describes that installed state; it does
+not become image-membership evidence.
+
+Create the receipt from read-only observations of the explicit private ADB
+session and its signed app-resource proof. The producer contract is defined in
+`Scripts/plan-guest-visual-matrix.py`. Home and Root must each have one base APK;
+this audit rejects split layouts. The signer identity comes from the verified
+resource proof bound to those exact APK bytes, rather than an independent
+runtime certificate inspection.
+
+## Plan and run
+
+Use paths for the disposable session and its evidence directory:
+
+```sh
+MEOMEO_QA_RECEIPT=/path/to/runtime-app-binding.json
+MEOMEO_QA_PLAN=/path/to/plan.json
+MEOMEO_QA_SESSION=/path/to/runtime/session.json
+MEOMEO_QA_OUTPUT=/path/to/visual-results
+
+python3 Scripts/plan-guest-visual-matrix.py \
+  --root "$PWD" \
+  --runtime-binding "$MEOMEO_QA_RECEIPT" \
+  --output "$MEOMEO_QA_PLAN"
+
+python3 Scripts/audit-guest-visual-matrix.py \
+  --root "$PWD" \
+  --plan "$MEOMEO_QA_PLAN" \
+  --runtime-binding "$MEOMEO_QA_RECEIPT" \
+  --session "$MEOMEO_QA_SESSION" \
+  --output "$MEOMEO_QA_OUTPUT" \
+  --live --allow-mutations
+```
+
+The live audit reopens the original receipt, source manifests and resource
+proof, rebuilds the canonical release, and compares it with the saved plan.
+It then checks the live session and installed APKs before the first case.
+A mismatch at this stage stops without writing guest settings. A fence failure
+before a case's configuration step also avoids restoration writes.
+
+Once a case starts changing settings, its cleanup restores the captured state.
+The runner records restoration failures. Do not treat a partial report as a
+successful restore or a completed visual review.
+
+## Review the result
+
+Inspect the captured images and hierarchies for clipping, overlap, readable
+labels, reachable final rows and controls, fixed-footer behavior, empty states,
+and keyboard focus. A bounded screenshot or geometry check does not establish
+complete accessibility acceptance.
+
+Portrait captures require `--include-guest-only-portrait`. They remain guest
+observations while the host transport lacks the required orientation metadata.
+Cases outside the declared logical-size envelope remain blocked, rather than
+being silently clamped or counted as passed.
+
+Guest captures do not prove native Metal presentation. Native host controls,
+window resizing, and presentation counters require their own actual-window
+checks under `macOS-27-UI-Guidelines.md`.
