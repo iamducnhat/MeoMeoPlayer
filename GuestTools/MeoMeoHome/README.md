@@ -47,10 +47,12 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.10, version code
-2026102214. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.14, version code
+2026102315. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
-reducing only icon content and control spacing: the app glyph is 40dp inside
+reducing only icon content and control spacing: the app glyph starts at 40dp
+inside the tile and shrinks only when the measured compact viewport and the
+native, scaled label metrics require it (with a 24dp visual floor). Inside
 the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
 is 56dp high with a 4dp bottom margin. Search remains a separate
 launchpad-style pill; it is never inserted as a sixth dock item. The pill's
@@ -64,24 +66,27 @@ the full application names.
 
 When the fixed composition cannot fit Search, one complete measured grid row,
 and the Home-only dock in the current logical viewport, HOME switches to one
-outer vertical ScrollView. That flow contains the Search slot, the full-height
-five-column GridView, and the dock slot in that order. The GridView's own
-vertical scrolling is disabled in this mode, so a gesture scrolls the whole
-Home surface and cannot leave a half-painted row behind a fixed control. The
-regular-height composition keeps its existing fixed controls and protected
-GridView viewport. The grid only reduces its column count when five native
-48dp targets cannot fit the actual inset-adjusted width. This is a layout
-adaptation for the available viewport, not a forced density or font-scale
-change. Production installation still requires the platform certificate
-belonging to the managed Android image; the local build script defaults to a
-developer signature when no platform key is supplied.
+outer vertical ScrollView. That flow contains the Search slot and the
+full-height five-column GridView; the dock is a fixed bottom slot above the
+guest's navigation inset. The GridView's own vertical scrolling is disabled in
+this mode, so a gesture scrolls the whole Home surface and cannot leave a
+half-painted row behind the fixed dock. The scroll content reserves the dock's
+height, keeping the final row reachable without overlap. The regular-height
+composition keeps its existing fixed controls and protected GridView viewport.
+The grid only reduces its column count when five native 48dp targets cannot fit
+the actual inset-adjusted width. This is a layout adaptation for the available
+viewport, not a forced density or font-scale change. Production installation
+still requires the platform certificate belonging to the managed Android image;
+the local build script defaults to a developer signature when no platform key
+is supplied.
 
 The compact flow uses measured, content-sized slots rather than a fixed search
 surface. Its minimum rhythm is a 48dp Search target with 4dp breathing room, a
-2dp grid edge around the measured tile row, a 56dp dock with a 4dp bottom
+2dp grid edge around the measured tile row, a 56dp fixed dock with a 4dp bottom
 margin, and 4dp content padding. This keeps the normal-font 400 x 225dp case
 within the viewport while larger native text metrics expand the same flow and
-make only the actual overflow scrollable.
+make only the actual overflow scrollable. The fixed dock stays usable while
+the Search and grid content scrolls underneath its reserved bottom area.
 
 The compact Home uses a native GridView subclass that keeps AbsListView's
 parent-interception request local. This lets the enclosing Home ScrollView use

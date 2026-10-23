@@ -149,6 +149,10 @@ public final class MainActivity extends Activity {
     private FrameLayout compactSearchSlot;
     private FrameLayout compactDockSlot;
     private boolean compactHomeScrollable;
+    // The compact launcher keeps a stable 48dp touch target while adapting
+    // only the visual glyph to the actual scroll viewport and native label
+    // metrics. -1 means that the first measured layout has not run yet.
+    private int adaptiveCompactIconDp = -1;
     private int lastCompactGridHeight = -1;
     private LinearLayout favoriteDock;
     private FrameLayout.LayoutParams favoriteDockLayout;
@@ -1061,6 +1065,7 @@ public final class MainActivity extends Activity {
         lastGridBottomPadding = -1;
         lastGridBottomMargin = -1;
         lastCompactGridHeight = -1;
+        adaptiveCompactIconDp = -1;
         systemBottomInset = 0;
         imeBottomInset = 0;
         compactHomeScrollable = compactHomeUsesScrollContent();
@@ -1244,19 +1249,45 @@ public final class MainActivity extends Activity {
             systemBottomInset = bottomInset;
             gridBaseTopPadding = dp(homeGridTopPaddingDp()) + wallpaperInsetTop;
             if (compactHomeScrollable) {
-                // The compact flow owns its vertical geometry. Insets belong
-                // to the outer scroll surface so Search, every grid row, and
-                // the dock remain in one coordinate system.
+                // Compact Home uses independent top Search, middle grid, and
+                // bottom dock regions. Keep each region in the same inset
+                // coordinate system instead of scaling any guest density.
+                int compactTopInset = Math.max(wallpaperInsetTop,
+                        dp(statusBarInsetEstimateDp()));
                 if (compactHomeScroll != null) {
                     // Android 16 edge-to-edge may report a zero top system-bar
                     // inset even while the status icons are painted over the
                     // guest. Keep a small native status-bar safe area in the
                     // compact flow; use the actual cutout/inset when it is
                     // larger rather than moving content under the clock.
-                    int compactTopInset = Math.max(wallpaperInsetTop,
-                            dp(statusBarInsetEstimateDp()));
-                    compactHomeScroll.setPadding(leftInset, compactTopInset,
-                            rightInset, bottomInset);
+                    compactHomeScroll.setPadding(leftInset, 0, rightInset, 0);
+                }
+                if (compactSearchSlot != null) {
+                    ViewGroup.LayoutParams rawSearchParams = compactSearchSlot.getLayoutParams();
+                    if (rawSearchParams instanceof FrameLayout.LayoutParams) {
+                        FrameLayout.LayoutParams searchParams =
+                                (FrameLayout.LayoutParams) rawSearchParams;
+                        searchParams.topMargin = compactTopInset;
+                        compactSearchSlot.setLayoutParams(searchParams);
+                    }
+                }
+                // The dock is fixed to the Home viewport in overflow mode.
+                // Reserve its safe-area position independently from the
+                // scrolled Search/grid content so a large font cannot clip
+                // the dock or move it below the guest window.
+                if (compactDockSlot != null) {
+                    ViewGroup.LayoutParams rawDockParams = compactDockSlot.getLayoutParams();
+                    if (rawDockParams instanceof FrameLayout.LayoutParams) {
+                        FrameLayout.LayoutParams dockParams =
+                                (FrameLayout.LayoutParams) rawDockParams;
+                        dockParams.bottomMargin = bottomInset;
+                        dockParams.height = dp(dockHeightDp() + compactHomeDockBottomMarginDp());
+                        compactDockSlot.setLayoutParams(dockParams);
+                    }
+                }
+                if (favoriteDockLayout != null && favoriteDock != null) {
+                    favoriteDockLayout.bottomMargin = dp(compactHomeDockBottomMarginDp());
+                    favoriteDock.setLayoutParams(favoriteDockLayout);
                 }
                 appsGrid.setPadding(dp(24), dp(compactHomeGridEdgePaddingTopDp()),
                         dp(24), dp(compactHomeGridEdgePaddingBottomDp()));
@@ -1290,6 +1321,7 @@ public final class MainActivity extends Activity {
         });
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             refreshAdaptiveColumns(root);
+            refreshCompactIconBudget();
             refreshCompactHomeGridHeight();
             refreshCompactHomeContentHeight();
             refreshDrawerChrome();
@@ -1300,27 +1332,23 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Builds the overflow Home as one native vertical scroll surface. A
-     * 400 x 225dp guest uses one measured flow for Search, the complete
-     * five-column cell rows, and the Home-only dock. Keeping the three
-     * controls in one flow makes each one reachable and prevents a GridView
-     * viewport from clipping a label halfway through a row.
+     * Builds the overflow Home as three independent native regions: a fixed
+     * Search slot below the status-bar safe area, a scrollable complete
+     * five-column grid, and a fixed Home-only dock above the bottom inset.
+     * Large accessibility fonts therefore scroll only the content that needs
+     * more room; Search and the dock remain usable at all times.
      */
     private void buildCompactHomeScroll(FrameLayout root) {
         compactHomeScroll = new ScrollView(this);
         compactHomeScroll.setFillViewport(true);
-        // Keep the scrolled Home content inside the same safe viewport as its
-        // status-bar padding. Without clipping, the Search surface can move
-        // above that padding and paint over the status icons after a swipe.
+        // The scroll viewport receives its top and bottom margins from the
+        // measured Search/dock slots below. Clipping keeps a grid row from
+        // painting into either fixed control region.
         compactHomeScroll.setClipToPadding(true);
         compactHomeScroll.setVerticalScrollBarEnabled(false);
         compactHomeScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         compactHomeScroll.setFocusable(false);
-        // The compact flow is measured below the status-bar safe area even
-        // when edge-to-edge supplies no top inset. This is also the viewport
-        // reduction used by the measured overflow calculation, so a large
-        // accessibility font has a real scroll range before first insets.
-        compactHomeScroll.setPadding(0, dp(statusBarInsetEstimateDp()), 0, 0);
+        compactHomeScroll.setPadding(0, 0, 0, 0);
         compactHomeScroll.setOnScrollChangeListener((view, scrollX, scrollY,
                 oldScrollX, oldScrollY) -> {
             if (frostedSearchPill != null) {
@@ -1334,44 +1362,58 @@ public final class MainActivity extends Activity {
         compactHomeContent = new LinearLayout(this);
         compactHomeContent.setOrientation(LinearLayout.VERTICAL);
         compactHomeContent.setGravity(Gravity.CENTER_HORIZONTAL);
-        compactHomeContent.setPadding(0, 0, 0, dp(compactHomeContentBottomPaddingDp()));
+        compactHomeContent.setPadding(0, 0, 0, dp(compactHomeScrollBottomPaddingDp()));
 
         compactSearchSlot = new FrameLayout(this);
         compactSearchSlot.setClipChildren(false);
         compactSearchSlot.addView(frostedSearchPill, frostedPlaceholderLayout());
         compactSearchSlot.addView(searchPill, searchPillLayout);
-        LinearLayout.LayoutParams compactSearchSlotParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        compactSearchSlotParams.bottomMargin = dp(compactHomeFlowGapDp());
-        compactHomeContent.addView(compactSearchSlot, compactSearchSlotParams);
 
         compactGridLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, compactHomeGridHeightPx());
         compactHomeContent.addView(appsGrid, compactGridLayout);
 
+        // Keep the dock out of the scrolled flow. Its slot is still a real
+        // FrameLayout so the frosted surface and the native dock buttons
+        // share exact bounds, but the slot itself is anchored to the Home
+        // viewport's bottom safe area.
         compactDockSlot = new FrameLayout(this);
         compactDockSlot.setClipChildren(false);
         compactDockSlot.addView(frostedFavoriteDock, frostedPlaceholderLayout());
         compactDockSlot.addView(favoriteDock, favoriteDockLayout);
-        compactHomeContent.addView(compactDockSlot, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         compactHomeScroll.addView(compactHomeContent, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.TOP | Gravity.START);
+        scrollParams.topMargin = dp(statusBarInsetEstimateDp()
+                + compactHomeSearchTopMarginDp()
+                + compactHomeSearchMinHeightDp()
+                + compactHomeFlowGapDp());
+        scrollParams.bottomMargin = dp(dockHeightDp() + compactHomeDockBottomMarginDp());
         root.addView(compactHomeScroll, scrollParams);
+        FrameLayout.LayoutParams searchSlotParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        searchSlotParams.topMargin = dp(statusBarInsetEstimateDp());
+        root.addView(compactSearchSlot, searchSlotParams);
+        FrameLayout.LayoutParams dockSlotParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(dockHeightDp() + compactHomeDockBottomMarginDp()),
+                Gravity.BOTTOM | Gravity.START);
+        root.addView(compactDockSlot, dockSlotParams);
         bindFrostedToControl(searchPill, frostedSearchPill);
         bindFrostedToControl(favoriteDock, frostedFavoriteDock);
     }
 
     /**
-     * Returns true for the ultra-compact logical viewport so its controls stay
-     * in one measured content flow even when the normal-font minimum happens
-     * to fit. Larger text metrics then add only their actual overflow. The
-     * estimate includes the platform status-bar space and measured scaled
-     * label line box; it never changes density or font scale.
+     * Returns true for the ultra-compact logical viewport so Search, the
+     * scrollable grid, and the fixed dock use the adaptive three-region
+     * composition even when the normal-font minimum happens to fit. Larger
+     * text metrics then add only their actual grid overflow. The estimate
+     * includes the platform status-bar space and measured scaled label line
+     * box; it never changes density or font scale.
      */
     private boolean compactHomeUsesScrollContent() {
         float heightDp = currentWindowHeightDp();
@@ -1414,11 +1456,11 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Measures the same two-line label contract used by AppsAdapter. The
-     * result is used only to size the outer compact flow; TextView remains the
-     * authority for the actual glyph metrics and wrapping.
+     * Measures the same two-line label contract used by AppsAdapter. TextView
+     * remains the authority for the actual glyph metrics and wrapping; this
+     * value is used by both the row budget and the adaptive icon calculation.
      */
-    private int measuredLauncherTileHeightPx() {
+    private int measuredLauncherLabelHeightPx() {
         float density = getResources().getDisplayMetrics().density;
         int widthPx = density > 0f
                 ? Math.round(currentWindowWidthDp() * density)
@@ -1437,11 +1479,91 @@ public final class MainActivity extends Activity {
         sample.measure(
                 View.MeasureSpec.makeMeasureSpec(labelWidth, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return sample.getMeasuredHeight();
+    }
+
+    /**
+     * Measures one complete compact tile using the current visual glyph size.
+     * The ultra-compact path deliberately has a 48dp minimum for the hit
+     * target, while the regular layouts preserve their established minimum
+     * tile rhythm.
+     */
+    private int measuredLauncherTileHeightPx() {
+        int labelHeight = measuredLauncherLabelHeightPx();
         int verticalPadding = dp(ultraCompactLauncher() ? 1 : 3) * 2;
         int labelTopMargin = dp(ultraCompactLauncher() ? 1 : 3);
         int measured = dp(launcherIconDp()) + labelTopMargin
-                + sample.getMeasuredHeight() + verticalPadding;
-        return Math.max(dp(launcherTileHeightDp()), measured);
+                + labelHeight + verticalPadding;
+        int minimum = ultraCompactLauncher()
+                ? dp(48) : dp(launcherTileHeightDp());
+        return Math.max(minimum, measured);
+    }
+
+    /**
+     * Chooses an icon size from the measured compact viewport. Search and the
+     * Home-only dock are already outside this viewport, so the remaining
+     * height is the real budget for one complete five-column tile row. The
+     * visual glyph can shrink to 24dp, but its LinearLayout cell remains a
+     * native 48dp-or-larger target.
+     */
+    private void refreshCompactIconBudget() {
+        if (!compactHomeScrollable || !ultraCompactLauncher()) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            return;
+        }
+        int viewportPx = compactHomeScroll == null ? 0 : compactHomeScroll.getHeight();
+        int viewportDp;
+        if (viewportPx > 0) {
+            viewportDp = Math.max(1, (int) Math.ceil(viewportPx / density));
+        } else {
+            // Before the first layout pass, use the same fixed-slot estimate
+            // that decides whether compact Home is needed. The real measured
+            // viewport replaces this value on the next global-layout pass.
+            viewportDp = Math.max(1, Math.round(currentWindowHeightDp())
+                    - statusBarInsetEstimateDp()
+                    - compactHomeSearchTopMarginDp()
+                    - compactHomeSearchMinHeightDp()
+                    - compactHomeFlowGapDp()
+                    - dockHeightDp()
+                    - compactHomeDockBottomMarginDp());
+        }
+        int labelHeightDp = Math.max(1, (int) Math.ceil(
+                measuredLauncherLabelHeightPx() / density));
+        int gridTopDp = appsGrid == null
+                ? compactHomeGridEdgePaddingTopDp()
+                : Math.max(0, (int) Math.ceil(appsGrid.getPaddingTop() / density));
+        int gridBottomDp = appsGrid == null
+                ? compactHomeGridEdgePaddingBottomDp()
+                : Math.max(0, (int) Math.ceil(appsGrid.getPaddingBottom() / density));
+        int labelTopDp = ultraCompactLauncher() ? 1 : 3;
+        int tileVerticalPaddingDp = ultraCompactLauncher() ? 2 : 6;
+        int desired = GuestHomeBudget.visualIconDpForViewport(
+                viewportDp,
+                gridTopDp,
+                gridBottomDp,
+                labelHeightDp,
+                labelTopDp,
+                tileVerticalPaddingDp,
+                40,
+                24);
+        if (adaptiveCompactIconDp == desired) {
+            return;
+        }
+        adaptiveCompactIconDp = desired;
+        if (appsAdapter != null) {
+            // Rebind the actual ImageView and tile minimum height. The next
+            // layout pass then recomputes the full row from the same measured
+            // TextView metrics, rather than assuming the old 40dp glyph.
+            appsAdapter.notifyDataSetChanged();
+        }
+        if (appsGrid != null) {
+            lastCompactGridHeight = -1;
+            appsGrid.requestLayout();
+            appsGrid.post(this::refreshCompactHomeGridHeight);
+        }
     }
 
     private int compactHomeGridHeightPx() {
@@ -1479,32 +1601,51 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Keep the compact flow's minimum height explicit from its measured
-     * Search, grid, and dock slots. The outer ScrollView can then expose the
-     * complete scaled label row and dock as one native content surface, even
-     * when its child starts below the status-bar safe area.
+     * Keep the compact grid's minimum height explicit from its measured rows.
+     * The bottom padding reserves the fixed Home dock area, so the outer
+     * ScrollView can expose every scaled label row without letting the grid
+     * run underneath the dock.
      */
     private void refreshCompactHomeContentHeight() {
         if (!compactHomeScrollable || compactHomeContent == null) {
             return;
         }
+        int gridHeight = compactGridLayout == null
+                ? compactHomeGridHeightPx() : Math.max(0, compactGridLayout.height);
+        int bottomPadding = dp(compactHomeScrollBottomPaddingDp());
+        if (compactHomeContent.getPaddingBottom() != bottomPadding) {
+            compactHomeContent.setPadding(compactHomeContent.getPaddingLeft(),
+                    compactHomeContent.getPaddingTop(),
+                    compactHomeContent.getPaddingRight(), bottomPadding);
+        }
+        int requiredHeight = gridHeight + bottomPadding;
+        if (compactHomeContent.getMinimumHeight() != requiredHeight) {
+            compactHomeContent.setMinimumHeight(requiredHeight);
+        }
+
+        // The fixed slots define the scroll viewport. Use measured Search
+        // height so a large native font expands the gap without clipping the
+        // first row; keep a minimum for the initial pre-layout pass.
         int searchHeight = compactSearchSlot == null
                 ? dp(compactHomeSearchTopMarginDp() + compactHomeSearchMinHeightDp())
                 : Math.max(compactSearchSlot.getMeasuredHeight(),
                         dp(compactHomeSearchTopMarginDp() + compactHomeSearchMinHeightDp()));
-        int gridHeight = compactGridLayout == null
-                ? compactHomeGridHeightPx() : Math.max(0, compactGridLayout.height);
-        int dockHeight = compactDockSlot == null
-                ? dp(dockHeightDp() + compactHomeDockBottomMarginDp())
-                : Math.max(compactDockSlot.getMeasuredHeight(),
-                        dp(dockHeightDp() + compactHomeDockBottomMarginDp()));
-        int requiredHeight = searchHeight
-                + dp(compactHomeFlowGapDp())
-                + gridHeight
-                + dockHeight
-                + dp(compactHomeContentBottomPaddingDp());
-        if (compactHomeContent.getMinimumHeight() != requiredHeight) {
-            compactHomeContent.setMinimumHeight(requiredHeight);
+        int topInset = Math.max(wallpaperInsetTop, dp(statusBarInsetEstimateDp()));
+        int scrollTop = topInset + searchHeight + dp(compactHomeFlowGapDp());
+        int scrollBottom = systemBottomInset
+                + dp(dockHeightDp() + compactHomeDockBottomMarginDp());
+        if (compactHomeScroll != null) {
+            ViewGroup.LayoutParams rawScrollParams = compactHomeScroll.getLayoutParams();
+            if (rawScrollParams instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams scrollParams =
+                        (FrameLayout.LayoutParams) rawScrollParams;
+                if (scrollParams.topMargin != scrollTop
+                        || scrollParams.bottomMargin != scrollBottom) {
+                    scrollParams.topMargin = scrollTop;
+                    scrollParams.bottomMargin = scrollBottom;
+                    compactHomeScroll.setLayoutParams(scrollParams);
+                }
+            }
         }
     }
 
@@ -1689,8 +1830,12 @@ public final class MainActivity extends Activity {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER);
-        pill.setPaddingRelative(dp(16), 0, dp(18), 0);
-        pill.setMinimumWidth(dp(172));
+        // Keep the search affordance compact on a 400dp-wide guest. The
+        // 48dp minimum height remains the touch/accessibility contract; the
+        // width is allowed to wrap to the scaled title instead of reserving a
+        // disproportionate portion of the Home canvas at fontScale 2.
+        pill.setPaddingRelative(dp(12), 0, dp(14), 0);
+        pill.setMinimumWidth(dp(144));
         pill.setMinimumHeight(dp(48));
         pill.setBackground(interactiveBackground(
                 withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
@@ -2705,7 +2850,20 @@ public final class MainActivity extends Activity {
     }
 
     private int compactHomeContentBottomPaddingDp() {
-        return 4;
+        // GridView already includes its measured bottom edge padding. An extra
+        // scroll-content tail would move the final row above a one-row viewport.
+        return 0;
+    }
+
+    /**
+     * Small tail after the scrolled Home content. The dock is anchored in its
+     * own bottom slot outside the ScrollView, so its height and bottom margin
+     * must not be added to the scroll content a second time. Keeping only the
+     * authored content tail lets the final scaled label row settle at the
+     * viewport edge instead of scrolling above it at the terminal offset.
+     */
+    private int compactHomeScrollBottomPaddingDp() {
+        return compactHomeContentBottomPaddingDp();
     }
 
     private int homeGridTopPaddingDp() {
@@ -2719,8 +2877,11 @@ public final class MainActivity extends Activity {
     private int launcherIconDp() {
         if (ultraCompactLauncher()) {
             // Keep the 48dp tile target while giving scaled labels enough
-            // vertical room before the Home-only dock begins.
-            return 40;
+            // vertical room before the Home-only dock begins. The first
+            // layout uses the authored 40dp glyph; measured compact Home
+            // replaces it only when the actual viewport cannot fit a full
+            // row.
+            return adaptiveCompactIconDp > 0 ? adaptiveCompactIconDp : 40;
         }
         if (compactLauncher()) {
             return currentWindowWidthDp() < 500f ? 50 : 56;
@@ -2731,6 +2892,15 @@ public final class MainActivity extends Activity {
     private int launcherTileHeightDp() {
         return ultraCompactLauncher() ? 76
                 : (compactLauncher() ? 82 : (displayHeightDp() < 520f ? 96 : 108));
+    }
+
+    private int launcherTileMinimumHeightPx() {
+        if (ultraCompactLauncher()) {
+            // The visual glyph adapts to the measured row budget, but the
+            // clickable cell never falls below Android's 48dp target.
+            return Math.max(dp(48), measuredLauncherTileHeightPx());
+        }
+        return dp(launcherTileHeightDp());
     }
 
     private float labelTextSizeSp() {
@@ -2870,7 +3040,7 @@ public final class MainActivity extends Activity {
                 int tileVerticalPadding = ultraCompactLauncher() ? 1 : 3;
                 tile.setPadding(dp(tileHorizontalPadding), dp(tileVerticalPadding),
                         dp(tileHorizontalPadding), dp(tileVerticalPadding));
-                tile.setMinimumHeight(dp(launcherTileHeightDp()));
+                tile.setMinimumHeight(launcherTileMinimumHeightPx());
                 tile.setBackground(tileBackground());
                 tile.setFocusable(true);
                 tile.setClickable(true);
@@ -2918,7 +3088,7 @@ public final class MainActivity extends Activity {
             int tileVerticalPadding = ultraCompactLauncher() ? 1 : 3;
             tile.setPadding(dp(tileHorizontalPadding), dp(tileVerticalPadding),
                     dp(tileHorizontalPadding), dp(tileVerticalPadding));
-            tile.setMinimumHeight(dp(launcherTileHeightDp()));
+            tile.setMinimumHeight(launcherTileMinimumHeightPx());
             ViewGroup.LayoutParams imageParams = holder.image.getLayoutParams();
             if (imageParams != null) {
                 imageParams.width = dp(launcherIconDp());
@@ -2926,7 +3096,14 @@ public final class MainActivity extends Activity {
                 holder.image.setLayoutParams(imageParams);
             }
             holder.text.setTextSize(labelTextSizeSp());
-            holder.text.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
+            String visibleLabel = launcherDisplayLabel(visibleApps.get(position));
+            // A single-word app name cannot be made more readable by
+            // breaking it in the middle ("Settin gs" at high font scales).
+            // Keep the complete semantic name in contentDescription and use
+            // one-line ellipsis for the visual label; names with spaces still
+            // receive the normal two-line word-level layout.
+            holder.text.setMaxLines(hasWordBoundary(visibleLabel)
+                    ? LAUNCHER_LABEL_MAX_LINES : 1);
             holder.text.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
             holder.text.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
             ViewGroup.LayoutParams textParams = holder.text.getLayoutParams();
@@ -2937,7 +3114,7 @@ public final class MainActivity extends Activity {
             }
 
             AppEntry app = visibleApps.get(position);
-            String visibleLabel = launcherDisplayLabel(app);
+            visibleLabel = launcherDisplayLabel(app);
             holder.image.setImageDrawable(appIcon(app));
             holder.image.setContentDescription(app.label + " icon");
             holder.text.setTextColor(drawerSurface ? onSurfaceColor : launcherLabelColor());
@@ -2958,6 +3135,18 @@ public final class MainActivity extends Activity {
             }
             return tile;
         }
+    }
+
+    private boolean hasWordBoundary(String label) {
+        if (label == null) {
+            return false;
+        }
+        for (int index = 0; index < label.length(); index++) {
+            if (Character.isWhitespace(label.charAt(index))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final class AppTileHolder {

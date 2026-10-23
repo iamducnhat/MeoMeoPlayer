@@ -27,8 +27,8 @@ expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
 # (versionCode 36) while making every host build use the same monotonic value.
 # This is passed to aapt2 with --replace-version so a stale manifest cannot
 # silently produce a downgrade APK again.
-home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102214}"
-home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.10}"
+home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102315}"
+home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.14}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -138,6 +138,7 @@ javac \
     -Xlint:-options \
     -classpath "$platform_jar" \
     -d "$classes_dir" \
+    "$source_dir/src/dev/meomeoplayer/home/GuestHomeBudget.java" \
     "$source_dir/src/dev/meomeoplayer/home/MainActivity.java"
 
 class_files=()

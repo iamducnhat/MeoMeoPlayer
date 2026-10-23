@@ -1537,3 +1537,39 @@ claims, and carries the navigation source-tree hash in its wrapper. A separate
 v2 composition passed all 308 file hashes and preserves all 275 non-guest host
 entries. Its image/engine bytes match the booted 6e fixture, but that v2 package
 has not itself been installed or booted. No primary guest was replaced.
+
+A later post-reboot timeout attempt (`host031-timeout-005`) unexpectedly
+returned UID 0 and left one persistent grant. No consent-button action was
+intended by the test driver; the user subsequently confirmed they explicitly granted access in that
+dialog. Attempt 005 therefore records a concurrent user approval, not an
+automatic timeout grant and not a timeout test. The grant was explicitly revoked in Root Manager. The next untouched
+request (`host031-timeout-006`) returned exit 125 with “root access request
+timed out without a decision”, made no memory-read attempt, dismissed the
+consent surface, and left zero grants in the manager. The Mac was reported
+locked during that retry; it does not establish visible native presentation.
+The earlier Allow once, Deny and Android-only startup observations remain
+scoped to their recorded requests. User confirmation resolves the actor attribution for attempt 005; no
+automatic-allow defect was established.
+
+### Home 0.9.14 compact follow-up
+
+The platform-signed Home 0.9.14 APK was installed in the disposable 6e
+guest and captured at 1600 × 900, 640 DPI and font scale 2.0. The first row
+fits the protected scroll viewport. A terminal long-swipe capture also shows
+the complete final tile at y=324…652 inside the y=320…660 viewport, with
+the icon at y=328…424 and its label above the fixed dock. This corrects two
+separate causes: icon sizing ignored the actual font-scaled row budget, and
+the scroll content reserved the dock a second time after the dock moved into
+a separate fixed slot. Density and font scale remain user-controlled; Home
+keeps five columns, native scrolling, full accessibility labels and 48dp
+minimum touch cells. Earlier 0.9.12/0.9.13 captures retain the failed terminal
+scroll attempts. Broader DPI, orientation, keyboard and rendered SystemUI
+acceptance remain open. Host034 bundles the corrected, validated Home/Root
+resources and passed the normal build and install guards.
+
+The compact Quick Settings repair changes the pinned AOSP Compose source:
+a bounded, clipped viewport holds one vertically scrollable content column,
+while the footer remains fixed outside it. Pager content measures its full
+height rather than the short remaining viewport. Patch application and the
+strict export provenance checks passed; an AOSP rebuild and high-DPI rendered
+verification are still required. This source receipt is not runtime proof.

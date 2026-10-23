@@ -11,6 +11,10 @@ HOME_SOURCE = (
 )
 HOME_README = ROOT / "GuestTools/MeoMeoHome/README.md"
 HOME_MANIFEST = ROOT / "GuestTools/MeoMeoHome/AndroidManifest.xml"
+HOME_BUDGET = (
+    ROOT
+    / "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/GuestHomeBudget.java"
+)
 
 
 class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
@@ -19,6 +23,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         cls.source = HOME_SOURCE.read_text(encoding="utf-8")
         cls.readme = HOME_README.read_text(encoding="utf-8")
         cls.manifest = HOME_MANIFEST.read_text(encoding="utf-8")
+        cls.budget_source = HOME_BUDGET.read_text(encoding="utf-8")
 
     def test_home_and_drawer_keep_five_columns_until_native_targets_do_not_fit(self) -> None:
         self.assertRegex(
@@ -46,8 +51,9 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertRegex(self.source, r"LAUNCHER_LABEL_MAX_LINES\s*=\s*2")
         self.assertGreaterEqual(
             self.source.count("setMaxLines(LAUNCHER_LABEL_MAX_LINES)"),
-            3,
+            2,
         )
+        self.assertIn("hasWordBoundary(visibleLabel)", self.source)
         self.assertIn("text.setIncludeFontPadding(true)", self.source)
         self.assertIn("ViewGroup.LayoutParams.WRAP_CONTENT", self.source)
         self.assertNotIn("singleLineLabels()", self.source)
@@ -105,7 +111,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
             self.source,
         )
         self.assertIn("documented touch-slop arbitration", self.source)
-        self.assertIn("compactHomeScroll.setPadding(0, dp(statusBarInsetEstimateDp())", self.source)
+        self.assertIn("compactHomeScroll.setPadding(0, 0, 0, 0)", self.source)
+        self.assertIn("compactHomeScroll.setPadding(leftInset, 0, rightInset, 0)", self.source)
 
     def test_compact_flow_reserves_status_bar_and_measured_overflow(self) -> None:
         self.assertIn("int compactTopInset = Math.max(wallpaperInsetTop", self.source)
@@ -120,14 +127,24 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("statusBarInsetEstimateDp()", self.source)
         self.assertIn("drawerGridTopPadding = ultraCompactLauncher() ? 4 : 18", self.source)
 
-    def test_compact_flow_order_is_search_grid_then_home_dock(self) -> None:
-        search = self.source.index("compactHomeContent.addView(compactSearchSlot")
+    def test_compact_flow_keeps_search_grid_scrollable_and_dock_fixed(self) -> None:
+        search = self.source.index("compactSearchSlot.addView(searchPill, searchPillLayout)")
         grid = self.source.index("compactHomeContent.addView(appsGrid")
-        dock = self.source.index("compactHomeContent.addView(compactDockSlot")
+        dock = self.source.index("root.addView(compactDockSlot, dockSlotParams)")
         self.assertLess(search, grid)
         self.assertLess(grid, dock)
+        self.assertIn("fixed Home dock", self.source)
+        self.assertIn("compactHomeScrollBottomPaddingDp", self.source)
         self.assertIn("outer Home ScrollView owns the vertical gesture", self.source)
-        self.assertIn("regular-height composition keeps its existing fixed", self.readme)
+        self.assertIn("regular-height\ncomposition keeps its existing fixed", self.readme)
+
+    def test_compact_scroll_tail_does_not_duplicate_the_fixed_dock_slot(self) -> None:
+        start = self.source.index("private int compactHomeScrollBottomPaddingDp()")
+        end = self.source.index("private int homeGridTopPaddingDp()", start)
+        method = self.source[start:end]
+        self.assertIn("return compactHomeContentBottomPaddingDp();", method)
+        self.assertNotIn("dockHeightDp()", method)
+        self.assertNotIn("compactHomeDockBottomMarginDp()", method)
 
     def test_compact_home_preserves_outer_scroll_position_across_recreation(self) -> None:
         self.assertIn('STATE_HOME_SCROLL_Y = "meomeo.home.scroll_y"', self.source)
@@ -145,8 +162,18 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.10"', self.manifest)
-        self.assertIn('android:versionCode="2026102214"', self.manifest)
+        self.assertIn('android:versionName="0.9.14"', self.manifest)
+        self.assertIn('android:versionCode="2026102315"', self.manifest)
+
+    def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
+        self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)
+        self.assertIn("measuredLauncherLabelHeightPx()", self.source)
+        self.assertIn("adaptiveCompactIconDp", self.source)
+        self.assertIn("minimumIconDp", self.budget_source)
+        self.assertIn(
+            "Math.max(minimum, Math.min(baseline, available))",
+            self.budget_source,
+        )
 
     def test_home_navigation_intent_and_back_keep_home_task_root(self) -> None:
         self.assertIn("protected void onNewIntent(Intent intent)", self.source)
