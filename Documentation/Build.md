@@ -29,6 +29,9 @@ the compiler used by the build.
   different package or build; check the report for the exact package in use.
 - Network access for the first `Scripts/embed-python.sh` run so uv can fetch
   the pinned macOS arm64 CPython distribution and binary runtime wheels.
+- For building the host app, an Android SDK with `aapt2` and `apksigner`, and
+  current platform-signed Home and Root APK resources. These are development
+  inputs; the installed managed product does not require a separate SDK.
 
 The normal product install does not download an Android SDK or let a user pick
 an API/system image/host engine. `ManagedAndroidSystem` verifies the package's
@@ -59,7 +62,38 @@ Scripts/build-app.sh --debug
 Scripts/build-app.sh --clean
 ```
 
-The script performs these steps in order:
+The host build validates both Android APKs before invoking SwiftPM. Their
+package/version must match the canonical Home and Root source manifests;
+their signatures, common signing certificate and compiled resources must
+also pass. A missing or stale APK stops assembly. The proof is bundled as
+`Contents/Resources/MeoMeoAppResourceValidation.json`. The Python-only
+diagnostic option does not bypass this APK contract.
+
+The APK files are generated inputs and are not committed. Rebuild them with
+the platform key/certificate matching the managed image. Keep signing inputs
+outside the checkout, and keep generated sidecars outside it as well:
+
+```sh
+APK_OUT="$HOME/Library/Developer/MeoMeoPlayer/GuestAppBuild"
+mkdir -p "$APK_OUT"
+Scripts/build-home.sh --output "$APK_OUT/MeoMeoHome.apk" \
+  --platform-key "$MEOMEO_PLATFORM_KEY" --platform-cert "$MEOMEO_PLATFORM_CERT" \
+  --expected-cert-sha256 "$MEOMEO_EXPECTED_CERT_SHA256"
+Scripts/build-root-manager.sh --output "$APK_OUT/MeoMeoRoot.apk" \
+  --platform-key "$MEOMEO_PLATFORM_KEY" --platform-cert "$MEOMEO_PLATFORM_CERT" \
+  --expected-cert-sha256 "$MEOMEO_EXPECTED_CERT_SHA256"
+install -m 644 "$APK_OUT/MeoMeoHome.apk" Sources/OrbitApp/Resources/MeoMeoHome.apk
+install -m 644 "$APK_OUT/MeoMeoRoot.apk" Sources/OrbitApp/Resources/MeoMeoRoot.apk
+```
+
+Set those three signing variables from the image operator's verified signing
+inputs before running the commands. A development keystore does not establish
+platform-signing compatibility with an existing image. Source-manifest version
+validation also does not prove that a future guest with a higher Root version
+can accept an older host bundle's update; the current updater still checks
+the exact bundled APK digest and reports a failed replacement.
+
+After the preflight, the script performs these steps:
 
 1. Build the `MeoMeoPlayer` executable with the Xcode-selected `xcrun swift` toolchain.
 2. Assemble `~/Library/Developer/MeoMeoPlayer/AppBuild/MeoMeoPlayer.app` with `CFBundleIdentifier` set to

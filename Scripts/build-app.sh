@@ -119,6 +119,19 @@ RUNTIME_VALIDATOR_AVAILABLE=false
 RUNTIME_VALIDATION_STATUS="not_present"
 RUNTIME_VALIDATION_RECEIPT=""
 RUNTIME_INSTALLABLE_JSON=false
+APP_RESOURCE_VALIDATOR="$ROOT/Scripts/validate-meomeo-app-resources.py"
+APP_RESOURCE_HOME_MANIFEST="$ROOT/GuestTools/MeoMeoHome/AndroidManifest.xml"
+APP_RESOURCE_ROOT_MANIFEST="$ROOT/GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager/AndroidManifest.xml"
+APP_RESOURCE_VALIDATION_STATUS="not_run"
+APP_RESOURCE_VALIDATION_RECEIPT=""
+APP_RESOURCE_PREFLIGHT_TMP=""
+
+cleanup_app_resource_preflight() {
+    if [[ -n "$APP_RESOURCE_PREFLIGHT_TMP" ]]; then
+        /bin/rm -f "$APP_RESOURCE_PREFLIGHT_TMP"
+    fi
+}
+trap cleanup_app_resource_preflight EXIT
 
 if [[ -f "$RUNTIME_SOURCE/runtime_bridge.py" ]]; then
     if [[ ! -f "$RUNTIME_VALIDATOR" ]]; then
@@ -159,6 +172,66 @@ if [[ -x "$RUNTIME_PYTHON_SOURCE/bin/python3.13" ]]; then
             exit 1
         fi
     done < <(find "$RUNTIME_PYTHON_SOURCE" -type l -print0)
+fi
+
+# The Android APKs are required inputs to every normal installable host app.
+# Validate them before SwiftPM or app-bundle assembly so an ignored, stale
+# MeoMeoRoot.apk cannot silently survive a guest version bump.  Reuse the same
+# compiled-resource/signing validator used by the guest image build.
+APP_RESOURCE_HOME_APK="$ROOT/Sources/OrbitApp/Resources/MeoMeoHome.apk"
+APP_RESOURCE_ROOT_APK="$ROOT/Sources/OrbitApp/Resources/MeoMeoRoot.apk"
+if [[ ! -f "$APP_RESOURCE_VALIDATOR" ]]; then
+    echo "build-app.sh: Android app-resource validator is missing: $APP_RESOURCE_VALIDATOR" >&2
+    exit 1
+fi
+for app_resource in "$APP_RESOURCE_HOME_APK" "$APP_RESOURCE_ROOT_APK"; do
+    if [[ ! -f "$app_resource" ]]; then
+        echo "build-app.sh: required Android APK resource is missing: $app_resource" >&2
+        exit 1
+    fi
+done
+for app_manifest in "$APP_RESOURCE_HOME_MANIFEST" "$APP_RESOURCE_ROOT_MANIFEST"; do
+    if [[ ! -f "$app_manifest" ]]; then
+        echo "build-app.sh: Android app source manifest is missing: $app_manifest" >&2
+        exit 1
+    fi
+done
+
+ANDROID_SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+ANDROID_BUILD_TOOLS_DIR=""
+ANDROID_AAPT2="${MEOMEOPLAYER_AAPT2:-}"
+ANDROID_APKSIGNER="${MEOMEOPLAYER_APKSIGNER:-}"
+if [[ -z "$ANDROID_AAPT2" || -z "$ANDROID_APKSIGNER" ]]; then
+    if [[ -d "$ANDROID_SDK_DIR/build-tools" ]]; then
+        ANDROID_BUILD_TOOLS_DIR="$(find "$ANDROID_SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort | tail -n 1)"
+    fi
+    [[ -n "$ANDROID_AAPT2" ]] || ANDROID_AAPT2="$ANDROID_BUILD_TOOLS_DIR/aapt2"
+    [[ -n "$ANDROID_APKSIGNER" ]] || ANDROID_APKSIGNER="$ANDROID_BUILD_TOOLS_DIR/apksigner"
+fi
+for android_tool in "$ANDROID_AAPT2" "$ANDROID_APKSIGNER"; do
+    if [[ ! -x "$android_tool" ]]; then
+        echo "build-app.sh: Android APK validation tool is missing or not executable: $android_tool" >&2
+        echo "Set ANDROID_SDK_ROOT or MEOMEOPLAYER_AAPT2/MEOMEOPLAYER_APKSIGNER." >&2
+        exit 1
+    fi
+done
+
+APP_RESOURCE_PREFLIGHT_TMP="$(mktemp -t meomeo-app-resources-preflight)"
+if python3 "$APP_RESOURCE_VALIDATOR" \
+    --home-apk "$APP_RESOURCE_HOME_APK" \
+    --root-apk "$APP_RESOURCE_ROOT_APK" \
+    --home-manifest "$APP_RESOURCE_HOME_MANIFEST" \
+    --root-manifest "$APP_RESOURCE_ROOT_MANIFEST" \
+    --aapt2 "$ANDROID_AAPT2" \
+    --apksigner "$ANDROID_APKSIGNER" \
+    --output "$APP_RESOURCE_PREFLIGHT_TMP" \
+    >/dev/null; then
+    APP_RESOURCE_VALIDATION_STATUS="passed"
+    echo "[MeoMeoPlayer] Android app-resource validation passed"
+else
+    echo "build-app.sh: Android APK resources are missing, stale, unsigned, or incomplete" >&2
+    cat "$APP_RESOURCE_PREFLIGHT_TMP" >&2 2>/dev/null || true
+    exit 1
 fi
 
 if (( CLEAN )); then
@@ -209,6 +282,10 @@ has_files() {
 if has_files "$ROOT/Sources/OrbitApp/Resources"; then
     "$DITTO" "$ROOT/Sources/OrbitApp/Resources" "$APP/Contents/Resources/OrbitAppResources"
 fi
+
+APP_RESOURCE_VALIDATION_RECEIPT="Contents/Resources/MeoMeoAppResourceValidation.json"
+"$INSTALL" -m 0644 "$APP_RESOURCE_PREFLIGHT_TMP" \
+    "$APP/$APP_RESOURCE_VALIDATION_RECEIPT"
 
 python3 "$ROOT/Scripts/compile-app-icons.py" --resources "$APP/Contents/Resources"
 
@@ -432,6 +509,8 @@ cat > "$APP/Contents/Resources/MeoMeoPlayerBuildInfo.json" <<EOF
   "runtime_venv_source_path": "RuntimeBridge/.runtime-venv",
   "runtime_venv_bundle_path": "Contents/Resources/RuntimeBridge/.runtime-venv",
   "runtime_bridge_launcher": "$RUNTIME_BRIDGE_LAUNCHER",
+  "android_app_resource_validation_status": "$APP_RESOURCE_VALIDATION_STATUS",
+  "android_app_resource_validation_receipt": "$APP_RESOURCE_VALIDATION_RECEIPT",
   "runtime_python_bundled": $RUNTIME_PYTHON_BUNDLED,
   "runtime_python_bundle_path": "Contents/Resources/RuntimeBridge/python",
   "runtime_python_executable": "Contents/Resources/RuntimeBridge/python/bin/python3.13",

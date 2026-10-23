@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.8 app-facing consent and Android-only reboot verified on the disposable b629 image; primary rollout pending the GPU and integrated UI gates**.
+- Status: **Root 0.5.9 app-facing consent and Android-only reboot verified on the disposable 6e guest with Host031's corrected APK resources; primary rollout pending the GPU and integrated UI gates**.
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -1501,6 +1501,27 @@ consent-service activation after that rejected update, and boot continued
 with an optional-refresh warning. Regenerating the current signed Root APK
 and adding a stale-resource build gate are in progress; this fresh image's
 root-consent acceptance remains open.
+
+Host031 then regenerated both platform-signed APK resources and passed the
+source-manifest/signature/resource build preflight. A real stale-Root build
+attempt was rejected before assembly, and the current resource was restored
+with its SHA-256 unchanged. Through normal host startup, the consent service
+became foreground without opening Root Manager. An ordinary UID received the
+automatic dialog, Allow once returned UID 0 and read its own matching 32-byte
+canary, and the next request prompted again. Deny returned exit 125 with no
+memory read. Store was launched and its process remained present in that boot.
+No persistent grant was created.
+
+An Android-only reboot then changed the guest boot ID while preserving the
+engine PID and host session epoch. Before opening Root Manager, the consent
+service was foreground with the Root package itself recorded as caller.
+A post-reboot ordinary-app request prompted automatically and again matched
+its own 32-byte canary through app-facing `su`. Root Manager later displayed
+zero root grants. After this reboot, ADB ran as the ordinary shell and its
+manager-only `rootctl` query was rejected; this is distinct from the successful
+app-facing grant and is not a macOS privacy denial. Store account/download
+behavior and device attestation were not tested. The primary guest remains
+unchanged.
 
 The same fresh fixture reproduced two accessibility/layout failures at
 1600 × 900 / 640 DPI: Quick Settings tiles are clipped behind the footer even

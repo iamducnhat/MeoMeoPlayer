@@ -23,6 +23,7 @@ import subprocess
 import sys
 from typing import Any, Mapping, NoReturn, Sequence
 import zipfile
+import xml.etree.ElementTree as ET
 
 
 SCHEMA = "meomeoplayer.android-app-resource-proof.v1"
@@ -162,6 +163,42 @@ def _payload_entry(entries: set[str], resource_type: str, name: str, suffix: str
     return candidates[0]
 
 
+def source_app_contract(
+    manifest: Path,
+    expected: Mapping[str, Any],
+    label: str,
+) -> dict[str, str]:
+    """Read an Android app package/version contract from its source manifest."""
+
+    manifest = require_file(manifest, f"{label} source manifest")
+    try:
+        document = ET.parse(manifest)
+    except (ET.ParseError, OSError) as exc:
+        fail(f"{label} source manifest cannot be parsed: {manifest}: {exc}")
+    root = document.getroot()
+    android_namespace = "{http://schemas.android.com/apk/res/android}"
+    package = root.attrib.get("package", "")
+    version_code = root.attrib.get(f"{android_namespace}versionCode", "")
+    version_name = root.attrib.get(f"{android_namespace}versionName", "")
+    if package != expected["package"]:
+        fail(
+            f"{label} source manifest package must be "
+            f"{expected['package']!r}; got {package!r}"
+        )
+    if not version_code.isdigit() or int(version_code) <= 0 or not version_name:
+        fail(
+            f"{label} source manifest must declare a positive versionCode "
+            "and non-empty versionName"
+        )
+    return {
+        "package": package,
+        "version_code": version_code,
+        "version_name": version_name,
+        "manifest_path": str(manifest),
+        "manifest_sha256": sha256(manifest),
+    }
+
+
 APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
@@ -228,8 +265,9 @@ def inspect_app(
     apk: Path,
     aapt2: Path,
     apksigner: Path,
+    contract: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    contract = APP_CONTRACTS[role]
+    contract = APP_CONTRACTS[role] if contract is None else contract
     apk = require_file(apk, f"{role} APK")
     label = f"{role} APK {apk}"
     badging = parse_badging(
@@ -309,6 +347,8 @@ def validate(
     aapt2: Path,
     apksigner: Path,
     expected_platform_cert_sha256: str | None = None,
+    root_manifest: Path | None = None,
+    home_manifest: Path | None = None,
 ) -> dict[str, Any]:
     aapt2 = require_file(aapt2, "aapt2", executable=True)
     apksigner = require_file(apksigner, "apksigner", executable=True)
@@ -316,9 +356,26 @@ def validate(
         expected_platform_cert_sha256 = expected_platform_cert_sha256.lower()
         if not HASH_RE.fullmatch(expected_platform_cert_sha256):
             fail("expected platform certificate must be a SHA-256 digest")
+    contracts = {
+        role: dict(contract)
+        for role, contract in APP_CONTRACTS.items()
+    }
+    source_contracts: dict[str, dict[str, str]] = {}
+    for role, manifest, label in (
+        ("home", home_manifest, "Home"),
+        ("root", root_manifest, "RootManager"),
+    ):
+        if manifest is None:
+            continue
+        source_contract = source_app_contract(manifest, contracts[role], label)
+        contracts[role].update(
+            version_code=source_contract["version_code"],
+            version_name=source_contract["version_name"],
+        )
+        source_contracts[role] = source_contract
     apps = {
-        "home": inspect_app("home", home_apk, aapt2, apksigner),
-        "root": inspect_app("root", root_apk, aapt2, apksigner),
+        "home": inspect_app("home", home_apk, aapt2, apksigner, contracts["home"]),
+        "root": inspect_app("root", root_apk, aapt2, apksigner, contracts["root"]),
     }
     signers = {apps[role]["signer_cert_sha256"] for role in apps}
     if len(signers) != 1:
@@ -329,19 +386,42 @@ def validate(
             "Home/Root signer does not match the expected platform certificate: "
             f"expected {expected_platform_cert_sha256}, got {platform_cert}"
         )
-    return {
+    result = {
         "schema": SCHEMA,
         "status": "PASSED",
         "platform_cert_sha256": platform_cert,
         "apps": apps,
         "contract": {
-            "home_resources": list(APP_CONTRACTS["home"]["resources"]),
-            "root_resources": list(APP_CONTRACTS["root"]["resources"]),
-            "home_version_code": int(APP_CONTRACTS["home"]["version_code"]),
-            "root_version_code": int(APP_CONTRACTS["root"]["version_code"]),
+            "home_resources": list(contracts["home"]["resources"]),
+            "root_resources": list(contracts["root"]["resources"]),
+            "home_version_code": int(contracts["home"]["version_code"]),
+            "root_version_code": int(contracts["root"]["version_code"]),
         },
         "tools": {"aapt2": str(aapt2), "apksigner": str(apksigner)},
     }
+    if source_contracts:
+        result["source_contracts"] = {
+            role: {
+                "manifest_path": source_contract["manifest_path"],
+                "manifest_sha256": source_contract["manifest_sha256"],
+                "package": source_contract["package"],
+                "version_code": int(source_contract["version_code"]),
+                "version_name": source_contract["version_name"],
+            }
+            for role, source_contract in source_contracts.items()
+        }
+    # Preserve the original Root-only receipt shape for existing guest proof
+    # readers while exposing the generalized source contracts above.
+    if "root" in source_contracts:
+        source_contract = source_contracts["root"]
+        result["source_contract"] = {
+            "root_manifest_path": source_contract["manifest_path"],
+            "root_manifest_sha256": source_contract["manifest_sha256"],
+            "root_package": source_contract["package"],
+            "root_version_code": int(source_contract["version_code"]),
+            "root_version_name": source_contract["version_name"],
+        }
+    return result
 
 
 def write_json(path: Path, value: Mapping[str, Any]) -> None:
@@ -365,6 +445,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--aapt2", required=True, type=Path)
     parser.add_argument("--apksigner", required=True, type=Path)
     parser.add_argument("--expected-platform-cert-sha256")
+    parser.add_argument(
+        "--root-manifest",
+        type=Path,
+        help="Read the RootManager package/version contract from this source manifest",
+    )
+    parser.add_argument(
+        "--home-manifest",
+        type=Path,
+        help="Read the Home package/version contract from this source manifest",
+    )
     parser.add_argument("--output", required=True, type=Path)
     return parser.parse_args(argv)
 
@@ -378,6 +468,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.aapt2,
             args.apksigner,
             args.expected_platform_cert_sha256,
+            args.root_manifest,
+            args.home_manifest,
         )
         write_json(args.output, result)
         print(json.dumps(result, sort_keys=True))

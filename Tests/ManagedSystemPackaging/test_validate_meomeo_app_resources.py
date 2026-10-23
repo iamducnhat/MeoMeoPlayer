@@ -157,13 +157,21 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                     archive.writestr(entry, b"" if entry == empty_payload else b"payload")
         return path
 
-    def validate(self, home: Path, root: Path):
+    def validate(
+        self,
+        home: Path,
+        root: Path,
+        root_manifest: Path | None = None,
+        home_manifest: Path | None = None,
+    ):
         return MODULE.validate(
             home,
             root,
             self.aapt2,
             self.apksigner,
             PLATFORM_CERT,
+            root_manifest,
+            home_manifest,
         )
 
     def test_validates_compiled_table_payloads_versions_and_shared_platform_signer(self) -> None:
@@ -194,6 +202,37 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 "drawable/phosphor_x_bold",
                 "mipmap/ic_launcher",
             ],
+        )
+
+    def test_records_and_enforces_root_source_contract(self) -> None:
+        manifest = self.root / "AndroidManifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.root\"
+    android:versionCode=\"2026102301\"
+    android:versionName=\"0.5.9\" />\n""",
+            encoding="utf-8",
+        )
+        result = self.validate(self.apk("home.apk"), self.apk("root.apk"), manifest)
+        self.assertEqual(result["source_contract"]["root_version_code"], 2026102301)
+        self.assertEqual(result["source_contract"]["root_version_name"], "0.5.9")
+        self.assertEqual(result["source_contract"]["root_manifest_sha256"], MODULE.sha256(manifest))
+
+    def test_records_and_enforces_home_source_contract(self) -> None:
+        manifest = self.root / "HomeManifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.home\"
+    android:versionCode=\"2026102214\"
+    android:versionName=\"0.9.10\" />\n""",
+            encoding="utf-8",
+        )
+        result = self.validate(self.apk("home.apk"), self.apk("root.apk"), home_manifest=manifest)
+        self.assertEqual(result["source_contracts"]["home"]["version_code"], 2026102214)
+        self.assertEqual(result["source_contracts"]["home"]["version_name"], "0.9.10")
+        self.assertEqual(
+            result["source_contracts"]["home"]["manifest_sha256"],
+            MODULE.sha256(manifest),
         )
 
     def test_rejects_home_apk_without_compiled_drawable_resource(self) -> None:
@@ -249,6 +288,34 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
     def test_rejects_stale_root_version_even_when_resources_are_present(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version"):
             self.validate(self.apk("home.apk"), self.apk("old-root.apk"))
+
+    def test_rejects_missing_root_apk(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "root APK must be a regular file"):
+            self.validate(self.apk("home.apk"), self.root / "missing-root.apk")
+
+    def test_source_manifest_version_is_authoritative_for_root_apk(self) -> None:
+        manifest = self.root / "AndroidManifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.root\"
+    android:versionCode=\"2026102401\"
+    android:versionName=\"0.6.0\" />\n""",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version 2026102401/0.6.0"):
+            self.validate(self.apk("home.apk"), self.apk("root.apk"), manifest)
+
+    def test_home_source_manifest_version_is_authoritative_for_home_apk(self) -> None:
+        manifest = self.root / "HomeManifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.home\"
+    android:versionCode=\"2026102312\"
+    android:versionName=\"0.9.11\" />\n""",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version 2026102312/0.9.11"):
+            self.validate(self.apk("old-home.apk"), self.apk("root.apk"), home_manifest=manifest)
 
     def test_rejects_different_platform_signer(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "different certificates"):
