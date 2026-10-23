@@ -52,7 +52,6 @@ struct GameControlsEditorView: View {
             ToolbarItemGroup {
                 profileMenu
                 Button("Save") { save() }
-                    .keyboardShortcut("s", modifiers: [.command])
                     .disabled(!workspace.hasChanges || !workspace.canSave)
                 Button("Cancel", role: .cancel) { cancel() }
                     .keyboardShortcut(.cancelAction)
@@ -677,7 +676,6 @@ struct GameControlsEditorView: View {
         do {
             let profile = try workspace.save()
             onApply(profile)
-            status = "Controls saved."
         } catch {
             status = error.localizedDescription
         }

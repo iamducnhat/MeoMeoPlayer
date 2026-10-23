@@ -1448,3 +1448,35 @@ installed app. The independent QA boot now has a RuntimeBridge process,
 nonzero IOSurface frame receipt and successful keepalives. Its twenty-minute
 watchdog observation is in progress. Occluded-window presentation and live
 control placement remain unaccepted.
+
+
+### Completed follow-up evidence
+
+Host026 completed six 120-second asynchronous GPU workloads in one epoch and
+one player identity, with no wrapper/GL errors and unchanged GL/EGL capability
+captures. The separate twenty-minute lifecycle observer had forty live samples
+and forty successful keepalives with zero keepalive/RPC/fallback failures.
+Seven visible samples span 180.08 seconds; native submission/presentation and
+zero CPU-copy/staging bytes were observed in that interval. An actual Home
+window and live overlay were captured; direct marker dragging, Right-arrow
+nudge, inspector updates and persisted coordinates passed. Canvas-focused
+Cmd-S exposed a separate command-routing issue. Host029 now publishes the
+shared observable workspace with SwiftUI `focusedSceneObject` and observes
+it through `FocusedObject` in the command menu. Actual keyboard checks passed
+from both the live placement canvas and the editor, with persisted coordinate
+readback after each shortcut. An empty trigger disabled Save and Done, and
+Cmd-S retained the previously saved valid profile; Cancel restored it.
+Host030 also clears the save-success message after a later draft edit; an
+actual invalid-trigger rerun and the focused regression test passed. Sixteen
+workspace/store tests passed. Cross-window catalog drop and full accessibility
+acceptance remain open. These keyboard screenshots do not establish guest
+presentation while the current window is reported occluded.
+
+The Azure `6e35402b` export has been retrieved locally and hash verified
+(32 selected files, 3,969,502,605 bytes). It is not yet boot verified and was not
+used by the preceding integration run. The supported packager now preserves
+and validates the complete Quickstep navigation provenance, including the
+real patch receipt. Its composed GPU0041 candidate passed all 308 inventory
+entries and offline preflight; the final backend remains byte-identical to
+the observed GPU0041 library. Fresh-guest boot acceptance is next. No primary
+guest system was replaced.

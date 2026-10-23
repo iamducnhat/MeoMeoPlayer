@@ -341,7 +341,16 @@ final class ControlsEditorWorkspace: ObservableObject {
     let deviceID: UUID
     let store: ControlProfilesStore
 
-    @Published var draft: HostControlProfile
+    @Published var draft: HostControlProfile {
+        willSet {
+            // A save message only describes the clean draft that was just
+            // persisted. Any later edit must clear that success message so
+            // the status cannot claim that an invalid draft is saved.
+            if status == "Controls saved" {
+                status = nil
+            }
+        }
+    }
     @Published var selectedBindingID: UUID?
     @Published var selectedTool: ControlTool?
     @Published private(set) var isEditing = false

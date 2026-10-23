@@ -1,6 +1,6 @@
 # GPU model profiles
 
-Status: host implementation built; final signed GPU0041 adapter linked with retained GL lineage; final default, Custom, Ultra and empty-vendor guest component validation passed; GUI integration remains pending, 23 October 2026.
+Status: final GPU0041 default, Custom, Ultra and empty-vendor component checks passed; Host026 Custom passed six asynchronous GLES workloads and bounded native IOSurface/Metal presentation; primary rollout and the full profile/snapshot matrix remain pending, 23 October 2026.
 
 The Device settings pane separates the GPU name reported to Android OpenGL ES
 apps from the graphics backend selected in Performance. Host GPU continues to
@@ -304,3 +304,44 @@ at 1920 × 1080 and successful authenticated keepalives with zero keepalive
 failures. The macOS window is still reported occluded and has zero presented
 frames. A bounded twenty-minute lifecycle/keepalive observation is running;
 its final result and visible control-editor acceptance remain pending.
+
+
+### Completed bounded Host026 integration
+
+The final six-run wrapper completed all six 120-second asynchronous GLES
+windows without wrapper errors, keeping the same guest epoch and exact player
+process identity. The runs recorded 172,179 draw submissions (239.1375 per
+scheduled second in aggregate) and zero draw-completion samples. This is
+submission throughput under an explicit 240 Hz request, not presented FPS,
+game FPS, GPU-completion rate or physical scanout. The run also recorded 58
+touch events; it was not an isolated no-interaction performance baseline.
+All six capability captures reported zero GL errors, empty limit-query errors,
+clean extension enumeration and the requested Custom renderer/vendor. The
+complete 51-extension set, GL version, measured limits and EGL config matched
+the saved default probe.
+
+The lifecycle observer ran for 1,200.64 seconds and recorded forty live,
+same-epoch samples, with forty keepalive successes and no keepalive/RPC or
+transport-fallback failures. Its first 33 samples were occluded; the last seven
+were visible, spanning 180.08 seconds between the first and last visible
+samples. Visible samples recorded native submit/present activity with zero
+Metal errors and zero CPU-copy/staging bytes. This is sampled visibility,
+not a claim that the entire twenty minutes was continuously visible.
+
+A separate persisted post-soak metric receipt recorded 62,693 received frames,
+32,633 submissions and 31,849 presented frames, `actualUploadMode=iosurface`,
+zero Metal errors, zero CPU pixel-copy bytes and zero staging bytes. Actual
+macOS window captures show Android Home and the editable control overlay.
+The marker was dragged directly on that Android canvas, nudged with Right,
+and its changed normalized coordinates were read back in the inspector and
+saved to the QA profile. Cross-window catalog drop, complete accessibility
+acceptance, longer continuous visible play and primary rollout remain open.
+Receipts are under local `qa/gpu-model-20261023/host026-final-analysis-*` and
+`qa/control-editor-20261023/host026-live-native-editor-validation.json`.
+
+The latest Azure guest export `6e35402b-9ced-4b3d-aa6f-2ac333677c1d` is now
+locally retrieved and hash verified: 32 selected files, 3,969,502,605 payload
+bytes, all 21 emulator-input hashes and five primary image hashes checked.
+Its retrieval status is explicitly `downloaded_and_hash_verified_not_boot_verified`.
+It has not been substituted into the above Host026 session; boot, root and
+Store runtime validation of that new export remain separate work.

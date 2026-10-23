@@ -187,6 +187,26 @@ final class ControlsEditorWorkspaceTests: XCTestCase {
         XCTAssertEqual(reloaded.store.selected?.bindings.first?.triggerValue, "space")
     }
 
+    func testSavedStatusClearsWhenDraftBecomesInvalid() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        _ = try XCTUnwrap(workspace.add(tool: .tap, at: CGPoint(x: 0.4, y: 0.6)))
+        workspace.draft.bindings[0].triggerValue = "space"
+
+        _ = try workspace.save()
+        XCTAssertEqual(workspace.status, "Controls saved")
+        XCTAssertFalse(workspace.hasChanges)
+
+        workspace.draft.bindings[0].triggerValue = ""
+
+        XCTAssertTrue(workspace.hasChanges)
+        XCTAssertFalse(workspace.canSave)
+        XCTAssertNil(workspace.status)
+    }
+
     private func makeTemporaryRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeoMeoControlsEditorTests", isDirectory: true)

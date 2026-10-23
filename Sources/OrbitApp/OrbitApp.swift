@@ -43,13 +43,15 @@ struct OrbitApp: App {
             .windowResizability(.contentMinSize)
         WindowGroup("Controls Editor", id: "controls-editor", for: UUID.self) { $id in
             if let id, let device = model.device(id), model.role.instanceID == id {
+                let workspace = model.controlsWorkspace(id)
                 GameControlsEditorView(
                     deviceID: id, deviceName: device.name,
-                    workspace: model.controlsWorkspace(id),
+                    workspace: workspace,
                     onApply: { model.applyControlsProfile($0, to: id) }
                 )
                 .environmentObject(model).preferredColorScheme(colorScheme)
                 .focusedSceneValue(\.orbitDeviceID, id)
+                .focusedSceneObject(workspace.isEditing ? workspace : nil)
             } else {
                 EmptyState(symbol: "keyboard", title: "Open this device's player", message: "Game controls are edited in the app that owns the Android device.")
             }
@@ -130,7 +132,20 @@ struct OrbitCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @FocusedValue(\.orbitDeviceID) private var focusedDeviceID
+    @FocusedObject private var focusedControlsWorkspace: ControlsEditorWorkspace?
     private var commandDevice: DeviceInstance? { (focusedDeviceID ?? model.selectedID).flatMap { model.device($0) } }
+
+    /// The player and Controls Editor scenes publish the same per-device
+    /// workspace. Keeping it separate from `commandDevice` prevents Cmd-S
+    /// from appearing for unrelated device windows or settings surfaces.
+    private var focusedControlsWorkspaceForDevice: ControlsEditorWorkspace? {
+        guard let focusedDeviceID,
+              let workspace = focusedControlsWorkspace,
+              workspace.isEditing,
+              workspace.deviceID == focusedDeviceID else { return nil }
+        return workspace
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             if model.role.isManager {
@@ -150,6 +165,12 @@ struct OrbitCommands: Commands {
                 Divider()
                 Button("Device Settings…") { model.openDeviceSettings(device.id) }.keyboardShortcut(",", modifiers: [.command, .option])
                 Button("Controls Editor…") { model.openControlsEditor(device.id) }.keyboardShortcut("a", modifiers: [.command, .shift])
+                if let workspace = focusedControlsWorkspaceForDevice,
+                   workspace.deviceID == device.id {
+                    Button("Save Controls") { saveControls(workspace) }
+                        .keyboardShortcut("s", modifiers: [.command])
+                        .disabled(!workspace.isEditing || !workspace.hasChanges || !workspace.canSave)
+                }
                 Button("Developer Tools…") { openWindow(id: "developer", value: device.id) }.keyboardShortcut("d", modifiers: [.command, .option])
                 Button("Install APK…") { model.installAPK(device.id) }.keyboardShortcut("i", modifiers: [.command, .shift]).disabled(model.phase(device.id) != .running)
             }
@@ -162,9 +183,19 @@ struct OrbitCommands: Commands {
             Button("Show MeoMeoPlayer Data in Finder") { NSWorkspace.shared.open(model.store.baseURL) }
         }
     }
+
+    private func saveControls(_ workspace: ControlsEditorWorkspace) {
+        do {
+            let profile = try workspace.save()
+            model.applyControlsProfile(profile, to: workspace.deviceID)
+        } catch {
+            model.error = error.localizedDescription
+        }
+    }
 }
 
 private struct OrbitDeviceFocusKey: FocusedValueKey { typealias Value = UUID }
+
 extension FocusedValues {
     var orbitDeviceID: UUID? {
         get { self[OrbitDeviceFocusKey.self] }

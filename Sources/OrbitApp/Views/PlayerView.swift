@@ -382,6 +382,7 @@ struct PlayerView: View {
             .accessibilityHidden(true)
         }
         .focusedSceneValue(\.orbitDeviceID, id)
+        .focusedSceneObject(workspace.isEditing ? workspace : nil)
     }
 
     private func syncControlHints() {
