@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.10 compact consent verified as a signed APK update on the disposable 4f8 guest; complete-image rebuild and primary rollout remain gated. Earlier Root 0.5.9 Android-only reboot evidence remains historical.**
+- Status: **Root 0.5.10 now boots in the complete 1a2d image on fresh disposable userdata. Automatic consent and an app's own-memory read pass before and after an Android-only reboot. Compact consent, denial and untouched timeout were verified on the preceding disposable 4f8 fixture. Primary rollout remains gated by the integrated GPU and visual checks.**
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
@@ -1624,8 +1624,75 @@ original orientation policy, free rotation, 320 DPI and font scale 1.0 were
 restored. Portrait captures remain guest-only evidence under the current
 native orientation transport limitation. Primary userdata was not changed.
 
-A new complete-image build now includes Root 0.5.10. Until its export and
-fresh-boot checks finish, the preceding Root acceptance describes an APK
-update on the 4f8 image. The build helper now derives its default version
-from the canonical manifest, preserving explicit CLI/environment overrides;
-normal resource validation still rejects a stale packaged app.
+A new complete-image build now includes Root 0.5.10. The preceding compact
+Root acceptance describes an APK update on the 4f8 image; the complete-image
+check below records its separate fresh boot. The build helper now derives
+its default version from the canonical manifest, preserving explicit
+CLI/environment overrides; normal resource validation still rejects a stale
+packaged app.
+
+### Complete 1a2d image and Host035 fresh boot
+
+The AOSP build `1a2d490f-186d-44b6-987e-d13831760640` completed with exit 0.
+All 21 selected emulator inputs were SHA-256 verified after transfer. The
+composed runtime package passed all 309 inventory hashes and retains the
+exact GPU0041 backend. Host035 bundles the validated Home 0.9.14 and Root
+0.5.10 APKs. The source and package receipts distinguish build/export checks
+from the following runtime observations.
+
+The new disposable fixture `QA/host035-1a2d-final-20261024` booted with a new
+UUID, fresh writable data, 1600 × 900 / 320 DPI, four virtual CPUs, 4096 MB
+RAM and Host GPU. Two initial launches were refused by the disk-space
+preflight. Authorized cleanup removed writable images of stopped,
+agent-created QA machines and inactive build scratch caches, retaining their
+logs, screenshots and measurement artifacts. The successful retry kept the
+original six-GB QA disk configuration. Primary instance data was untouched.
+
+Before Root Manager was opened, RootProbe received the automatic native
+consent dialog. Allow once returned UID 0 and matched the requesting app's
+own 32-byte memory canary. Play Store then reached its actual sign-in screen
+in the same Android boot. An Android-only reboot changed the guest boot ID
+while preserving engine PID 79504 and the host session epoch. The Root
+consent service was already foreground, with the Root package as caller,
+before the manager was opened. A new ordinary-app request prompted again;
+Allow once again returned UID 0 and matched its own canary. These results
+are recorded separately in `fresh-root-check.json` and
+`android-only-reboot-summary.json` beside the fixture. They do not cover
+Store login/download, third-party process memory, game compatibility or
+device attestation.
+
+The new image's six two-minute asynchronous GPU workloads completed with
+167,783 measured draw submissions across 720 seconds: 233.03 submissions/s
+in aggregate, with individual runs from 205.73 to 239.30/s. Every run reported
+zero GL errors. The independent 15-minute observer recorded 31 visible
+samples with the same live engine/session, 30 successful keepalives and no
+increase in Metal errors, RPC failures, transport fallback or ACK failures.
+CPU pixel-copy and staging counters remained zero. The observer retained
+2,041 surface wait timeouts as separate telemetry; it does not equate a wait
+for an unchanged frame with a presentation error. The external aggregate is
+`qa/gpu-final-20261024/final-runtime-report.json`. Its pass applies to this
+bounded workload/observer contract, not the entire work queue.
+
+The host presented counter advanced by 82,379 across the 900-second window,
+which includes idle and workload-transition intervals. It is a separate
+measurement from Android submission throughput. Async completion timing,
+physical 240-Hz output and game FPS were not measured. Fifteen process
+samples over seven minutes observed engine RSS of 367.8–1,232.2 MiB and player
+RSS of 40.4–45.8 MiB; those are sampled resident sizes under the current Mac
+load, not peak allocation, private footprint or a total-memory guarantee.
+
+After the soak, the real Store sign-in surface still opened. A bottom-edge
+upward swipe left Store resumed in that bounded navigation check. A new Deny
+request returned exit 125 without a memory read. Another request received no
+decision action, timed out, dismissed its dialog and also made no memory
+read. Root Manager then displayed zero root grants. Home was captured with
+the supplied wallpaper and its actual desktop, replacing the early first-boot
+chooser capture as desktop evidence.
+
+Native IOSurface is active in this QA fixture through its explicit diagnostic
+override. Its package identity still correctly reports no production
+acceptance. The final package's nested transport provenance retains an older
+release ID, and the normal manager does not yet consume an external accepted
+promotion receipt. A separate corrected package and narrowly scoped receipt
+integration are in progress. No marker is being flipped to substitute for
+runtime proof. The primary instance has not been migrated to this image.

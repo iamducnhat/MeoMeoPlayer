@@ -285,6 +285,167 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(self.module.edit_text_query(empty), "")
         self.assertEqual(self.module.edit_text_query(filled), "Settings")
 
+    def test_dismiss_ime_sends_back_only_for_visible_ime_and_verifies_hidden(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self, state: str) -> None:
+                self.state = state
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                if command == ("dumpsys", "input_method"):
+                    visible = self.state == "visible"
+                    ime_window_vis = "2" if visible else ("1" if self.state == "active_only" else "0")
+                    output = (
+                        f"mImeWindowVis={ime_window_vis} "
+                        f"mInputShown={'true' if visible else 'false'} "
+                        f"mIsInputViewShown={'true' if visible else 'false'}\n"
+                    )
+                    return module.CommandResult(command, 0, output.encode(), b"")
+                if command == ("input", "keyevent", "KEYCODE_BACK"):
+                    self.state = "hidden"
+                return module.CommandResult(command, 0, b"", b"")
+
+        visible_adb = FakeADB("visible")
+        visible_result = module.dismiss_ime_for_drawer(visible_adb)
+        self.assertEqual(visible_result["action"], "back")
+        self.assertEqual(
+            visible_adb.calls,
+            [
+                ("dumpsys", "input_method"),
+                ("input", "keyevent", "KEYCODE_BACK"),
+                ("dumpsys", "input_method"),
+            ],
+        )
+        self.assertEqual(visible_result["ime_after"]["status"], "hidden")
+
+        hidden_adb = FakeADB("hidden")
+        hidden_result = module.dismiss_ime_for_drawer(hidden_adb)
+        self.assertEqual(hidden_result["action"], "already_hidden")
+        self.assertNotIn(("input", "keyevent", "KEYCODE_BACK"), hidden_adb.calls)
+        self.assertEqual(hidden_result["ime_after"]["status"], "hidden")
+
+        active_only_adb = FakeADB("active_only")
+        active_only_result = module.dismiss_ime_for_drawer(active_only_adb)
+        self.assertEqual(active_only_result["action"], "already_hidden")
+        self.assertNotIn(("input", "keyevent", "KEYCODE_BACK"), active_only_adb.calls)
+        self.assertEqual(active_only_result["ime_before"]["ime_window_vis"], 1)
+        self.assertEqual(active_only_result["ime_before"]["status"], "hidden")
+
+    def test_dismiss_ime_fails_closed_for_missing_or_conflicting_visibility(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self, output: bytes) -> None:
+                self.output = output
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                return module.CommandResult(command, 0, self.output, b"")
+
+        for output in (
+            b"mImeWindowVis=0 mInputShown=false\n",
+            b"mImeWindowVis=0 mInputShown=true mIsInputViewShown=false\n",
+            b"mImeWindowVis=6 mInputShown=true mIsInputViewShown=true\n",
+        ):
+            with self.subTest(output=output):
+                adb = FakeADB(output)
+                with self.assertRaises(module.AuditError):
+                    module.dismiss_ime_for_drawer(adb)
+                self.assertNotIn(("input", "keyevent", "KEYCODE_BACK"), adb.calls)
+
+    def test_drawer_query_is_rechecked_after_ime_dismissal(self) -> None:
+        module = self.module
+        query = "NoSuchMeoMeoApp999"
+        dump_record = {
+            "compressed": True,
+            "dump": {"returncode": 0, "stdout": "", "stderr": ""},
+            "cat": {"returncode": 0, "stdout": "", "stderr": ""},
+        }
+        home_xml = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" bounds="[0,0][320,180]">
+            <node class="android.widget.Button" content-desc="Search apps"
+                  clickable="true" bounds="[16,16][304,56]" />
+          </node>
+        </hierarchy>"""
+        drawer_search_xml = b"""<hierarchy>
+          <node package="dev.meomeoplayer.home" bounds="[0,0][320,180]">
+            <node class="android.widget.EditText" content-desc="Search apps"
+                  focusable="true" text="Search apps" hint="Search apps"
+                  bounds="[16,16][304,56]" />
+          </node>
+        </hierarchy>"""
+        drawer_empty_xml = f"""<hierarchy>
+          <node package="dev.meomeoplayer.home" bounds="[0,0][320,180]">
+            <node class="android.widget.EditText" content-desc="Search apps"
+                  focusable="true" text="{query}" hint="Search apps"
+                  bounds="[16,16][304,56]" />
+            <node text="No matching apps" bounds="[40,80][280,112]" />
+          </node>
+        </hierarchy>""".encode()
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.ime_state = "visible"
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                if command == ("dumpsys", "input_method"):
+                    visible = self.ime_state == "visible"
+                    ime_window_vis = "2" if visible else "0"
+                    output = (
+                        f"mImeWindowVis={ime_window_vis} "
+                        f"mInputShown={'true' if visible else 'false'} "
+                        f"mIsInputViewShown={'true' if visible else 'false'}\n"
+                    )
+                    return module.CommandResult(command, 0, output.encode(), b"")
+                if command == ("input", "keyevent", "KEYCODE_BACK"):
+                    self.ime_state = "hidden"
+                return module.CommandResult(command, 0, b"", b"")
+
+        home_ready = (home_xml, dump_record, {"status": "ready", "signature": "home"})
+        drawer_ready = (
+            drawer_search_xml,
+            dump_record,
+            {"status": "ready", "signature": "drawer-search"},
+        )
+        final_ready = (
+            drawer_empty_xml,
+            dump_record,
+            {"status": "ready", "signature": "drawer-empty"},
+        )
+        adb = FakeADB()
+        with mock.patch.object(
+            module,
+            "start_and_verify_home_ready",
+            return_value=([], home_ready),
+        ), mock.patch.object(
+            module,
+            "wait_for_surface_ready",
+            side_effect=[drawer_ready, drawer_ready, final_ready],
+        ):
+            actions, _ = module.open_drawer_and_query_ready(
+                adb,
+                query,
+                expect_empty=True,
+            )
+        self.assertEqual(
+            [item["step"] for item in actions if item["step"] == "drawer_state_assertion"],
+            ["drawer_state_assertion"],
+        )
+        assertion = next(item for item in actions if item["step"] == "drawer_state_assertion")
+        self.assertEqual(assertion["observed_query"], query)
+        dismiss = next(item for item in actions if item["step"] == "dismiss_ime")
+        self.assertEqual(dismiss["ime_after"]["status"], "hidden")
+        self.assertIn(("input", "keyevent", "KEYCODE_BACK"), adb.calls)
+
     def test_restore_night_mode_deletes_a_captured_null_after_effective_settle(self) -> None:
         module = self.module
 

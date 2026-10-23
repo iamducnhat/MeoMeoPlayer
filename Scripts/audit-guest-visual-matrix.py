@@ -43,6 +43,9 @@ READINESS_TIMEOUT_SECONDS = 15.0
 READINESS_MAX_ATTEMPTS = 6
 READINESS_POLL_SECONDS = 0.05
 READINESS_STABLE_SAMPLES = 2
+IME_VISIBILITY_TIMEOUT_SECONDS = 2.0
+IME_VISIBILITY_POLL_SECONDS = 0.05
+IME_VISIBILITY_MAX_ATTEMPTS = 40
 ADB_DEFAULT_PORT = 5037
 REQUIRED_PACKAGES = ("dev.meomeoplayer.home", "dev.meomeoplayer.root")
 STATE_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -335,6 +338,166 @@ def result_record(result: CommandResult) -> dict[str, Any]:
         "returncode": result.returncode,
         "stdout": result.stdout_text,
         "stderr": result.stderr_text,
+    }
+
+
+def parse_ime_visibility(dumpsys: str) -> dict[str, Any]:
+    """Parse only the bounded IME visibility fields needed by drawer setup.
+
+    Android's input-method dump is diagnostic text rather than a stable API.
+    Missing fields, contradictory repeated fields, and contradictory visibility
+    indicators are therefore rejected instead of being interpreted as hidden.
+    The raw dump is deliberately not returned or persisted.
+    """
+
+    def values_for(pattern: str, *, integer: bool = False) -> list[Any]:
+        values: list[Any] = []
+        for match in re.finditer(pattern, dumpsys, re.IGNORECASE):
+            raw = match.group(1)
+            if integer:
+                try:
+                    values.append(int(raw, 0) if raw.lower().startswith("0x") else int(raw, 10))
+                except ValueError:
+                    # The regex should prevent this, but keep parser failure
+                    # fail-closed if a vendor dump uses an unexpected token.
+                    values.append(None)
+            else:
+                values.append(raw.lower() == "true")
+        return values
+
+    field_values = {
+        "ime_window_vis": values_for(r"\bmImeWindowVis\s*=\s*(0x[0-9a-f]+|\d+)", integer=True),
+        "input_shown": values_for(r"\bmInputShown\s*=\s*(true|false)"),
+        "input_view_shown": values_for(r"\bmIsInputViewShown\s*=\s*(true|false)"),
+    }
+    missing = [name for name, values in field_values.items() if not values]
+    if missing:
+        return {
+            "status": "unknown",
+            "reason": "input_method dump is missing: " + ", ".join(missing),
+        }
+    conflicting_fields = [
+        name
+        for name, values in field_values.items()
+        if None in values or len(set(values)) != 1
+    ]
+    if conflicting_fields:
+        return {
+            "status": "conflict",
+            "reason": "input_method dump has conflicting values: "
+            + ", ".join(conflicting_fields),
+        }
+
+    ime_window_vis = field_values["ime_window_vis"][0]
+    input_shown = field_values["input_shown"][0]
+    input_view_shown = field_values["input_view_shown"][0]
+    # AOSP's IME_ACTIVE bit means only that the service is connected; it may
+    # still be invisible.  IME_VISIBLE (0x2) is the perceptible visibility
+    # bit.  IME_VISIBLE and IME_INVISIBLE (0x4) are mutually exclusive.
+    if (ime_window_vis & 0x2) and (ime_window_vis & 0x4):
+        return {
+            "status": "conflict",
+            "reason": "input_method dump combines IME_VISIBLE and IME_INVISIBLE",
+        }
+    indicators = (bool(ime_window_vis & 0x2), input_shown, input_view_shown)
+    if len(set(indicators)) != 1:
+        return {
+            "status": "conflict",
+            "reason": "input_method visibility indicators disagree",
+        }
+    visible = indicators[0]
+    return {
+        "status": "visible" if visible else "hidden",
+        "ime_window_vis": ime_window_vis,
+        "input_shown": input_shown,
+        "input_view_shown": input_view_shown,
+    }
+
+
+def read_ime_visibility(adb: ADB) -> dict[str, Any]:
+    """Read a minimal, non-sensitive IME visibility observation."""
+    result = adb.shell(("dumpsys", "input_method"), check=False)
+    if result.returncode != 0:
+        return {
+            "status": "unknown",
+            "returncode": result.returncode,
+            "reason": "input_method dump failed",
+        }
+    observation = parse_ime_visibility(result.stdout_text)
+    observation["returncode"] = result.returncode
+    return observation
+
+
+def wait_for_ime_visibility(
+    adb: ADB,
+    desired: str,
+    *,
+    timeout_seconds: float = IME_VISIBILITY_TIMEOUT_SECONDS,
+    max_attempts: int = IME_VISIBILITY_MAX_ATTEMPTS,
+) -> dict[str, Any]:
+    """Poll parsed IME state until the requested state is observed.
+
+    Unknown or conflicting observations fail immediately.  Sleeping only
+    separates bounded observations; it is never used as proof of dismissal.
+    """
+    if desired not in {"visible", "hidden"}:
+        raise AuditError(f"unsupported IME visibility target: {desired!r}")
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise AuditError("IME visibility timeout must be finite and positive")
+    if max_attempts < 1:
+        raise AuditError("IME visibility max_attempts must be positive")
+    deadline = time.monotonic() + timeout_seconds
+    last: dict[str, Any] | None = None
+    for attempt in range(1, max_attempts + 1):
+        observation = read_ime_visibility(adb)
+        observation["attempt"] = attempt
+        last = observation
+        if observation["status"] in {"unknown", "conflict"}:
+            raise AuditError(
+                "IME visibility cannot be trusted: "
+                + str(observation.get("reason", observation["status"]))
+            )
+        if observation["status"] == desired:
+            observation["poll_count"] = attempt
+            return observation
+        remaining = deadline - time.monotonic()
+        if attempt < max_attempts and remaining > 0:
+            time.sleep(min(IME_VISIBILITY_POLL_SECONDS, remaining))
+    raise AuditError(
+        f"IME visibility did not reach {desired!r} within the bounded poll: "
+        + json.dumps(last or {}, sort_keys=True)
+    )
+
+
+def dismiss_ime_for_drawer(adb: ADB) -> dict[str, Any]:
+    """Hide IME without using Back when it is already hidden.
+
+    Back is navigation on Android when no IME consumes it, so this helper
+    refuses unknown/conflicting state and verifies the hidden state by polling
+    the actual diagnostic fields after the command.
+    """
+    before = read_ime_visibility(adb)
+    if before["status"] in {"unknown", "conflict"}:
+        raise AuditError(
+            "IME visibility cannot be trusted before drawer capture: "
+            + str(before.get("reason", before["status"]))
+        )
+    if before["status"] == "hidden":
+        after = wait_for_ime_visibility(adb, "hidden")
+        return {
+            "action": "already_hidden",
+            "ime_before": before,
+            "ime_after": after,
+        }
+    hide_ime = adb.shell(("input", "keyevent", "KEYCODE_BACK"), check=False)
+    if hide_ime.returncode != 0:
+        raise AuditError(f"IME dismissal failed: {hide_ime.stderr_text.strip()}")
+    after = wait_for_ime_visibility(adb, "hidden")
+    return {
+        "action": "back",
+        "ime_before": before,
+        "command": result_record(hide_ime),
+        "ime_after": after,
     }
 
 
@@ -2003,10 +2166,9 @@ def open_drawer_and_query_ready(
         raise AuditError(f"drawer query input failed: {entered.stderr_text.strip()}")
     actions.append({"step": "enter_query", "query": query, **result_record(entered)})
     # Keep the drawer and its filtered state visible while excluding the IME
-    # from the surface screenshot.  A normal Back key is reversible and does
-    # not stop Home or the Root watcher.
-    hide_ime = adb.shell(("input", "keyevent", "KEYCODE_BACK"), check=False)
-    actions.append({"step": "dismiss_ime", **result_record(hide_ime)})
+    # from the surface screenshot.  Back is sent only when the IME is
+    # observed visible; otherwise it would navigate out of the drawer.
+    actions.append({"step": "dismiss_ime", **dismiss_ime_for_drawer(adb)})
     final_surface = "drawer-empty" if expect_empty else "drawer-filled"
     final_ready = wait_for_surface_ready(
         adb,

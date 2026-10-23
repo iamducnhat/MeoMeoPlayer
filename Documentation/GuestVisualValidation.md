@@ -116,3 +116,12 @@ bracketed by semantic XML checks and a session fence, and PNG chunks/CRC/zlib
 are validated. These checks do not synchronize pixels and XML to one frame;
 manual image review is still required. No-op Home scrolls are not accepted as
 reachability evidence when content actually overflows.
+
+Before a drawer capture, the runner parses the guest input-method visibility
+fields, using AOSP's perceptible `IME_VISIBLE` bit rather than treating the
+connected `IME_ACTIVE` bit as visible. It sends Back only when the IME is
+confirmed visible, polls for a confirmed hidden state, and fails closed on
+missing or contradictory fields;
+the final drawer query is then reacquired and checked again. This prevents an
+already-hidden IME from turning Back into drawer navigation, but it does not
+make the XML and screenshot channels atomic.
