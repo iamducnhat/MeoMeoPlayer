@@ -71,6 +71,33 @@ APP_RESOURCE_PROOF_FILENAME = "meomeoplayer-app-resources.json"
 WALLPAPER_RESOURCE_PROOF_FILENAME = "meomeoplayer-wallpaper-resources.json"
 SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
 SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
+QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME = "meomeoplayer-quickstep-hidden-navigation-patch.json"
+QUICKSTEP_NAVIGATION_PATCH_RECEIPT_SCHEMA = "meomeoplayer.quickstep-hidden-navigation-patch.v1"
+QUICKSTEP_NAVIGATION_PATCH_RELATIVE = "GuestOS/navigation/quickstep-hidden-navigation.patch"
+QUICKSTEP_NAVIGATION_PATCH_SCRIPT_RELATIVE = "GuestOS/navigation/apply-quickstep-hidden-navigation.py"
+QUICKSTEP_NAVIGATION_PATCH_REPORT_RELATIVE = ".meomeoplayer-quickstep-hidden-navigation-patch.json"
+QUICKSTEP_NAVIGATION_PATCH_REPORT_EXPORT_RELATIVE = QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
+# These values mirror the pinned source contract in
+# ``GuestOS/navigation/apply-quickstep-hidden-navigation.py``.  The guest
+# builder checks them before compiling, and the packager repeats the checks at
+# the relocation boundary so a self-consistent but modified export cannot
+# silently become a managed package.
+QUICKSTEP_NAVIGATION_PATCH_SHA256 = "bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5"
+QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256 = "0fcae636eb9cb53c0b66b8359f771517bbc67bdd0b54ea4e0890888d3f55a41d"
+QUICKSTEP_NAVIGATION_SOURCE_PROJECT = "packages/apps/Launcher3"
+QUICKSTEP_NAVIGATION_SOURCE_FILE = (
+    "packages/apps/Launcher3/quickstep/src/com/android/quickstep/"
+    "TouchInteractionService.java"
+)
+QUICKSTEP_NAVIGATION_SOURCE_PROJECT_REVISION = "bbd0e27be08cf2f957b62f5af95669b3203b92a0"
+QUICKSTEP_NAVIGATION_SOURCE_PROJECT_TAG_OBJECT = "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
+QUICKSTEP_NAVIGATION_SOURCE_BLOB_SHA1 = "1cebd811f9dbc34bfacaf694232b3b6d40a709b8"
+QUICKSTEP_NAVIGATION_SOURCE_BEFORE_SHA256 = (
+    "326eb47a64d92b5c394e03962220b41545026c9bf04a8eb0a4946f0190102a1b"
+)
+QUICKSTEP_NAVIGATION_SOURCE_AFTER_SHA256 = (
+    "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea"
+)
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -92,6 +119,15 @@ GUEST_RECORDED_PATHS = (
 # copied into the managed package.
 GUEST_OPTIONAL_RECORDED_PATHS = (
     ("wallpaper_resources", "wallpaper_resources", WALLPAPER_RESOURCE_PROOF_FILENAME),
+    # Android 16 exports that apply the reviewed Quickstep navigation patch
+    # carry its exported receipt alongside the mandatory Safety Center proof.
+    # The role remains optional so older guest exports retain compatibility;
+    # when present it is copied and hash-bound exactly like the required proof.
+    (
+        "quickstep_navigation_patch_report_export",
+        "quickstep_navigation_patch_report_export",
+        QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+    ),
 )
 AOSP_TAG = "android-16.0.0_r4"
 AOSP_MANIFEST_COMMIT = "15128c9e27cfa599c48d294babd39286ee8f1426"
@@ -882,6 +918,14 @@ GUEST_SOURCE_FILE_PATHS = {
 # older, already-built guest exports, but when present they must be typed and
 # path-bound just like the required source inventory rows.
 GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
+    # Quickstep records are optional for old Android 16 exports.  A present
+    # navigation tree/patch/report set is accepted only under these exact
+    # role names and suffixes; unknown rows remain rejected below.
+    "navigation": "GuestOS/navigation",
+    "quickstep-navigation-patch-script": QUICKSTEP_NAVIGATION_PATCH_SCRIPT_RELATIVE,
+    "quickstep-navigation-patch": QUICKSTEP_NAVIGATION_PATCH_RELATIVE,
+    "quickstep-navigation-patch-report": QUICKSTEP_NAVIGATION_PATCH_REPORT_RELATIVE,
+    "quickstep-navigation-patch-report-export": QUICKSTEP_NAVIGATION_PATCH_REPORT_EXPORT_RELATIVE,
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
@@ -890,10 +934,24 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "safety-center-patch-script",
     "safety-center-patch-report",
     "safety-center-patch-report-export",
+    "navigation",
+    "quickstep-navigation-patch-script",
+    "quickstep-navigation-patch",
+    "quickstep-navigation-patch-report",
+    "quickstep-navigation-patch-report-export",
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
 }
+QUICKSTEP_SOURCE_ROLES = frozenset(
+    {
+        "navigation",
+        "quickstep-navigation-patch-script",
+        "quickstep-navigation-patch",
+        "quickstep-navigation-patch-report",
+        "quickstep-navigation-patch-report-export",
+    }
+)
 
 
 def _validate_guest_source_path(role: str, raw_path: str, expected_suffix: str) -> None:
@@ -954,6 +1012,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
     missing = sorted(set(required_paths) - set(result))
     if missing:
         fail(f"guest source hashes is missing record: {missing[0]}")
+    quickstep_present = QUICKSTEP_SOURCE_ROLES & set(result)
+    if quickstep_present and quickstep_present != QUICKSTEP_SOURCE_ROLES:
+        missing_quickstep = sorted(QUICKSTEP_SOURCE_ROLES - quickstep_present)
+        fail(
+            "guest source hashes Quickstep navigation records must be complete; "
+            f"missing {missing_quickstep[0]}"
+        )
     return result
 
 
@@ -1082,6 +1147,185 @@ def validate_safety_center_patch_receipt(
     return value
 
 
+def validate_quickstep_navigation_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional Android 16 Quickstep navigation receipt.
+
+    The 6e guest export records the navigation source tree and the four
+    producer-side Quickstep rows in ``aosp-source.sha256``.  The exported
+    receipt is the same JSON object as the builder-side report, so its bytes
+    are bound to the guest provenance, source inventory, and artifact
+    inventory before it is relocated into a managed package.  This keeps
+    older exports valid while preventing a new export from dropping or
+    fabricating the Quickstep evidence.
+    """
+    receipt = named_guest_input(
+        path,
+        QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+        "Quickstep navigation patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    recorded_export_sha = required_hash(
+        guest_fields.get("quickstep_navigation_patch_report_export_sha256"),
+        "guest provenance quickstep_navigation_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != recorded_export_sha:
+        fail(
+            "Quickstep navigation patch receipt export SHA-256 mismatch: "
+            f"expected {recorded_export_sha}, got {actual_receipt_sha}"
+        )
+    inventory_export_sha = required_hash(
+        source_records.get("quickstep-navigation-patch-report-export"),
+        "guest source hashes quickstep-navigation-patch-report-export",
+    )
+    if actual_receipt_sha != inventory_export_sha:
+        fail(
+            "Quickstep navigation patch receipt does not match the source inventory: "
+            f"expected {inventory_export_sha}, got {actual_receipt_sha}"
+        )
+    artifact_export_sha = artifact_hashes.get(QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME)
+    if artifact_export_sha is None:
+        fail(
+            "guest artifact hashes is missing "
+            f"{QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME}"
+        )
+    if actual_receipt_sha != artifact_export_sha:
+        fail(
+            "Quickstep navigation patch receipt does not match the artifact inventory: "
+            f"expected {artifact_export_sha}, got {actual_receipt_sha}"
+        )
+
+    expected_source_hashes = {
+        "quickstep-navigation-patch-script": QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256,
+        "quickstep-navigation-patch": QUICKSTEP_NAVIGATION_PATCH_SHA256,
+    }
+    for role, field in (
+        (
+            "quickstep-navigation-patch-script",
+            "quickstep_navigation_patch_script_sha256",
+        ),
+        ("quickstep-navigation-patch", "quickstep_navigation_patch_sha256"),
+        (
+            "quickstep-navigation-patch-report",
+            "quickstep_navigation_patch_report_sha256",
+        ),
+        (
+            "quickstep-navigation-patch-report-export",
+            "quickstep_navigation_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field),
+            f"guest provenance {field}",
+        )
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        expected_source_hash = expected_source_hashes.get(role)
+        if expected_source_hash is not None and source_hash != expected_source_hash:
+            fail(
+                f"guest source hashes {role} does not match the reviewed Quickstep source: "
+                f"expected {expected_source_hash}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    value = load_json(receipt, "Quickstep navigation patch receipt")
+    if value.get("schema") != QUICKSTEP_NAVIGATION_PATCH_RECEIPT_SCHEMA:
+        fail(
+            "Quickstep navigation patch receipt has an unsupported schema: "
+            f"{value.get('schema')!r}"
+        )
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("Quickstep navigation patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("Quickstep navigation patch receipt has an unexpected AOSP tag")
+
+    patch = value.get("patch")
+    if not isinstance(patch, dict):
+        fail("Quickstep navigation patch receipt is missing its patch record")
+    if patch.get("path") != QUICKSTEP_NAVIGATION_PATCH_RELATIVE:
+        fail(
+            "Quickstep navigation patch receipt has an unexpected patch path: "
+            f"{patch.get('path')!r}"
+        )
+    patch_sha = required_hash(
+        patch.get("sha256"),
+        "Quickstep navigation patch receipt patch.sha256",
+    )
+    if patch_sha != QUICKSTEP_NAVIGATION_PATCH_SHA256:
+        fail(
+            "Quickstep navigation patch receipt patch.sha256 does not match the "
+            f"reviewed patch: expected {QUICKSTEP_NAVIGATION_PATCH_SHA256}, got {patch_sha}"
+        )
+    source_patch_sha = required_hash(
+        source_records.get("quickstep-navigation-patch"),
+        "guest source hashes quickstep-navigation-patch",
+    )
+    if patch_sha != source_patch_sha:
+        fail(
+            "Quickstep navigation patch receipt patch hash does not match "
+            f"the source inventory: expected {source_patch_sha}, got {patch_sha}"
+        )
+
+    # These identify the actual AOSP component that was patched.  They are
+    # stable across the reviewed Android 16 r4 export and avoid treating a
+    # receipt for an unrelated navigation implementation as equivalent.
+    if value.get("source_project") != QUICKSTEP_NAVIGATION_SOURCE_PROJECT:
+        fail("Quickstep navigation patch receipt has an unexpected source project")
+    if value.get("source_file") != QUICKSTEP_NAVIGATION_SOURCE_FILE:
+        fail("Quickstep navigation patch receipt has an unexpected source file")
+    if required_string(
+        value.get("source_project_revision"),
+        "Quickstep navigation patch receipt source_project_revision",
+    ) != QUICKSTEP_NAVIGATION_SOURCE_PROJECT_REVISION:
+        fail(
+            "Quickstep navigation patch receipt has an unexpected source project revision"
+        )
+    if required_string(
+        value.get("source_project_tag_object"),
+        "Quickstep navigation patch receipt source_project_tag_object",
+    ) != QUICKSTEP_NAVIGATION_SOURCE_PROJECT_TAG_OBJECT:
+        fail(
+            "Quickstep navigation patch receipt has an unexpected source project tag object"
+        )
+    source_blob_sha1 = required_string(
+        value.get("source_blob_sha1"),
+        "Quickstep navigation patch receipt source_blob_sha1",
+    ).lower()
+    if re.fullmatch(r"[0-9a-f]{40}", source_blob_sha1) is None:
+        fail("Quickstep navigation patch receipt source_blob_sha1 must be a SHA-1 digest")
+    if source_blob_sha1 != QUICKSTEP_NAVIGATION_SOURCE_BLOB_SHA1:
+        fail(
+            "Quickstep navigation patch receipt has an unexpected source blob: "
+            f"expected {QUICKSTEP_NAVIGATION_SOURCE_BLOB_SHA1}, got {source_blob_sha1}"
+        )
+    for field, expected in (
+        ("source_before_sha256", QUICKSTEP_NAVIGATION_SOURCE_BEFORE_SHA256),
+        ("source_after_sha256", QUICKSTEP_NAVIGATION_SOURCE_AFTER_SHA256),
+    ):
+        observed = required_hash(
+            value.get(field),
+            f"Quickstep navigation patch receipt {field}",
+        )
+        if observed != expected:
+            fail(
+                f"Quickstep navigation patch receipt {field} does not match the reviewed "
+                f"source: expected {expected}, got {observed}"
+            )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "Quickstep navigation patch receipt runtime_verified must be false for "
+            "the not-boot-verified guest export"
+        )
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -1133,6 +1377,59 @@ def require_guest_provenance(
         fields.get("safety_center_patch_report_export_sha256"),
         "guest provenance safety_center_patch_report_export_sha256",
     )
+    quickstep_fields = (
+        "quickstep_navigation_patch_script",
+        "quickstep_navigation_patch_script_sha256",
+        "quickstep_navigation_patch",
+        "quickstep_navigation_patch_sha256",
+        "quickstep_navigation_patch_report",
+        "quickstep_navigation_patch_report_sha256",
+        "quickstep_navigation_patch_report_export",
+        "quickstep_navigation_patch_report_export_sha256",
+    )
+    quickstep_present = [fields.get(field) is not None for field in quickstep_fields]
+    if any(quickstep_present) and not all(quickstep_present):
+        fail(
+            "guest provenance Quickstep navigation patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(quickstep_present):
+        recorded_guest_path(
+            fields.get("quickstep_navigation_patch_script"),
+            "quickstep_navigation_patch_script",
+            QUICKSTEP_NAVIGATION_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("quickstep_navigation_patch_script_sha256"),
+            "guest provenance quickstep_navigation_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("quickstep_navigation_patch"),
+            "quickstep_navigation_patch",
+            QUICKSTEP_NAVIGATION_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("quickstep_navigation_patch_sha256"),
+            "guest provenance quickstep_navigation_patch_sha256",
+        )
+        recorded_guest_path(
+            fields.get("quickstep_navigation_patch_report"),
+            "quickstep_navigation_patch_report",
+            QUICKSTEP_NAVIGATION_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("quickstep_navigation_patch_report_sha256"),
+            "guest provenance quickstep_navigation_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("quickstep_navigation_patch_report_export"),
+            "quickstep_navigation_patch_report_export",
+            QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("quickstep_navigation_patch_report_export_sha256"),
+            "guest provenance quickstep_navigation_patch_report_export_sha256",
+        )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -1761,6 +2058,9 @@ def write_guest_wrapper(
     safety_center_receipt_path: str,
     safety_center_receipt_sha256: str,
     safety_center_source_hashes: dict[str, str],
+    quickstep_receipt_path: str | None,
+    quickstep_receipt_sha256: str | None,
+    quickstep_source_hashes: dict[str, str] | None,
     input_bindings: dict[str, dict[str, str]],
     google: dict[str, Any] | None,
     development_without_google: bool,
@@ -1837,6 +2137,16 @@ def write_guest_wrapper(
             fail("wallpaper resource proof path is present without its SHA-256")
         wrapper["wallpaper_resources_path"] = wallpaper_resources_path
         wrapper["wallpaper_resources_sha256"] = wallpaper_resources_sha256
+    if quickstep_receipt_path is not None:
+        if quickstep_receipt_sha256 is None or quickstep_source_hashes is None:
+            fail("Quickstep navigation patch receipt is missing its hash bindings")
+        wrapper["quickstep_navigation_patch"] = {
+            "receipt_path": quickstep_receipt_path,
+            "receipt_sha256": quickstep_receipt_sha256,
+            "source_hashes": quickstep_source_hashes,
+        }
+    elif quickstep_receipt_sha256 is not None or quickstep_source_hashes is not None:
+        fail("Quickstep navigation patch hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -2002,6 +2312,13 @@ def package(args: argparse.Namespace) -> Path:
                 guest_fields.get("wallpaper_resources_sha256"),
             )
         guest_source_records = parse_guest_source_inventory(source_hash_path)
+        quickstep_source_recorded = bool(QUICKSTEP_SOURCE_ROLES & set(guest_source_records))
+        quickstep_provenance_recorded = "quickstep_navigation_patch_report_export" in guest_fields
+        if quickstep_source_recorded != quickstep_provenance_recorded:
+            fail(
+                "guest Quickstep navigation source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -2013,6 +2330,35 @@ def package(args: argparse.Namespace) -> Path:
             artifact_hashes,
             guest_fields,
         )
+        quickstep_receipt_path: Path | None = None
+        quickstep_source_hashes: dict[str, str] | None = None
+        if "quickstep_navigation_patch_report_export" in guest_fields:
+            quickstep_receipt_path = named_guest_input(
+                guest_product / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+                QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+                "Quickstep navigation patch receipt",
+            )
+            validate_quickstep_navigation_patch_receipt(
+                quickstep_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            quickstep_source_hashes = {
+                "navigation": guest_source_records["navigation"],
+                "quickstep-navigation-patch-script": guest_source_records[
+                    "quickstep-navigation-patch-script"
+                ],
+                "quickstep-navigation-patch": guest_source_records[
+                    "quickstep-navigation-patch"
+                ],
+                "quickstep-navigation-patch-report": guest_source_records[
+                    "quickstep-navigation-patch-report"
+                ],
+                "quickstep-navigation-patch-report-export": guest_source_records[
+                    "quickstep-navigation-patch-report-export"
+                ],
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -2039,6 +2385,8 @@ def package(args: argparse.Namespace) -> Path:
         }
         if wallpaper_resources_path is not None:
             guest_input_paths["wallpaper_resources"] = wallpaper_resources_path
+        if quickstep_receipt_path is not None:
+            guest_input_paths["quickstep_navigation_patch_report_export"] = quickstep_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -2105,6 +2453,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_app_resources_dest = staging / "provenance" / "guest" / APP_RESOURCE_PROOF_FILENAME
         guest_wallpaper_resources_dest = staging / "provenance" / "guest" / WALLPAPER_RESOURCE_PROOF_FILENAME
         guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
+        guest_quickstep_dest = staging / "provenance" / "guest" / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -2133,6 +2482,15 @@ def package(args: argparse.Namespace) -> Path:
                     "guest default-wallpaper resource proof",
                 ),
             )
+        if quickstep_receipt_path is not None:
+            provenance_copies.insert(
+                6,
+                (
+                    quickstep_receipt_path,
+                    guest_quickstep_dest,
+                    "Quickstep navigation patch receipt",
+                ),
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(source, dest, label)
         if emulator_inputs_path is not None:
@@ -2150,6 +2508,10 @@ def package(args: argparse.Namespace) -> Path:
             "app_resources": f"provenance/guest/{APP_RESOURCE_PROOF_FILENAME}",
             "safety_center_patch_report_export": f"provenance/guest/{SAFETY_CENTER_PATCH_RECEIPT_FILENAME}",
         }
+        if quickstep_receipt_path is not None:
+            package_input_paths[
+                "quickstep_navigation_patch_report_export"
+            ] = f"provenance/guest/{QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -2158,6 +2520,10 @@ def package(args: argparse.Namespace) -> Path:
             "app_resources": guest_app_resources_dest,
             "safety_center_patch_report_export": guest_safety_center_dest,
         }
+        if quickstep_receipt_path is not None:
+            package_input_destinations[
+                "quickstep_navigation_patch_report_export"
+            ] = guest_quickstep_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -2201,6 +2567,13 @@ def package(args: argparse.Namespace) -> Path:
                 "safety-center-config": guest_source_records["safety-center-config"],
                 "safety-center-strings": guest_source_records["safety-center-strings"],
             },
+            (
+                f"provenance/guest/{QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME}"
+                if quickstep_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_quickstep_dest),
+            quickstep_source_hashes,
             packaged_input_bindings,
             google,
             args.development_without_google,

@@ -64,6 +64,21 @@ recorded path, the package-relative effective path, and the validated digest.
 This is relocation metadata within the existing wrapper format, not a rewrite
 of the Linux build facts.
 
+Android 16 exports that apply the reviewed Quickstep hidden-navigation patch
+may also include the `navigation` source-tree row, four typed Quickstep rows in
+`meomeoplayer-source.sha256`, the eight matching path/hash fields in the raw
+guest provenance, and `meomeoplayer-quickstep-hidden-navigation-patch.json`.
+The packager validates the receipt schema, AOSP tag, Launcher3 source file,
+the reviewed helper and patch digests, the exact Launcher3 revision/tag/blob
+and before/after source hashes, and all inventory bindings before copying that
+receipt to `provenance/guest/` and recording its package-relative binding in
+the managed guest wrapper. The receipt must retain
+`runtime_verified=false`; the package remains `BUILT_NOT_BOOT_VERIFIED`.
+The wrapper's Quickstep source map carries the `navigation` source-tree hash
+alongside the four typed producer rows. Older exports without these optional
+rows remain supported; unknown roles, incomplete Quickstep field sets, and
+mismatched hashes are rejected.
+
 The export must carry the canonical emulator boot support inputs as well:
 `VerifiedBootParams.textproto`, `advancedFeatures.ini`, `encryptionkey.img`,
 `kernel_cmdline.txt`, `NOTICE.txt`, `system/build.prop`, and a `data/`
@@ -227,7 +242,8 @@ The resulting private directory has this shape:
   provenance/
     guest/{managed-guest-provenance.json,aosp-build-provenance.txt,
            aosp-manifest.lock.xml,aosp-source.sha256,aosp-artifacts.sha256,
-           aosp-emulator-inputs.sha256}
+           aosp-emulator-inputs.sha256,
+           meomeoplayer-quickstep-hidden-navigation-patch.json}
     host/{managed-host-provenance.json,engine-receipt.json,
           engine-build-provenance.json,engine-source-provenance.json,
           engine-pinned-manifest.xml}

@@ -1480,3 +1480,39 @@ real patch receipt. Its composed GPU0041 candidate passed all 308 inventory
 entries and offline preflight; the final backend remains byte-identical to
 the observed GPU0041 library. Fresh-guest boot acceptance is next. No primary
 guest system was replaced.
+
+### Fresh 6e / Host030 runtime follow-up
+
+A new UUID/store and fresh userdata booted the 6e guest with Host GPU. The
+running engine loaded the exact GPU0041 backend and ANGLE Metal on Apple M3
+Pro. Play Store reached its sign-in screen. With normal blur settings, an ADB
+capture rendered the actual expanded Quick Settings surface. A bottom-edge
+upward swipe left Store as the resumed app. These bounded observations do not
+establish Store account/download behavior, all navigation gestures, game
+compatibility, Play Integrity, or native presentation while macOS reports the
+window occluded.
+
+The first ordinary-app root request failed its automatic-consent gate: no
+dialog appeared and the request timed out with exit 125. No memory read was
+attempted. The host artifact still bundled Root 0.5.8 (2026102207), whereas
+the image contains Root 0.5.9 (2026102301). An actual package-install check
+returned `INSTALL_FAILED_VERSION_DOWNGRADE`. Source inspection places
+consent-service activation after that rejected update, and boot continued
+with an optional-refresh warning. Regenerating the current signed Root APK
+and adding a stale-resource build gate are in progress; this fresh image's
+root-consent acceptance remains open.
+
+The same fresh fixture reproduced two accessibility/layout failures at
+1600 × 900 / 640 DPI: Quick Settings tiles are clipped behind the footer even
+at font scale 1.0; at font scale 2.0, Home's labels break poorly and the dock
+extends below the viewport. Actual guest screenshots and UI hierarchies are
+retained under the fresh QA fixture. Adaptive Home and SystemUI fixes are in
+progress. The test restored 320 DPI / font scale 1.0 afterward; lowering those
+values is not recorded as a fix or acceptance.
+
+The stricter Quickstep packager contract now has 51 passing focused tests,
+pins the reviewed helper/patch/source identities, rejects unsupported runtime
+claims, and carries the navigation source-tree hash in its wrapper. A separate
+v2 composition passed all 308 file hashes and preserves all 275 non-guest host
+entries. Its image/engine bytes match the booted 6e fixture, but that v2 package
+has not itself been installed or booted. No primary guest was replaced.
