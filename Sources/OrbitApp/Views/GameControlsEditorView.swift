@@ -272,7 +272,7 @@ struct GameControlsEditorView: View {
             } label: {
                 Label { Text(tool.title) } icon: { MeoIcon(tool.icon, size: 18) }
             }
-            Text(tool.details)
+            Text(toolDetails(for: tool))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -285,6 +285,17 @@ struct GameControlsEditorView: View {
             }
         } header: {
             Text("Selected tool")
+        }
+    }
+
+    private func toolDetails(for tool: ControlTool) -> String {
+        switch tool {
+        case .scroll:
+            return "Place the marker where scrolling should land. Native scroll follows live trackpad or wheel deltas; a keyboard or mouse trigger uses the saved horizontal and vertical delta."
+        case .pinch:
+            return "Place the marker at the gesture center. Native pinch follows physical magnification; a keyboard or mouse trigger uses the saved scale."
+        default:
+            return tool.details
         }
     }
 
@@ -344,7 +355,7 @@ struct GameControlsEditorView: View {
                         value: binding(for: bindingID, keyPath: \.y2, fallback: selected.y2)
                     )
                 }
-                if action == .scroll {
+                if action == .scroll, selected.trigger != .scroll {
                     decimalField(
                         "Delta X",
                         value: binding(for: bindingID, keyPath: \.x2, fallback: selected.x2),
@@ -363,7 +374,7 @@ struct GameControlsEditorView: View {
                         range: 0.01...0.25
                     )
                 }
-                if action == .pinch {
+                if action == .pinch, selected.trigger != .pinch {
                     decimalField(
                         "Scale",
                         value: binding(for: bindingID, keyPath: \.value, fallback: selected.value),
@@ -377,7 +388,7 @@ struct GameControlsEditorView: View {
                         rangeText: "0.01 to 8"
                     )
                 }
-                if [.swipe, .pinch].contains(action) {
+                if action == .swipe {
                     decimalField(
                         "Duration",
                         value: binding(for: bindingID, keyPath: \.duration, fallback: selected.duration),
