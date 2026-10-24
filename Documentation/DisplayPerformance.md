@@ -572,7 +572,7 @@ completed; they are not fabricated fresh-rendering samples.
 | GPU-async, 0 iterations | 237.80 | 59.81 | 229.52 | Draw submissions per measurement second |
 | GPU-async, 128 iterations | 234.96 | 232.92 | 225.09 | Draw submissions per measurement second |
 
-The near-60 second GPU-async repeat is a retained pacing outlier requiring
+The GPU-async repeat near 60 submissions per second is a retained pacing outlier requiring
 investigation. The other rates do not make this a 240 FPS gameplay result.
 No physical scanout or GPU completion rate is inferred from submissions.
 

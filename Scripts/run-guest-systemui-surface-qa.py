@@ -506,8 +506,34 @@ def parse_density(output: str) -> tuple[int | None, int | None]:
 
 
 def parse_interactive(output: str) -> bool | None:
-    match = INTERACTIVE_RE.search(output)
-    return None if match is None else match.group(1) == "true"
+    # Android 16 reports global wakefulness rather than mInteractive. Only
+    # read Power Manager State: later display/group/session observers can
+    # contain numeric wakefulness or historical interactive values.
+    # PowerManagerInternal.isInteractive: Awake and Dreaming are interactive.
+    # https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/os/PowerManagerInternal.java
+    marker = re.search(r"(?m)^Power Manager State:\s*$", output)
+    if marker is not None:
+        lines: list[str] = []
+        for line in output[marker.end():].splitlines():
+            if line and not line[0].isspace():
+                break
+            lines.append(line)
+        state = "\n".join(lines)
+        wakefulness = re.findall(r"(?m)^\s{2}mWakefulness=(\w+)\s*$", state)
+        values = {"Awake": True, "Dreaming": True, "Dozing": False, "Asleep": False}
+        if len(wakefulness) != 1 or wakefulness[0] not in values:
+            return None
+        result = values[wakefulness[0]]
+        explicit = INTERACTIVE_RE.findall(state)
+        if any((value == "true") != result for value in explicit):
+            return None
+        return result
+    # Retain the legacy explicit field, without treating mIsInteractive in a
+    # nested Wakefulness Session Observer as the global device state.
+    matches = re.findall(r"(?m)^[ \t]{0,2}mInteractive=(true|false)[ \t]*$", output)
+    if not matches or len(set(matches)) != 1:
+        return None
+    return matches[0] == "true"
 
 
 def normal_setting(value: str) -> str | None:

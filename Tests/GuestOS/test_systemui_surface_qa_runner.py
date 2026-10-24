@@ -79,6 +79,30 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertFalse(MODULE.parse_interactive("mInteractive=false"))
         self.assertIsNone(MODULE.parse_interactive("PowerManager state unavailable"))
 
+    def test_android16_global_wakefulness_ignores_nested_session_history(self) -> None:
+        dump = (
+            "POWER MANAGER (dumpsys power)\n\nPower Manager State:\n"
+            "  mWakefulness=Awake\n  mHalInteractiveModeEnabled=true\n\n"
+            "Display Power: controller\nmWakefulness=1\n"
+            "Wakefulness Session Observer:\n  Power Group 0:\n"
+            "    mIsInteractive: false\n"
+        )
+        self.assertTrue(MODULE.parse_interactive(dump))
+        self.assertFalse(MODULE.parse_interactive(dump.replace("=Awake", "=Asleep")))
+        self.assertTrue(MODULE.parse_interactive(dump.replace("=Awake", "=Dreaming")))
+        self.assertFalse(MODULE.parse_interactive(dump.replace("=Awake", "=Dozing")))
+
+    def test_global_power_parser_rejects_ambiguous_or_unknown_state(self) -> None:
+        for value in ["Unknown", "1", ""]:
+            self.assertIsNone(MODULE.parse_interactive(
+                "Power Manager State:\n  mWakefulness=" + value + "\n"))
+        self.assertIsNone(MODULE.parse_interactive(
+            "Power Manager State:\n  mWakefulness=Awake\n  mInteractive=false\n"))
+        self.assertIsNone(MODULE.parse_interactive(
+            "Power Manager State:\n  mWakefulness=Awake\n  mWakefulness=Asleep\n"))
+        self.assertIsNone(MODULE.parse_interactive(
+            "Wakefulness Session Observer:\n    mIsInteractive: false\n"))
+
     def test_bounds_parser_requires_positive_rectangular_bounds(self) -> None:
         self.assertEqual(MODULE.parse_bounds("[10,20][110,80]"), (10, 20, 110, 80))
         self.assertIsNone(MODULE.parse_bounds("[10,20][10,80]"))
