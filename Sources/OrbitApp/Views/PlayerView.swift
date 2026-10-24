@@ -23,6 +23,7 @@ struct PlayerView: View {
     @State private var controlHintGuidesVisible = true
     @State private var controlHintsOpacity = 0.84
     @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
+    @State private var displayFocusRequest = 0
 
     init(id: UUID, workspace: ControlsEditorWorkspace) {
         self.id = id
@@ -88,7 +89,8 @@ struct PlayerView: View {
                         scrollSensitivity: MeoInputPreferences.scrollSensitivity(configuration.advanced),
                         invertScroll: MeoInputPreferences.scrollDirection(configuration.advanced) == .inverted,
                         keyboardCapture: MeoInputPreferences.keyboardCapture(configuration.advanced),
-                        inputEnabled: !workspace.isEditing
+                        inputEnabled: !workspace.isEditing,
+                        focusRequest: displayFocusRequest
                     )
                     if !workspace.isEditing, controlHintsVisible, let profile = activeHostControlProfile {
                         PlayerControlHintsOverlay(
@@ -291,13 +293,13 @@ struct PlayerView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 AndroidNavigationButton(kind: .back, enabled: model.phase(id) == .running) {
-                    model.sendKey(id, 4)
+                    sendAndroidKeyAndRestoreDisplayFocus(4)
                 }
                 AndroidNavigationButton(kind: .home, enabled: model.phase(id) == .running) {
-                    model.sendKey(id, 3)
+                    sendAndroidKeyAndRestoreDisplayFocus(3)
                 }
                 AndroidNavigationButton(kind: .recent, enabled: model.phase(id) == .running) {
-                    model.sendKey(id, 187)
+                    sendAndroidKeyAndRestoreDisplayFocus(187)
                 }
             }
             ToolbarItemGroup {
@@ -312,9 +314,9 @@ struct PlayerView: View {
                     .disabled(model.phase(id) != .running || model.isAPKInstallInProgress(id))
                 Menu {
                     Button("Rotate Display") { rotate() }
-                    Button("Volume Up") { model.sendKey(id, 24) }
-                    Button("Volume Down") { model.sendKey(id, 25) }
-                    Button("Power Button") { model.sendKey(id, 26) }
+                    Button("Volume Up") { sendAndroidKeyAndRestoreDisplayFocus(24) }
+                    Button("Volume Down") { sendAndroidKeyAndRestoreDisplayFocus(25) }
+                    Button("Power Button") { sendAndroidKeyAndRestoreDisplayFocus(26) }
                     Divider()
                     Button("Set Location…") { showLocation = true }
                     Button("Battery 100%") { setBattery(100) }
@@ -443,6 +445,11 @@ struct PlayerView: View {
         controlHintLabelsVisible = overlay.showLabels
         controlHintGuidesVisible = overlay.showGuides
         controlHintsOpacity = min(1, max(0.25, overlay.opacity))
+    }
+
+    private func sendAndroidKeyAndRestoreDisplayFocus(_ code: Int) {
+        model.sendKey(id, code)
+        displayFocusRequest &+= 1
     }
 
     private func updateForegroundWatcher() {

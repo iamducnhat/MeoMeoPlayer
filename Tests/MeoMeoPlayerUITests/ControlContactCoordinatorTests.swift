@@ -663,6 +663,33 @@ final class ControlContactCoordinatorTests: XCTestCase {
         ))
     }
 
+    func testDisplayFocusRestorationRequiresNewRequestAndKeyboardCapture() {
+        XCTAssertFalse(
+            AndroidDisplayFocusPolicy.shouldRestoreFocus(
+                previousRequest: 4,
+                currentRequest: 4,
+                keyboardCapture: true
+            ),
+            "an unchanged request must not steal focus during ordinary view updates"
+        )
+        XCTAssertTrue(
+            AndroidDisplayFocusPolicy.shouldRestoreFocus(
+                previousRequest: 4,
+                currentRequest: 5,
+                keyboardCapture: true
+            ),
+            "a toolbar navigation request must return focus to the Android input view"
+        )
+        XCTAssertFalse(
+            AndroidDisplayFocusPolicy.shouldRestoreFocus(
+                previousRequest: 4,
+                currentRequest: 5,
+                keyboardCapture: false
+            ),
+            "disabled keyboard capture must not reclaim a native first responder"
+        )
+    }
+
     func testCommandEditingShortcutPolicyLeavesModifiedCommandsToHostMenus() {
         XCTAssertTrue(
             AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut(.command),

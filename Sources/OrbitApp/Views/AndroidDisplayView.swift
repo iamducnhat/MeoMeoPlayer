@@ -30,6 +30,10 @@ public struct AndroidDisplayView: View {
     /// deliberate: a drag on an editor marker must never become an Android
     /// touch or a key event.
     private var inputEnabled: Bool
+    /// Native toolbar actions can leave their button as first responder after
+    /// sending an Android navigation event. Each increment requests an
+    /// explicit handoff back to the display input view.
+    private var focusRequest: Int
     @State private var planFailure: ControlPlanFailure?
 
     public init(
@@ -42,7 +46,8 @@ public struct AndroidDisplayView: View {
         scrollSensitivity: CGFloat = 1,
         invertScroll: Bool = false,
         keyboardCapture: Bool = true,
-        inputEnabled: Bool = true
+        inputEnabled: Bool = true,
+        focusRequest: Int = 0
     ) {
         self.bridge = bridge
         self.frameStore = bridge.frameStore
@@ -62,6 +67,7 @@ public struct AndroidDisplayView: View {
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
         self.inputEnabled = inputEnabled
+        self.focusRequest = focusRequest
     }
 
     public var body: some View {
@@ -87,6 +93,7 @@ public struct AndroidDisplayView: View {
                     scrollSensitivity: scrollSensitivity,
                     invertScroll: invertScroll,
                     keyboardCapture: keyboardCapture,
+                    focusRequest: focusRequest,
                     presentationTransform: bridge.presentationTransform,
                     onPlanFailure: { failure in
                         planFailure = failure
@@ -120,6 +127,16 @@ public struct AndroidDisplayView: View {
     }
 }
 
+internal enum AndroidDisplayFocusPolicy {
+    static func shouldRestoreFocus(
+        previousRequest: Int,
+        currentRequest: Int,
+        keyboardCapture: Bool
+    ) -> Bool {
+        keyboardCapture && previousRequest != currentRequest
+    }
+}
+
 private struct AndroidInputSurface: NSViewRepresentable {
     let bridge: DisplayBridge
     let mappings: [KeyMapping]
@@ -130,6 +147,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
     let scrollSensitivity: CGFloat
     let invertScroll: Bool
     let keyboardCapture: Bool
+    let focusRequest: Int
     let presentationTransform: GuestDisplayPresentationTransform?
     let onPlanFailure: (ControlPlanFailure) -> Void
 
@@ -144,6 +162,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
             keyboardCapture: keyboardCapture,
+            focusRequest: focusRequest,
             presentationTransform: presentationTransform,
             onPlanFailure: onPlanFailure
         )
@@ -160,6 +179,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
             keyboardCapture: keyboardCapture,
+            focusRequest: focusRequest,
             presentationTransform: presentationTransform,
             onPlanFailure: onPlanFailure
         )
@@ -615,6 +635,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
     private var keyboardCapture: Bool
+    private var focusRequest: Int
     private var presentationTransform: GuestDisplayPresentationTransform?
     private var boundLogicalFrameSize: CGSize
     private var presentationChangeObserverToken: UUID?
@@ -677,6 +698,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
         keyboardCapture: Bool,
+        focusRequest: Int,
         presentationTransform: GuestDisplayPresentationTransform?,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
@@ -705,6 +727,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.focusRequest = focusRequest
         self.presentationTransform = presentationTransform
         self.boundLogicalFrameSize = bridge.frameSize
         self.onPlanFailure = onPlanFailure
@@ -733,6 +756,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
         keyboardCapture: Bool,
+        focusRequest: Int,
         presentationTransform: GuestDisplayPresentationTransform?,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
@@ -793,6 +817,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         if inputRouteChanged || scrollSettingsChanged { resetGestureAccumulators() }
         let wasKeyboardCapture = self.keyboardCapture
+        let shouldRestoreFocus = AndroidDisplayFocusPolicy.shouldRestoreFocus(
+            previousRequest: self.focusRequest,
+            currentRequest: focusRequest,
+            keyboardCapture: keyboardCapture
+        )
         if bridgeChanged {
             if let token = presentationChangeObserverToken {
                 self.bridge.removeGuestDisplayPresentationChangeObserver(token)
@@ -823,8 +852,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.scrollSensitivity = nextScrollSensitivity
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.focusRequest = focusRequest
         self.onPlanFailure = onPlanFailure
-        if !wasKeyboardCapture, keyboardCapture {
+        if (!wasKeyboardCapture && keyboardCapture) || shouldRestoreFocus {
             window?.makeFirstResponder(self)
         }
     }
