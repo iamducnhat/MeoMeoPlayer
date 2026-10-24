@@ -366,7 +366,7 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
 
             report["stage"] = "display_verifying"
             try Self.writeReport(report, to: reportURL)
-            try await Self.waitForDisplay(
+            let observedDisplaySize = try await Self.waitForDisplay(
                 bridge: bridge,
                 runtime: runtime,
                 session: started,
@@ -380,8 +380,8 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                 "transport": transport.rawValue,
                 "uses_shared_memory": transport == .mmap && bridge.usesSharedMemory,
                 "uses_iosurface": transport == .iosurface && bridge.frameStore.surfaceFrame != nil,
-                "width": Int(bridge.frameSize.width),
-                "height": Int(bridge.frameSize.height),
+                "width": observedDisplaySize.width,
+                "height": observedDisplaySize.height,
                 "frame_sequence": Int(bridge.frameSequence),
                 "last_frame_arrival_uptime": bridge.lastFrameArrivalUptime,
                 "fps": bridge.fps,
@@ -1010,6 +1010,15 @@ private extension ManagedAndroidGuestLifecycleTests {
             case .iosurface: return "native DisplayBridge IOSurface"
             }
         }
+    }
+
+    /// The physical dimensions of the frame that satisfied the display gate.
+    /// This is deliberately separate from DisplayBridge.frameSize, which is
+    /// the logical presentation size and can remain zero until an orientation
+    /// transform has been published.
+    struct ObservedDisplaySize: Equatable {
+        let width: Int
+        let height: Int
     }
 
     /// Build the terminal progress sample from measurements taken after the
@@ -2425,7 +2434,7 @@ private extension ManagedAndroidGuestLifecycleTests {
         expectedWidth: Int,
         expectedHeight: Int,
         timeout: TimeInterval
-    ) async throws {
+    ) async throws -> ObservedDisplaySize {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while ProcessInfo.processInfo.systemUptime < deadline {
             switch transport {
@@ -2440,7 +2449,7 @@ private extension ManagedAndroidGuestLifecycleTests {
                             "The display bridge reported MMAP fallback/error: \(bridge.mmapFallbackDiagnostic ?? bridge.lastError ?? "unknown")"
                         )
                     }
-                    return
+                    return ObservedDisplaySize(width: image.width, height: image.height)
                 }
             case .iosurface:
                 if let frame = bridge.frameStore.surfaceFrame,
@@ -2451,7 +2460,10 @@ private extension ManagedAndroidGuestLifecycleTests {
                             "The IOSurface display bridge reported an error: \(bridge.lastError ?? "unknown")"
                         )
                     }
-                    return
+                    return ObservedDisplaySize(
+                        width: frame.metadata.width,
+                        height: frame.metadata.height
+                    )
                 }
             }
             guard runtime.activeSessions[session.deviceID]?.epoch == session.epoch,
