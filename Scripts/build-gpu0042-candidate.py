@@ -52,6 +52,9 @@ EXPECTED_AFFECTED_COUNT = 14
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SCHEMA_PLAN = "meomeoplayer.android-engine.gpu0042-candidate-plan.v1"
 SCHEMA_RECEIPT = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
+CODESIGN_TOOL = Path("/usr/bin/codesign")
+OTOOL_TOOL = Path("/usr/bin/otool")
+NM_TOOL = Path("/usr/bin/nm")
 
 EXPECTED_AFFECTED_MEMBERS = {
     "channel_stream.cpp.o",
@@ -73,6 +76,12 @@ EXPECTED_AFFECTED_MEMBERS = {
 
 class CandidateBuildError(RuntimeError):
     """The candidate contract or isolated build inputs are invalid."""
+
+
+def canonical_sha256(value: Any) -> str:
+    """Hash a JSON-compatible contract without platform-dependent formatting."""
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def regular(path: Path, label: str) -> None:
@@ -132,6 +141,255 @@ def run_capture(argv: list[str], *, cwd: Path | None = None) -> str:
             f"command failed ({result.returncode}): {shlex.join(argv)}\n{detail}"
         )
     return result.stdout
+
+
+def run_capture_with_environment(
+    argv: list[str], *, cwd: Path | None = None, environment: dict[str, str] | None = None
+) -> str:
+    """Run a read-only probe while making its environment explicit."""
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        env=environment,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise CandidateBuildError(
+            f"command failed ({result.returncode}): {shlex.join(argv)}\n{detail}"
+        )
+    return result.stdout
+
+
+def run_capture_combined(argv: list[str], *, cwd: Path | None = None) -> str:
+    """Capture tools that deliberately write their diagnostic to stderr.
+
+    Apple's ``codesign -d`` emits the inspection record on stderr even when it
+    succeeds.  Keeping this separate from ``run_capture`` avoids changing the
+    established stdout contract for compiler/linker commands.
+    """
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise CandidateBuildError(
+            f"command failed ({result.returncode}): {shlex.join(argv)}\n{(result.stdout or '').strip()}"
+        )
+    return result.stdout
+
+
+def parse_codesign_details(output: str) -> dict[str, Any]:
+    """Parse the stable fields emitted by ``codesign -d --verbose=4``."""
+    details: dict[str, Any] = {}
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("CodeDirectory "):
+            match = re.search(
+                r"CodeDirectory v=(?P<version>\S+) size=(?P<size>\d+) "
+                r"flags=(?P<flags>\S+).*?hashes=(?P<hashes>\S+) "
+                r"location=(?P<location>\S+)",
+                line,
+            )
+            if match:
+                details["CodeDirectory v"] = match.group("version")
+                details["CodeDirectory size"] = int(match.group("size"))
+                details["CodeDirectory flags"] = match.group("flags")
+                details["CodeDirectory hashes"] = match.group("hashes")
+                details["CodeDirectory location"] = match.group("location")
+            continue
+        if line.startswith("CandidateCDHashFull "):
+            key, value = line.split("=", 1)
+            details["CandidateCDHashFull"] = value.strip().lower()
+            details["CandidateCDHashFullAlgorithm"] = key.split()[-1]
+            continue
+        if line.startswith("CandidateCDHash "):
+            key, value = line.split("=", 1)
+            details["CandidateCDHash"] = value.strip().lower()
+            details["CandidateCDHashAlgorithm"] = key.split()[-1]
+            continue
+        if "=" in line:
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if key == "Hash type":
+                hash_match = re.match(r"(?P<algorithm>\S+)\s+size=(?P<size>\d+)$", value)
+                if hash_match:
+                    details["Hash type"] = hash_match.group("algorithm")
+                    details["Hash size"] = hash_match.group("size")
+                    continue
+            details[key] = value
+    for key in ("CodeDirectory v", "CodeDirectory flags", "Hash type", "Hash size", "Page size"):
+        if key in details:
+            details[key] = str(details[key])
+    return details
+
+
+def parse_macho_load_commands(output: str) -> dict[str, Any]:
+    """Extract load-command identity without depending on command numbering."""
+    dylib_loads: list[str] = []
+    rpaths: list[str] = []
+    id_dylib: str | None = None
+    code_signature: dict[str, int] | None = None
+    active: str | None = None
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line.startswith("Load command "):
+            active = None
+            continue
+        command_match = re.match(r"cmd (LC_[A-Z0-9_]+)$", line)
+        if command_match:
+            active = command_match.group(1)
+            continue
+        if active in {"LC_ID_DYLIB", "LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB"}:
+            if line.startswith("name "):
+                name = line[5:].split(" (offset", 1)[0].strip()
+                if active == "LC_ID_DYLIB":
+                    id_dylib = name
+                else:
+                    dylib_loads.append(name)
+                continue
+        if active == "LC_RPATH" and line.startswith("path "):
+            rpaths.append(line[5:].split(" (offset", 1)[0].strip())
+            continue
+        if active == "LC_CODE_SIGNATURE":
+            data_match = re.match(r"dataoff (\d+)$", line)
+            if data_match:
+                code_signature = code_signature or {}
+                code_signature["dataoff"] = int(data_match.group(1))
+                continue
+            size_match = re.match(r"datasize (\d+)$", line)
+            if size_match:
+                code_signature = code_signature or {}
+                code_signature["datasize"] = int(size_match.group(1))
+    return {
+        "id_dylib": id_dylib,
+        "dylib_loads": dylib_loads,
+        "rpaths": rpaths,
+        "code_signature": code_signature,
+    }
+
+
+def nm_exports(path: Path) -> list[str]:
+    """Return the externally defined symbols in deterministic order."""
+    output = run_capture([str(NM_TOOL), "-gU", str(path)])
+    symbols: set[str] = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if fields:
+            symbols.add(fields[-1])
+    if not symbols:
+        raise CandidateBuildError(f"no externally defined symbols found in {path}")
+    return sorted(symbols)
+
+
+def inspect_macho_contract(path: Path) -> dict[str, Any]:
+    """Capture the baseline/candidate Mach-O ABI and relocation contract."""
+    regular(path, "Mach-O dylib")
+    load_commands = parse_macho_load_commands(
+        run_capture([str(OTOOL_TOOL), "-l", str(path)])
+    )
+    signature_output = run_capture_combined(
+        [str(CODESIGN_TOOL), "-d", "--verbose=4", str(path)]
+    )
+    signature = parse_codesign_details(signature_output)
+    return {
+        "path": str(path),
+        "architecture": architecture(path),
+        "exports": nm_exports(path),
+        "load_commands": load_commands,
+        "signature": signature,
+    }
+
+
+def validate_macho_contract(
+    path: Path,
+    expected: dict[str, Any],
+    *,
+    verify_signature: bool = True,
+) -> dict[str, Any]:
+    """Validate the relinked backend against the retained GPU0041 contract."""
+    if verify_signature:
+        verify = subprocess.run(
+            [str(CODESIGN_TOOL), "--verify", "--strict", "--verbose=2", str(path)],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if verify.returncode != 0:
+            raise CandidateBuildError(
+                f"GPU0042 strict code-sign verification failed for {path}: "
+                f"{(verify.stderr or verify.stdout).strip()}"
+            )
+    observed = inspect_macho_contract(path)
+    if observed["architecture"] != expected["architecture"]:
+        raise CandidateBuildError(
+            f"GPU0042 architecture drifted: expected {expected['architecture']}, got {observed['architecture']}"
+        )
+    if observed["exports"] != expected["exports"]:
+        expected_set = set(expected["exports"])
+        actual_set = set(observed["exports"])
+        raise CandidateBuildError(
+            "GPU0042 exported ABI drifted: "
+            f"missing={sorted(expected_set - actual_set)!r} "
+            f"additional={sorted(actual_set - expected_set)!r}"
+        )
+    expected_loads = expected["load_commands"]
+    loads = observed["load_commands"]
+    if loads["id_dylib"] != expected_loads["id_dylib"]:
+        raise CandidateBuildError(
+            f"GPU0042 LC_ID_DYLIB drifted: expected {expected_loads['id_dylib']!r}, got {loads['id_dylib']!r}"
+        )
+    if loads["dylib_loads"] != expected_loads["dylib_loads"]:
+        raise CandidateBuildError("GPU0042 LC_LOAD_DYLIB set/order drifted from GPU0041")
+    if loads["rpaths"] != expected_loads["rpaths"]:
+        raise CandidateBuildError("GPU0042 LC_RPATH set/order drifted from GPU0041")
+    code_signature = loads.get("code_signature")
+    if (
+        not isinstance(code_signature, dict)
+        or code_signature.get("dataoff", -1) < 0
+        or code_signature.get("datasize", 0) <= 0
+        or code_signature.get("dataoff", 0) + code_signature.get("datasize", 0)
+        > path.stat().st_size
+    ):
+        raise CandidateBuildError("GPU0042 has no embedded non-empty LC_CODE_SIGNATURE")
+    baseline_signature = expected["signature"]
+    candidate_signature = observed["signature"]
+    if candidate_signature.get("Signature", "").lower() != "adhoc":
+        raise CandidateBuildError("GPU0042 must carry an ad-hoc signature")
+    for key in (
+        "CodeDirectory v",
+        "CodeDirectory flags",
+        "Hash type",
+        "Hash size",
+        "Page size",
+        "VersionPlatform",
+        "VersionMin",
+        "VersionSDK",
+    ):
+        if key in baseline_signature and candidate_signature.get(key) != baseline_signature[key]:
+            raise CandidateBuildError(
+                f"GPU0042 code-signature contract drifted for {key}: "
+                f"expected {baseline_signature[key]!r}, got {candidate_signature.get(key)!r}"
+            )
+    cdhash = candidate_signature.get("CandidateCDHashFull", "")
+    if (
+        candidate_signature.get("CandidateCDHashFullAlgorithm") != "sha256"
+        or not isinstance(cdhash, str)
+        or not HEX64.fullmatch(cdhash)
+    ):
+        raise CandidateBuildError("GPU0042 signature has no 256-bit CandidateCDHashFull")
+    return observed
 
 
 def run_logged(
@@ -494,6 +752,43 @@ def load_baseline(
     link_command = shlex.split(link_path.read_text(encoding="utf-8").strip())
     if "-dynamiclib" not in link_command or "-o" not in link_command:
         raise CandidateBuildError("GPU0041 link command is not a dynamic-library command")
+    baseline_dylib = (
+        baseline_candidate
+        / "build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib"
+    )
+    baseline_macho = inspect_macho_contract(baseline_dylib)
+    if baseline_macho["load_commands"].get("id_dylib") != "@rpath/libgfxstream_backend.dylib":
+        raise CandidateBuildError("GPU0041 baseline LC_ID_DYLIB is outside the relocation contract")
+    baseline_signature = baseline_macho["signature"]
+    if baseline_signature.get("Signature", "").lower() != "adhoc":
+        raise CandidateBuildError("GPU0041 baseline backend is not ad-hoc signed")
+    for key in (
+        "CodeDirectory v",
+        "Hash type",
+        "Hash size",
+        "Page size",
+        "VersionPlatform",
+        "VersionMin",
+        "VersionSDK",
+        "CandidateCDHashFull",
+    ):
+        if key not in baseline_signature:
+            raise CandidateBuildError(f"GPU0041 baseline signature is missing {key}")
+    if (
+        baseline_signature.get("CandidateCDHashFullAlgorithm") != "sha256"
+        or not HEX64.fullmatch(str(baseline_signature["CandidateCDHashFull"]))
+    ):
+        raise CandidateBuildError("GPU0041 baseline does not expose a SHA-256 full CDHash")
+    baseline_code_signature = baseline_macho["load_commands"].get("code_signature")
+    if (
+        not isinstance(baseline_code_signature, dict)
+        or baseline_code_signature.get("dataoff", -1) < 0
+        or baseline_code_signature.get("datasize", 0) <= 0
+        or baseline_code_signature.get("dataoff", 0)
+        + baseline_code_signature.get("datasize", 0)
+        > baseline_dylib.stat().st_size
+    ):
+        raise CandidateBuildError("GPU0041 baseline has no embedded LC_CODE_SIGNATURE")
     return {
         "candidate": baseline_candidate,
         "owned": owned,
@@ -504,6 +799,8 @@ def load_baseline(
         "records": records,
         "link_path": link_path,
         "link_command": link_command,
+        "dylib": baseline_dylib,
+        "macho_contract": baseline_macho,
     }
 
 
@@ -618,6 +915,217 @@ def reuse_proof(
         "checks": checks,
         "fallback": "rebuild_all_23" if not eligible else "compile_14_reuse_9",
     }
+
+
+def verify_compiled_postimage_dependencies(
+    compile_records: Iterable[dict[str, Any]],
+    *,
+    overlay_project: Path,
+    entries: Iterable[dict[str, Any]],
+    affected_members: set[str] | None = None,
+) -> dict[str, Any]:
+    """Require every patched source/header postimage in actual compiler depfiles.
+
+    Checking the staged overlay before compiling is insufficient: a compiler
+    can still resolve a quoted include from the shared checkout.  This gate
+    reads the depfiles emitted by the real compiler and binds every one of the
+    ten postimages, including the two newly-created headers, to at least one
+    affected translation unit.
+    """
+    expected = {
+        str(Path(str(entry["path"])).as_posix()): entry for entry in entries
+    }
+    observed: dict[str, dict[str, Any]] = {}
+    sources_outside_overlay: list[str] = []
+    depfiles: list[dict[str, Any]] = []
+    for record in compile_records:
+        member = str(record.get("member", ""))
+        if affected_members is not None and member not in affected_members:
+            continue
+        source = Path(str(record.get("source", "")))
+        try:
+            source_rel = source.resolve().relative_to(overlay_project.resolve()).as_posix()
+        except ValueError:
+            sources_outside_overlay.append(f"{member}: {source}")
+            source_rel = ""
+        depfile = Path(str(record.get("depfile", "")))
+        dependencies = parse_depfile(depfile)
+        depfiles.append({
+            "member": member,
+            "path": str(depfile),
+            "sha256": sha256_file(depfile, f"compiled depfile {member}"),
+            "source": source_rel,
+            "dependency_count": len(dependencies),
+        })
+        for dependency in dependencies:
+            try:
+                relative = dependency.resolve().relative_to(overlay_project.resolve()).as_posix()
+            except ValueError:
+                continue
+            if relative not in expected:
+                continue
+            expected_entry = expected[relative]
+            actual = sha256_file(dependency, f"compiled postimage dependency {relative}")
+            if actual != expected_entry["postimage_sha256"]:
+                raise CandidateBuildError(
+                    f"compiled depfile resolved {relative} to the wrong postimage: "
+                    f"expected {expected_entry['postimage_sha256']}, got {actual}"
+                )
+            observed.setdefault(relative, {"sha256": actual, "members": []})["members"].append(member)
+    if sources_outside_overlay:
+        raise CandidateBuildError(
+            "affected translation unit escaped the mirrored overlay: "
+            + "; ".join(sources_outside_overlay)
+        )
+    missing = sorted(set(expected) - set(observed))
+    if missing:
+        raise CandidateBuildError(
+            "compiler depfiles did not use every GPU0042 postimage: "
+            + ", ".join(missing)
+        )
+    return {
+        "all_10_postimages_used": len(observed) == len(expected),
+        "postimages": observed,
+        "depfiles": depfiles,
+        "compiled_member_count": len(depfiles),
+    }
+
+
+def overlay_resource_summary(
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    entries: Iterable[dict[str, Any]],
+    patch_paths: set[str],
+) -> dict[str, Any]:
+    """Build the deterministic size-only overlay input used by the disk gate."""
+    postimages = [
+        {"path": str(entry["path"]), "size_bytes": int(entry["postimage_size_bytes"])}
+        for entry in entries
+    ]
+    mirrored = []
+    for member in closure["affected_members"]:
+        relative = closure["source_relative_paths"][member]
+        if relative in patch_paths:
+            continue
+        record = baseline["records"][member]
+        mirrored.append({
+            "member": member,
+            "path": relative,
+            "source": str(record["source"]),
+            "source_size_bytes": int(record["source_size_bytes"]),
+        })
+    return {"postimages": postimages, "mirrored_affected_sources": mirrored}
+
+
+def directory_identity(path: Path, label: str = "directory") -> dict[str, Any]:
+    """Record a directory linker input without pretending to hash its contents."""
+    if not lexists(path):
+        raise CandidateBuildError(f"{label} is missing: {path}")
+    if path.is_symlink():
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError as exc:
+            raise CandidateBuildError(f"{label} has a broken symlink: {path}") from exc
+        if not resolved.is_dir():
+            raise CandidateBuildError(f"resolved {label} is not a directory: {path}")
+        return {
+            "path": str(path),
+            "kind": "symlink_directory",
+            "link_target": os.readlink(path),
+            "resolved_path": str(resolved),
+        }
+    if not path.is_dir():
+        raise CandidateBuildError(f"{label} is not a directory: {path}")
+    return {"path": str(path), "kind": "directory"}
+
+
+def link_input_identities(runtime_inputs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Re-read all link inputs before and after the candidate build."""
+    current: list[dict[str, Any]] = []
+    for item in runtime_inputs:
+        path = Path(str(item["path"]))
+        if item.get("kind") in {"directory", "symlink_directory"}:
+            current.append(directory_identity(path, f"linker input {path}"))
+        else:
+            current.append(dependency_identity(path, f"linker input {path}"))
+    return current
+
+
+def capture_input_fingerprint(
+    *,
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    patch: Path,
+    provenance_path: Path,
+    entries: Iterable[dict[str, Any]],
+    patch_paths: set[str],
+    preimage_root: Path,
+    source_root: Path,
+) -> dict[str, Any]:
+    """Capture every source/dependency/link input used by the incremental build."""
+    placeholder_archive = Path("<candidate-static-archive>")
+    placeholder_output = Path("<candidate-dylib>")
+    link_command, runtime_inputs = build_link_command(
+        baseline, placeholder_archive, placeholder_output
+    )
+    member_inputs: list[dict[str, Any]] = []
+    for member in baseline["expected_members"]:
+        record = baseline["records"][member]
+        source = dependency_identity(record["source"], f"{member} source")
+        depfile = dependency_identity(record["depfile"], f"{member} depfile")
+        object_file = dependency_identity(record["object"], f"{member} object")
+        dependencies = [
+            dependency_identity(Path(str(item["path"])), f"{member} dependency")
+            for item in closure["dependency_records"].get(member, [])
+        ]
+        member_inputs.append({
+            "member": member,
+            "source": source,
+            "depfile": depfile,
+            "object": object_file,
+            "dependencies": dependencies,
+            "command": list(record["command"]),
+        })
+    preimages: list[dict[str, Any]] = []
+    for entry in entries:
+        relative = Path(str(entry["path"]))
+        if not bool(entry.get("preimage_present")):
+            continue
+        preimage = preimage_root / relative.name
+        identity = dependency_identity(preimage, f"GPU0042 preimage {relative}")
+        if identity["sha256"] != entry["preimage_sha256"]:
+            raise CandidateBuildError(f"GPU0042 preimage changed before fingerprint: {relative}")
+        preimages.append({"path": str(relative), "identity": identity})
+    link_path = dependency_identity(baseline["link_path"], "GPU0041 link command")
+    archive = dependency_identity(baseline["archive"], "GPU0041 archive")
+    receipt = dependency_identity(baseline["receipt_path"], "GPU0041 receipt")
+    contract = {
+        "schema": "meomeoplayer.android-engine.gpu0042-input-fingerprint.v1",
+        "baseline_commit": BASELINE_GFXSTREAM_COMMIT,
+        "source_root": str(source_root),
+        "source_commit": run_capture(["/usr/bin/git", "-C", str(source_root / PROJECT), "rev-parse", "HEAD"]).strip(),
+        "patch": {"path": str(patch), "sha256": sha256_file(patch, "GPU0042 patch")},
+        "provenance": {"path": str(provenance_path), "sha256": sha256_file(provenance_path, "GPU0042 provenance")},
+        "inventory": [
+            {
+                "path": str(entry["path"]),
+                "preimage_sha256": str(entry["preimage_sha256"]),
+                "postimage_sha256": str(entry["postimage_sha256"]),
+                "postimage_size_bytes": int(entry["postimage_size_bytes"]),
+            }
+            for entry in entries
+        ],
+        "preimages": preimages,
+        "members": member_inputs,
+        "link": {
+            "command": [str(token) for token in link_command],
+            "inputs": link_input_identities(runtime_inputs),
+            "link_command_file": link_path,
+            "archive": archive,
+            "receipt": receipt,
+        },
+    }
+    return {"sha256": canonical_sha256(contract), "contract": contract}
 
 
 def copy_regular(source: Path, destination: Path, label: str) -> None:
@@ -842,6 +1350,69 @@ def resource_plan(
     }
 
 
+def revalidate_resource_plan(
+    reviewed: dict[str, Any],
+    *,
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    reuse: dict[str, Any],
+    entries: Iterable[dict[str, Any]],
+    patch_paths: set[str],
+    candidate_root: Path,
+) -> dict[str, Any]:
+    """Recompute the disk decision at build time, including the 23-member fallback."""
+    summary = overlay_resource_summary(baseline, closure, entries, patch_paths)
+    current = resource_plan(baseline, closure, reuse, summary, candidate_root)
+    structural_keys = (
+        "compile_members",
+        "compile_member_count",
+        "reused_member_count",
+        "overlay_bytes",
+        "compile_object_bytes",
+        "reused_object_bytes",
+        "baseline_archive_bytes",
+        "baseline_dylib_bytes",
+        "estimated_required_bytes",
+        "required_free_bytes_with_headroom",
+    )
+    for key in structural_keys:
+        if current.get(key) != reviewed.get(key):
+            raise CandidateBuildError(
+                f"GPU0042 reviewed resource plan drifted for {key}: "
+                f"reviewed={reviewed.get(key)!r} current={current.get(key)!r}"
+            )
+    return current
+
+
+def resource_plan_binding(
+    resource: dict[str, Any], reuse: dict[str, Any]
+) -> dict[str, Any]:
+    """Bind the selected incremental/fallback mode to the reviewed plan.
+
+    Free bytes are intentionally excluded because they are re-read at the
+    build decision.  The selected member set and estimate are included so a
+    build cannot silently switch from the reviewed 14+9 plan to the 23-member
+    fallback without re-running a plan and its acceptance review.
+    """
+    contract = {
+        "schema": "meomeoplayer.android-engine.gpu0042-resource-binding.v1",
+        "reuse_eligible": bool(reuse.get("eligible")),
+        "compile_members": list(resource.get("compile_members", [])),
+        "compile_member_count": resource.get("compile_member_count"),
+        "reused_member_count": resource.get("reused_member_count"),
+        "overlay_bytes": resource.get("overlay_bytes"),
+        "compile_object_bytes": resource.get("compile_object_bytes"),
+        "reused_object_bytes": resource.get("reused_object_bytes"),
+        "baseline_archive_bytes": resource.get("baseline_archive_bytes"),
+        "baseline_dylib_bytes": resource.get("baseline_dylib_bytes"),
+        "estimated_required_bytes": resource.get("estimated_required_bytes"),
+        "required_free_bytes_with_headroom": resource.get(
+            "required_free_bytes_with_headroom"
+        ),
+    }
+    return {"sha256": canonical_sha256(contract), "contract": contract}
+
+
 def build_link_command(
     baseline: dict[str, Any], static_archive: Path, output: Path
 ) -> tuple[list[str], list[dict[str, Any]]]:
@@ -902,6 +1473,107 @@ def build_link_command(
     return tokens, runtime_inputs
 
 
+def sign_and_validate_dylib(path: Path, baseline_contract: dict[str, Any], log: Path) -> dict[str, Any]:
+    """Ad-hoc sign once, then require strict verification and the retained ABI."""
+    regular(path, "GPU0042 relinked dylib before signing")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write("$ " + shlex.join([
+            str(CODESIGN_TOOL), "--force", "--sign", "-", "--timestamp=none", str(path)
+        ]) + "\n")
+        sign = subprocess.run(
+            [str(CODESIGN_TOOL), "--force", "--sign", "-", "--timestamp=none", str(path)],
+            text=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        stream.write(f"# sign exit {sign.returncode}\n")
+        if sign.returncode != 0:
+            raise CandidateBuildError(f"GPU0042 ad-hoc codesign failed; inspect {log}")
+        stream.write("$ " + shlex.join([
+            str(CODESIGN_TOOL), "--verify", "--strict", "--verbose=2", str(path)
+        ]) + "\n")
+        verify = subprocess.run(
+            [str(CODESIGN_TOOL), "--verify", "--strict", "--verbose=2", str(path)],
+            text=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        stream.write(f"# verify exit {verify.returncode}\n")
+    if verify.returncode != 0:
+        raise CandidateBuildError(f"GPU0042 strict code-sign verification failed; inspect {log}")
+    observed = validate_macho_contract(path, baseline_contract, verify_signature=False)
+    return {
+        "strict_verify": True,
+        "signing": "adhoc",
+        "cdhash_full": observed["signature"]["CandidateCDHashFull"],
+        "signature": observed["signature"],
+        "load_commands": observed["load_commands"],
+        "exports": observed["exports"],
+        "architecture": observed["architecture"],
+        "sha256": sha256_file(path, "GPU0042 signed dylib"),
+    }
+
+
+def run_rtld_now_probe(
+    dylib: Path,
+    *,
+    expected_exports: list[str],
+    runtime_inputs: Iterable[dict[str, Any]],
+    work_root: Path,
+) -> dict[str, Any]:
+    """Load the actual candidate with RTLD_NOW|RTLD_LOCAL and resolve exports."""
+    probe_root = work_root / "rtld-now-probe"
+    probe_root.mkdir(parents=True, exist_ok=False)
+    staged_backend = probe_root / dylib.name
+    shutil.copy2(dylib, staged_backend)
+    staged: list[dict[str, Any]] = []
+    for item in runtime_inputs:
+        path = Path(str(item["path"]))
+        if not path.name.endswith(".dylib"):
+            continue
+        resolved = path.resolve(strict=True) if path.is_symlink() else path
+        regular(resolved, f"RTLD_NOW runtime dependency {path}")
+        destination = probe_root / resolved.name
+        if not destination.exists():
+            shutil.copy2(resolved, destination)
+            staged.append({"name": resolved.name, "sha256": sha256_file(destination, resolved.name)})
+    script = (
+        "import ctypes, json, os, sys\n"
+        "handle = ctypes.CDLL(sys.argv[1], mode=os.RTLD_NOW | os.RTLD_LOCAL)\n"
+        "missing = []\n"
+        "for symbol in json.loads(sys.argv[2]):\n"
+        "    try: getattr(handle, symbol[1:] if symbol.startswith('_') else symbol)\n"
+        "    except AttributeError: missing.append(symbol)\n"
+        "print(json.dumps({'missing': missing, 'found_count': len(json.loads(sys.argv[2])) - len(missing)}))\n"
+    )
+    output = run_capture_with_environment(
+        [sys.executable, "-c", script, str(staged_backend), json.dumps(expected_exports)],
+        cwd=probe_root,
+        environment={**os.environ, "DYLD_LIBRARY_PATH": str(probe_root)},
+    )
+    try:
+        result = json.loads(output.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError) as exc:
+        raise CandidateBuildError("RTLD_NOW probe returned malformed JSON") from exc
+    missing = result.get("missing")
+    if not isinstance(missing, list) or missing:
+        raise CandidateBuildError(f"RTLD_NOW/dlsym probe missed exports: {missing!r}")
+    return {
+        "status": "pass",
+        "path": str(dylib),
+        "load": "RTLD_NOW",
+        "scope": "RTLD_LOCAL",
+        "implementation": "ctypes.CDLL(mode=os.RTLD_NOW | os.RTLD_LOCAL)",
+        "found_count": int(result.get("found_count", 0)),
+        "missing": [],
+        "staged_dependency_count": len(staged),
+        "staged_dependencies": staged,
+    }
+
+
 def atomic_create_json(path: Path, record: dict[str, Any]) -> None:
     """Create a JSON receipt without replacing an existing path."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -935,6 +1607,16 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
     )
     closure = dependency_closure(baseline, patch_paths, source_root)
     reuse = reuse_proof(baseline, closure, patch_paths, source_root)
+    input_fingerprint = capture_input_fingerprint(
+        baseline=baseline,
+        closure=closure,
+        patch=patch,
+        provenance_path=provenance_path,
+        entries=entries,
+        patch_paths=patch_paths,
+        preimage_root=args.preimage_root.expanduser().resolve(),
+        source_root=source_root,
+    )
     with tempfile.TemporaryDirectory(prefix="meomeo-gpu0042-plan-") as temporary:
         overlay = stage_overlay(
             Path(temporary),
@@ -956,6 +1638,7 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
         ]
         plan_overlay["ephemeral"] = True
     resource = resource_plan(baseline, closure, reuse, plan_overlay, candidate_root)
+    resource_binding = resource_plan_binding(resource, reuse)
     link_preview_output = candidate_root / "build/backend-preserved-lineage-0042/lib64/libgfxstream_backend.dylib"
     preview_archive = candidate_root / "build/backend-static-current-0042/archives/libgfxstream_backend_static.current0042.a"
     link_command, runtime_inputs = build_link_command(baseline, preview_archive, link_preview_output)
@@ -1010,6 +1693,8 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
             "source_relative_paths": closure["source_relative_paths"],
         },
         "reuse_proof": reuse,
+        "input_fingerprint": input_fingerprint,
+        "resource_binding": resource_binding,
         "resource_plan": resource,
         "link_preview": {
             "output": str(link_preview_output),
@@ -1021,6 +1706,10 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
         "validation_limits": [
             "plan mode performs no compilation, archive creation, dylib relink, VM, ADB, GUI, or installation",
             "a reusable object is accepted only when its recorded source, depfile, object, and complete dependency hashes remain valid; otherwise all 23 members are rebuilt",
+            "build mode recomputes the complete source/dependency/link fingerprint before staging and after compilation/link; any drift rejects the candidate",
+            "build mode rechecks the reviewed disk estimate at the actual build decision, including the all-23-member fallback",
+            "the selected incremental or all-23 fallback member set is bound to the reviewed resource-plan digest; a mode change rejects the build rather than spending unreviewed disk",
+            "link.status=verified is written only after strict ad-hoc codesign, embedded LC_CODE_SIGNATURE, retained exports/load commands, RTLD_NOW|RTLD_LOCAL loading, and the postlink input fence pass",
             "candidate output is isolated and is not an installed or runtime-validated engine",
             "this driver does not change the normal engine builder or its free-space policy",
         ],
@@ -1081,6 +1770,52 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
     )
     closure = dependency_closure(baseline, patch_paths, source_root)
     reuse = reuse_proof(baseline, closure, patch_paths, source_root)
+    reviewed_fingerprint = plan.get("input_fingerprint")
+    if not isinstance(reviewed_fingerprint, dict) or not isinstance(
+        reviewed_fingerprint.get("sha256"), str
+    ):
+        raise CandidateBuildError("GPU0042 build requires a fingerprinted read-only plan")
+    input_fingerprint_before = capture_input_fingerprint(
+        baseline=baseline,
+        closure=closure,
+        patch=patch,
+        provenance_path=provenance_path,
+        entries=entries,
+        patch_paths=patch_paths,
+        preimage_root=args.preimage_root.expanduser().resolve(),
+        source_root=source_root,
+    )
+    if input_fingerprint_before["sha256"] != reviewed_fingerprint["sha256"]:
+        raise CandidateBuildError(
+            "GPU0042 source/dependency/link inputs changed after the reviewed plan"
+        )
+    reviewed_resource = plan.get("resource_plan")
+    if not isinstance(reviewed_resource, dict):
+        raise CandidateBuildError("GPU0042 plan has no reviewed resource estimate")
+    current_resource = revalidate_resource_plan(
+        reviewed_resource,
+        baseline=baseline,
+        closure=closure,
+        reuse=reuse,
+        entries=entries,
+        patch_paths=patch_paths,
+        candidate_root=candidate_root,
+    )
+    reviewed_resource_binding = plan.get("resource_binding")
+    if not isinstance(reviewed_resource_binding, dict):
+        raise CandidateBuildError("GPU0042 plan has no reviewed resource-mode binding")
+    current_resource_binding = resource_plan_binding(current_resource, reuse)
+    if current_resource_binding["sha256"] != reviewed_resource_binding.get("sha256"):
+        raise CandidateBuildError(
+            "GPU0042 incremental/fallback resource mode changed after the reviewed plan; "
+            "rerun plan mode before building"
+        )
+    if not current_resource["sufficient_for_plan"]:
+        raise CandidateBuildError(
+            "insufficient free space for the reviewed GPU0042 estimate at build decision: "
+            f"free={current_resource['free_bytes']} "
+            f"required={current_resource['required_free_bytes_with_headroom']}"
+        )
     candidate_root.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=f".{candidate_root.name}.staging-", dir=candidate_root.parent))
     try:
@@ -1093,6 +1828,20 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             closure=closure,
             source_root=source_root,
         )
+        input_fingerprint_staged = capture_input_fingerprint(
+            baseline=baseline,
+            closure=closure,
+            patch=patch,
+            provenance_path=provenance_path,
+            entries=entries,
+            patch_paths=patch_paths,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            source_root=source_root,
+        )
+        if input_fingerprint_staged["sha256"] != input_fingerprint_before["sha256"]:
+            raise CandidateBuildError(
+                "GPU0042 source/dependency/link inputs changed while staging the overlay"
+            )
         static_root = stage / "build/backend-static-current-0042"
         objects_root = static_root / "objects"
         logs_root = stage / "logs"
@@ -1146,6 +1895,26 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             for future in concurrent.futures.as_completed(futures):
                 compile_records.append(future.result())
         compile_records.sort(key=lambda item: baseline["expected_members"].index(item["member"]))
+        depfile_contract = verify_compiled_postimage_dependencies(
+            compile_records,
+            overlay_project=Path(overlay["project"]),
+            entries=entries,
+            affected_members=set(closure["affected_members"]),
+        )
+        input_fingerprint_after_compile = capture_input_fingerprint(
+            baseline=baseline,
+            closure=closure,
+            patch=patch,
+            provenance_path=provenance_path,
+            entries=entries,
+            patch_paths=patch_paths,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            source_root=source_root,
+        )
+        if input_fingerprint_after_compile["sha256"] != input_fingerprint_before["sha256"]:
+            raise CandidateBuildError(
+                "GPU0042 source/dependency/link inputs changed during compilation"
+            )
         all_object_records = {item["member"]: item for item in reused_records + compile_records}
         if set(all_object_records) != set(baseline["expected_members"]):
             raise CandidateBuildError("candidate object set is not exactly the 23-member baseline")
@@ -1171,6 +1940,20 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
         )
         if ranlib_result.returncode != 0:
             raise CandidateBuildError("ranlib failed; inspect archive.log")
+        input_fingerprint_before_link = capture_input_fingerprint(
+            baseline=baseline,
+            closure=closure,
+            patch=patch,
+            provenance_path=provenance_path,
+            entries=entries,
+            patch_paths=patch_paths,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            source_root=source_root,
+        )
+        if input_fingerprint_before_link["sha256"] != input_fingerprint_before["sha256"]:
+            raise CandidateBuildError(
+                "GPU0042 source/dependency/link inputs changed before relink"
+            )
         archive_listed = verify_member_order(
             archive_members(archive), baseline["expected_members"], "GPU0042 archive"
         )
@@ -1186,7 +1969,58 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
         if link_result.returncode != 0:
             raise CandidateBuildError("dylib relink failed; inspect link.log")
         regular(dylib, "GPU0042 relinked dylib")
-        dylib_arch = architecture(dylib)
+        signature_contract = sign_and_validate_dylib(
+            dylib,
+            baseline["macho_contract"],
+            logs_root / "codesign.log",
+        )
+        # Keep the probe outside the candidate tree.  The copied @rpath
+        # libraries are disposable test inputs and must never become part of
+        # the published engine package.
+        with tempfile.TemporaryDirectory(
+            prefix="meomeo-gpu0042-rtld-", dir=stage.parent
+        ) as rtld_workspace:
+            rtld_probe = run_rtld_now_probe(
+                dylib,
+                expected_exports=baseline["macho_contract"]["exports"],
+                runtime_inputs=runtime_inputs,
+                work_root=Path(rtld_workspace),
+            )
+        input_fingerprint_postlink = capture_input_fingerprint(
+            baseline=baseline,
+            closure=closure,
+            patch=patch,
+            provenance_path=provenance_path,
+            entries=entries,
+            patch_paths=patch_paths,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            source_root=source_root,
+        )
+        if input_fingerprint_postlink["sha256"] != input_fingerprint_before["sha256"]:
+            raise CandidateBuildError(
+                "GPU0042 source/dependency/link inputs changed after relink/signature/load probes"
+            )
+        dylib_arch = signature_contract["architecture"]
+        final_dylib_path = candidate_root / dylib.relative_to(stage)
+        signature_contract["path"] = str(final_dylib_path)
+        rtld_probe["path"] = str(final_dylib_path)
+        input_fence = {
+            "plan_sha256": reviewed_fingerprint["sha256"],
+            "before_build_sha256": input_fingerprint_before["sha256"],
+            "after_staging_sha256": input_fingerprint_staged["sha256"],
+            "after_compile_sha256": input_fingerprint_after_compile["sha256"],
+            "before_relink_sha256": input_fingerprint_before_link["sha256"],
+            "postlink_sha256": input_fingerprint_postlink["sha256"],
+            "all_equal": len({
+                reviewed_fingerprint["sha256"],
+                input_fingerprint_before["sha256"],
+                input_fingerprint_staged["sha256"],
+                input_fingerprint_after_compile["sha256"],
+                input_fingerprint_before_link["sha256"],
+                input_fingerprint_postlink["sha256"],
+            }) == 1,
+            "contract": input_fingerprint_postlink["contract"],
+        }
         receipt: dict[str, Any] = {
             "schema": SCHEMA_RECEIPT,
             "status": "built_candidate_external_incremental",
@@ -1209,8 +2043,15 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             },
             "dependency_closure": closure,
             "reuse_proof": reuse,
+            "input_fence": input_fence,
+            "resource_binding": {
+                "reviewed": reviewed_resource_binding,
+                "observed": current_resource_binding,
+                "build_decision": current_resource,
+            },
             "overlay": overlay,
             "compile_results": reused_records + compile_records,
+            "depfile_contract": depfile_contract,
             "archive": {
                 "path": str(archive),
                 "sha256": sha256_file(archive, "GPU0042 archive"),
@@ -1220,12 +2061,14 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
                 "status": "verified",
             },
             "link": {
-                "path": str(dylib),
-                "sha256": sha256_file(dylib, "GPU0042 dylib"),
+                "path": str(final_dylib_path),
+                "sha256": signature_contract["sha256"],
                 "size_bytes": dylib.stat().st_size,
                 "architecture": dylib_arch,
                 "command": shlex.join(link_command),
                 "unrelated_runtime_inputs": runtime_inputs,
+                "signature": signature_contract,
+                "rtld_now_probe": rtld_probe,
                 "status": "verified",
             },
             "toolchain": {
@@ -1238,6 +2081,11 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
                 "affected_translation_units_mirrored": True,
                 "archive_member_order_match": True,
                 "archive_members": len(archive_listed),
+                "compiled_postimage_dependencies": depfile_contract["all_10_postimages_used"],
+                "adhoc_codesign_strict_verify": signature_contract["strict_verify"],
+                "macho_load_command_contract": True,
+                "rtld_now_dlsym": rtld_probe["status"] == "pass",
+                "input_fence_all_equal": input_fence["all_equal"],
                 "full_engine_build": False,
                 "vm_adb_gui_performed": False,
                 "installed": False,

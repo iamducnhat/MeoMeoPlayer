@@ -8,6 +8,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "Scripts/build-gpu0042-candidate.py"
@@ -63,6 +64,173 @@ class GPU0042CandidateContractTests(unittest.TestCase):
             with self.subTest(actual=actual):
                 with self.assertRaises(MODULE.CandidateBuildError):
                     MODULE.verify_member_order(actual, expected)
+
+    def test_codesign_details_parse_adhoc_sha256_cdhash_and_sdk_contract(self) -> None:
+        details = MODULE.parse_codesign_details(
+            """Executable=/tmp/libgfxstream_backend.dylib
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=12726 flags=0x2(adhoc) hashes=391+2 location=embedded
+VersionPlatform=1
+VersionMin=1769472
+VersionSDK=1769472
+Hash type=sha256 size=32
+CandidateCDHashFull sha256=fb36f92a7c2b6cb8a21d6b67bf2597d4639e8942f0c2407243474dbfe06b1439
+Page size=16384
+Signature=adhoc
+"""
+        )
+        self.assertEqual(details["Signature"], "adhoc")
+        self.assertEqual(details["Hash type"], "sha256")
+        self.assertEqual(details["Hash size"], "32")
+        self.assertEqual(details["VersionSDK"], "1769472")
+        self.assertEqual(
+            details["CandidateCDHashFull"],
+            "fb36f92a7c2b6cb8a21d6b67bf2597d4639e8942f0c2407243474dbfe06b1439",
+        )
+
+    def test_macho_load_commands_parse_install_name_rpath_and_signature(self) -> None:
+        commands = MODULE.parse_macho_load_commands(
+            """Load command 12
+          cmd LC_ID_DYLIB
+      cmdsize 56
+         name @rpath/libgfxstream_backend.dylib (offset 24)
+Load command 13
+          cmd LC_LOAD_DYLIB
+         name @rpath/libemugl_common.dylib (offset 24)
+Load command 14
+          cmd LC_RPATH
+          path @loader_path (offset 12)
+Load command 15
+          cmd LC_CODE_SIGNATURE
+      dataoff 6400768
+     datasize 12800
+"""
+        )
+        self.assertEqual(commands["id_dylib"], "@rpath/libgfxstream_backend.dylib")
+        self.assertEqual(commands["dylib_loads"], ["@rpath/libemugl_common.dylib"])
+        self.assertEqual(commands["rpaths"], ["@loader_path"])
+        self.assertEqual(commands["code_signature"], {"dataoff": 6400768, "datasize": 12800})
+
+    def _ten_postimage_fixture(self, root: Path) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+        overlay = root / "hardware/google/gfxstream"
+        (overlay / "host").mkdir(parents=True)
+        entries: list[dict[str, object]] = []
+        dependency_paths: list[Path] = []
+        for index in range(10):
+            relative = f"host/postimage-{index}.h"
+            payload = f"postimage {index}".encode()
+            target = overlay / relative
+            target.write_bytes(payload)
+            entries.append(
+                {
+                    "path": relative,
+                    "postimage_sha256": hashlib.sha256(payload).hexdigest(),
+                    "postimage_size_bytes": len(payload),
+                    "preimage_present": False,
+                    "preimage_sha256": hashlib.sha256(payload).hexdigest(),
+                }
+            )
+            dependency_paths.append(target)
+        source = overlay / "host/render_window.cpp"
+        source.write_text("int render_window_fixture();\n", encoding="utf-8")
+        depfile = root / "render_window.cpp.o.d"
+        depfile.write_text(
+            str(root / "render_window.cpp.o")
+            + ": "
+            + " ".join(str(path) for path in dependency_paths)
+            + "\n",
+            encoding="utf-8",
+        )
+        records = [
+            {
+                "member": "render_window.cpp.o",
+                "source": str(source),
+                "depfile": str(depfile),
+            }
+        ]
+        return entries, records
+
+    def test_compiled_depfiles_bind_all_ten_postimages(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            entries, records = self._ten_postimage_fixture(Path(temporary))
+            result = MODULE.verify_compiled_postimage_dependencies(
+                records,
+                overlay_project=Path(temporary) / "hardware/google/gfxstream",
+                entries=entries,
+                affected_members={"render_window.cpp.o"},
+            )
+            self.assertTrue(result["all_10_postimages_used"])
+            self.assertEqual(len(result["postimages"]), 10)
+
+    def test_compiled_depfiles_reject_missing_postimage(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            entries, records = self._ten_postimage_fixture(Path(temporary))
+            depfile = Path(records[0]["depfile"])
+            lines = depfile.read_text(encoding="utf-8").split()
+            depfile.write_text(" ".join(lines[:-1]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "every GPU0042 postimage"):
+                MODULE.verify_compiled_postimage_dependencies(
+                    records,
+                    overlay_project=Path(temporary) / "hardware/google/gfxstream",
+                    entries=entries,
+                    affected_members={"render_window.cpp.o"},
+                )
+
+    def test_compiled_depfiles_reject_postimage_hash_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            entries, records = self._ten_postimage_fixture(Path(temporary))
+            drifted = Path(temporary) / "hardware/google/gfxstream/host/postimage-7.h"
+            drifted.write_bytes(b"changed after compile")
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "wrong postimage"):
+                MODULE.verify_compiled_postimage_dependencies(
+                    records,
+                    overlay_project=Path(temporary) / "hardware/google/gfxstream",
+                    entries=entries,
+                    affected_members={"render_window.cpp.o"},
+                )
+
+    def test_resource_binding_rejects_unreviewed_fallback_mode(self) -> None:
+        incremental = {
+            "eligible": True,
+        }
+        fallback = {
+            "eligible": False,
+        }
+        base = {
+            "compile_members": ["changed.cpp.o"],
+            "compile_member_count": 1,
+            "reused_member_count": 9,
+            "overlay_bytes": 10,
+            "compile_object_bytes": 20,
+            "reused_object_bytes": 30,
+            "baseline_archive_bytes": 40,
+            "baseline_dylib_bytes": 50,
+            "estimated_required_bytes": 60,
+            "required_free_bytes_with_headroom": 70,
+        }
+        fallback_plan = dict(base, compile_members=[f"member-{index}.o" for index in range(23)], compile_member_count=23, reused_member_count=0)
+        self.assertNotEqual(
+            MODULE.resource_plan_binding(base, incremental)["sha256"],
+            MODULE.resource_plan_binding(fallback_plan, fallback)["sha256"],
+        )
+
+    def test_rtld_probe_rejects_missing_export_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dylib = root / "libgfxstream_backend.dylib"
+            dylib.write_bytes(b"fixture dylib")
+            with mock.patch.object(
+                MODULE,
+                "run_capture_with_environment",
+                return_value='{"missing":["_missing"],"found_count":1}',
+            ):
+                with self.assertRaisesRegex(MODULE.CandidateBuildError, "missed exports"):
+                    MODULE.run_rtld_now_probe(
+                        dylib,
+                        expected_exports=["_present", "_missing"],
+                        runtime_inputs=[],
+                        work_root=root,
+                    )
 
 
 if __name__ == "__main__":
