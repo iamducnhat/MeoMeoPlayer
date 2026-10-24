@@ -1847,3 +1847,31 @@ not a full accessibility acceptance. Density was restored exactly and font
 scale was restored to the same numeric value. Android normalized the stored
 text `1.00` to `1.0`; the original raw mismatch and the supplemental numeric
 restoration review are both retained.
+
+### Root list reachability and configuration validation follow-up
+
+The same disposable Host036 instance now has bounded Root list evidence at
+640 DPI/font 2.0. Eighteen vertical swipes reached the last application and
+the Test footer; the final two hierarchy captures were stable. The final
+application's text and enabled Grant target were reachable across adjacent
+viewports. They did not fit together with its icon in one viewport, so this
+accepts scroll reachability rather than visual compactness. No Grant or Test
+action was invoked. Density and font scale were restored to 320/1.0, and the
+engine PID, guest boot ID and runtime epoch remained unchanged. Captures,
+hierarchies and the report are under the external QA store's
+`root-list-high-fontQA` directory.
+
+Commit `56d7974` adds early configuration checks for the same time-zone
+identifier contract used by AndroidRuntime, including its empty-value host
+default. Legacy key mappings now reject non-finite coordinates while keeping
+the existing normalized/pixel interpretation for finite values. Three focused
+tests passed with the macOS 27 toolchain. Host036 was built before this commit;
+the new checks have not yet been installed into the host application.
+
+Home 0.9.15 is being prepared for APK-update QA. Its source moves compact
+scroll interception to the enclosing ScrollView, makes the drawer result
+surface opaque, and supplies a native adaptive Home icon using the official
+Phosphor house glyph. These changes do not yet have rendered runtime
+acceptance. The accepted final image and its proof remain unchanged. The
+authorized Azure builder has been resumed and its persistent AOSP cache was
+checked; no full-image build is underway at this checkpoint.

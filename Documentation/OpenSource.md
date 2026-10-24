@@ -11,6 +11,54 @@ author's code. Build and runtime acceptance are tracked separately in
 GitHub's private visibility is an access control setting. It is not a software
 license and it does not grant permission to redistribute third-party material.
 
+## 2026-10-24 private readiness audit
+
+The checked-out source was inspected with
+`python3 Scripts/audit-public-repo.py --root . --json --strict`. The recorded
+result was `status=pass` over 735 scanned files, with zero blocked artifact
+findings and zero high-confidence secret matches. The same run reported 982
+absolute user/host-path warnings and five credential-like assignment reviews
+(`.github/workflows/build-android-guest.yml`, `Scripts/build-home.sh`,
+`Scripts/build-root-manager.sh`, and two lines in
+`Scripts/verify-native-qemu-callback-fix.py`). Those rows require a human
+staging review; the scanner does not silently classify them as safe. The
+absolute-path warnings are private operational evidence and must be removed or
+rewritten before any public release.
+
+The tracked source contains the notices listed below, but still has no root
+license: the Phosphor license files, Arcticons `LICENSE` and `ATTRIBUTION.md`,
+and explicit Apache-2.0 SPDX headers in selected guest and probe sources. The
+native renderer bridge at
+`NativeRuntime/AndroidEngine/src/backend_renderer_state.cpp` carries an
+explicit `GPL-2.0-only` header and is derived from the AOSP renderer path. It
+must retain its complete notice and be included in the exact AOSP/gfxstream
+notice review; choosing a future license for unlicensed MeoMeoPlayer files
+does not relicense this source.
+
+The artifact boundary is implemented, rather than inferred, by the build and
+packaging scripts, and it has three distinct layers:
+
+1. The source repository excludes generated APKs and other build outputs. A
+   normal host-app build requires the generated
+   `Sources/OrbitApp/Resources/MeoMeoHome.apk` and
+   `Sources/OrbitApp/Resources/MeoMeoRoot.apk`; `Scripts/build-app.sh` validates
+   them and copies the resources into
+   `MeoMeoPlayer.app/Contents/Resources/OrbitAppResources`. Those APK bytes
+   are therefore part of a local built `.app`, while remaining excluded from
+   Git and regenerated from source and operator-owned signing inputs.
+2. `Scripts/package-meomeo-system.py` creates a managed `.meomeosystem` by
+   copying the verified host-engine archive, platform tools, guest emulator
+   images, userdata and boot support files into the package. It also copies
+   hash-bound provenance and resource-proof files. A normal Google bundle is
+   supplied as an external hash-checked input; the script records that the
+   Google components were prebaked by the Linux guest build and does not
+   sideload the Google APKs at package time.
+3. Git remains the reviewable source boundary: source, patches, build recipes,
+   manifest contracts, hash inventories and provenance schemas may be
+   reviewed; generated `.app` resources, `.meomeosystem` payloads, AOSP
+   outputs, Google packages, signing keys and machine-specific receipts remain
+   local or operator-provided as described below.
+
 ## Current license decision
 
 The repository has no root `LICENSE` file, so there is no repository-wide
