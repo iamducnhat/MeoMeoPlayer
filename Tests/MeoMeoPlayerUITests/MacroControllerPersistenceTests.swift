@@ -57,7 +57,8 @@ final class MacroControllerPersistenceTests: XCTestCase {
             .exhausted(unresolvedTouches: 1, unresolvedKeys: 1, attempts: 3)
         )
         XCTAssertTrue(outcome.requiresRecovery)
-        XCTAssertTrue(outcome.userMessage.contains("uncertain"))
+        XCTAssertTrue(outcome.userMessage.contains("Android may still have"))
+        XCTAssertTrue(outcome.userMessage.contains("Restart Android"))
     }
 
     func testCleanupRecoveryReturnsReleasedOnlyAfterLocalEnqueueSucceeds() {

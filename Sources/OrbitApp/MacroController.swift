@@ -274,7 +274,7 @@ final class MacroController: ObservableObject {
             return
         }
         if cleanupBlockedEpoch == session.epoch {
-            error = "Previous macro input cleanup is unresolved. Restart Android before running another macro."
+            error = "Android may still have touches or keys held down. Restart Android before running another macro."
             status = ""
             return
         }
@@ -351,7 +351,7 @@ final class MacroController: ObservableObject {
                 if cleanup.requiresRecovery {
                     self.cleanupBlockedEpoch = sink.expectedEpoch
                     self.error = cleanup.userMessage
-                    self.status = "Stopped · input cleanup uncertain."
+                    self.status = "Stopped · Android input may still be held."
                     return
                 }
                 self.error = nil
@@ -374,7 +374,7 @@ final class MacroController: ObservableObject {
                 if cleanup.requiresRecovery {
                     self.cleanupBlockedEpoch = sink.expectedEpoch
                     self.error = "\(self.localized(error)) \(cleanup.userMessage)"
-                    self.status = "Stopped · input cleanup uncertain."
+                    self.status = "Stopped · Android input may still be held."
                 } else {
                     self.error = self.localized(error)
                     self.status = ""
@@ -401,7 +401,7 @@ final class MacroController: ObservableObject {
         if let sink, let cleanup, cleanup.requiresRecovery {
             cleanupBlockedEpoch = sink.expectedEpoch
             error = cleanup.userMessage
-            status = "Stopped · input cleanup uncertain."
+            status = "Stopped · Android input may still be held."
         } else {
             status = "Stopped."
         }
@@ -890,10 +890,10 @@ internal enum MacroCleanupOutcome: Equatable, Sendable {
         switch self {
         case .released:
             return ""
-        case let .exhausted(unresolvedTouches, unresolvedKeys, attempts):
-            return "Macro input cleanup is uncertain: \(unresolvedTouches) touch contact(s) and \(unresolvedKeys) key(s) were not accepted after \(attempts) local enqueue attempts. Restart Android before running another macro."
-        case let .sessionUnavailable(unresolvedTouches, unresolvedKeys):
-            return "Macro input cleanup could not run because the Android session ended: \(unresolvedTouches) touch contact(s) and \(unresolvedKeys) key(s) remain unresolved. Restart Android before running another macro."
+        case .exhausted:
+            return "Android may still have touches or keys held down. Restart Android before running another macro."
+        case .sessionUnavailable:
+            return "Android stopped before it could release all input. Restart Android before running another macro."
         }
     }
 }
