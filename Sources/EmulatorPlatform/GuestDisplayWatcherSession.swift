@@ -727,13 +727,7 @@ public final class GuestDisplayWatcherSession {
         do {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            var digest = SHA256()
-            while true {
-                let chunk = try handle.read(upToCount: 64 * 1_024) ?? Data()
-                if chunk.isEmpty { break }
-                digest.update(data: chunk)
-            }
-            return digest.finalize().map { String(format: "%02x", $0) }.joined()
+            return try BoundedFileSHA256.hexDigest(from: handle, chunkBytes: 64 * 1_024)
         } catch {
             throw GuestDisplayWatcherSessionError.helperReadFailed
         }

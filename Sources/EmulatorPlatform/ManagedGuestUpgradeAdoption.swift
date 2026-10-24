@@ -1232,13 +1232,7 @@ enum ManagedGuestUpgradeAdoptionBackend {
             throw ManagedGuestUpgradeAdoptionError.stageFailed("cannot open \(url.path): \(error.localizedDescription)")
         }
         defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
-            if data.isEmpty { break }
-            hasher.update(data: data)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return try BoundedFileSHA256.hexDigest(from: handle)
     }
 
     static func sha256File(_ url: URL) throws -> String {

@@ -3531,14 +3531,8 @@ public final class AndroidRuntime: ObservableObject {
     private func streamedSHA256(of url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        var hasher = SHA256()
         do {
-            while true {
-                let chunk = try handle.read(upToCount: 1 * 1_024 * 1_024) ?? Data()
-                if chunk.isEmpty { break }
-                hasher.update(data: chunk)
-            }
-            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            return try BoundedFileSHA256.hexDigest(from: handle)
         } catch {
             return nil
         }

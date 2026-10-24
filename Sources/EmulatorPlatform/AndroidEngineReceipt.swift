@@ -528,18 +528,13 @@ public enum AndroidEngineReceiptVerifier {
             throw AndroidEngineReceiptError.cannotRead(field: field, path: url, message: error.localizedDescription)
         }
         defer { try? handle.close() }
-        var digest = SHA256()
-        while true {
-            let block: Data
-            do {
-                block = try handle.read(upToCount: hashChunkBytes) ?? Data()
-            } catch {
-                throw AndroidEngineReceiptError.cannotRead(field: field, path: url, message: error.localizedDescription)
-            }
-            if block.isEmpty { break }
-            digest.update(data: block)
+        let digest: SHA256.Digest
+        do {
+            digest = try BoundedFileSHA256.digest(from: handle, chunkBytes: hashChunkBytes)
+        } catch {
+            throw AndroidEngineReceiptError.cannotRead(field: field, path: url, message: error.localizedDescription)
         }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func validateHash(_ value: String, field: String) throws {

@@ -294,9 +294,22 @@ public struct NativeDiskOverlay: Equatable, Sendable {
         defer { try? handle.close() }
         var digest = SHA256()
         while true {
-            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
-            if chunk.isEmpty { break }
-            digest.update(data: chunk)
+            var reachedEnd = false
+            var readError: Swift.Error?
+            autoreleasepool {
+                do {
+                    let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+                    if chunk.isEmpty {
+                        reachedEnd = true
+                    } else {
+                        digest.update(data: chunk)
+                    }
+                } catch {
+                    readError = error
+                }
+            }
+            if let readError { throw readError }
+            if reachedEnd { break }
         }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }

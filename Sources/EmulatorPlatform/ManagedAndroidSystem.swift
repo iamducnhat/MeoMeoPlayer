@@ -1463,13 +1463,10 @@ private enum ManagedAndroidSystemLoader {
         do {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            var digest = SHA256()
-            while true {
-                let data = try handle.read(upToCount: ManagedAndroidSystem.hashChunkBytes) ?? Data()
-                if data.isEmpty { break }
-                digest.update(data: data)
-            }
-            return digest.finalize().map { String(format: "%02x", $0) }.joined()
+            return try BoundedFileSHA256.hexDigest(
+                from: handle,
+                chunkBytes: ManagedAndroidSystem.hashChunkBytes
+            )
         } catch {
             throw ManagedAndroidSystemError.unreadable(path: path, message: error.localizedDescription)
         }
