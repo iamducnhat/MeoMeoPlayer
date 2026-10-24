@@ -164,10 +164,15 @@ private struct MacroManagerContent: View {
             editorHeader
             Divider()
             sourceEditor
-            Divider()
-            editorFooter
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .textBackgroundColor))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                editorFooter
+            }
+        }
     }
 
     private var editorHeader: some View {
