@@ -18,8 +18,11 @@ javac \
     -d "$work_dir" \
     "$source_dir/OwnCanaryCommand.java" \
     "$source_dir/CompanionCanaryCommand.java" \
+    "$source_dir/MemoryProbeOutput.java" \
     "$script_dir/OwnCanaryCommandTest.java" \
-    "$script_dir/CompanionCanaryCommandTest.java"
+    "$script_dir/CompanionCanaryCommandTest.java" \
+    "$script_dir/MemoryProbeOutputTest.java"
 
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.OwnCanaryCommandTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.CompanionCanaryCommandTest
+java -cp "$work_dir" dev.meomeoplayer.rootprobe.MemoryProbeOutputTest

@@ -176,6 +176,17 @@ metadata only; it never contains the marker bytes. The result uses
 read. This is a **same-UID cross-process** gate. It is not evidence of
 cross-UID or arbitrary third-party process memory access.
 
+The companion Binder uses a fixed interface descriptor, verifies the
+transacted caller UID, reports the target process name from the running
+service, and checks that name and UID on both sides of the read. A null
+binding, binding death, disconnect, descriptor mismatch, or false transact
+result fails closed. `su_output` is always one of the bounded summaries (even
+when a successful read is followed by a validation exception); the 32-byte
+command output is never serialized. `su_cleanup_status` records stream and
+process cleanup for the bounded command timeout and explicitly leaves
+descendant cleanup unverified. `memory_cleanup_status` separately records
+whether the private target marker release was confirmed.
+
 Build the companion-capable APK outside the repository with the stable QA
 debug keystore:
 

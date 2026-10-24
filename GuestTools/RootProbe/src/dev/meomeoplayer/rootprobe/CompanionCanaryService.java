@@ -25,12 +25,15 @@ import java.security.SecureRandom;
 public final class CompanionCanaryService extends Service {
     static final int CANARY_BYTES = 32;
     static final String PROCESS_NAME = "dev.meomeoplayer.rootprobe:root_target";
+    static final String DESCRIPTOR =
+            "dev.meomeoplayer.rootprobe.CompanionCanaryService";
 
     private final IBinder binder = new LocalBinder();
     private int targetPID;
     private int targetUID;
     private long targetAddress;
     private String markerSHA256;
+    private String processName;
     private boolean ready;
 
     @Override
@@ -38,6 +41,10 @@ public final class CompanionCanaryService extends Service {
         super.onCreate();
         targetPID = Process.myPid();
         targetUID = Process.myUid();
+        processName = android.app.Application.getProcessName();
+        if (processName == null || processName.isEmpty()) {
+            processName = "unavailable";
+        }
         try {
             byte[] marker = new byte[CANARY_BYTES];
             new SecureRandom().nextBytes(marker);
@@ -91,7 +98,7 @@ public final class CompanionCanaryService extends Service {
         void releaseMarker() throws RemoteException;
     }
 
-    static Endpoint endpoint(IBinder service) {
+    static Endpoint endpoint(IBinder service) throws RemoteException {
         if (service instanceof LocalBinder) return (LocalBinder) service;
         return new Proxy(service);
     }
@@ -102,8 +109,12 @@ public final class CompanionCanaryService extends Service {
 
         @Override
         public Snapshot snapshot() {
-            return new Snapshot(targetPID, targetUID, targetAddress, markerSHA256,
-                    ready, ready && CompanionCanary.intact());
+            return snapshot(Process.myUid());
+        }
+
+        private Snapshot snapshot(int binderCallerUID) {
+            return new Snapshot(targetPID, targetUID, processName, binderCallerUID,
+                    targetAddress, markerSHA256, ready, ready && CompanionCanary.intact());
         }
 
         @Override
@@ -111,13 +122,22 @@ public final class CompanionCanaryService extends Service {
             CompanionCanary.release();
             ready = false;
             targetAddress = 0;
+            markerSHA256 = "unavailable";
         }
 
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                reply.writeString(DESCRIPTOR);
+                return true;
+            }
+            data.enforceInterface(DESCRIPTOR);
+            if (Binder.getCallingUid() != targetUID) {
+                throw new SecurityException("companion binder caller UID is not target UID");
+            }
             if (code == TRANSACTION_SNAPSHOT) {
-                Snapshot value = snapshot();
+                Snapshot value = snapshot(Binder.getCallingUid());
                 reply.writeNoException();
                 value.writeToParcel(reply);
                 return true;
@@ -144,7 +164,13 @@ public final class CompanionCanaryService extends Service {
             Parcel data = Parcel.obtain();
             Parcel reply = Parcel.obtain();
             try {
-                remote.transact(LocalBinder.TRANSACTION_SNAPSHOT, data, reply, 0);
+                data.writeInterfaceToken(DESCRIPTOR);
+                if (!DESCRIPTOR.equals(remote.getInterfaceDescriptor())) {
+                    throw new RemoteException("unexpected companion binder descriptor");
+                }
+                if (!remote.transact(LocalBinder.TRANSACTION_SNAPSHOT, data, reply, 0)) {
+                    throw new RemoteException("companion snapshot transact returned false");
+                }
                 reply.readException();
                 return Snapshot.readFromParcel(reply);
             } finally {
@@ -158,7 +184,13 @@ public final class CompanionCanaryService extends Service {
             Parcel data = Parcel.obtain();
             Parcel reply = Parcel.obtain();
             try {
-                remote.transact(LocalBinder.TRANSACTION_RELEASE, data, reply, 0);
+                data.writeInterfaceToken(DESCRIPTOR);
+                if (!DESCRIPTOR.equals(remote.getInterfaceDescriptor())) {
+                    throw new RemoteException("unexpected companion binder descriptor");
+                }
+                if (!remote.transact(LocalBinder.TRANSACTION_RELEASE, data, reply, 0)) {
+                    throw new RemoteException("companion release transact returned false");
+                }
                 reply.readException();
             } finally {
                 data.recycle();
@@ -170,15 +202,19 @@ public final class CompanionCanaryService extends Service {
     static final class Snapshot {
         final int pid;
         final int uid;
+        final String processName;
+        final int binderCallerUID;
         final long address;
         final String markerSHA256;
         final boolean ready;
         final boolean intact;
 
-        Snapshot(int pid, int uid, long address, String markerSHA256,
-                boolean ready, boolean intact) {
+        Snapshot(int pid, int uid, String processName, int binderCallerUID,
+                long address, String markerSHA256, boolean ready, boolean intact) {
             this.pid = pid;
             this.uid = uid;
+            this.processName = processName == null ? "unavailable" : processName;
+            this.binderCallerUID = binderCallerUID;
             this.address = address;
             this.markerSHA256 = markerSHA256 == null ? "unavailable" : markerSHA256;
             this.ready = ready;
@@ -188,6 +224,8 @@ public final class CompanionCanaryService extends Service {
         void writeToParcel(Parcel parcel) {
             parcel.writeInt(pid);
             parcel.writeInt(uid);
+            parcel.writeString(processName);
+            parcel.writeInt(binderCallerUID);
             parcel.writeLong(address);
             parcel.writeString(markerSHA256);
             parcel.writeInt(ready ? 1 : 0);
@@ -197,6 +235,8 @@ public final class CompanionCanaryService extends Service {
         static Snapshot readFromParcel(Parcel parcel) {
             return new Snapshot(
                     parcel.readInt(),
+                    parcel.readInt(),
+                    parcel.readString(),
                     parcel.readInt(),
                     parcel.readLong(),
                     parcel.readString(),

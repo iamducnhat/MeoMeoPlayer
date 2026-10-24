@@ -167,6 +167,7 @@ javac \
     "$script_dir/src/dev/meomeoplayer/rootprobe/OwnCanaryCommand.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/CompanionCanary.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/CompanionCanaryCommand.java" \
+    "$script_dir/src/dev/meomeoplayer/rootprobe/MemoryProbeOutput.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/CompanionCanaryService.java"
 
 class_files=()
