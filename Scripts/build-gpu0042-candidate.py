@@ -53,7 +53,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SCHEMA_PLAN = "meomeoplayer.android-engine.gpu0042-candidate-plan.v1"
 SCHEMA_RECEIPT = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
 SCHEMA_SUPPORT_ARCHIVE = (
-    "meomeoplayer.android-engine.gpu0042-support-archive-manifest.v1"
+    "meomeoplayer.android-engine.gpu0042-support-archive-manifest.v2"
 )
 CODESIGN_TOOL = Path("/usr/bin/codesign")
 OTOOL_TOOL = Path("/usr/bin/otool")
@@ -668,6 +668,112 @@ def _support_record_path(
     return result
 
 
+def _toolchain_binary_identity(path: Path, *, role: str, label: str) -> dict[str, Any]:
+    """Record the executable bytes used by a support-archive toolchain.
+
+    A receipt's tool path is metadata only.  The v2 support recipe carries the
+    resolved executable identity as well, so a changed compiler/archiver cannot
+    pass merely because the same path still exists.  ``dependency_identity``
+    retains a symlink's link target and the digest of its resolved file; the
+    explicit resolved path below makes that relationship visible for regular
+    files too.
+    """
+    identity = dependency_identity(path, label)
+    try:
+        resolved_path = path.resolve(strict=True)
+    except OSError as exc:
+        raise CandidateBuildError(f"{label} has a broken executable link: {path}") from exc
+    identity["resolved_path"] = str(resolved_path)
+    identity["role"] = role
+    return identity
+
+
+def _toolchain_binary_identities(
+    compiler_command: Any,
+    *,
+    archive_tool: Path,
+    ranlib_tool: Path,
+    label: str,
+) -> list[dict[str, Any]]:
+    """Resolve and hash the compiler launcher/compiler plus archive tools.
+
+    Both fresh support receipts use ``xcrun clang++``.  Keep that contract
+    explicit instead of resolving arbitrary commands through a mutable PATH.
+    The launcher and the compiler selected by ``xcrun --find`` are both
+    fenced, along with the exact ``ar`` and ``ranlib`` binaries.
+    """
+    if isinstance(compiler_command, str):
+        try:
+            argv = shlex.split(compiler_command)
+        except ValueError as exc:
+            raise CandidateBuildError(f"{label} compiler command is not parseable") from exc
+    elif isinstance(compiler_command, list) and all(
+        isinstance(item, str) for item in compiler_command
+    ):
+        argv = list(compiler_command)
+    else:
+        raise CandidateBuildError(f"{label} compiler command is malformed")
+    if argv[:2] != ["xcrun", "clang++"]:
+        raise CandidateBuildError(
+            f"{label} compiler command must start with xcrun clang++"
+        )
+
+    launcher = Path("/usr/bin/xcrun")
+    dependency_identity(launcher, f"{label} compiler launcher")
+    resolved_text = run_capture([str(launcher), "--find", "clang++"]).strip()
+    if not resolved_text:
+        raise CandidateBuildError(f"{label} xcrun did not resolve clang++")
+    compiler = _support_absolute_path(resolved_text, f"{label} resolved compiler")
+    dependency_identity(compiler, f"{label} resolved compiler")
+
+    return [
+        _toolchain_binary_identity(
+            launcher, role="compiler_launcher", label=f"{label} compiler launcher"
+        ),
+        _toolchain_binary_identity(
+            compiler, role="compiler", label=f"{label} resolved compiler"
+        ),
+        _toolchain_binary_identity(
+            archive_tool, role="archive_tool", label=f"{label} archive tool"
+        ),
+        _toolchain_binary_identity(
+            ranlib_tool, role="ranlib_tool", label=f"{label} ranlib tool"
+        ),
+    ]
+
+
+def _append_toolchain_inputs(
+    fresh_inputs: list[dict[str, Any]],
+    toolchain_gate: dict[str, Any],
+    *,
+    label: str,
+) -> list[dict[str, Any]]:
+    """Add every hashed tool binary to the manifest's fresh-input fence."""
+    binaries = toolchain_gate.get("binaries")
+    if not isinstance(binaries, list) or not binaries:
+        raise CandidateBuildError(f"{label} toolchain gate has no binary identities")
+    by_path: dict[str, dict[str, Any]] = {
+        str(item["path"]): item for item in fresh_inputs
+    }
+    for index, binary in enumerate(binaries):
+        if not isinstance(binary, dict):
+            raise CandidateBuildError(f"{label} toolchain binary {index} is malformed")
+        binary_path = _support_absolute_path(
+            binary.get("path"), f"{label} toolchain binary {index}.path"
+        )
+        current = _support_record_path(
+            binary_path, label=f"{label} toolchain binary {index}"
+        )
+        existing = by_path.get(current["path"])
+        if existing is not None and existing != current:
+            raise CandidateBuildError(
+                f"{label} toolchain input identity collides with another fresh input: "
+                f"{current['path']}"
+            )
+        by_path[current["path"]] = current
+    return [by_path[path] for path in sorted(by_path)]
+
+
 def _support_path_values(value: Any, *, key: str = "") -> Iterable[Path]:
     """Yield existing regular path values from a fresh receipt.
 
@@ -962,17 +1068,30 @@ def _validate_support_receipt(
         sdk = _support_absolute_path(recipe["sdk_path"], "fresh gl_server recipe.sdk_path")
         if not sdk.is_dir():
             raise CandidateBuildError("fresh gl_server recipe SDK must resolve to a directory")
+        archive_tool_path = _support_absolute_path(
+            recipe["archive_tool"], "fresh gl_server recipe.archive_tool"
+        )
+        ranlib_tool_path = _support_absolute_path(
+            recipe["ranlib_tool"], "fresh gl_server recipe.ranlib_tool"
+        )
         for tool_key in ("archive_tool", "ranlib_tool"):
             tool = _support_absolute_path(recipe[tool_key], f"fresh gl_server recipe.{tool_key}")
-            regular(tool, f"fresh gl_server {tool_key}")
+            dependency_identity(tool, f"fresh gl_server {tool_key}")
+        toolchain_binaries = _toolchain_binary_identities(
+            recipe["compiler"],
+            archive_tool=archive_tool_path,
+            ranlib_tool=ranlib_tool_path,
+            label="fresh gl_server",
+        )
         toolchain_gate = {
             "kind": "recipe",
             "compiler": recipe["compiler"],
             "sdk_path": str(sdk),
             "archive_tool": recipe["archive_tool"],
             "ranlib_tool": recipe["ranlib_tool"],
-            "sha256": canonical_sha256(recipe),
+            "binaries": toolchain_binaries,
         }
+        toolchain_gate["sha256"] = canonical_sha256(toolchain_gate)
         patch = receipt.get("patch")
         if not isinstance(patch, dict):
             raise CandidateBuildError("fresh gl_server receipt lacks provenance patch")
@@ -1077,15 +1196,40 @@ def _validate_support_receipt(
             _validate_receipt_path_record(provenance.get(key), label=f"fresh gles_v2 provenance.{key}")
         for key in ("ar", "ranlib"):
             tool = _support_absolute_path(provenance.get(key), f"fresh gles_v2 provenance.{key}")
-            regular(tool, f"fresh gles_v2 {key}")
+            dependency_identity(tool, f"fresh gles_v2 {key}")
+        compiler_commands: list[Any] = []
+        for index, item in enumerate(compiled):
+            command = item.get("command") if isinstance(item, dict) else None
+            if not isinstance(command, list):
+                raise CandidateBuildError(
+                    f"fresh gles_v2 compiled[{index}] has no compiler command"
+                )
+            compiler_commands.append(command)
+        first_compiler_command = compiler_commands[0]
+        if any(command[:2] != first_compiler_command[:2] for command in compiler_commands[1:]):
+            raise CandidateBuildError(
+                "fresh gles_v2 compiled members use inconsistent compiler launchers"
+            )
+        toolchain_binaries = _toolchain_binary_identities(
+            first_compiler_command,
+            archive_tool=_support_absolute_path(
+                provenance["ar"], "fresh gles_v2 provenance.ar"
+            ),
+            ranlib_tool=_support_absolute_path(
+                provenance["ranlib"], "fresh gles_v2 provenance.ranlib"
+            ),
+            label="fresh gles_v2",
+        )
         if recipe.get("private_ninja_sha256") != provenance.get("private_ninja", {}).get("sha256_after"):
             raise CandidateBuildError("fresh gles_v2 private ninja toolchain digest is inconsistent")
         toolchain_gate = {
             "kind": "recipe_and_provenance_toolchain",
             "sdk_path": str(sdk),
             "private_ninja_sha256": recipe.get("private_ninja_sha256"),
-            "sha256": canonical_sha256(recipe),
+            "compiler_command": first_compiler_command[:2],
+            "binaries": toolchain_binaries,
         }
+        toolchain_gate["sha256"] = canonical_sha256(toolchain_gate)
         patch = source.get("patch")
         historical = receipt.get("historical_artifact")
         validation = receipt.get("validation")
@@ -1111,6 +1255,14 @@ def _validate_support_receipt(
     # evidence file reachable through the receipt.  The manifest stores the
     # resulting identities so a before/after fingerprint can re-read them.
     fresh_inputs = _support_input_records(receipt_path, receipt, archive_path)
+    # The receipts describe compiler/archive tools by path or command rather
+    # than by a file identity.  Add the resolved binaries explicitly so the
+    # manifest and the later input fence cover their bytes and symlink targets.
+    fresh_inputs = _append_toolchain_inputs(
+        fresh_inputs,
+        toolchain_gate,
+        label=f"fresh {role}",
+    )
     gates = {
         "source": source_gate,
         "dependencies": dependency_gate,

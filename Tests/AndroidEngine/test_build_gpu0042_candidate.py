@@ -320,6 +320,38 @@ Load command 15
                         work_root=root,
                     )
 
+    def test_support_toolchain_fences_resolved_compiler_and_archive_tools(self) -> None:
+        binaries = MODULE._toolchain_binary_identities(
+            "xcrun clang++",
+            archive_tool=Path("/usr/bin/ar"),
+            ranlib_tool=Path("/usr/bin/ranlib"),
+            label="test support",
+        )
+        self.assertEqual(
+            [item["role"] for item in binaries],
+            ["compiler_launcher", "compiler", "archive_tool", "ranlib_tool"],
+        )
+        for item in binaries:
+            with self.subTest(role=item["role"]):
+                path = Path(item["path"])
+                actual = MODULE.dependency_identity(path, "toolchain binary")
+                self.assertEqual(item["sha256"], actual["sha256"])
+                self.assertEqual(item["size_bytes"], actual["size_bytes"])
+                self.assertEqual(item["kind"], actual["kind"])
+                self.assertEqual(item["resolved_path"], str(path.resolve(strict=True)))
+        compiler = next(item for item in binaries if item["role"] == "compiler")
+        self.assertEqual(compiler["kind"], "symlink")
+        self.assertEqual(compiler["link_target"], "clang")
+
+    def test_support_toolchain_rejects_unpinned_compiler_launcher(self) -> None:
+        with self.assertRaisesRegex(MODULE.CandidateBuildError, "must start with xcrun clang"):
+            MODULE._toolchain_binary_identities(
+                "clang++",
+                archive_tool=Path("/usr/bin/ar"),
+                ranlib_tool=Path("/usr/bin/ranlib"),
+                label="test support",
+            )
+
     def _support_runtime_fixture(self, root: Path) -> dict[str, object]:
         """Build a loaded support object without depending on external receipts."""
         export_list = root / "exports.list"
@@ -415,6 +447,17 @@ Load command 15
             unknown.write_text(json.dumps({"schema": "legacy"}), encoding="utf-8")
             with self.assertRaisesRegex(MODULE.CandidateBuildError, "unexpected GPU0042 support archive manifest schema"):
                 MODULE.load_support_archive_manifest(unknown)
+            legacy_v1 = root / "legacy-v1.json"
+            legacy_v1.write_text(
+                json.dumps(
+                    {
+                        "schema": "meomeoplayer.android-engine.gpu0042-support-archive-manifest.v1"
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "unexpected GPU0042 support archive manifest schema"):
+                MODULE.load_support_archive_manifest(legacy_v1)
             malformed = root / "malformed.json"
             malformed.write_text(
                 json.dumps(
