@@ -281,6 +281,14 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         default:
             break
         }
+        switch (trigger, action) {
+        case (.scroll, .scroll), (.pinch, .pinch):
+            break
+        case (.scroll, _), (.pinch, _):
+            return false
+        default:
+            break
+        }
         if action == .key, !MeoControlKeyCodec.isValid(targetKey) {
             return false
         }
@@ -304,6 +312,16 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
             if !MeoControlKeyCodec.isValid(triggerValue) {
                 return "Press one physical key for this control."
             }
+        }
+        switch (trigger, action) {
+        case (.scroll, .scroll), (.pinch, .pinch):
+            break
+        case (.scroll, _):
+            return "A native scroll trigger must drive a scroll action."
+        case (.pinch, _):
+            return "A native pinch trigger must drive a pinch action."
+        default:
+            break
         }
         if [.swipe, .analogStick, .dpad].contains(action),
            (!(0...1).contains(x2) || !(0...1).contains(y2)) {
@@ -388,13 +406,10 @@ extension HostControlProfile {
                 trigger = .mouseButton(.right)
             case .middleClick:
                 trigger = .mouseButton(.middle)
-            case .scroll, .pinch:
-                // Scroll and pinch actions are normally driven by the native
-                // trackpad events rather than a textual trigger. Preserve a
-                // keyboard trigger when one is supplied for repeatable game
-                // controls; an empty trigger is omitted by validation.
-                guard !binding.triggerValue.isEmpty else { return nil }
-                trigger = .key(MeoControlKeyCodec.normalized(binding.triggerValue))
+            case .scroll:
+                trigger = .scroll
+            case .pinch:
+                trigger = .pinch
             }
             let contactID: Int?
             if action.requiresMappingContact {

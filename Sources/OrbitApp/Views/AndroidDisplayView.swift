@@ -252,11 +252,16 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var profileKeyDowns: [UInt16: String] = [:]
     private var modifierKeys = Set<UInt16>()
     private var rawKeys = Set<UInt16>()
-    private var wheelRemainder = CGPoint.zero
+    private var scrollDeltaAccumulator = NativeScrollDeltaAccumulator()
     private var activeTouches: [Int: TouchPoint] = [:]
     private var mappedKeys: [UInt16: (slot: Int, point: TouchPoint, owner: ControlContactOwner)] = [:]
     private var legacyContactAllocator = ControlContactAllocator()
-    private var pinchActive = false
+    private enum PinchOwner {
+        case planner
+        case manual
+    }
+    private var pinchOwner: PinchOwner?
+    private var pinchRadiusAccumulator = NativePinchRadiusAccumulator(radius: nil)
     private var pinchRadius: CGFloat = 80
     private var planner: ControlPlanner?
     /// The coordinator's actual mapping assignment.  Keeping this beside the
@@ -387,7 +392,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             cancelAllInput()
         }
         if self.invertScroll != invertScroll {
-            wheelRemainder = .zero
+            scrollDeltaAccumulator.reset()
         }
         let wasKeyboardCapture = self.keyboardCapture
         if self.bridge !== bridge {
@@ -545,17 +550,19 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     override func scrollWheel(with event: NSEvent) {
         guard activeTouches.isEmpty, let point = guestPoint(for: event.locationInWindow) else { return }
-        let scale = (event.hasPreciseScrollingDeltas ? 2.0 : 120.0) * scrollSensitivity
-        let direction: CGFloat = invertScroll ? -1 : 1
-        // Apply inversion before accumulating fractional deltas so the
-        // remainder cannot retain a sign from the previous preference.
-        wheelRemainder.x += event.scrollingDeltaX * scale * direction
-        wheelRemainder.y += event.scrollingDeltaY * scale * direction
-        let dx = Int(wheelRemainder.x.rounded(.towardZero)), dy = Int(wheelRemainder.y.rounded(.towardZero))
+        let deviceScale = event.hasPreciseScrollingDeltas ? 2.0 : 120.0
+        let delta = scrollDeltaAccumulator.consume(
+            deltaX: Double(event.scrollingDeltaX) * deviceScale,
+            deltaY: Double(event.scrollingDeltaY) * deviceScale,
+            sensitivity: Double(scrollSensitivity),
+            inverted: invertScroll
+        )
+        let dx = delta.x
+        let dy = delta.y
         guard dx != 0 || dy != 0 else { return }
-        wheelRemainder.x -= CGFloat(dx); wheelRemainder.y -= CGFloat(dy)
         if let normalized = normalizedGuestPoint(for: event.locationInWindow),
-           let planned = stepPlanner(.scroll(at: normalized, deltaX: Double(dx), deltaY: Double(dy))) {
+           let planned = stepPlanner(.scroll(at: normalized, deltaX: Double(dx), deltaY: Double(dy))),
+           planned.plan.consumed {
             execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -569,20 +576,63 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func magnify(with event: NSEvent) {
         guard let center = guestPoint(for: event.locationInWindow) else { return }
         if keyboardCapture { window?.makeFirstResponder(self) }
-        if let normalized = normalizedGuestPoint(for: event.locationInWindow), planner != nil {
-            let phase: ControlGesturePhase = event.phase == .began ? .began : (event.phase == .ended || event.phase == .cancelled ? .ended : .changed)
-            let radius = min(0.2, max(0.02, abs(event.magnification) * 0.5 + 0.08))
-            if let planned = stepPlanner(.pinch(center: normalized, radius: radius, phase: phase)) {
+        let phase: ControlGesturePhase = event.phase == .began
+            ? .began
+            : (event.phase == .cancelled ? .cancelled : (event.phase == .ended ? .ended : .changed))
+        let normalized = normalizedGuestPoint(for: event.locationInWindow)
+        let nativeEvent = normalized.map {
+            ControlInputEvent.nativePinch(
+                center: $0,
+                magnification: Double(event.magnification),
+                phase: phase
+            )
+        }
+
+        if phase == .began, pinchOwner == nil,
+           let nativeEvent,
+           let planned = stepPlanner(nativeEvent), planned.plan.consumed {
+            pinchOwner = .planner
+            execute(
+                planned.plan,
+                restoringPlanner: planned.previousPlanner,
+                restoringDeadline: planned.previousDeadline
+            )
+            return
+        }
+
+        if pinchOwner == .planner {
+            let plannerEvent = nativeEvent ?? .nativePinch(
+                center: .center,
+                magnification: 0,
+                phase: phase
+            )
+            if let planned = stepPlanner(plannerEvent) {
                 execute(
                     planned.plan,
                     restoringPlanner: planned.previousPlanner,
                     restoringDeadline: planned.previousDeadline
                 )
-                if phase == .ended { pinchActive = false }
-                return
             }
+            if phase == .ended || phase == .cancelled { pinchOwner = nil }
+            return
         }
-        if !pinchActive {
+
+        // A gesture owner is selected only by its began event. If AppKit
+        // delivers a late changed/ended sample without that began, do not
+        // invent a manual stream that could overlap a planner-owned stream.
+        if phase != .began {
+            if let nativeEvent,
+               let planned = stepPlanner(nativeEvent), planned.plan.consumed {
+                execute(
+                    planned.plan,
+                    restoringPlanner: planned.previousPlanner,
+                    restoringDeadline: planned.previousDeadline
+                )
+            }
+            return
+        }
+
+        if pinchOwner == nil {
             guard contactCoordinator?.setManualContacts(
                 [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
                 active: true
@@ -590,21 +640,25 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 reportManualContactAdmissionFailure(requestedAdditional: 2)
                 return
             }
-            pinchActive = true
+            pinchOwner = .manual
             pinchRadius = max(48, min(240, min(bounds.width, bounds.height) * 0.08))
+            _ = pinchRadiusAccumulator.begin(
+                configuredRadius: Double(pinchRadius / max(bounds.width, 1))
+            )
         }
         // Two contacts keep Android's native gesture recognizers in the loop;
         // this is preferable to translating a trackpad pinch into a private
         // command that apps cannot observe.
-        let delta = max(-0.35, min(0.35, event.magnification))
-        pinchRadius = max(32, min(320, pinchRadius * (1 + delta)))
+        if let nextRadius = pinchRadiusAccumulator.update(signedMagnification: Double(event.magnification)) {
+            pinchRadius = max(32, min(320, CGFloat(nextRadius) * max(bounds.width, 1)))
+        }
         let scale = bridge.frameSize.width > 0 ? bounds.width / bridge.frameSize.width : 1
         let guestRadius = max(12, Int((pinchRadius / max(scale, 0.01)).rounded()))
         let left = TouchPoint(identifier: ControlContactID.pinchFirst, x: max(0, center.x - guestRadius), y: center.y, pressure: 1)
         let right = TouchPoint(identifier: ControlContactID.pinchSecond, x: min(Int(bridge.frameSize.width) - 1, center.x + guestRadius), y: center.y, pressure: 1)
         sendTouch(left)
         sendTouch(right)
-        if event.phase == .ended || event.phase == .cancelled {
+        if phase == .ended || phase == .cancelled {
             let firstReleased = sendTouch(
                 TouchPoint(identifier: ControlContactID.pinchFirst, x: left.x, y: left.y, pressure: 0)
             )
@@ -614,7 +668,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             // A failed release remains represented in activeTouches and in
             // the coordinator, so keep the gesture active until both physical
             // IDs have actually reached Android.
-            pinchActive = !(firstReleased && secondReleased)
+            if firstReleased && secondReleased {
+                _ = pinchRadiusAccumulator.finish()
+                pinchOwner = nil
+            }
         }
     }
 
@@ -1122,6 +1179,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 return group.keys.contains(normalized)
             case .mouseButton:
                 return false
+            case .scroll, .pinch:
+                return false
             }
         }
     }
@@ -1214,7 +1273,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
         for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }
         modifierKeys.removeAll(); rawKeys.removeAll(); textKeys.removeAll(); profileKeyDowns.removeAll(); marked = NSAttributedString(string: "")
-        pinchActive = false
+        pinchOwner = nil
+        _ = pinchRadiusAccumulator.finish()
         let active = activeTouches.values.sorted { $0.identifier < $1.identifier }
         let mapped = mappedKeys.values.map(\.point).sorted { $0.identifier < $1.identifier }
         for mappedKey in mappedKeys.values { releaseMappingContact(owner: mappedKey.owner) }

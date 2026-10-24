@@ -72,6 +72,173 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertTrue(planner.isIdle)
     }
 
+    func testNativeTriggersCodableRequireMatchingActionsAndRejectDuplicates() throws {
+        let scrollTrigger = try XCTUnwrap(try? JSONEncoder().encode(ControlTrigger.scroll))
+        XCTAssertEqual(try JSONDecoder().decode(ControlTrigger.self, from: scrollTrigger), .scroll)
+        let pinchTrigger = try XCTUnwrap(try? JSONEncoder().encode(ControlTrigger.pinch))
+        XCTAssertEqual(try JSONDecoder().decode(ControlTrigger.self, from: pinchTrigger), .pinch)
+
+        let scroll = binding(
+            id: "10000000-0000-0000-0000-000000000005",
+            label: "Native scroll",
+            trigger: .scroll,
+            action: .scroll(at: point(0.2, 0.3), deltaX: 0, deltaY: 120)
+        )
+        let pinch = binding(
+            id: "10000000-0000-0000-0000-000000000006",
+            label: "Native pinch",
+            trigger: .pinch,
+            action: .pinch(center: point(0.7, 0.4), radius: 0.1, scale: 1.2)
+        )
+        XCTAssertNoThrow(try profile([scroll, pinch]))
+
+        let duplicate = binding(
+            id: "10000000-0000-0000-0000-000000000007",
+            label: "Second native scroll",
+            trigger: .scroll,
+            action: .scroll(at: point(0.8, 0.7), deltaX: 0, deltaY: 60)
+        )
+        XCTAssertThrowsError(try profile([scroll, duplicate])) { error in
+            XCTAssertEqual(error as? ControlValidationError, .duplicateTrigger(.scroll))
+        }
+
+        let mismatched = binding(
+            id: "10000000-0000-0000-0000-000000000008",
+            label: "Mismatched native trigger",
+            trigger: .scroll,
+            action: .pinch(center: .center, radius: 0.1, scale: 1)
+        )
+        XCTAssertThrowsError(try profile([mismatched])) { error in
+            guard case .invalidAction(let message) = error as? ControlValidationError else {
+                return XCTFail("unexpected mismatch error: \(error)")
+            }
+            XCTAssertTrue(message.contains("native scroll"))
+        }
+    }
+
+    func testNativeScrollUsesConfiguredMarkerAndPhysicalDelta() throws {
+        let native = try profile([
+            binding(
+                id: "11000000-0000-0000-0000-000000000001",
+                label: "Native scroll",
+                trigger: .scroll,
+                action: .scroll(at: point(0.2, 0.3), deltaX: 999, deltaY: -999)
+            )
+        ])
+        var planner = try ControlPlanner(profile: native)
+        let plan = planner.step(
+            .scroll(at: point(0.9, 0.8), deltaX: 4.25, deltaY: -3.5),
+            at: 0
+        )
+        XCTAssertTrue(plan.consumed)
+        XCTAssertEqual(
+            plan.commands,
+            [.scroll(at: point(0.2, 0.3), deltaX: 4.25, deltaY: -3.5)]
+        )
+
+        var unbound = try ControlPlanner(profile: .empty())
+        let fallback = unbound.step(
+            .scroll(at: point(0.9, 0.8), deltaX: 4.25, deltaY: -3.5),
+            at: 0
+        )
+        XCTAssertFalse(fallback.consumed)
+        XCTAssertEqual(
+            fallback.commands,
+            [.scroll(at: point(0.9, 0.8), deltaX: 4.25, deltaY: -3.5)]
+        )
+    }
+
+    func testNativePinchAccumulatesSignedMagnificationAtConfiguredMarkerAndReleasesExactly() throws {
+        let native = try profile([
+            binding(
+                id: "12000000-0000-0000-0000-000000000001",
+                label: "Native pinch",
+                trigger: .pinch,
+                action: .pinch(center: point(0.25, 0.4), radius: 0.1, scale: 1.2)
+            )
+        ])
+        var planner = try ControlPlanner(profile: native)
+        let began = planner.step(
+            .nativePinch(center: point(0.8, 0.7), magnification: 0, phase: .began),
+            at: 0
+        )
+        XCTAssertTrue(began.consumed)
+        XCTAssertEqual(touchFrame(began)?.active.map(\.identifier), [2, 3])
+        XCTAssertEqual(
+            physicalDistance(point(0.25, 0.4), try XCTUnwrap(touchFrame(began)?.active.first(where: { $0.identifier == 2 })?.point), metrics: .normalized),
+            0.1,
+            accuracy: 0.000_001
+        )
+
+        let grew = planner.step(
+            .nativePinch(center: .center, magnification: 0.5, phase: .changed),
+            at: 0.1
+        )
+        XCTAssertTrue(grew.consumed)
+        XCTAssertEqual(touchFrame(grew)?.active.map(\.identifier), [2, 3])
+        XCTAssertEqual(
+            physicalDistance(point(0.25, 0.4), try XCTUnwrap(touchFrame(grew)?.active.first(where: { $0.identifier == 2 })?.point), metrics: .normalized),
+            0.15,
+            accuracy: 0.000_001
+        )
+
+        let shrank = planner.step(
+            .nativePinch(center: .center, magnification: -0.2, phase: .changed),
+            at: 0.2
+        )
+        XCTAssertEqual(
+            physicalDistance(point(0.25, 0.4), try XCTUnwrap(touchFrame(shrank)?.active.first(where: { $0.identifier == 2 })?.point), metrics: .normalized),
+            0.12,
+            accuracy: 0.000_001
+        )
+
+        let ended = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .ended),
+            at: 0.3
+        )
+        XCTAssertTrue(ended.consumed)
+        XCTAssertEqual(touchFrame(ended)?.active, [])
+        XCTAssertEqual(touchFrame(ended)?.released.map(\.identifier), [2, 3])
+        XCTAssertTrue(planner.isIdle)
+
+        _ = planner.step(.nativePinch(center: .center, magnification: 0, phase: .began), at: 0.4)
+        let cancelled = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .cancelled),
+            at: 0.5
+        )
+        XCTAssertEqual(touchFrame(cancelled)?.released.map(\.identifier), [2, 3])
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testNativePinchCapacityFailureIsConsumedAndAtomic() throws {
+        let holds = (0..<9).map { index in
+            binding(
+                id: String(format: "13000000-0000-0000-0000-%012d", index + 1),
+                label: "Hold \(index)",
+                trigger: .key("H\(index)"),
+                action: .hold(at: point(0.1 + Double(index) * 0.08, 0.8))
+            )
+        }
+        let pinch = binding(
+            id: "13000000-0000-0000-0000-000000000010",
+            label: "Native pinch",
+            trigger: .pinch,
+            action: .pinch(center: .center, radius: 0.08, scale: 1)
+        )
+        var planner = try ControlPlanner(profile: try profile(holds + [pinch]))
+        for index in 0..<9 {
+            XCTAssertNil(planner.step(.keyDown("h\(index)"), at: Double(index) * 0.01).failure)
+        }
+        let rejected = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .began),
+            at: 0.2
+        )
+        XCTAssertTrue(rejected.consumed)
+        XCTAssertEqual(rejected.failure, .contactCapacityExceeded(requested: 11, maximum: 10))
+        XCTAssertTrue(rejected.commands.isEmpty)
+        XCTAssertEqual(planner.activeContactIDs.count, 9)
+    }
+
     private func point(_ x: Double, _ y: Double) -> ControlPoint {
         try! ControlPoint(x: x, y: y)
     }

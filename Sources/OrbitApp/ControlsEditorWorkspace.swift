@@ -169,6 +169,7 @@ enum ControlTool: String, CaseIterable, Codable, Identifiable, Sendable {
         case .scroll:
             return HostControlBinding(
                 label: title,
+                trigger: .scroll,
                 action: .scroll,
                 x: x,
                 y: y,
@@ -178,6 +179,7 @@ enum ControlTool: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pinch:
             return HostControlBinding(
                 label: title,
+                trigger: .pinch,
                 action: .pinch,
                 x: x,
                 y: y,

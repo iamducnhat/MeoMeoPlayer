@@ -19,6 +19,9 @@ public enum ControlInputEvent: Equatable, Sendable {
     case pointerUp(button: ControlMouseButton, at: ControlPoint?)
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
     case pinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase)
+    /// A native magnification sample. `magnification` is the signed physical
+    /// delta for this sample; the planner accumulates it for a native marker.
+    case nativePinch(center: ControlPoint, magnification: Double, phase: ControlGesturePhase)
     case cancel
 }
 
@@ -71,15 +74,20 @@ public struct ControlPlan: Equatable, Sendable {
     /// in EmulatorCore.
     public let nextDeadline: TimeInterval?
     public let failure: ControlPlanFailure?
+    /// Native gesture handlers set this when an event belongs to a configured
+    /// native trigger. A consumed failure must not fall through to raw input.
+    public let consumed: Bool
 
     public init(
         commands: [ControlCommand] = [],
         nextDeadline: TimeInterval? = nil,
-        failure: ControlPlanFailure? = nil
+        failure: ControlPlanFailure? = nil,
+        consumed: Bool = false
     ) {
         self.commands = commands
         self.nextDeadline = nextDeadline
         self.failure = failure
+        self.consumed = consumed
     }
 }
 
@@ -128,6 +136,8 @@ public struct ControlPlanner: Sendable {
     private var activeContacts: [Int: ControlContact] = [:]
     private var activeKeys: Set<String> = []
     private var pointerBindings: [ControlMouseButton: UUID] = [:]
+    private var nativePinchBindingID: UUID?
+    private var nativePinchRadius: Double?
     private var lastTime: TimeInterval = 0
     private var pendingFailure: ControlPlanFailure?
 
@@ -164,6 +174,8 @@ public struct ControlPlanner: Sendable {
         }
         self.contactAllocator = allocator
         self.displayMetrics = guestDisplaySize
+        self.nativePinchBindingID = nil
+        self.nativePinchRadius = nil
     }
 
     public var activeContactIDs: [Int] { activeContacts.keys.sorted() }
@@ -192,6 +204,8 @@ public struct ControlPlanner: Sendable {
         let activeKeys: Set<String>
         let pointerBindings: [ControlMouseButton: UUID]
         let contactAllocator: ControlContactAllocator
+        let nativePinchBindingID: UUID?
+        let nativePinchRadius: Double?
     }
 
     private func snapshot() -> StateSnapshot {
@@ -201,7 +215,9 @@ public struct ControlPlanner: Sendable {
             contactIDs: contactIDs,
             activeKeys: activeKeys,
             pointerBindings: pointerBindings,
-            contactAllocator: contactAllocator
+            contactAllocator: contactAllocator,
+            nativePinchBindingID: nativePinchBindingID,
+            nativePinchRadius: nativePinchRadius
         )
     }
 
@@ -212,6 +228,8 @@ public struct ControlPlanner: Sendable {
         activeKeys = snapshot.activeKeys
         pointerBindings = snapshot.pointerBindings
         contactAllocator = snapshot.contactAllocator
+        nativePinchBindingID = snapshot.nativePinchBindingID
+        nativePinchRadius = snapshot.nativePinchRadius
         pendingFailure = nil
     }
 
@@ -264,7 +282,8 @@ public struct ControlPlanner: Sendable {
             return ControlPlan(
                 commands: plan.commands,
                 nextDeadline: nextDeadline(),
-                failure: failure
+                failure: failure,
+                consumed: plan.consumed
             )
         }
         for command in plan.commands {
@@ -276,7 +295,8 @@ public struct ControlPlanner: Sendable {
                     failure: .contactCapacityExceeded(
                         requested: requested,
                         maximum: maximumActiveContacts
-                    )
+                    ),
+                    consumed: plan.consumed
                 )
             }
         }
@@ -303,15 +323,15 @@ public struct ControlPlanner: Sendable {
         case .pointerUp(let button, let point):
             plan = handlePointerUp(button, at: point, now: now)
         case .scroll(let point, let deltaX, let deltaY):
-            plan = deltaX.isFinite && deltaY.isFinite
-                ? ControlPlan(commands: [.scroll(at: point, deltaX: deltaX, deltaY: deltaY)])
-                : ControlPlan()
+            plan = handleScroll(at: point, deltaX: deltaX, deltaY: deltaY)
         case .pinch(let center, let radius, let phase):
             plan = handlePinch(center: center, radius: radius, phase: phase, now: now)
+        case .nativePinch(let center, let magnification, let phase):
+            plan = handleNativePinch(center: center, magnification: magnification, phase: phase, now: now)
         case .cancel:
             plan = cancelAll()
         }
-        let result = pendingFailure.map { ControlPlan(failure: $0) } ?? plan
+        let result = pendingFailure.map { ControlPlan(failure: $0, consumed: plan.consumed) } ?? plan
         pendingFailure = nil
         return validated(result, restoring: state)
     }
@@ -373,6 +393,8 @@ public struct ControlPlanner: Sendable {
         activeBindings.removeAll()
         activeKeys.removeAll()
         pointerBindings.removeAll()
+        nativePinchBindingID = nil
+        nativePinchRadius = nil
         contactIDs.removeAll()
         contactAllocator.reset()
         return ControlPlan(commands: commands + keyReleases, nextDeadline: nil)
@@ -407,6 +429,8 @@ public struct ControlPlanner: Sendable {
                 }
             case .mouseButton:
                 continue
+            case .scroll, .pinch:
+                continue
             }
         }
         return ControlPlan(commands: commands, nextDeadline: nextDeadline())
@@ -437,6 +461,8 @@ public struct ControlPlanner: Sendable {
                     ))
                 }
             case .mouseButton:
+                continue
+            case .scroll, .pinch:
                 continue
             }
         }
@@ -543,6 +569,36 @@ public struct ControlPlanner: Sendable {
         return ControlPlan(commands: deactivate(binding, active: active, now: now), nextDeadline: nextDeadline())
     }
 
+    private func nativeScrollBinding() -> ControlBinding? {
+        profile.bindings.first { binding in
+            binding.isEnabled && binding.trigger == .scroll
+        }
+    }
+
+    private mutating func handleScroll(
+        at eventPoint: ControlPoint,
+        deltaX: Double,
+        deltaY: Double
+    ) -> ControlPlan {
+        guard let binding = nativeScrollBinding() else {
+            guard deltaX.isFinite, deltaY.isFinite else { return ControlPlan() }
+            // Keep the direct core gesture behavior for callers without a
+            // native trigger. The host uses `consumed` to select its raw
+            // fallback, so this command is intentionally not sent twice.
+            return ControlPlan(commands: [.scroll(at: eventPoint, deltaX: deltaX, deltaY: deltaY)])
+        }
+        guard deltaX.isFinite, deltaY.isFinite,
+              case .scroll(let anchor, _, _) = binding.action else {
+            return ControlPlan(consumed: true)
+        }
+        // Native scroll input uses the marker configured in the profile. The
+        // event's point remains useful only to the unbound raw fallback.
+        return ControlPlan(
+            commands: [.scroll(at: anchor, deltaX: deltaX, deltaY: deltaY)],
+            consumed: true
+        )
+    }
+
     private mutating func handlePinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase, now: TimeInterval) -> ControlPlan {
         let safeRadius = min(0.2, max(0.02, radius.isFinite ? radius : 0.08))
         let first = pinchPoint(center: center, radius: safeRadius, side: -1)
@@ -558,6 +614,94 @@ public struct ControlPlanner: Sendable {
             activeContacts.removeValue(forKey: ControlContactID.pinchFirst)
             activeContacts.removeValue(forKey: ControlContactID.pinchSecond)
             return ControlPlan(commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [firstContact, secondContact])], nextDeadline: nextDeadline())
+        }
+    }
+
+    private mutating func handleNativePinch(
+        center eventCenter: ControlPoint,
+        magnification: Double,
+        phase: ControlGesturePhase,
+        now: TimeInterval
+    ) -> ControlPlan {
+        guard let binding = profile.bindings.first(where: { binding in
+            binding.isEnabled && binding.trigger == .pinch
+        }), case .pinch(let configuredCenter, let configuredRadius, _) = binding.action else {
+            return ControlPlan()
+        }
+        _ = eventCenter
+        _ = now
+
+        switch phase {
+        case .began:
+            guard nativePinchBindingID == nil else {
+                return ControlPlan(consumed: true)
+            }
+            let reservedIDs = Set([ControlContactID.pinchFirst, ControlContactID.pinchSecond])
+            guard reservedIDs.allSatisfy({ activeContacts[$0] == nil }) else {
+                setFailure(.contactSlotUnavailable(.pinchFirst))
+                return ControlPlan(consumed: true)
+            }
+            let requested = activeContacts.count + reservedIDs.subtracting(activeContacts.keys).count
+            guard requested <= maximumActiveContacts else {
+                setFailure(.contactCapacityExceeded(requested: requested, maximum: maximumActiveContacts))
+                return ControlPlan(consumed: true)
+            }
+            let safeRadius = min(0.25, max(0.01, configuredRadius))
+            let first = pinchPoint(center: configuredCenter, radius: safeRadius, side: -1)
+            let second = pinchPoint(center: configuredCenter, radius: safeRadius, side: 1)
+            activeContacts[ControlContactID.pinchFirst] = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: 1)
+            activeContacts[ControlContactID.pinchSecond] = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: 1)
+            activeBindings[binding.id] = ActiveBinding(
+                bindingID: binding.id,
+                action: binding.action,
+                contactID: nil,
+                trigger: binding.trigger,
+                currentPoint: nil,
+                nextDeadline: nil,
+                repeatCount: 0
+            )
+            nativePinchBindingID = binding.id
+            nativePinchRadius = safeRadius
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])],
+                consumed: true
+            )
+
+        case .changed:
+            guard nativePinchBindingID == binding.id,
+                  let currentRadius = nativePinchRadius else {
+                return ControlPlan(consumed: true)
+            }
+            let delta = magnification.isFinite ? min(4, max(-0.9, magnification)) : 0
+            let nextRadius = min(0.25, max(0.01, currentRadius * (1 + delta)))
+            let first = pinchPoint(center: configuredCenter, radius: nextRadius, side: -1)
+            let second = pinchPoint(center: configuredCenter, radius: nextRadius, side: 1)
+            activeContacts[ControlContactID.pinchFirst] = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: 1)
+            activeContacts[ControlContactID.pinchSecond] = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: 1)
+            nativePinchRadius = nextRadius
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])],
+                consumed: true
+            )
+
+        case .ended, .cancelled:
+            guard nativePinchBindingID == binding.id,
+                  activeContacts[ControlContactID.pinchFirst] != nil,
+                  activeContacts[ControlContactID.pinchSecond] != nil else {
+                return ControlPlan(consumed: true)
+            }
+            let released = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap {
+                activeContacts.removeValue(forKey: $0).map {
+                    ControlContact(identifier: $0.identifier, point: $0.point, pressure: 0)
+                }
+            }
+            activeBindings.removeValue(forKey: binding.id)
+            nativePinchBindingID = nil
+            nativePinchRadius = nil
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: released)],
+                consumed: true
+            )
         }
     }
 

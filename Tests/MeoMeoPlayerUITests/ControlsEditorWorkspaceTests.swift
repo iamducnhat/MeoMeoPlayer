@@ -84,6 +84,23 @@ final class ControlsEditorWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.selectedBinding?.y2 ?? -1, 0.75, accuracy: 0.0001)
     }
 
+    func testGestureToolsDefaultToNativeTriggersWithoutTextualDetails() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        let scroll = try XCTUnwrap(workspace.add(tool: .scroll, at: CGPoint(x: 0.2, y: 0.3)))
+        XCTAssertEqual(scroll.trigger, .scroll)
+        XCTAssertTrue(scroll.triggerValue.isEmpty)
+        XCTAssertTrue(scroll.isValid)
+
+        let pinch = try XCTUnwrap(workspace.add(tool: .pinch, at: CGPoint(x: 0.7, y: 0.4)))
+        XCTAssertEqual(pinch.trigger, .pinch)
+        XCTAssertTrue(pinch.triggerValue.isEmpty)
+        XCTAssertTrue(pinch.isValid)
+    }
+
     func testInvalidDraftCannotSaveAndCancelRestoresLastSavedProfile() throws {
         let root = try makeTemporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

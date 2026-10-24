@@ -144,7 +144,7 @@ struct GameControlsEditorView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(binding.label.isEmpty ? binding.action.title : binding.label)
                                     .lineLimit(1)
-                                Text(binding.triggerValue.isEmpty ? "Assign a key" : binding.triggerValue.uppercased())
+                                Text(triggerSummary(for: binding))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -363,7 +363,8 @@ struct GameControlsEditorView: View {
 
     @ViewBuilder
     private func triggerEditor(index: Int) -> some View {
-        if workspace.draft.bindings[index].trigger == .keyboard {
+        switch workspace.draft.bindings[index].trigger {
+        case .keyboard:
             LabeledContent("Physical key") {
                 KeyCaptureField(value: binding(at: index, keyPath: \.triggerValue), allowNamedKeys: true)
                     .frame(minHeight: 28)
@@ -371,8 +372,35 @@ struct GameControlsEditorView: View {
             Text("Record the key that activates this control. Command shortcuts stay with macOS.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-        } else {
+        case .scroll:
+            Label { Text("Native scroll gesture") } icon: {
+                MeoIcon("arrow-line-down", size: 15)
+            }
+                .foregroundStyle(.secondary)
+            Text("Trackpad or wheel motion uses this marker as its Android anchor.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .pinch:
+            Label { Text("Native pinch gesture") } icon: {
+                MeoIcon("arrows-in", size: 15)
+            }
+                .foregroundStyle(.secondary)
+            Text("Trackpad magnification uses this marker and keeps two stable contacts.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        default:
             TextField("Trigger detail", text: binding(at: index, keyPath: \.triggerValue))
+        }
+    }
+
+    private func triggerSummary(for binding: HostControlBinding) -> String {
+        switch binding.trigger {
+        case .scroll: return "Native scroll gesture"
+        case .pinch: return "Native pinch gesture"
+        case .keyboard:
+            return binding.triggerValue.isEmpty ? "Assign a key" : binding.triggerValue.uppercased()
+        default:
+            return binding.trigger.title
         }
     }
 

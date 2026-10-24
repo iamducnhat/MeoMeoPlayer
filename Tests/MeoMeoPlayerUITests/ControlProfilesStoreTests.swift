@@ -273,6 +273,85 @@ final class ControlProfilesStoreTests: XCTestCase {
         XCTAssertTrue(unsupported.validationMessage?.contains("GoBack") == true)
     }
 
+    func testNativeGestureTriggersProjectWithoutFakeTriggerDetails() throws {
+        let scroll = HostControlBinding(
+            label: "Native scroll",
+            trigger: .scroll,
+            triggerValue: "",
+            action: .scroll,
+            x: 0.2,
+            y: 0.3,
+            x2: 0,
+            y2: 120
+        )
+        let pinch = HostControlBinding(
+            label: "Native pinch",
+            trigger: .pinch,
+            triggerValue: "",
+            action: .pinch,
+            x: 0.7,
+            y: 0.4,
+            radius: 0.1,
+            value: 1.2
+        )
+        let keyboardScroll = HostControlBinding(
+            label: "Keyboard scroll",
+            trigger: .keyboard,
+            triggerValue: "space",
+            action: .scroll,
+            x: 0.5,
+            y: 0.5,
+            x2: 0,
+            y2: 60
+        )
+        let keyboardPinch = HostControlBinding(
+            label: "Keyboard pinch",
+            trigger: .keyboard,
+            triggerValue: "p",
+            action: .pinch,
+            x: 0.5,
+            y: 0.5,
+            radius: 0.08,
+            value: 1.1
+        )
+        let profile = HostControlProfile(
+            name: "Native gestures",
+            bindings: [scroll, pinch, keyboardScroll, keyboardPinch]
+        )
+
+        XCTAssertTrue(profile.bindings.allSatisfy(\.isValid))
+        XCTAssertNil(profile.coreValidationMessage)
+        guard let projectedScroll = profile.coreProfile.bindings.first(where: { $0.id == scroll.id }),
+              let projectedPinch = profile.coreProfile.bindings.first(where: { $0.id == pinch.id }),
+              let projectedKeyboardScroll = profile.coreProfile.bindings.first(where: { $0.id == keyboardScroll.id }),
+              let projectedKeyboardPinch = profile.coreProfile.bindings.first(where: { $0.id == keyboardPinch.id }) else {
+            return XCTFail("gesture bindings did not project")
+        }
+        XCTAssertEqual(projectedScroll.trigger, .scroll)
+        XCTAssertEqual(projectedPinch.trigger, .pinch)
+        XCTAssertEqual(projectedKeyboardScroll.trigger, .key("space"))
+        XCTAssertEqual(projectedKeyboardPinch.trigger, .key("p"))
+
+        let invalidPair = HostControlBinding(
+            label: "Invalid native pair",
+            trigger: .scroll,
+            action: .pinch
+        )
+        XCTAssertFalse(invalidPair.isValid)
+        XCTAssertTrue(invalidPair.validationMessage?.contains("native scroll") == true)
+
+        let duplicateNative = HostControlProfile(
+            name: "Duplicate native",
+            bindings: [scroll, HostControlBinding(
+                label: "Second scroll",
+                trigger: .scroll,
+                action: .scroll
+            )]
+        )
+        XCTAssertTrue(duplicateNative.bindings.allSatisfy(\.isValid))
+        XCTAssertNotNil(duplicateNative.coreValidationMessage)
+    }
+
     func testLegacyKeyProfileUsesTriggerAsAndroidOutputWhenFieldIsAbsent() throws {
         let id = UUID()
         let legacy = """

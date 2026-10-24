@@ -352,6 +352,12 @@ public enum ControlTrigger: Codable, Equatable, Hashable, Sendable {
     case key(String)
     case mouseButton(ControlMouseButton)
     case directionalKeys(ControlDirectionalKeyGroup)
+    /// A native scroll gesture. Its physical delta is supplied by the input
+    /// event, so a persisted trigger has no textual payload.
+    case scroll
+    /// A native trackpad magnification gesture. Its signed delta is supplied
+    /// by the input event and accumulated for the configured marker.
+    case pinch
 
     public func validate() throws {
         switch self {
@@ -361,6 +367,8 @@ public enum ControlTrigger: Codable, Equatable, Hashable, Sendable {
             break
         case .directionalKeys(let group):
             try group.validate()
+        case .scroll, .pinch:
+            break
         }
     }
 }
@@ -601,6 +609,8 @@ private extension ControlTrigger {
         case .mouseButton(let button): return "mouse \(button.rawValue)"
         case .directionalKeys(let group):
             return "directional keys \(group.up)/\(group.left)/\(group.down)/\(group.right)"
+        case .scroll: return "native scroll"
+        case .pinch: return "native pinch"
         }
     }
 }
@@ -658,6 +668,16 @@ public struct ControlProfile: Codable, Equatable, Hashable, Identifiable, Sendab
                 throw ControlValidationError.duplicateTrigger(binding.trigger)
             }
             try binding.action.validate()
+            switch (binding.trigger, binding.action) {
+            case (.scroll, .scroll), (.pinch, .pinch):
+                break
+            case (.scroll, _):
+                throw ControlValidationError.invalidAction("a native scroll trigger must drive a scroll action")
+            case (.pinch, _):
+                throw ControlValidationError.invalidAction("a native pinch trigger must drive a pinch action")
+            default:
+                break
+            }
             if case .directionalKeys = binding.trigger {
                 switch binding.action {
                 case .dpad, .joystick, .directionalDpad, .directionalJoystick:
