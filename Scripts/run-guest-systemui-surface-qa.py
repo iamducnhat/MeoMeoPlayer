@@ -2989,6 +2989,18 @@ class GuestQA:
         return match.label
 
     def launch_probe(self) -> tuple[bytes, str, SemanticMatch]:
+        # ``am start -n`` may bring an existing task/Activity back to the
+        # foreground.  At the high density/font-scale profile that leaves the
+        # probe's native ScrollView at its previous offset, so a subsequent
+        # bounded upward-only action search can start at the end of the form
+        # and skip the requested control entirely.  Force-stop only the
+        # run-owned probe before every surface launch to guarantee a fresh
+        # ScrollView while preserving app data, permissions, and the existing
+        # strict semantic-progress gate.
+        self.adb(
+            ["shell", "am", "force-stop", PACKAGE],
+            label="force-stop-probe", mutate=True,
+        )
         self.adb(["shell", "am", "start", "-W", "-n", ACTIVITY],
                   label="start-probe", mutate=True, timeout=20)
         xml, window, _activity, match = self.wait_for_probe_surface("probe")

@@ -145,6 +145,41 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertTrue(allowed(exact, "start-probe", "/owned"))
         self.assertFalse(allowed(exact + ["--es", "extra", "value"], "start-probe", "/owned"))
         self.assertFalse(allowed(exact[:-1] + ["another.package/.MainActivity"], "start-probe", "/owned"))
+        self.assertTrue(allowed(
+            ["shell", "am", "force-stop", MODULE.PACKAGE], "force-stop-probe", "/owned",
+        ))
+        self.assertFalse(allowed(
+            ["shell", "am", "force-stop", "com.example.other"],
+            "force-stop-probe", "/owned",
+        ))
+
+    def test_probe_launch_resets_owned_scroll_state_before_start(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        calls = []
+
+        def fake_adb(args, **kwargs):
+            calls.append((list(args), dict(kwargs)))
+            return None
+
+        runner.adb = fake_adb
+        runner.wait_for_probe_surface = lambda name: (
+            b"<hierarchy />", "window", "activity", object()
+        )
+
+        result = runner.launch_probe()
+
+        self.assertEqual(result[:2], (b"<hierarchy />", "window"))
+        self.assertEqual(
+            [call[0] for call in calls],
+            [
+                ["shell", "am", "force-stop", MODULE.PACKAGE],
+                ["shell", "am", "start", "-W", "-n", MODULE.ACTIVITY],
+            ],
+        )
+        self.assertEqual(calls[0][1]["label"], "force-stop-probe")
+        self.assertTrue(calls[0][1]["mutate"])
+        self.assertEqual(calls[1][1]["label"], "start-probe")
+        self.assertEqual(calls[1][1]["timeout"], 20)
 
     def test_permission_parser_uses_only_selected_user_explicit_grants(self) -> None:
         dump = (
