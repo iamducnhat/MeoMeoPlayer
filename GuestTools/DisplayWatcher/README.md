@@ -26,6 +26,33 @@ The output is a raw JAR containing `classes.dex`, suitable for `app_process`.
 The script refuses to write inside the checkout and never installs or starts
 anything.
 
+## Bounded runtime QA
+
+The opt-in acceptance harness for a disposable fixture is kept outside this
+reusable source checkout by the fixture owner. Its default mode is a plan and
+performs no ADB operation:
+
+```sh
+python3 <fixture-qa-root>/display_watcher_qa.py --plan
+```
+
+Only an explicit `--run` performs live work. The live command is fenced to the
+fixture's recorded engine PID, runtime epoch, boot ID, ADB serial, and ADB
+server port. It copies the helper into an external evidence directory, checks the
+initial state and a same-generation heartbeat, drives all four WMS
+`wm user-rotation lock N` values, then exercises both `stop` and stdin EOF. Original
+rotation settings are restored in `finally`, and the remote helper is removed.
+The harness must be run by the authenticated ADB/session owner after the
+geometry QA owner releases the guest; it is not a substitute for that owner.
+
+```sh
+python3 <fixture-qa-root>/display_watcher_qa.py --run
+```
+
+The harness does not claim that a display callback is atomically paired with a
+presented IOSurface frame. That remains a separate host transport acceptance
+gate.
+
 ## Invocation
 
 The host must push the exact build artifact through the existing authenticated
