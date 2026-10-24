@@ -12,6 +12,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "GuestOS/systemui/apply-compact-qs-patch.py"
 PATCH = ROOT / "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
+LEGACY_ORIGINAL_PATH_FIXTURE = (
+    ROOT / "Tests/GuestOS/fixtures/systemui-compact-qs-legacy-original-path.json"
+)
 
 
 def load_helper():
@@ -24,6 +27,38 @@ def load_helper():
 
 
 class SystemUICompactQSPatchTests(unittest.TestCase):
+    def test_historical_original_receipt_path_is_accepted(self) -> None:
+        helper = load_helper()
+        with tempfile.TemporaryDirectory(prefix="meomeo-systemui-compact-qs-history-") as raw:
+            report = Path(raw) / "receipt.json"
+            report.write_bytes(LEGACY_ORIGINAL_PATH_FIXTURE.read_bytes())
+            value, _ = helper.validate_legacy_receipt(report)
+            self.assertEqual(
+                value["patch"]["path"],
+                str(helper.HISTORICAL_LEGACY_PATCH_RELATIVE),
+            )
+            self.assertEqual(value["patch"]["sha256"], helper.LEGACY_PATCH_SHA256)
+
+    def test_historical_receipt_rejects_unknown_patch_path(self) -> None:
+        helper = load_helper()
+        payload = json.loads(LEGACY_ORIGINAL_PATH_FIXTURE.read_text(encoding="utf-8"))
+        payload["patch"]["path"] = "GuestOS/systemui/patches/unreviewed.patch"
+        with tempfile.TemporaryDirectory(prefix="meomeo-systemui-compact-qs-history-") as raw:
+            report = Path(raw) / "receipt.json"
+            report.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(helper.PatchError):
+                helper.validate_legacy_receipt(report)
+
+    def test_historical_receipt_rejects_tampered_patch_hash(self) -> None:
+        helper = load_helper()
+        payload = json.loads(LEGACY_ORIGINAL_PATH_FIXTURE.read_text(encoding="utf-8"))
+        payload["patch"]["sha256"] = "0" * 64
+        with tempfile.TemporaryDirectory(prefix="meomeo-systemui-compact-qs-history-") as raw:
+            report = Path(raw) / "receipt.json"
+            report.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(helper.PatchError):
+                helper.validate_legacy_receipt(report)
+
     def test_patch_has_reviewed_sources_and_hash(self) -> None:
         helper = load_helper()
         payload = PATCH.read_bytes()
@@ -209,7 +244,13 @@ class SystemUICompactQSPatchTests(unittest.TestCase):
                 "source_project": str(helper.SYSTEMUI_PROJECT),
                 "source_project_revision": revision,
                 "source_files": helper.source_file_records(old_contract),
-                "patch": {"path": "legacy.patch", "sha256": hashlib.sha256(legacy_patch.read_bytes()).hexdigest()},
+                # This is the real pre-rename receipt spelling.  The fixture
+                # must exercise the full migration path, not only the
+                # receipt validator.
+                "patch": {
+                    "path": str(helper.HISTORICAL_LEGACY_PATCH_RELATIVE),
+                    "sha256": hashlib.sha256(legacy_patch.read_bytes()).hexdigest(),
+                },
                 "layout_contract": dict(helper.LEGACY_LAYOUT_CONTRACT),
                 "source_inventory_roles": dict(helper.SOURCE_INVENTORY_ROLES),
                 "runtime_verified": False,

@@ -36,6 +36,14 @@ PATCH_SHA256 = "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5
 LEGACY_PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-legacy.patch"
 )
+# The first migration receipt was produced before the predecessor patch was
+# renamed.  Keep accepting that exact historical path only when its reviewed
+# predecessor bytes, source revision, and source post-images all match below.
+# This is a compatibility binding for an existing receipt, not a wildcard
+# path allowance.
+HISTORICAL_LEGACY_PATCH_RELATIVE = Path(
+    "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
+)
 LEGACY_PATCH_SHA256 = "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
 LEGACY_REPORT_SUFFIX = ".legacy-v1.json"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-compact-qs-patch.v1"
@@ -202,9 +210,9 @@ def validate_legacy_receipt(report_path: Path) -> tuple[dict[str, object], bytes
     """Validate the exact old receipt before any source mutation."""
 
     value, raw = read_json_object(report_path, "legacy SystemUI compact QS receipt")
-    expected_patch = {
-        "path": str(LEGACY_PATCH_RELATIVE),
-        "sha256": LEGACY_PATCH_SHA256,
+    expected_patch_paths = {
+        str(LEGACY_PATCH_RELATIVE),
+        str(HISTORICAL_LEGACY_PATCH_RELATIVE),
     }
     checks = [("schema", value.get("schema"), REPORT_SCHEMA)]
     for field, observed, expected in checks:
@@ -230,11 +238,18 @@ def validate_legacy_receipt(report_path: Path) -> tuple[dict[str, object], bytes
                 f"legacy SystemUI compact QS receipt {field} mismatch: "
                 f"observed {value.get(field)!r}, expected {expected!r}"
             )
-    if value.get("patch") != expected_patch:
+    patch = value.get("patch")
+    patch_path = patch.get("path") if isinstance(patch, dict) else None
+    if (
+        not isinstance(patch, dict)
+        or not isinstance(patch_path, str)
+        or patch_path not in expected_patch_paths
+        or patch.get("sha256") != LEGACY_PATCH_SHA256
+    ):
         raise PatchError(
             "legacy SystemUI compact QS receipt patch record does not match "
-            f"the pinned predecessor: observed {value.get('patch')!r}, "
-            f"expected {expected_patch!r}"
+            f"the pinned predecessor: observed {patch!r}, expected one of "
+            f"{sorted(expected_patch_paths)!r} with sha256 {LEGACY_PATCH_SHA256}"
         )
     if value.get("source_files") != source_file_records(LEGACY_SOURCE_FILES):
         raise PatchError(
