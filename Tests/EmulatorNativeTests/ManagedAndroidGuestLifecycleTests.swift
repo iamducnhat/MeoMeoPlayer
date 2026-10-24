@@ -442,6 +442,11 @@ final class ManagedAndroidGuestLifecycleTests: XCTestCase {
                     duration: duration,
                     expectedWidth: configuration.displayWidth,
                     expectedHeight: configuration.displayHeight,
+                    diagnosticsDirectory: reportURL.deletingLastPathComponent()
+                        .appendingPathComponent(
+                            ".meomeoplayer-system-surface-\(instanceID.uuidString)",
+                            isDirectory: true
+                        ),
                     onProgress: { progress in
                         report["progress"] = progress
                         try? Self.writeReport(report, to: reportURL)
@@ -827,6 +832,106 @@ extension ManagedAndroidGuestLifecycleTests {
         )
         XCTAssertTrue(volume.accepted, "\(volume.dictionary)")
         XCTAssertEqual(volume.windowName, "VolumeDialog")
+
+        let validQuickSettingsHierarchy = """
+            <hierarchy rotation="0">
+              <node package="com.android.systemui" class="android.view.View" bounds="[0,0][1600,900]" visible-to-user="true">
+                <node package="com.android.systemui" resource-id="com.android.systemui:id/qs_frame" bounds="[0,0][1600,900]" visible-to-user="true" />
+                <node package="com.android.systemui" resource-id="com.android.systemui:id/quick_settings_container" bounds="[0,128][1600,900]" visible-to-user="true" />
+                <node package="com.android.systemui" resource-id="com.android.systemui:id/expanded_qs_scroll_view" bounds="[0,128][1600,660]" visible-to-user="true" />
+              </node>
+            </hierarchy>
+            """
+        let semanticQuickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: "",
+            windowsOutput: visibleShade,
+            hierarchyOutput: validQuickSettingsHierarchy
+        )
+        XCTAssertTrue(semanticQuickSettings.accepted, "\(semanticQuickSettings.dictionary)")
+        XCTAssertTrue(semanticQuickSettings.statusMarkers.isEmpty)
+        XCTAssertTrue(semanticQuickSettings.semanticEvidence?.accepted == true)
+        XCTAssertEqual(
+            semanticQuickSettings.semanticEvidence?.source,
+            "UiAutomator XML hierarchy"
+        )
+
+        let wrongPackageHierarchy = validQuickSettingsHierarchy
+            .replacingOccurrences(of: "com.android.systemui", with: "dev.meomeoplayer.home")
+        let wrongPackageQuickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: "",
+            windowsOutput: visibleShade,
+            hierarchyOutput: wrongPackageHierarchy
+        )
+        XCTAssertFalse(wrongPackageQuickSettings.accepted)
+        XCTAssertFalse(wrongPackageQuickSettings.semanticEvidence?.accepted == true)
+        XCTAssertTrue(
+            wrongPackageQuickSettings.semanticEvidence?.reason?.contains("com.android.systemui") == true
+        )
+
+        let hiddenWindowQuickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: "",
+            windowsOutput: hiddenShade,
+            hierarchyOutput: validQuickSettingsHierarchy
+        )
+        XCTAssertFalse(hiddenWindowQuickSettings.accepted)
+        XCTAssertTrue(hiddenWindowQuickSettings.semanticEvidence?.accepted == true)
+
+        let genericShadeHierarchy = """
+            <hierarchy rotation="0">
+              <node package="com.android.systemui" class="android.view.View" bounds="[0,0][1600,900]" visible-to-user="true">
+                <node package="com.android.systemui" resource-id="com.android.systemui:id/notification_panel" bounds="[0,0][1600,900]" visible-to-user="true" />
+              </node>
+            </hierarchy>
+            """
+        let genericShadeQuickSettings = Self.systemSurfaceSnapshot(
+            expectation: .quickSettings,
+            statusBarOutput: "",
+            windowsOutput: visibleShade,
+            hierarchyOutput: genericShadeHierarchy
+        )
+        XCTAssertFalse(genericShadeQuickSettings.accepted)
+        XCTAssertTrue(
+            genericShadeQuickSettings.semanticEvidence?.reason?.contains("qs_frame") == true
+        )
+
+        let validNotificationsHierarchy = """
+            <hierarchy rotation="0">
+              <node package="com.android.systemui" class="android.view.View" bounds="[0,0][1600,900]" visible-to-user="true">
+                <node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" bounds="[0,96][1600,900]" visible-to-user="true" />
+              </node>
+            </hierarchy>
+            """
+        let semanticNotifications = Self.systemSurfaceSnapshot(
+            expectation: .notifications,
+            statusBarOutput: "",
+            windowsOutput: visibleShade,
+            hierarchyOutput: validNotificationsHierarchy
+        )
+        XCTAssertTrue(semanticNotifications.accepted, "\(semanticNotifications.dictionary)")
+        XCTAssertTrue(semanticNotifications.semanticEvidence?.accepted == true)
+
+        let genericShadeNotifications = Self.systemSurfaceSnapshot(
+            expectation: .notifications,
+            statusBarOutput: "",
+            windowsOutput: visibleShade,
+            hierarchyOutput: genericShadeHierarchy
+        )
+        XCTAssertFalse(genericShadeNotifications.accepted)
+        XCTAssertTrue(
+            genericShadeNotifications.semanticEvidence?.reason?.contains("notification_stack_scroller") == true
+        )
+
+        let volumeIgnoresHierarchy = Self.systemSurfaceSnapshot(
+            expectation: .volume,
+            statusBarOutput: "",
+            windowsOutput: visibleVolume,
+            hierarchyOutput: genericShadeHierarchy
+        )
+        XCTAssertNil(volumeIgnoresHierarchy.semanticEvidence)
+        XCTAssertTrue(volumeIgnoresHierarchy.accepted)
     }
 }
 
@@ -981,9 +1086,212 @@ private extension ManagedAndroidGuestLifecycleTests {
         }
     }
 
+    struct UiAutomatorAnchorObservation {
+        let resourceID: String
+        let packageName: String
+        let visibleToUser: Bool
+        let bounds: [Int]?
+
+        var hasPositiveBounds: Bool {
+            guard let bounds, bounds.count == 4 else { return false }
+            return bounds[2] > bounds[0] && bounds[3] > bounds[1]
+        }
+
+        var dictionary: [String: Any] {
+            [
+                "resource_id": resourceID,
+                "package": packageName,
+                "visible_to_user": visibleToUser,
+                "bounds": bounds ?? NSNull(),
+                "positive_bounds": hasPositiveBounds,
+            ]
+        }
+    }
+
+    struct UiAutomatorSemanticEvidence {
+        let source: String
+        let expectedPackage: String
+        let requiredAnchors: [String]
+        let systemUIPackagePresent: Bool
+        let anchors: [UiAutomatorAnchorObservation]
+        let accepted: Bool
+        let reason: String?
+
+        var dictionary: [String: Any] {
+            [
+                "source": source,
+                "expected_package": expectedPackage,
+                "required_anchors": requiredAnchors,
+                "systemui_package_present": systemUIPackagePresent,
+                "anchors": anchors.map(\.dictionary),
+                "accepted": accepted,
+                "reason": reason ?? NSNull(),
+            ]
+        }
+
+        var failureSummary: String {
+            let anchorSummary = anchors.map { anchor in
+                let bounds = anchor.bounds?.map(String.init).joined(separator: ",") ?? "missing"
+                return "\(anchor.resourceID)=visible:\(anchor.visibleToUser),positive:\(anchor.hasPositiveBounds),bounds:\(bounds)"
+            }.joined(separator: ";")
+            return "package=\(systemUIPackagePresent), required=\(requiredAnchors), anchors=[\(anchorSummary)], reason=\(reason ?? "none")"
+        }
+    }
+
+    private final class UiAutomatorAnchorParser: NSObject, XMLParserDelegate {
+        private let candidateResourceIDs: Set<String>
+        private let systemUIPackage = "com.android.systemui"
+        private var visibilityStack: [Bool] = []
+        private var packageStack: [String] = []
+
+        var systemUIPackagePresent = false
+        var anchors: [UiAutomatorAnchorObservation] = []
+
+        init(candidateResourceIDs: Set<String>) {
+            self.candidateResourceIDs = candidateResourceIDs
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didStartElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?,
+            attributes attributeDict: [String: String] = [:]
+        ) {
+            guard elementName == "node" else { return }
+            let parentVisible = visibilityStack.last ?? true
+            let visibleToUser = parentVisible && attributeDict["visible-to-user"] != "false"
+            let packageName = attributeDict["package"] ?? packageStack.last ?? ""
+            visibilityStack.append(visibleToUser)
+            packageStack.append(packageName)
+            if visibleToUser && packageName == systemUIPackage {
+                systemUIPackagePresent = true
+            }
+
+            let resourceID = attributeDict["resource-id"] ?? ""
+            guard candidateResourceIDs.contains(resourceID) else { return }
+            anchors.append(
+                UiAutomatorAnchorObservation(
+                    resourceID: resourceID,
+                    packageName: packageName,
+                    visibleToUser: visibleToUser,
+                    bounds: Self.parseBounds(attributeDict["bounds"])
+                )
+            )
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didEndElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?
+        ) {
+            guard elementName == "node" else { return }
+            _ = visibilityStack.popLast()
+            _ = packageStack.popLast()
+        }
+
+        static func parseBounds(_ raw: String?) -> [Int]? {
+            guard let raw else { return nil }
+            let normalized = raw
+                .replacingOccurrences(of: "[", with: " ")
+                .replacingOccurrences(of: "]", with: " ")
+                .replacingOccurrences(of: ",", with: " ")
+            let values = normalized.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" })
+                .compactMap { Int($0) }
+            guard values.count == 4 else { return nil }
+            return values
+        }
+    }
+
+    static func uiAutomatorSemanticEvidence(
+        expectation: SystemSurfaceExpectation,
+        hierarchyOutput: String?
+    ) -> UiAutomatorSemanticEvidence? {
+        guard expectation != .volume, let hierarchyOutput else { return nil }
+        let requiredAnchors: [String]
+        let candidateResourceIDs: Set<String>
+        switch expectation {
+        case .quickSettings:
+            requiredAnchors = [
+                "com.android.systemui:id/qs_frame or com.android.systemui:id/quick_settings_container",
+                "com.android.systemui:id/expanded_qs_scroll_view",
+            ]
+            candidateResourceIDs = [
+                "com.android.systemui:id/qs_frame",
+                "com.android.systemui:id/quick_settings_container",
+                "com.android.systemui:id/expanded_qs_scroll_view",
+            ]
+        case .notifications:
+            // Pinned Android 16 r4 AOSP status_bar_expanded.xml includes
+            // notification_stack_scroll_layout, whose root id is
+            // notification_stack_scroller. This is the notification surface
+            // anchor, rather than a generic shade or panel node.
+            requiredAnchors = ["com.android.systemui:id/notification_stack_scroller"]
+            candidateResourceIDs = ["com.android.systemui:id/notification_stack_scroller"]
+        case .volume:
+            return nil
+        }
+
+        let parser = UiAutomatorAnchorParser(candidateResourceIDs: candidateResourceIDs)
+        let xmlParser = XMLParser(data: Data(hierarchyOutput.utf8))
+        xmlParser.delegate = parser
+        let parsed = xmlParser.parse()
+        let parseError = parsed ? nil : (xmlParser.parserError?.localizedDescription ?? "XML parser rejected hierarchy")
+        let visiblePositive = parser.anchors.filter {
+            $0.packageName == "com.android.systemui"
+                && $0.visibleToUser
+                && $0.hasPositiveBounds
+        }
+        let hasFrameOrContainer = visiblePositive.contains {
+            $0.resourceID.hasSuffix("/qs_frame") || $0.resourceID.hasSuffix("/quick_settings_container")
+        }
+        let hasExpandedScroll = visiblePositive.contains {
+            $0.resourceID.hasSuffix("/expanded_qs_scroll_view")
+        }
+        let hasNotificationStack = visiblePositive.contains {
+            $0.resourceID.hasSuffix("/notification_stack_scroller")
+        }
+        let accepted: Bool
+        switch expectation {
+        case .quickSettings:
+            accepted = parsed && parser.systemUIPackagePresent && hasFrameOrContainer && hasExpandedScroll
+        case .notifications:
+            accepted = parsed && parser.systemUIPackagePresent && hasNotificationStack
+        case .volume:
+            accepted = false
+        }
+        let reason: String?
+        if accepted {
+            reason = nil
+        } else if let parseError {
+            reason = "invalid UiAutomator XML: \(parseError)"
+        } else if !parser.systemUIPackagePresent {
+            reason = "hierarchy has no visible com.android.systemui package"
+        } else if expectation == .quickSettings && !hasFrameOrContainer {
+            reason = "hierarchy has no visible positive qs_frame or quick_settings_container"
+        } else if expectation == .quickSettings && !hasExpandedScroll {
+            reason = "hierarchy has no visible positive expanded_qs_scroll_view"
+        } else if expectation == .notifications && !hasNotificationStack {
+            reason = "hierarchy has no visible positive notification_stack_scroller"
+        } else {
+            reason = "UiAutomator hierarchy did not satisfy the scoped SystemUI anchor contract"
+        }
+        return UiAutomatorSemanticEvidence(
+            source: "UiAutomator XML hierarchy",
+            expectedPackage: "com.android.systemui",
+            requiredAnchors: requiredAnchors,
+            systemUIPackagePresent: parser.systemUIPackagePresent,
+            anchors: parser.anchors,
+            accepted: accepted,
+            reason: reason
+        )
+    }
+
     struct SystemSurfaceSnapshot {
         let expectation: SystemSurfaceExpectation
         let statusMarkers: [String]
+        let semanticEvidence: UiAutomatorSemanticEvidence?
         let windowName: String
         let windowBlockPresent: Bool
         let windowHasSurface: Bool
@@ -994,7 +1302,7 @@ private extension ManagedAndroidGuestLifecycleTests {
             let windowAccepted = windowBlockPresent && windowHasSurface && windowReady && windowVisible
             switch expectation {
             case .quickSettings, .notifications:
-                return windowAccepted && !statusMarkers.isEmpty
+                return windowAccepted && (!statusMarkers.isEmpty || semanticEvidence?.accepted == true)
             case .volume:
                 return windowAccepted
             }
@@ -1011,19 +1319,24 @@ private extension ManagedAndroidGuestLifecycleTests {
                 "window_ready_for_display": windowReady,
                 "window_visible": windowVisible,
                 "accepted": accepted,
-                "semantic_source": "dumpsys statusbar + dumpsys window windows",
+                "semantic_fallback": semanticEvidence?.dictionary ?? NSNull(),
+                "semantic_source": semanticEvidence == nil
+                    ? "dumpsys statusbar + dumpsys window windows"
+                    : "dumpsys statusbar + dumpsys window windows + UiAutomator XML hierarchy",
             ]
         }
 
         var failureSummary: String {
-            "status_markers=\(statusMarkers), window=\(windowName), block=\(windowBlockPresent), has_surface=\(windowHasSurface), ready=\(windowReady), visible=\(windowVisible)"
+            let semantic = semanticEvidence.map { ", semantic={\($0.failureSummary)}" } ?? ""
+            return "status_markers=\(statusMarkers), window=\(windowName), block=\(windowBlockPresent), has_surface=\(windowHasSurface), ready=\(windowReady), visible=\(windowVisible)\(semantic)"
         }
     }
 
     static func systemSurfaceSnapshot(
         expectation: SystemSurfaceExpectation,
         statusBarOutput: String,
-        windowsOutput: String
+        windowsOutput: String,
+        hierarchyOutput: String? = nil
     ) -> SystemSurfaceSnapshot {
         let statusMarkers: [String] = expectation.statusMarkerPatterns.compactMap { marker in
             let rawPattern = marker.patterns[0]
@@ -1044,6 +1357,9 @@ private extension ManagedAndroidGuestLifecycleTests {
                 : line.contains("=true") || line.contains(":true")
             return matched ? marker.label : nil
         }
+        let semanticEvidence = statusMarkers.isEmpty
+            ? uiAutomatorSemanticEvidence(expectation: expectation, hierarchyOutput: hierarchyOutput)
+            : nil
         let windowBlock = namedWindowBlock(expectation.windowName, in: windowsOutput)
         let normalizedWindow = windowBlock?
             .lowercased()
@@ -1053,6 +1369,7 @@ private extension ManagedAndroidGuestLifecycleTests {
         return SystemSurfaceSnapshot(
             expectation: expectation,
             statusMarkers: statusMarkers,
+            semanticEvidence: semanticEvidence,
             windowName: expectation.windowName,
             windowBlockPresent: windowBlock != nil,
             windowHasSurface: normalizedWindow.contains("mhassurface=true"),
@@ -1097,6 +1414,101 @@ private extension ManagedAndroidGuestLifecycleTests {
             .contains("isvisible=true")
     }
 
+    /// UiAutomator is used only as a bounded semantic fallback for Compose
+    /// SystemUI builds that omit the legacy dumpsys status markers. Keep the
+    /// hierarchy in the guest's private temporary area and give each poll a
+    /// fresh path so a stale XML file cannot be mistaken for current state.
+    static let maxUiAutomatorHierarchyBytes = 512 * 1024
+
+    @MainActor
+    static func fetchUiAutomatorHierarchy(
+        client: ADBClient,
+        session: RuntimeSession
+    ) async throws -> String {
+        let remotePath = "/data/local/tmp/meomeoplayer-system-surface-\(session.epoch.uuidString)-\(UUID().uuidString).xml"
+        do {
+            _ = try await client.shell(
+                ["uiautomator", "dump", "--compressed", remotePath],
+                maxOutputBytes: 64 * 1024
+            )
+            let data = try await client.readRemoteFile(
+                remotePath,
+                maxBytes: maxUiAutomatorHierarchyBytes
+            )
+            guard !data.isEmpty else {
+                throw LifecycleError.message("UiAutomator returned an empty hierarchy.")
+            }
+            guard let hierarchy = String(data: data, encoding: .utf8), !hierarchy.isEmpty else {
+                throw LifecycleError.message("UiAutomator returned a non-UTF-8 hierarchy.")
+            }
+            _ = try? await client.shell(["rm", "-f", remotePath], maxOutputBytes: 16 * 1024)
+            return hierarchy
+        } catch {
+            _ = try? await client.shell(["rm", "-f", remotePath], maxOutputBytes: 16 * 1024)
+            throw error
+        }
+    }
+
+    /// Persist a bounded failure sample outside the public lifecycle report.
+    /// The report contains only the minimal parsed anchor metadata; the raw
+    /// XML is retained here solely to make an unrecognized guest state
+    /// debuggable on the next run.
+    static func storeSystemSurfaceFailureDiagnostics(
+        directory: URL?,
+        expectation: SystemSurfaceExpectation,
+        snapshot: SystemSurfaceSnapshot?,
+        hierarchyOutput: String?,
+        fallbackError: String?
+    ) -> [String] {
+        guard let directory else { return [] }
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try manager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o700)],
+                ofItemAtPath: directory.path
+            )
+            let stem = "system-surface-\(expectation.rawValue)-\(UUID().uuidString)"
+            var paths = [String]()
+            let metadata: [String: Any] = [
+                "schema": "meomeoplayer.system-surface-failure.v1",
+                "expectation": expectation.rawValue,
+                "snapshot": snapshot?.dictionary ?? NSNull(),
+                "hierarchy_bytes": hierarchyOutput.map { $0.utf8.count } ?? 0,
+                "hierarchy_source": hierarchyOutput == nil ? NSNull() : "UiAutomator XML hierarchy",
+                "fallback_error": fallbackError ?? NSNull(),
+            ]
+            let metadataURL = directory.appendingPathComponent("\(stem).json")
+            let metadataData = try JSONSerialization.data(
+                withJSONObject: metadata,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            try metadataData.write(to: metadataURL, options: [.atomic])
+            try manager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o600)],
+                ofItemAtPath: metadataURL.path
+            )
+            paths.append(metadataURL.path)
+
+            if let hierarchyOutput {
+                let hierarchyURL = directory.appendingPathComponent("\(stem).xml")
+                let hierarchyData = Data(hierarchyOutput.utf8)
+                guard hierarchyData.count <= maxUiAutomatorHierarchyBytes else {
+                    return paths
+                }
+                try hierarchyData.write(to: hierarchyURL, options: [.atomic])
+                try manager.setAttributes(
+                    [.posixPermissions: NSNumber(value: 0o600)],
+                    ofItemAtPath: hierarchyURL.path
+                )
+                paths.append(hierarchyURL.path)
+            }
+            return paths
+        } catch {
+            return []
+        }
+    }
+
     static func statusBarReportsExpanded(_ output: String) -> Bool {
         let booleanKeys = [
             "mqsexpanded",
@@ -1125,20 +1537,50 @@ private extension ManagedAndroidGuestLifecycleTests {
         session: RuntimeSession,
         bootID: String,
         expectation: SystemSurfaceExpectation,
-        timeout: TimeInterval = 6
+        timeout: TimeInterval = 6,
+        diagnosticsDirectory: URL? = nil
     ) async throws -> [String: Any] {
         let startedAt = ProcessInfo.processInfo.systemUptime
         var polls = 0
         var lastSnapshot: SystemSurfaceSnapshot?
+        var lastHierarchyOutput: String?
+        var lastFallbackError: String?
         while true {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
             let statusBar = try await client.shell(["dumpsys", "statusbar"], maxOutputBytes: 1 * 1_048_576)
             let windows = try await client.shell(["dumpsys", "window", "windows"], maxOutputBytes: 256 * 1024)
-            let snapshot = systemSurfaceSnapshot(
+            let legacySnapshot = systemSurfaceSnapshot(
                 expectation: expectation,
                 statusBarOutput: statusBar,
                 windowsOutput: windows
             )
+            var snapshot = legacySnapshot
+            if expectation != .volume && legacySnapshot.statusMarkers.isEmpty {
+                // A Compose SystemUI build can expose a real surface while
+                // omitting the legacy statusbar markers. Query the current
+                // hierarchy only for that case; never make this extra ADB
+                // request for VolumeDialog or for a legacy-positive sample.
+                lastHierarchyOutput = nil
+                do {
+                    let hierarchy = try await fetchUiAutomatorHierarchy(
+                        client: client,
+                        session: session
+                    )
+                    lastHierarchyOutput = hierarchy
+                    lastFallbackError = nil
+                    snapshot = systemSurfaceSnapshot(
+                        expectation: expectation,
+                        statusBarOutput: statusBar,
+                        windowsOutput: windows,
+                        hierarchyOutput: hierarchy
+                    )
+                } catch {
+                    lastFallbackError = String(error.localizedDescription.prefix(512))
+                }
+            } else {
+                lastHierarchyOutput = nil
+                lastFallbackError = nil
+            }
             polls += 1
             lastSnapshot = snapshot
             if snapshot.accepted {
@@ -1148,8 +1590,21 @@ private extension ManagedAndroidGuestLifecycleTests {
                 return result
             }
             if ProcessInfo.processInfo.systemUptime - startedAt >= timeout {
+                let diagnosticPaths = storeSystemSurfaceFailureDiagnostics(
+                    directory: diagnosticsDirectory,
+                    expectation: expectation,
+                    snapshot: lastSnapshot,
+                    hierarchyOutput: lastHierarchyOutput,
+                    fallbackError: lastFallbackError
+                )
+                let diagnosticSuffix = diagnosticPaths.isEmpty
+                    ? ""
+                    : " Diagnostics: \(diagnosticPaths.joined(separator: ", "))."
+                let fallbackSuffix = lastFallbackError.map {
+                    " UiAutomator fallback: \($0)."
+                } ?? ""
                 throw LifecycleError.message(
-                    "The native \(expectation.rawValue) action returned, but its SystemUI/window semantic state was not accepted within \(Int(timeout)) seconds (\(lastSnapshot?.failureSummary ?? "no snapshot"))."
+                    "The native \(expectation.rawValue) action returned, but its SystemUI/window semantic state was not accepted within \(Int(timeout)) seconds (\(lastSnapshot?.failureSummary ?? "no snapshot")).\(fallbackSuffix)\(diagnosticSuffix)"
                 )
             }
             try await Task.sleep(for: .milliseconds(200))
@@ -1206,7 +1661,8 @@ private extension ManagedAndroidGuestLifecycleTests {
         client: ADBClient,
         runtime: AndroidRuntime,
         session: RuntimeSession,
-        bootID: String
+        bootID: String,
+        diagnosticsDirectory: URL? = nil
     ) async throws -> [String: Any] {
         try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
         switch expectation {
@@ -1222,7 +1678,8 @@ private extension ManagedAndroidGuestLifecycleTests {
             runtime: runtime,
             session: session,
             bootID: bootID,
-            expectation: expectation
+            expectation: expectation,
+            diagnosticsDirectory: diagnosticsDirectory
         )
     }
 
@@ -1237,6 +1694,7 @@ private extension ManagedAndroidGuestLifecycleTests {
         duration: TimeInterval,
         expectedWidth: Int,
         expectedHeight: Int,
+        diagnosticsDirectory: URL? = nil,
         onProgress: @escaping @MainActor ([String: Any]) -> Void
     ) async throws -> [String: Any] {
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -1306,7 +1764,8 @@ private extension ManagedAndroidGuestLifecycleTests {
                 client: client,
                 runtime: runtime,
                 session: session,
-                bootID: bootID
+                bootID: bootID,
+                diagnosticsDirectory: diagnosticsDirectory
             )
             contexts.append([
                 "name": expectation.rawValue,
