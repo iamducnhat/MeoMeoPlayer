@@ -406,6 +406,91 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         )
     }
 
+    func testStagedGPU0042HostOnlyPackageReviewsAgainstGPU0041WhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE and MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE for a GPU0042 staged-package smoke review.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let candidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: candidateURL.path) else {
+            throw XCTSkip("The requested GPU0041/GPU0042 staged package paths are not available.")
+        }
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let candidate = try ManagedAndroidSystem.load(from: candidateURL)
+        let review = try AndroidHostUpdateCompatibility.review(
+            existing: base.runtimeDistributionIdentity,
+            base: base,
+            candidate: candidate
+        )
+
+        XCTAssertTrue(review.guestInventoryPreserved)
+        XCTAssertEqual(review.snapshotPolicy, .archiveBeforeMigration)
+        XCTAssertEqual(
+            Set(review.changedPaths),
+            [
+                "emulator/lib64/libgfxstream_backend.dylib",
+                "provenance/host/managed-host-provenance.json",
+                "provenance/host/new0042-gpu-model-candidate-delta.json",
+                "provenance/host/new0042-gpu-model-candidate-receipt.json",
+            ]
+        )
+    }
+
+    func testStagedGPU0042RejectsTamperedDeltaPolicyWhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set GPU0041/GPU0042 staged package paths for the tamper test.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0041/GPU0042 staged package paths are not available.")
+        }
+
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0042-tamper-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: temporaryRoot)
+
+        let deltaPath = temporaryRoot.appendingPathComponent(
+            "provenance/host/new0042-gpu-model-candidate-delta.json"
+        )
+        var delta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: deltaPath), options: []) as? [String: Any]
+        )
+        var policy = try XCTUnwrap(delta["policy"] as? [String: Any])
+        policy["host_gpu_required"] = false
+        delta["policy"] = policy
+        let deltaData = try JSONSerialization.data(withJSONObject: delta, options: [.sortedKeys])
+        try deltaData.write(to: deltaPath, options: .atomic)
+        try rewriteManagedInventoryEntry(
+            at: temporaryRoot,
+            path: "provenance/host/new0042-gpu-model-candidate-delta.json",
+            data: deltaData
+        )
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let tampered = try ManagedAndroidSystem.load(from: temporaryRoot)
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: base.runtimeDistributionIdentity,
+                base: base,
+                candidate: tampered
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidDelta(let reason) = error else {
+                return XCTFail("Expected GPU0042 host-GPU policy rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("host_gpu_required"), reason)
+        }
+    }
+
     func testStagedIOSurfaceTransportPackageReviewsAgainstCanonicalV6WhenProvided() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let basePath = environment["MEOMEO_HOST_UPDATE_IOSURFACE_BASE_PACKAGE"],

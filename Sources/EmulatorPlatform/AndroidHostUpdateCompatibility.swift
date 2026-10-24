@@ -143,6 +143,24 @@ public enum AndroidHostUpdateCompatibility {
         "new0004-explicit-angle-libraries.patch",
         "new0005-egl-on-egl-es-profile.patch",
     ]
+    // GPU0042 is an incremental host-only successor of the accepted GPU0041
+    // package.  It deliberately carries the historical IOSurface delta from
+    // that package unchanged, so this family must be dispatched before the
+    // older "new IOSurface delta" family below.
+    private static let gpu0041BaseReleaseID = "gpu0041-host045-android16-home0919-sdk361-adcdda1b-composed-20261025"
+    private static let gpu0041DeltaPath = "provenance/host/new0041-gpu-model-candidate-delta.json"
+    private static let gpu0041ReceiptPath = "provenance/host/new0041-gpu-model-candidate-receipt.json"
+    private static let gpu0042DeltaPath = "provenance/host/new0042-gpu-model-candidate-delta.json"
+    private static let gpu0042ReceiptPath = "provenance/host/new0042-gpu-model-candidate-receipt.json"
+    private static let gpu0042LayerKey = "derived_gpu_model_0042_layer"
+    private static let gpu0042DeltaSchema = "meomeoplayer.android-engine.gpu0042-candidate-system-delta.v1"
+    private static let gpu0042ReceiptSchema = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
+    private static let gpu0042LayerSchema = "meomeoplayer.managed-android-host-gpu0042-candidate-reference.v1"
+    private static let gpu0042ReceiptMemberCount = 23
+    private static let gpu0042AffectedMemberCount = 14
+    private static let gpu0042ReusedMemberCount = 9
+    private static let gpu0042PostimageCount = 10
+    private static let gpu0042SourceCommit = "04d0287b04f72d908c621a919fa2ea5c563b1a66"
 
     private enum IOSurfaceModernBuildMode: Equatable {
         case incrementalV2
@@ -195,6 +213,30 @@ public enum AndroidHostUpdateCompatibility {
 
         let baseEntries = Dictionary(uniqueKeysWithValues: base.manifest.files.map { ($0.path, $0) })
         let candidateEntries = Dictionary(uniqueKeysWithValues: candidate.manifest.files.map { ($0.path, $0) })
+
+        // GPU0042 is a reviewed incremental host candidate layered on the
+        // accepted GPU0041 package.  The candidate intentionally retains the
+        // historical IOSurface provenance, so dispatch this family before the
+        // older IOSurface branch.  Detect every GPU0042 marker here so a
+        // partial or forged candidate cannot fall through to another update
+        // family and be accepted under a weaker contract.
+        let gpu0042Markers = [gpu0042DeltaPath, gpu0042ReceiptPath]
+        let baseHasGPU0042Marker = gpu0042Markers.contains { baseEntries[$0] != nil }
+        let candidateHasGPU0042Marker = gpu0042Markers.contains { candidateEntries[$0] != nil }
+        if baseHasGPU0042Marker || candidateHasGPU0042Marker {
+            guard candidateHasGPU0042Marker, !baseHasGPU0042Marker else {
+                throw Error.invalidProvenance(
+                    "GPU0042 provenance must be present only in the candidate package"
+                )
+            }
+            return try reviewGPU0042Update(
+                existing: existing,
+                base: base,
+                candidate: candidate,
+                baseEntries: baseEntries,
+                candidateEntries: candidateEntries
+            )
+        }
 
         // IOSurface is a successor host layer over the canonical async v6
         // package.  Dispatch it before the older async family so a candidate
@@ -459,6 +501,634 @@ public enum AndroidHostUpdateCompatibility {
             guestInventoryPreserved: true,
             snapshotPolicy: .archiveBeforeMigration
         )
+    }
+
+    /// Review the GPU0042 incremental backend candidate over the accepted
+    /// GPU0041 package.  GPU0041 already contains the historical IOSurface
+    /// delta, therefore that record is lineage which must be preserved rather
+    /// than a newly introduced IOSurface update.  This branch is intentionally
+    /// independent of `reviewIOSurfaceTransportUpdate` and only authorizes the
+    /// four inventory changes documented by the GPU0042 system delta.
+    private static func reviewGPU0042Update(
+        existing: AndroidRuntimeDistributionIdentity,
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws -> Review {
+        try requireEqual(base.releaseID, gpu0041BaseReleaseID, field: "gpu0042.base.release_id")
+        guard candidate.releaseID.hasPrefix("gpu0042-") else {
+            throw Error.invalidProvenance(
+                "gpu0042 candidate release_id must use the reviewed gpu0042- prefix"
+            )
+        }
+
+        let baseHostPath = base.manifest.hostSourceProvenance.path
+        let candidateHostPath = candidate.manifest.hostSourceProvenance.path
+        guard baseHostPath == candidateHostPath else {
+            throw Error.invalidProvenance("host provenance path changed")
+        }
+
+        // The accepted GPU0041 evidence and the historical IOSurface delta
+        // are all retained byte-for-byte.  In particular, the historical
+        // IOSurface layer's old backend digest is not compared with the new
+        // backend; it is an ancestor record, not the current candidate proof.
+        try requirePreservedGPU0041Lineage(
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+
+        let baseHostURL = base.root.appendingPathComponent(baseHostPath, isDirectory: false)
+        let candidateHostURL = candidate.root.appendingPathComponent(candidateHostPath, isDirectory: false)
+        let baseHost = try object(at: baseHostURL)
+        let candidateHost = try object(at: candidateHostURL)
+        guard baseHost[gpu0042LayerKey] == nil else {
+            throw Error.invalidProvenance(
+                "the base package already contains a GPU0042 host layer"
+            )
+        }
+        try requireHostFieldsPreserved(
+            base: baseHost,
+            candidate: candidateHost,
+            excluding: [gpu0042LayerKey]
+        )
+
+        let layer = try provenanceDictionary(
+            candidateHost[gpu0042LayerKey],
+            name: "host.\(gpu0042LayerKey)"
+        )
+        try validateGPU0042HostLayer(
+            layer,
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+        try requireCurrentFileMatches(
+            candidateHostURL,
+            entry: candidateEntries[candidateHostPath],
+            name: candidateHostPath
+        )
+
+        guard let deltaEntry = candidateEntries[gpu0042DeltaPath],
+              deltaEntry.kind == .regular,
+              baseEntries[gpu0042DeltaPath] == nil else {
+            throw Error.invalidProvenance(
+                "\(gpu0042DeltaPath) must be a new regular file in the candidate package"
+            )
+        }
+        guard let receiptEntry = candidateEntries[gpu0042ReceiptPath],
+              receiptEntry.kind == .regular,
+              baseEntries[gpu0042ReceiptPath] == nil else {
+            throw Error.invalidProvenance(
+                "\(gpu0042ReceiptPath) must be a new regular file in the candidate package"
+            )
+        }
+
+        let deltaURL = candidate.root.appendingPathComponent(gpu0042DeltaPath, isDirectory: false)
+        let delta = try object(at: deltaURL)
+        try requireCurrentFileMatches(deltaURL, entry: deltaEntry, name: gpu0042DeltaPath)
+        try validateGPU0042Delta(
+            delta,
+            base: base,
+            candidate: candidate,
+            existing: existing,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries,
+            baseHostPath: baseHostPath
+        )
+
+        let receiptURL = candidate.root.appendingPathComponent(gpu0042ReceiptPath, isDirectory: false)
+        let receipt = try object(at: receiptURL)
+        try requireCurrentFileMatches(receiptURL, entry: receiptEntry, name: gpu0042ReceiptPath)
+        try validateGPU0042Receipt(
+            receipt,
+            base: base,
+            candidate: candidate,
+            baseEntries: baseEntries,
+            candidateEntries: candidateEntries
+        )
+        let receiptFence = try dictionary(receipt["input_fence"], name: "gpu0042_receipt.input_fence")
+        let receiptFenceSHA = try nonEmptyString(
+            receiptFence["postlink_sha256"],
+            name: "gpu0042_receipt.input_fence.postlink_sha256"
+        )
+        try requireString(
+            layer,
+            key: "input_fingerprint_sha256",
+            equals: receiptFenceSHA,
+            name: "host.\(gpu0042LayerKey).input_fingerprint_sha256",
+            provenance: true
+        )
+        let deltaReceipt = try dictionary(delta["candidate_receipt"], name: "gpu0042_delta.candidate_receipt")
+        try requireString(
+            deltaReceipt,
+            key: "input_fingerprint_sha256",
+            equals: receiptFenceSHA,
+            name: "gpu0042_delta.candidate_receipt.input_fingerprint_sha256",
+            delta: true
+        )
+
+        let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
+            baseEntries[$0] != candidateEntries[$0]
+        }
+        let expectedChanged: Set<String> = [
+            backendPath,
+            baseHostPath,
+            gpu0042DeltaPath,
+            gpu0042ReceiptPath,
+        ]
+        guard Set(changed) == expectedChanged else {
+            throw Error.inventoryMismatch(
+                "only the reviewed GPU0042 backend, host provenance, delta, and receipt paths may differ; got \(changed.sorted())"
+            )
+        }
+        guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(
+            stringValue(layer["derived_backend_sha256"])
+        ) == .orderedSame else {
+            throw Error.inventoryMismatch(
+                "candidate backend inventory does not match derived_gpu_model_0042_layer"
+            )
+        }
+
+        return Review(
+            from: existing,
+            to: candidate.runtimeDistributionIdentity,
+            baseManifestSHA256: base.manifestSHA256,
+            candidateManifestSHA256: candidate.manifestSHA256,
+            changedPaths: changed.sorted(),
+            guestInventoryPreserved: true,
+            snapshotPolicy: .archiveBeforeMigration
+        )
+    }
+
+    private static func requirePreservedGPU0041Lineage(
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        let preservedPaths = [
+            gpu0041DeltaPath,
+            gpu0041ReceiptPath,
+            iosurfaceDeltaPath,
+        ]
+        for path in preservedPaths {
+            guard let baseEntry = baseEntries[path],
+                  let candidateEntry = candidateEntries[path],
+                  baseEntry.kind == .regular,
+                  candidateEntry.kind == .regular,
+                  baseEntry == candidateEntry else {
+                throw Error.inventoryMismatch(
+                    "preserved GPU0041/Iosurface lineage changed or is missing: \(path)"
+                )
+            }
+            try requireCurrentFileMatches(
+                base.root.appendingPathComponent(path, isDirectory: false),
+                entry: baseEntry,
+                name: "base.\(path)"
+            )
+            try requireCurrentFileMatches(
+                candidate.root.appendingPathComponent(path, isDirectory: false),
+                entry: candidateEntry,
+                name: "candidate.\(path)"
+            )
+        }
+        guard baseEntries[gpu0042DeltaPath] == nil,
+              baseEntries[gpu0042ReceiptPath] == nil else {
+            throw Error.invalidProvenance(
+                "GPU0042 delta and receipt must not already exist in the GPU0041 base"
+            )
+        }
+    }
+
+    private static func validateGPU0042HostLayer(
+        _ layer: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(layer, key: "schema", equals: gpu0042LayerSchema, name: "host.\(gpu0042LayerKey).schema", provenance: true)
+        try requireString(layer, key: "release_id", equals: candidate.releaseID, name: "host.\(gpu0042LayerKey).release_id", provenance: true)
+        try requireString(layer, key: "base_release_id", equals: base.releaseID, name: "host.\(gpu0042LayerKey).base_release_id", provenance: true)
+        try requireString(layer, key: "base_manifest_sha256", equals: base.manifestSHA256, name: "host.\(gpu0042LayerKey).base_manifest_sha256", provenance: true)
+        try requireString(layer, key: "base_host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "host.\(gpu0042LayerKey).base_host_provenance_sha256", provenance: true)
+        try requireString(layer, key: "base_backend_path", equals: backendPath, name: "host.\(gpu0042LayerKey).base_backend_path", provenance: true)
+        try requireString(layer, key: "derived_backend_path", equals: backendPath, name: "host.\(gpu0042LayerKey).derived_backend_path", provenance: true)
+        try requireString(layer, key: "delta_provenance_path", equals: gpu0042DeltaPath, name: "host.\(gpu0042LayerKey).delta_provenance_path", provenance: true)
+        try requireString(layer, key: "candidate_receipt_path", equals: gpu0042ReceiptPath, name: "host.\(gpu0042LayerKey).candidate_receipt_path", provenance: true)
+        try requireString(layer, key: "base_backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "host.\(gpu0042LayerKey).base_backend_sha256", provenance: true)
+        try requireString(layer, key: "derived_backend_sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "host.\(gpu0042LayerKey).derived_backend_sha256", provenance: true)
+        try requireString(layer, key: "candidate_receipt_sha256", equals: try inventoryHash(candidateEntries, path: gpu0042ReceiptPath), name: "host.\(gpu0042LayerKey).candidate_receipt_sha256", provenance: true)
+        _ = try requireSHA256(layer, key: "input_fingerprint_sha256", name: "host.\(gpu0042LayerKey).input_fingerprint_sha256", provenance: true)
+
+        for key in ["guest_preserved", "host_gpu_required", "qa_only"] {
+            try requireBoolProvenance(layer, key: key, equals: true, name: "host.\(gpu0042LayerKey).\(key)")
+        }
+        for key in ["installation_performed", "production_rollout_accepted", "runtime_launch", "runtime_verified", "software_rendering_fallback"] {
+            try requireBoolProvenance(layer, key: key, equals: false, name: "host.\(gpu0042LayerKey).\(key)")
+        }
+        let environment = try provenanceDictionary(
+            layer["diagnostics_environment"],
+            name: "host.\(gpu0042LayerKey).diagnostics_environment"
+        )
+        try requireString(
+            environment,
+            key: "MEOMEOPLAYER_IOSURFACE",
+            equals: "1",
+            name: "host.\(gpu0042LayerKey).diagnostics_environment.MEOMEOPLAYER_IOSURFACE",
+            provenance: true
+        )
+    }
+
+    private static func validateGPU0042Delta(
+        _ delta: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        existing: AndroidRuntimeDistributionIdentity,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile],
+        baseHostPath: String
+    ) throws {
+        try requireString(delta, key: "schema", equals: gpu0042DeltaSchema, name: "gpu0042_delta.schema", delta: true)
+        try requireString(delta, key: "release_id", equals: candidate.releaseID, name: "gpu0042_delta.release_id", delta: true)
+        try requireString(delta, key: "base_release_id", equals: base.releaseID, name: "gpu0042_delta.base_release_id", delta: true)
+        try requireString(delta, key: "status", equals: "candidate_only_not_installed", name: "gpu0042_delta.status", delta: true)
+
+        let baseSystem = try dictionary(delta["base_system"], name: "gpu0042_delta.base_system")
+        try requireString(baseSystem, key: "backend_path", equals: backendPath, name: "gpu0042_delta.base_system.backend_path", delta: true)
+        try requireString(baseSystem, key: "backend_sha256", equals: try inventoryHash(baseEntries, path: backendPath), name: "gpu0042_delta.base_system.backend_sha256", delta: true)
+        try requireString(baseSystem, key: "host_provenance_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "gpu0042_delta.base_system.host_provenance_sha256", delta: true)
+        try requireString(baseSystem, key: "manifest_sha256", equals: base.manifestSHA256, name: "gpu0042_delta.base_system.manifest_sha256", delta: true)
+        try requireNonEmptyString(baseSystem, key: "path", name: "gpu0042_delta.base_system.path")
+
+        let backend = try dictionary(delta["candidate_backend"], name: "gpu0042_delta.candidate_backend")
+        try requireString(backend, key: "path", equals: backendPath, name: "gpu0042_delta.candidate_backend.path", delta: true)
+        try requireString(backend, key: "sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "gpu0042_delta.candidate_backend.sha256", delta: true)
+        guard let backendBytes = backend["bytes"] as? NSNumber,
+              backendBytes.int64Value == Int64(candidateEntries[backendPath]?.size ?? 0) else {
+            throw Error.inventoryMismatch("gpu0042_delta.candidate_backend.bytes does not match candidate backend inventory")
+        }
+
+        let candidateHost = try dictionary(delta["candidate_host_provenance"], name: "gpu0042_delta.candidate_host_provenance")
+        try requireString(candidateHost, key: "path", equals: baseHostPath, name: "gpu0042_delta.candidate_host_provenance.path", delta: true)
+        try requireString(candidateHost, key: "base_sha256", equals: base.manifest.hostSourceProvenance.sha256, name: "gpu0042_delta.candidate_host_provenance.base_sha256", delta: true)
+        try requireString(candidateHost, key: "candidate_sha256", equals: try inventoryHash(candidateEntries, path: baseHostPath), name: "gpu0042_delta.candidate_host_provenance.candidate_sha256", delta: true)
+
+        let candidateReceipt = try dictionary(delta["candidate_receipt"], name: "gpu0042_delta.candidate_receipt")
+        try requireString(candidateReceipt, key: "path", equals: gpu0042ReceiptPath, name: "gpu0042_delta.candidate_receipt.path", delta: true)
+        try requireString(candidateReceipt, key: "schema", equals: gpu0042ReceiptSchema, name: "gpu0042_delta.candidate_receipt.schema", delta: true)
+        try requireString(candidateReceipt, key: "sha256", equals: try inventoryHash(candidateEntries, path: gpu0042ReceiptPath), name: "gpu0042_delta.candidate_receipt.sha256", delta: true)
+        _ = try requireSHA256(candidateReceipt, key: "input_fingerprint_sha256", name: "gpu0042_delta.candidate_receipt.input_fingerprint_sha256")
+        try requireNonEmptyString(candidateReceipt, key: "candidate_root", name: "gpu0042_delta.candidate_receipt.candidate_root")
+        try requireNonEmptyString(candidateReceipt, key: "external_receipt_path", name: "gpu0042_delta.candidate_receipt.external_receipt_path")
+
+        let clone = try dictionary(delta["clone"], name: "gpu0042_delta.clone")
+        try requireString(clone, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "gpu0042_delta.clone.base_manifest_sha256", delta: true)
+        try requireBool(clone, key: "base_guest_unchanged", equals: true, name: "gpu0042_delta.clone.base_guest_unchanged", delta: true)
+        try requireBool(clone, key: "canonical_package_mutated", equals: false, name: "gpu0042_delta.clone.canonical_package_mutated", delta: true)
+        try requireNonEmptyString(clone, key: "base_package_path", name: "gpu0042_delta.clone.base_package_path")
+        try requireNonEmptyString(clone, key: "method", name: "gpu0042_delta.clone.method")
+
+        let policy = try dictionary(delta["policy"], name: "gpu0042_delta.policy")
+        let falseKeys = ["adb_used", "canonical_receipts_mutated", "canonical_system_mutated", "guest_files_changed", "gui_used", "installation_performed", "production_rollout_accepted", "runtime_launched", "software_rendering_fallback", "vm_started"]
+        for key in falseKeys {
+            try requireBool(policy, key: key, equals: false, name: "gpu0042_delta.policy.\(key)", delta: true)
+        }
+        for key in ["base_engine_lineage_preserved", "base_guest_preserved", "host_gpu_required"] {
+            try requireBool(policy, key: key, equals: true, name: "gpu0042_delta.policy.\(key)", delta: true)
+        }
+        let qaGate = try dictionary(delta["qa_gate"], name: "gpu0042_delta.qa_gate")
+        try requireString(qaGate, key: "override", equals: "MEOMEOPLAYER_IOSURFACE=1", name: "gpu0042_delta.qa_gate.override", delta: true)
+        try requireBool(qaGate, key: "production_rollout", equals: false, name: "gpu0042_delta.qa_gate.production_rollout", delta: true)
+        let environment = try dictionary(qaGate["environment"], name: "gpu0042_delta.qa_gate.environment")
+        try requireString(environment, key: "MEOMEOPLAYER_IOSURFACE", equals: "1", name: "gpu0042_delta.qa_gate.environment.MEOMEOPLAYER_IOSURFACE", delta: true)
+
+        let changed = try stringArray(delta["changed_paths"], name: "gpu0042_delta.changed_paths")
+        let expectedChanged = Set([backendPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath, ManagedAndroidSystem.manifestFilename])
+        guard Set(changed) == expectedChanged else {
+            throw Error.invalidDelta("changed_paths is not the reviewed GPU0042 host-only path set")
+        }
+        let limitations = try stringArray(delta["limitations"], name: "gpu0042_delta.limitations")
+        guard limitations.count >= 1 else {
+            throw Error.invalidDelta("gpu0042_delta.limitations must describe candidate-only scope")
+        }
+    }
+
+    private static func validateGPU0042Receipt(
+        _ receipt: [String: Any],
+        base: VerifiedManagedAndroidSystem,
+        candidate: VerifiedManagedAndroidSystem,
+        baseEntries: [String: ManagedAndroidSystemFile],
+        candidateEntries: [String: ManagedAndroidSystemFile]
+    ) throws {
+        try requireString(receipt, key: "schema", equals: gpu0042ReceiptSchema, name: "gpu0042_receipt.schema", delta: true)
+        try requireString(receipt, key: "candidate", equals: "GPU0042", name: "gpu0042_receipt.candidate", delta: true)
+        try requireString(receipt, key: "status", equals: "built_candidate_external_incremental", name: "gpu0042_receipt.status", delta: true)
+        try requireString(receipt, key: "scope_status", equals: "candidate_only_not_installed", name: "gpu0042_receipt.scope_status", delta: true)
+        try requireBool(receipt, key: "replacement_not_historical_restoration", equals: true, name: "gpu0042_receipt.replacement_not_historical_restoration", delta: true)
+        try requireNonEmptyString(receipt, key: "candidate_root", name: "gpu0042_receipt.candidate_root")
+        try requireNonEmptyString(receipt, key: "created_at", name: "gpu0042_receipt.created_at")
+
+        let archive = try dictionary(receipt["archive"], name: "gpu0042_receipt.archive")
+        try requireInteger(archive, key: "member_count", equals: gpu0042ReceiptMemberCount, name: "gpu0042_receipt.archive.member_count")
+        try requireString(archive, key: "status", equals: "verified", name: "gpu0042_receipt.archive.status", delta: true)
+        _ = try requireSHA256(archive, key: "sha256", name: "gpu0042_receipt.archive.sha256")
+        try requirePositiveInteger(archive, key: "size_bytes", name: "gpu0042_receipt.archive.size_bytes")
+        let members = try stringArray(receiptArrayValue(archive["members"], name: "gpu0042_receipt.archive.members"), name: "gpu0042_receipt.archive.members")
+        guard members.count == gpu0042ReceiptMemberCount, Set(members).count == members.count else {
+            throw Error.invalidDelta("gpu0042_receipt.archive.members must contain 23 unique members")
+        }
+        try requireNonEmptyString(archive, key: "path", name: "gpu0042_receipt.archive.path")
+
+        let compileResults = try array(receipt["compile_results"], name: "gpu0042_receipt.compile_results")
+        guard compileResults.count == gpu0042ReceiptMemberCount else {
+            throw Error.invalidDelta("gpu0042_receipt.compile_results must contain 23 members")
+        }
+        var compileMembers = Set<String>()
+        for (index, result) in compileResults.enumerated() {
+            let prefix = "gpu0042_receipt.compile_results[\(index)]"
+            let member = try nonEmptyString(result["member"], name: "\(prefix).member")
+            guard compileMembers.insert(member).inserted else {
+                throw Error.invalidDelta("\(prefix).member is duplicated")
+            }
+            try requireNonEmptyString(result, key: "object", name: "\(prefix).object")
+            _ = try requireSHA256(result, key: "object_sha256", name: "\(prefix).object_sha256")
+            try requireNonEmptyString(result, key: "depfile", name: "\(prefix).depfile")
+            _ = try requireSHA256(result, key: "depfile_sha256", name: "\(prefix).depfile_sha256")
+            try requireNonEmptyString(result, key: "status", name: "\(prefix).status")
+        }
+        guard compileMembers == Set(members) else {
+            throw Error.invalidDelta("gpu0042_receipt.compile_results members do not match archive.members")
+        }
+
+        let closure = try dictionary(receipt["dependency_closure"], name: "gpu0042_receipt.dependency_closure")
+        try requireInteger(closure, key: "affected_count", equals: gpu0042AffectedMemberCount, name: "gpu0042_receipt.dependency_closure.affected_count")
+        try requireInteger(closure, key: "reused_members_count", equals: gpu0042ReusedMemberCount, name: "gpu0042_receipt.dependency_closure.reused_members_count", optional: true)
+        let affected = try stringArray(receiptArrayValue(closure["affected_members"], name: "gpu0042_receipt.dependency_closure.affected_members"), name: "gpu0042_receipt.dependency_closure.affected_members")
+        let reused = try stringArray(receiptArrayValue(closure["reused_members"], name: "gpu0042_receipt.dependency_closure.reused_members"), name: "gpu0042_receipt.dependency_closure.reused_members")
+        guard affected.count == gpu0042AffectedMemberCount,
+              reused.count == gpu0042ReusedMemberCount,
+              Set(affected).isDisjoint(with: Set(reused)),
+              Set(affected).union(reused).count == gpu0042ReceiptMemberCount else {
+            throw Error.invalidDelta("gpu0042_receipt.dependency_closure member partition is not 14 plus 9")
+        }
+        let sourcePaths = try receiptStringDictionary(closure["source_relative_paths"], name: "gpu0042_receipt.dependency_closure.source_relative_paths")
+        guard sourcePaths.count == gpu0042ReceiptMemberCount else {
+            throw Error.invalidDelta("gpu0042_receipt.dependency_closure.source_relative_paths must cover all 23 members")
+        }
+        guard let records = closure["dependency_records"] as? [String: Any],
+              records.count == gpu0042ReceiptMemberCount,
+              Set(records.keys) == Set(sourcePaths.keys) else {
+            throw Error.invalidDelta("gpu0042_receipt.dependency_closure.dependency_records must cover all 23 members")
+        }
+        for (member, value) in records {
+            guard let dependencies = value as? [[String: Any]], !dependencies.isEmpty else {
+                throw Error.invalidDelta("gpu0042_receipt.dependency_closure.dependency_records.\(member) must be a non-empty array")
+            }
+            for (index, dependency) in dependencies.enumerated() {
+                try requireNonEmptyString(dependency, key: "path", name: "gpu0042_receipt.dependency_closure.dependency_records.\(member)[\(index)].path")
+                _ = try requireSHA256(dependency, key: "sha256", name: "gpu0042_receipt.dependency_closure.dependency_records.\(member)[\(index)].sha256")
+                try requireNonEmptyString(dependency, key: "kind", name: "gpu0042_receipt.dependency_closure.dependency_records.\(member)[\(index)].kind")
+                try requireNonNegativeInteger(dependency, key: "size_bytes", name: "gpu0042_receipt.dependency_closure.dependency_records.\(member)[\(index)].size_bytes")
+            }
+        }
+
+        let depfileContract = try dictionary(receipt["depfile_contract"], name: "gpu0042_receipt.depfile_contract")
+        try requireBool(depfileContract, key: "all_10_postimages_used", equals: true, name: "gpu0042_receipt.depfile_contract.all_10_postimages_used", delta: true)
+        try requireInteger(depfileContract, key: "compiled_member_count", equals: gpu0042AffectedMemberCount, name: "gpu0042_receipt.depfile_contract.compiled_member_count")
+        let depfiles = try array(
+            receiptArrayValue(depfileContract["depfiles"], name: "gpu0042_receipt.depfile_contract.depfiles"),
+            name: "gpu0042_receipt.depfile_contract.depfiles"
+        )
+        guard depfiles.count == gpu0042AffectedMemberCount else {
+            throw Error.invalidDelta("gpu0042_receipt.depfile_contract.depfiles must contain 14 depfiles")
+        }
+        var depfileMembers = Set<String>()
+        for (index, depfile) in depfiles.enumerated() {
+            let prefix = "gpu0042_receipt.depfile_contract.depfiles[\(index)]"
+            let member = try nonEmptyString(depfile["member"], name: "\(prefix).member")
+            guard depfileMembers.insert(member).inserted else {
+                throw Error.invalidDelta("\(prefix).member is duplicated")
+            }
+            try requireNonEmptyString(depfile, key: "path", name: "\(prefix).path")
+            _ = try requireSHA256(depfile, key: "sha256", name: "\(prefix).sha256")
+            try requireNonEmptyString(depfile, key: "source", name: "\(prefix).source")
+            try requireNonNegativeInteger(depfile, key: "dependency_count", name: "\(prefix).dependency_count")
+        }
+        guard depfileMembers == Set(affected) else {
+            throw Error.invalidDelta("gpu0042_receipt.depfile_contract.depfiles must cover the affected members")
+        }
+        guard let postimages = depfileContract["postimages"] as? [String: Any], postimages.count == gpu0042PostimageCount else {
+            throw Error.invalidDelta("gpu0042_receipt.depfile_contract.postimages must contain all 10 postimages")
+        }
+        for (path, value) in postimages {
+            guard !path.isEmpty, let record = value as? [String: Any] else {
+                throw Error.invalidDelta("gpu0042_receipt.depfile_contract.postimages contains a malformed record")
+            }
+            _ = try requireSHA256(record, key: "sha256", name: "gpu0042_receipt.depfile_contract.postimages.\(path).sha256")
+        }
+
+        let fence = try dictionary(receipt["input_fence"], name: "gpu0042_receipt.input_fence")
+        try requireBool(fence, key: "all_equal", equals: true, name: "gpu0042_receipt.input_fence.all_equal", delta: true)
+        let fenceHashes = try [
+            nonEmptyString(fence["before_build_sha256"], name: "gpu0042_receipt.input_fence.before_build_sha256"),
+            nonEmptyString(fence["after_compile_sha256"], name: "gpu0042_receipt.input_fence.after_compile_sha256"),
+            nonEmptyString(fence["after_staging_sha256"], name: "gpu0042_receipt.input_fence.after_staging_sha256"),
+            nonEmptyString(fence["before_relink_sha256"], name: "gpu0042_receipt.input_fence.before_relink_sha256"),
+            nonEmptyString(fence["postlink_sha256"], name: "gpu0042_receipt.input_fence.postlink_sha256"),
+            nonEmptyString(fence["plan_sha256"], name: "gpu0042_receipt.input_fence.plan_sha256"),
+        ]
+        guard fenceHashes.allSatisfy(isSHA256), Set(fenceHashes).count == 1 else {
+            throw Error.invalidDelta("gpu0042_receipt.input_fence hashes are not one stable SHA-256 fence")
+        }
+        let contract = try dictionary(fence["contract"], name: "gpu0042_receipt.input_fence.contract")
+        try requireString(contract, key: "schema", equals: "meomeoplayer.android-engine.gpu0042-input-fingerprint.v1", name: "gpu0042_receipt.input_fence.contract.schema", delta: true)
+        try requireString(contract, key: "source_commit", equals: gpu0042SourceCommit, name: "gpu0042_receipt.input_fence.contract.source_commit", delta: true)
+        try requireString(contract, key: "baseline_commit", equals: gpu0042SourceCommit, name: "gpu0042_receipt.input_fence.contract.baseline_commit", delta: true)
+        try requireNonEmptyString(contract, key: "source_root", name: "gpu0042_receipt.input_fence.contract.source_root")
+        let inventory = try array(
+            receiptArrayValue(contract["inventory"], name: "gpu0042_receipt.input_fence.contract.inventory"),
+            name: "gpu0042_receipt.input_fence.contract.inventory"
+        )
+        guard inventory.count == gpu0042PostimageCount else {
+            throw Error.invalidDelta("gpu0042_receipt.input_fence.contract.inventory must contain 10 entries")
+        }
+        var inventoryPaths = Set<String>()
+        for (index, record) in inventory.enumerated() {
+            let prefix = "gpu0042_receipt.input_fence.contract.inventory[\(index)]"
+            let path = try nonEmptyString(record["path"], name: "\(prefix).path")
+            guard inventoryPaths.insert(path).inserted else {
+                throw Error.invalidDelta("\(prefix).path is duplicated")
+            }
+            _ = try requireSHA256(record, key: "postimage_sha256", name: "\(prefix).postimage_sha256")
+            _ = try requireSHA256(record, key: "preimage_sha256", name: "\(prefix).preimage_sha256")
+            try requireNonNegativeInteger(record, key: "postimage_size_bytes", name: "\(prefix).postimage_size_bytes")
+        }
+        let membersContract = try array(receiptArrayValue(contract["members"], name: "gpu0042_receipt.input_fence.contract.members"), name: "gpu0042_receipt.input_fence.contract.members")
+        guard membersContract.count == gpu0042ReceiptMemberCount else {
+            throw Error.invalidDelta("gpu0042_receipt.input_fence.contract.members must cover 23 members")
+        }
+        var memberContractNames = Set<String>()
+        for (index, member) in membersContract.enumerated() {
+            let name = try nonEmptyString(member["member"], name: "gpu0042_receipt.input_fence.contract.members[\(index)].member")
+            guard memberContractNames.insert(name).inserted else {
+                throw Error.invalidDelta("gpu0042_receipt.input_fence.contract.members contains a duplicate member")
+            }
+        }
+        guard memberContractNames == Set(members) else {
+            throw Error.invalidDelta("gpu0042_receipt.input_fence.contract.members must match archive.members")
+        }
+        let patch = try dictionary(contract["patch"], name: "gpu0042_receipt.input_fence.contract.patch")
+        try requireString(patch, key: "sha256", equals: "ed1b0b3ea43de0ae14f83a1010ec69e173a8f0c4df3decf127affae8479c2359", name: "gpu0042_receipt.input_fence.contract.patch.sha256", delta: true)
+        try requireNonEmptyString(patch, key: "path", name: "gpu0042_receipt.input_fence.contract.patch.path")
+        let provenance = try dictionary(contract["provenance"], name: "gpu0042_receipt.input_fence.contract.provenance")
+        try requireNonEmptyString(provenance, key: "path", name: "gpu0042_receipt.input_fence.contract.provenance.path")
+        _ = try requireSHA256(provenance, key: "sha256", name: "gpu0042_receipt.input_fence.contract.provenance.sha256")
+        let supportArchive = try dictionary(contract["support_archive"], name: "gpu0042_receipt.input_fence.contract.support_archive")
+        try requireString(supportArchive, key: "schema", equals: "meomeoplayer.android-engine.gpu0042-support-archive-fingerprint.v1", name: "gpu0042_receipt.input_fence.contract.support_archive.schema", delta: true)
+        try requireBool(supportArchive, key: "replacement_not_historical_restoration", equals: true, name: "gpu0042_receipt.input_fence.contract.support_archive.replacement_not_historical_restoration", delta: true)
+
+        let link = try dictionary(receipt["link"], name: "gpu0042_receipt.link")
+        try requireString(link, key: "architecture", equals: "arm64", name: "gpu0042_receipt.link.architecture", delta: true)
+        try requireString(link, key: "status", equals: "verified", name: "gpu0042_receipt.link.status", delta: true)
+        try requireString(link, key: "sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "gpu0042_receipt.link.sha256", delta: true)
+        try requireInteger(link, key: "size_bytes", equals: Int(candidateEntries[backendPath]?.size ?? 0), name: "gpu0042_receipt.link.size_bytes")
+        try requireNonEmptyString(link, key: "path", name: "gpu0042_receipt.link.path")
+        let signature = try dictionary(link["signature"], name: "gpu0042_receipt.link.signature")
+        try requireBool(signature, key: "strict_verify", equals: true, name: "gpu0042_receipt.link.signature.strict_verify", delta: true)
+        try requireString(signature, key: "signing", equals: "adhoc", name: "gpu0042_receipt.link.signature.signing", delta: true)
+        let rtld = try dictionary(link["rtld_now_probe"], name: "gpu0042_receipt.link.rtld_now_probe")
+        try requireString(rtld, key: "status", equals: "pass", name: "gpu0042_receipt.link.rtld_now_probe.status", delta: true)
+        try requireString(rtld, key: "load", equals: "RTLD_NOW", name: "gpu0042_receipt.link.rtld_now_probe.load", delta: true)
+
+        let overlay = try dictionary(receipt["overlay"], name: "gpu0042_receipt.overlay")
+        try requireNonEmptyString(overlay, key: "project", name: "gpu0042_receipt.overlay.project")
+        let includeRoots = try stringArray(receiptArrayValue(overlay["include_roots"], name: "gpu0042_receipt.overlay.include_roots"), name: "gpu0042_receipt.overlay.include_roots")
+        guard includeRoots.count == 2 else { throw Error.invalidDelta("gpu0042_receipt.overlay.include_roots must contain two roots") }
+        let mirroredSources = try array(
+            receiptArrayValue(overlay["mirrored_affected_sources"], name: "gpu0042_receipt.overlay.mirrored_affected_sources"),
+            name: "gpu0042_receipt.overlay.mirrored_affected_sources"
+        )
+        guard mirroredSources.count == gpu0042AffectedMemberCount else { throw Error.invalidDelta("gpu0042_receipt.overlay.mirrored_affected_sources must contain 14 sources") }
+        for (index, source) in mirroredSources.enumerated() {
+            let prefix = "gpu0042_receipt.overlay.mirrored_affected_sources[\(index)]"
+            try requireNonEmptyString(source, key: "member", name: "\(prefix).member")
+            try requireNonEmptyString(source, key: "path", name: "\(prefix).path")
+            let sourceKind = try nonEmptyString(source["source"], name: "\(prefix).source")
+            if sourceKind == "patched_postimage" {
+                // The three affected translation units copied from the
+                // patch are represented by their postimage inventory rather
+                // than a second source hash in this receipt.
+                continue
+            }
+            _ = try requireSHA256(source, key: "sha256", name: "\(prefix).sha256")
+            try requireNonNegativeInteger(source, key: "size_bytes", name: "\(prefix).size_bytes")
+        }
+        let postimageList = try array(
+            receiptArrayValue(overlay["postimages"], name: "gpu0042_receipt.overlay.postimages"),
+            name: "gpu0042_receipt.overlay.postimages"
+        )
+        guard postimageList.count == gpu0042PostimageCount else { throw Error.invalidDelta("gpu0042_receipt.overlay.postimages must contain 10 postimages") }
+        for (index, postimage) in postimageList.enumerated() {
+            let prefix = "gpu0042_receipt.overlay.postimages[\(index)]"
+            try requireNonEmptyString(postimage, key: "path", name: "\(prefix).path")
+            _ = try requireSHA256(postimage, key: "sha256", name: "\(prefix).sha256")
+            try requireNonNegativeInteger(postimage, key: "size_bytes", name: "\(prefix).size_bytes")
+        }
+
+        let patchRecord = try dictionary(receipt["patch"], name: "gpu0042_receipt.patch")
+        try requireString(patchRecord, key: "sha256", equals: "ed1b0b3ea43de0ae14f83a1010ec69e173a8f0c4df3decf127affae8479c2359", name: "gpu0042_receipt.patch.sha256", delta: true)
+        _ = try requireSHA256(patchRecord, key: "provenance_sha256", name: "gpu0042_receipt.patch.provenance_sha256")
+        try requireNonEmptyString(patchRecord, key: "path", name: "gpu0042_receipt.patch.path")
+        try requireNonEmptyString(patchRecord, key: "provenance_path", name: "gpu0042_receipt.patch.provenance_path")
+        let patchInventory = try array(
+            receiptArrayValue(patchRecord["inventory"], name: "gpu0042_receipt.patch.inventory"),
+            name: "gpu0042_receipt.patch.inventory"
+        )
+        guard patchInventory.count == gpu0042PostimageCount else { throw Error.invalidDelta("gpu0042_receipt.patch.inventory must contain 10 entries") }
+        for (index, record) in patchInventory.enumerated() {
+            let prefix = "gpu0042_receipt.patch.inventory[\(index)]"
+            try requireNonEmptyString(record, key: "path", name: "\(prefix).path")
+            _ = try requireSHA256(record, key: "sha256", name: "\(prefix).sha256")
+            try requireNonNegativeInteger(record, key: "size_bytes", name: "\(prefix).size_bytes")
+        }
+
+        let sourceInputs = try dictionary(receipt["source_inputs"], name: "gpu0042_receipt.source_inputs")
+        for key in ["baseline_candidate", "engine_root", "preimage_snapshot", "source_root"] {
+            try requireNonEmptyString(sourceInputs, key: key, name: "gpu0042_receipt.source_inputs.\(key)")
+        }
+        try requireString(sourceInputs, key: "gfxstream_commit", equals: gpu0042SourceCommit, name: "gpu0042_receipt.source_inputs.gfxstream_commit", delta: true)
+
+        let reuse = try dictionary(receipt["reuse_proof"], name: "gpu0042_receipt.reuse_proof")
+        try requireBool(reuse, key: "eligible", equals: true, name: "gpu0042_receipt.reuse_proof.eligible", delta: true)
+        let failures = try receiptArrayValue(reuse["failures"], name: "gpu0042_receipt.reuse_proof.failures")
+        guard (failures as? [Any])?.isEmpty == true else { throw Error.invalidDelta("gpu0042_receipt.reuse_proof.failures must be empty") }
+        let reusedProof = try stringArray(receiptArrayValue(reuse["reused_members"], name: "gpu0042_receipt.reuse_proof.reused_members"), name: "gpu0042_receipt.reuse_proof.reused_members")
+        guard reusedProof.count == gpu0042ReusedMemberCount else { throw Error.invalidDelta("gpu0042_receipt.reuse_proof.reused_members must contain 9 members") }
+
+        let verification = try dictionary(receipt["verification"], name: "gpu0042_receipt.verification")
+        for key in ["adhoc_codesign_strict_verify", "affected_translation_units_mirrored", "all_10_postimages_match", "archive_member_order_match", "compiled_postimage_dependencies", "input_fence_all_equal", "macho_load_command_contract", "rtld_now_dlsym"] {
+            try requireBool(verification, key: key, equals: true, name: "gpu0042_receipt.verification.\(key)", delta: true)
+        }
+        for key in ["full_engine_build", "installed", "software_rendering_fallback", "vm_adb_gui_performed"] {
+            try requireBool(verification, key: key, equals: false, name: "gpu0042_receipt.verification.\(key)", delta: true)
+        }
+        try requireInteger(verification, key: "archive_members", equals: gpu0042ReceiptMemberCount, name: "gpu0042_receipt.verification.archive_members")
+
+        let toolchain = try dictionary(receipt["toolchain"], name: "gpu0042_receipt.toolchain")
+        try requireInteger(toolchain, key: "jobs", equals: 2, name: "gpu0042_receipt.toolchain.jobs")
+        try requireNonEmptyString(toolchain, key: "compiler_commands_from", name: "gpu0042_receipt.toolchain.compiler_commands_from")
+        try requireNonEmptyString(toolchain, key: "sdk", name: "gpu0042_receipt.toolchain.sdk")
+        let resourceBinding = try dictionary(receipt["resource_binding"], name: "gpu0042_receipt.resource_binding")
+        let buildDecision = try dictionary(resourceBinding["build_decision"], name: "gpu0042_receipt.resource_binding.build_decision")
+        try requireBool(buildDecision, key: "sufficient_for_plan", equals: true, name: "gpu0042_receipt.resource_binding.build_decision.sufficient_for_plan", delta: true)
+        try requireInteger(buildDecision, key: "compile_member_count", equals: gpu0042AffectedMemberCount, name: "gpu0042_receipt.resource_binding.build_decision.compile_member_count")
+        try requireInteger(buildDecision, key: "reused_member_count", equals: gpu0042ReusedMemberCount, name: "gpu0042_receipt.resource_binding.build_decision.reused_member_count")
+        let observedBinding = try dictionary(resourceBinding["observed"], name: "gpu0042_receipt.resource_binding.observed")
+        let reviewedBinding = try dictionary(resourceBinding["reviewed"], name: "gpu0042_receipt.resource_binding.reviewed")
+        try requireString(observedBinding, key: "sha256", equals: try nonEmptyString(reviewedBinding["sha256"], name: "gpu0042_receipt.resource_binding.reviewed.sha256"), name: "gpu0042_receipt.resource_binding.observed.sha256", delta: true)
+
+        let receiptSupportArchive = try dictionary(receipt["support_archive"], name: "gpu0042_receipt.support_archive")
+        try requireString(receiptSupportArchive, key: "schema", equals: "meomeoplayer.android-engine.gpu0042-support-archive-fingerprint.v1", name: "gpu0042_receipt.support_archive.schema", delta: true)
+        try requireBool(receiptSupportArchive, key: "replacement_not_historical_restoration", equals: true, name: "gpu0042_receipt.support_archive.replacement_not_historical_restoration", delta: true)
+        let supportManifest = try dictionary(receiptSupportArchive["manifest"], name: "gpu0042_receipt.support_archive.manifest")
+        try requireString(supportManifest, key: "kind", equals: "regular", name: "gpu0042_receipt.support_archive.manifest.kind", delta: true)
+        try requireString(supportManifest, key: "role", equals: "manifest", name: "gpu0042_receipt.support_archive.manifest.role", delta: true)
+        try requireNonEmptyString(supportManifest, key: "path", name: "gpu0042_receipt.support_archive.manifest.path")
+        _ = try requireSHA256(supportManifest, key: "sha256", name: "gpu0042_receipt.support_archive.manifest.sha256")
+        try requirePositiveInteger(supportManifest, key: "size_bytes", name: "gpu0042_receipt.support_archive.manifest.size_bytes")
+        let replacements = try array(receiptArrayValue(receiptSupportArchive["replacements"], name: "gpu0042_receipt.support_archive.replacements"), name: "gpu0042_receipt.support_archive.replacements")
+        guard replacements.count == 2 else {
+            throw Error.invalidDelta("gpu0042_receipt.support_archive.replacements must contain the reviewed two fresh archives")
+        }
+        var replacementRoles = Set<String>()
+        for (index, replacement) in replacements.enumerated() {
+            let prefix = "gpu0042_receipt.support_archive.replacements[\(index)]"
+            let role = try nonEmptyString(replacement["role"], name: "\(prefix).role")
+            guard ["gl_server", "gles_v2"].contains(role), replacementRoles.insert(role).inserted else {
+                throw Error.invalidDelta("\(prefix).role is not one of the two reviewed support archives")
+            }
+            try requireNonEmptyString(replacement, key: "historical_path", name: "\(prefix).historical_path")
+            _ = try requireSHA256(replacement, key: "historical_sha256", name: "\(prefix).historical_sha256")
+            for key in ["fresh_archive", "fresh_receipt"] {
+                let record = try dictionary(replacement[key], name: "\(prefix).\(key)")
+                try requireString(record, key: "kind", equals: "regular", name: "\(prefix).\(key).kind", delta: true)
+                try requireNonEmptyString(record, key: "path", name: "\(prefix).\(key).path")
+                _ = try requireSHA256(record, key: "sha256", name: "\(prefix).\(key).sha256")
+                try requirePositiveInteger(record, key: "size_bytes", name: "\(prefix).\(key).size_bytes")
+            }
+            let gates = try dictionary(replacement["gates"], name: "\(prefix).gates")
+            for gateKey in ["dependencies", "provenance", "source", "toolchain"] {
+                let gate = try dictionary(gates[gateKey], name: "\(prefix).gates.\(gateKey)")
+                _ = try requireSHA256(gate, key: "sha256", name: "\(prefix).gates.\(gateKey).sha256")
+                try requireNonEmptyString(gate, key: "kind", name: "\(prefix).gates.\(gateKey).kind")
+            }
+        }
+        _ = base
     }
 
     private static func validatePreservedAngleLayer(
@@ -3845,6 +4515,70 @@ public enum AndroidHostUpdateCompatibility {
         guard let value = object[key] as? Bool, value == expected else {
             throw Error.invalidDelta("\(name) must equal \(expected)")
         }
+    }
+
+    private static func requireInteger(
+        _ object: [String: Any],
+        key: String,
+        equals expected: Int,
+        name: String,
+        optional: Bool = false
+    ) throws {
+        guard let value = object[key] as? NSNumber else {
+            if optional, object[key] == nil { return }
+            throw Error.invalidDelta("\(name) must equal \(expected)")
+        }
+        guard value.intValue == expected else {
+            throw Error.invalidDelta("\(name) must equal \(expected)")
+        }
+    }
+
+    private static func requirePositiveInteger(
+        _ object: [String: Any],
+        key: String,
+        name: String
+    ) throws {
+        guard let value = object[key] as? NSNumber, value.int64Value > 0 else {
+            throw Error.invalidDelta("\(name) must be positive")
+        }
+    }
+
+    private static func requireNonNegativeInteger(
+        _ object: [String: Any],
+        key: String,
+        name: String
+    ) throws {
+        guard let value = object[key] as? NSNumber, value.int64Value >= 0 else {
+            throw Error.invalidDelta("\(name) must be non-negative")
+        }
+    }
+
+    private static func receiptArrayValue(
+        _ value: Any?,
+        name: String
+    ) throws -> Any {
+        guard let value,
+              value is [Any] || value is [[String: Any]] || value is [String] else {
+            throw Error.invalidDelta("\(name) must be an array")
+        }
+        return value
+    }
+
+    private static func receiptStringDictionary(
+        _ value: Any?,
+        name: String
+    ) throws -> [String: String] {
+        guard let value = value as? [String: Any], !value.isEmpty else {
+            throw Error.invalidDelta("\(name) must be a non-empty string dictionary")
+        }
+        var result: [String: String] = [:]
+        for (key, rawValue) in value {
+            guard let string = rawValue as? String, !string.isEmpty else {
+                throw Error.invalidDelta("\(name).\(key) must be a non-empty string")
+            }
+            result[key] = string
+        }
+        return result
     }
 
     private static func relativePath(_ url: URL, from root: URL) -> String {
