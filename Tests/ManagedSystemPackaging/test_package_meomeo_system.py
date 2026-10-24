@@ -20,10 +20,12 @@ import tempfile
 import unittest
 from unittest import mock
 import zipfile
+import xml.etree.ElementTree as ET
 
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "Scripts" / "package-meomeo-system.py"
+ANDROID_XMLNS = "http://schemas.android.com/apk/res/android"
 
 
 def digest(path: Path) -> str:
@@ -500,8 +502,8 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             ),
         }
         versions = {
-            "home": (2026102405, "0.9.18"),
-            "root": (2026102401, "0.5.10"),
+            role: self.manifest_version(manifest)
+            for role, manifest in manifest_paths.items()
         }
 
         def promote(value) -> None:
@@ -547,6 +549,19 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             }
 
         self.update_app_resource_proof(promote)
+
+    @staticmethod
+    def manifest_version(manifest: Path) -> tuple[int, str]:
+        """Read the version contract from the source manifest used by packaging."""
+        root = ET.parse(manifest).getroot()
+        try:
+            version_code = root.attrib[f"{{{ANDROID_XMLNS}}}versionCode"]
+            version_name = root.attrib[f"{{{ANDROID_XMLNS}}}versionName"]
+        except KeyError as error:
+            raise AssertionError(
+                f"{manifest} must declare android:versionCode and android:versionName"
+            ) from error
+        return int(version_code), version_name
 
     def update_wallpaper_resource_proof(self, mutate) -> None:
         """Rewrite the wallpaper proof and keep its provenance hash in sync."""
