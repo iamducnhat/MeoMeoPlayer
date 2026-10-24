@@ -242,6 +242,28 @@ The binding source and the unverified runtime boundary are recorded in
 new dynamic guest-resolution setting from this research. Host controls remain
 native SwiftUI and continue to use the existing Phosphor icon decision.
 
+**Project engineering decision — orientation size memory.** The AppKit
+geometry adapter keeps a bounded, per-player memory of the user-selected
+Android canvas width for each quantized logical guest aspect. On a later
+orientation or display-size reconciliation, the current
+`PlayerWindowGeometryPolicy` recomputes the matching height and host chrome,
+then applies the current visible-screen maximum and minimum. The memory is
+updated only after a completed live resize, ignores in-progress live-resize
+and full-screen callbacks, resets when the player window detaches, and never
+stores Metal, IOSurface, or guest frame pixels. This is a project choice for
+stable native window behavior; it is not Apple guidance and is not evidence of
+runtime acceptance.
+
+The implementation is `PlayerWindowOrientationSizeMemory` in
+`Sources/EmulatorCore/PlayerWindowGeometry.swift`, used by the coordinator in
+`Sources/OrbitApp/Views/PlayerWindowSizing.swift`. Pure coverage is in
+`Tests/EmulatorCoreTests/PlayerWindowGeometryTests.swift` and exercises
+orientation round trips, a later user resize winning, same-aspect density
+changes, smaller-screen clamping, bounded storage, and detach/reset. The
+focused geometry tests and the macOS 27 policy check are source-level gates;
+actual landscape → portrait → landscape, live-resize, screen-change, and
+full-screen window captures remain a separate runtime QA gate.
+
 ## Product boundaries that must remain visible
 
 ### Manager and per-instance apps
