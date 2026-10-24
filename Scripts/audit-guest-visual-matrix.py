@@ -2191,15 +2191,46 @@ def start_and_verify_home(adb: ADB) -> list[dict[str, Any]]:
 
 
 def tap_node(adb: ADB, bounds: tuple[int, int, int, int]) -> dict[str, Any]:
+    """Tap a guest node with an explicit touchscreen input source.
+
+    Android's ``input tap`` shorthand can leave a newly recreated launcher
+    node focused without delivering the click after a density or font-scale
+    configuration change. The explicit source keeps this diagnostic input on
+    the same touchscreen path as a real pointer tap while preserving the
+    node-derived coordinates and all existing readiness gates.
+    """
     left, top, right, bottom = bounds
     if right <= left or bottom <= top:
         raise AuditError(f"cannot tap a zero-area node: {bounds!r}")
     x = (left + right) // 2
     y = (top + bottom) // 2
-    result = adb.shell(("input", "tap", str(x), str(y)), check=False)
+    command = ("input", "touchscreen", "tap", str(x), str(y))
+    result = adb.shell(command, check=False)
     if result.returncode != 0:
         raise AuditError(f"input tap failed at {x},{y}: {result.stderr_text.strip()}")
-    return {"command": ["input", "tap", str(x), str(y)], **result_record(result)}
+    return {"command": list(command), **result_record(result)}
+
+
+def touch_swipe(
+    adb: ADB,
+    start: tuple[int, int],
+    end: tuple[int, int],
+    duration_ms: int = 600,
+) -> CommandResult:
+    """Send a bounded guest swipe on the explicit touchscreen source."""
+    if duration_ms <= 0:
+        raise AuditError("touch swipe duration must be positive")
+    command = (
+        "input",
+        "touchscreen",
+        "swipe",
+        str(start[0]),
+        str(start[1]),
+        str(end[0]),
+        str(end[1]),
+        str(duration_ms),
+    )
+    return adb.shell(command, check=False)
 
 
 def open_drawer_and_query_ready(
@@ -2883,10 +2914,7 @@ def capture_home_scroll(
     x = gesture["start"]["x"]
     down_y = gesture["start"]["y"]
     up_y = gesture["end"]["y"]
-    scroll_down = adb.shell(
-        ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
-        check=False,
-    )
+    scroll_down = touch_swipe(adb, (x, down_y), (x, up_y))
     scrolled = capture_surface(
         adb,
         case_dir,
@@ -2919,10 +2947,7 @@ def capture_home_scroll(
     )
     dock_in_screen = dock_evidence["fully_in_screen"]
     scroll_down_ok = scroll_down.returncode == 0
-    restore_top = adb.shell(
-        ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
-        check=False,
-    )
+    restore_top = touch_swipe(adb, (x, up_y), (x, down_y))
     try:
         top_ready = wait_for_surface_ready(adb, "home", compressed=False)
         top_xml, top_dump, top_readiness = top_ready
@@ -3107,10 +3132,7 @@ def capture_quick_settings_scroll(
     x = gesture["start"]["x"]
     down_y = gesture["start"]["y"]
     up_y = gesture["end"]["y"]
-    scroll_down = adb.shell(
-        ("input", "swipe", str(x), str(down_y), str(x), str(up_y), "600"),
-        check=False,
-    )
+    scroll_down = touch_swipe(adb, (x, down_y), (x, up_y))
     after = capture_surface(
         adb,
         case_dir,
@@ -3143,10 +3165,7 @@ def capture_quick_settings_scroll(
     # Always issue the inverse bounded gesture after the after-capture.  This
     # keeps the shade at its initial surface for the caller's collapse/finally
     # path even when the evidence is incomplete.
-    restore_top = adb.shell(
-        ("input", "swipe", str(x), str(up_y), str(x), str(down_y), "600"),
-        check=False,
-    )
+    restore_top = touch_swipe(adb, (x, up_y), (x, down_y))
     try:
         restored_ready = wait_for_surface_ready(adb, "quick_settings", compressed=False)
         restored_xml, restored_dump, restored_readiness = restored_ready

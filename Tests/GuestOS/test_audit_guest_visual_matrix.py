@@ -306,6 +306,51 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(self.module.edit_text_query(empty), "")
         self.assertEqual(self.module.edit_text_query(filled), "Settings")
 
+    def test_guest_tap_uses_explicit_touchscreen_source(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                return module.CommandResult(command, 0, b"", b"")
+
+        adb = FakeADB()
+        result = module.tap_node(adb, (10, 20, 50, 80))
+        self.assertEqual(
+            adb.calls,
+            [("input", "touchscreen", "tap", "30", "50")],
+        )
+        self.assertEqual(
+            result["command"],
+            ["input", "touchscreen", "tap", "30", "50"],
+        )
+
+    def test_guest_swipe_uses_explicit_touchscreen_source_and_positive_duration(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                return module.CommandResult(command, 0, b"", b"")
+
+        adb = FakeADB()
+        result = module.touch_swipe(adb, (100, 700), (100, 200), 450)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(
+            adb.calls,
+            [("input", "touchscreen", "swipe", "100", "700", "100", "200", "450")],
+        )
+        with self.assertRaises(module.AuditError):
+            module.touch_swipe(adb, (100, 700), (100, 200), 0)
+
     def test_dismiss_ime_sends_back_only_for_visible_ime_and_verifies_hidden(self) -> None:
         module = self.module
 
