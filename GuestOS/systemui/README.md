@@ -112,12 +112,14 @@ The resource contract cannot by itself constrain the Android 16 Compose QS
 pager.  On a 400x225dp landscape surface, the weighted scroll viewport can be
 shorter than one tile while the tile child keeps its intrinsic height.
 The reviewed r4 source patch at
-`patches/android-16.0.0_r4-compact-qs.patch` keeps one bounded QS viewport
-with an unbounded vertical scroll content node, clips that viewport, and gives
+`patches/android-16.0.0_r4-compact-qs.patch` keeps AOSP's single bounded QS
+viewport and its existing vertical scroll owner, clips that viewport, and gives
 the paginated tile pager a 72dp minimum row height.  The footer remains a fixed
-sibling, while the larger content becomes reachable by the existing outer
-scroll and accessibility scroll actions.  It does not clamp `fontScale`,
-change density, shrink interaction targets, or select a software renderer.
+sibling, while the pager reports its intrinsic row height to the existing outer
+scroll so larger content remains reachable by touch and accessibility scroll
+actions.  It does not add a second unbounded scroll or measurement wrapper, and
+it does not clamp `fontScale`, change density, shrink interaction targets, or
+select a software renderer.
 
 The patch is applied only by the pinned helper:
 
@@ -129,10 +131,18 @@ python3 GuestOS/systemui/apply-compact-qs-patch.py \
 
 The helper requires `frameworks/base` revision
 `45034f0663f960d9ee5fb0a101a4732b71f6e2f4`, verifies the patch SHA-256
-`eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a`, and
+`a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5`, and
 accepts only the recorded before/after SHA-256 values for
 `QSFragmentCompose.kt` and `PaginatedGridLayout.kt`.  A second invocation
-reports `already_applied`; any other source state fails before `patch` runs.
+reports `already_applied`.  A shared incremental AOSP checkout that still has
+the exact predecessor receipt and predecessor source hashes is migrated in one
+bounded step: the helper archives the old receipt byte-for-byte, verifies the
+legacy patch hash, runs `git apply --reverse --check -p3` from `frameworks/base`,
+and then applies the current patch.  It never resets or checks out unrelated
+AOSP files.  Any other source state fails before `patch` runs.  The retained
+predecessor patch is
+`patches/android-16.0.0_r4-compact-qs-legacy.patch`; the canonical receipt's
+`migration` record names the archive and both hashes.
 The JSON receipt is source-application evidence.  `runtime_verified` remains
 false until a Linux image is built and high-DPI/font-scale UIAutomator and
 accessibility tests are run.
