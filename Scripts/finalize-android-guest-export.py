@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -281,6 +282,18 @@ def copy_regular(source: Path, destination: Path, label: str) -> None:
     shutil.copy2(source, destination)
 
 
+def make_source_copy_buildable(root: Path) -> None:
+    """Make the private source clone writable without changing its mode intent."""
+    for directory_path, directory_names, file_names in os.walk(root):
+        directory = Path(directory_path)
+        directory.chmod(directory.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+        for name in file_names:
+            path = directory / name
+            if path.is_symlink():
+                fail(f"source copy unexpectedly contains a symlink: {path}")
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
 def parse_hash_lines(path: Path, label: str) -> list[tuple[str, str]]:
     regular_file(path, label)
     entries: list[tuple[str, str]] = []
@@ -441,6 +454,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         source_copy = output_root / "source"
         archive_root = input_root / "delta-files"
         shutil.copytree(source_template, source_copy, symlinks=False)
+        make_source_copy_buildable(source_copy)
         extracted = extract_delta_archive(source_archive, archive_root)
         applied = apply_delta(source_copy, records, extracted)
         source_receipt = {
