@@ -187,18 +187,22 @@ def _apk_activity(aapt2: Path, apk: Path) -> str | None:
 
 
 def load_known_artifacts(binding: SessionBinding) -> dict[str, Artifact]:
-    stage = KNOWN_STAGE.expanduser().resolve()
-    if stage != KNOWN_STAGE.resolve():
-        raise RunnerError("fixed QA staging directory could not be resolved")
-    if not stage.is_dir() or stage.is_symlink():
-        raise RunnerError(f"fixed QA APK staging directory is unavailable: {stage}")
+    stage_candidate = KNOWN_STAGE.expanduser()
+    if stage_candidate.is_symlink() or not stage_candidate.is_dir():
+        raise RunnerError(
+            f"fixed QA APK staging directory is unavailable or symlinked: {stage_candidate}"
+        )
+    stage = stage_candidate.resolve(strict=True)
     apksigner = _tool_in_sdk(binding.sdk_root, "apksigner")
     aapt2 = _tool_in_sdk(binding.sdk_root, "aapt2")
     artifacts: dict[str, Artifact] = {}
     for package, expected in KNOWN_ARTIFACTS.items():
-        path = (stage / expected["filename"]).resolve()
-        if path.is_symlink() or not path.is_file():
-            raise RunnerError(f"fixed APK is unavailable or symlinked: {path}")
+        path_candidate = stage / expected["filename"]
+        if path_candidate.is_symlink() or not path_candidate.is_file():
+            raise RunnerError(
+                f"fixed APK is unavailable or symlinked: {path_candidate}"
+            )
+        path = path_candidate.resolve(strict=True)
         observed_hash = sha256_file(path)
         if observed_hash != expected["sha256"]:
             raise RunnerError(
