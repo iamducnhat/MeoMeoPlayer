@@ -40,7 +40,7 @@ static int HasIntactMarkerLocked(void) {
 }
 
 JNIEXPORT jlong JNICALL
-Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_initialize(
+Java_dev_meomeoplayer_rootprobecanary_TargetCanary_initialize(
         JNIEnv* env, jclass unused_class, jbyteArray marker) {
     jlong result = 0;
     size_t page_size;
@@ -88,7 +88,7 @@ Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_initialize(
 }
 
 JNIEXPORT jint JNICALL
-Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_length(
+Java_dev_meomeoplayer_rootprobecanary_TargetCanary_length(
         JNIEnv* unused_env, jclass unused_class) {
     (void)unused_env;
     (void)unused_class;
@@ -96,7 +96,7 @@ Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_length(
 }
 
 JNIEXPORT jboolean JNICALL
-Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_intact(
+Java_dev_meomeoplayer_rootprobecanary_TargetCanary_intact(
         JNIEnv* unused_env, jclass unused_class) {
     jboolean result;
     (void)unused_env;
@@ -108,7 +108,7 @@ Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_intact(
 }
 
 JNIEXPORT void JNICALL
-Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary_release(
+Java_dev_meomeoplayer_rootprobecanary_TargetCanary_release(
         JNIEnv* unused_env, jclass unused_class) {
     (void)unused_env;
     (void)unused_class;

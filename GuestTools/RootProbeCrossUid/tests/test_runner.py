@@ -13,6 +13,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "GuestTools/RootProbeCrossUid/run-qa.py"
+NATIVE_SOURCE = ROOT / "GuestTools/RootProbeCrossUid/src/native/cross_uid_canary.c"
 SPEC = importlib.util.spec_from_file_location("root_probe_cross_uid_qa", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -29,6 +30,14 @@ class RootProbeCrossUidRunnerTests(unittest.TestCase):
         self.assertRegex(MODULE.KNOWN_CERTIFICATE_SHA256, r"^[0-9a-f]{64}$")
         for artifact in MODULE.KNOWN_ARTIFACTS.values():
             self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_target_jni_symbols_match_target_canary_package(self) -> None:
+        source = NATIVE_SOURCE.read_text(encoding="utf-8")
+        for method in ("initialize", "length", "intact", "release"):
+            self.assertIn(
+                f"Java_dev_meomeoplayer_rootprobecanary_TargetCanary_{method}", source,
+            )
+        self.assertNotIn("Java_dev_meomeoplayer_rootprobecrossuid_target_TargetCanary", source)
 
     def test_verification_sdk_is_explicit_and_absolute(self) -> None:
         with self.assertRaises(MODULE.RunnerError):

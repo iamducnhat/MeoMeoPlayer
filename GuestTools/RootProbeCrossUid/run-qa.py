@@ -57,16 +57,16 @@ REQUESTER_PACKAGE = "dev.meomeoplayer.rootprobe.crossuid"
 REQUESTER_ACTIVITY = f"{REQUESTER_PACKAGE}/.MainActivity"
 TARGET_SERVICE = f"{TARGET_PACKAGE}/.CrossUidCanaryService"
 ROOT_RESULT_MARKER = "ROOT_CROSS_UID_RESULT "
-KNOWN_STAGE = Path("/tmp/MeoMeoRootProbeCrossUid-20261025-r2")
-KNOWN_CERTIFICATE_SHA256 = "fb7a44ceb71b3b74b8ab475e5ce094abce49c6a9aa3d25147f4adeffa661f1ac"
+KNOWN_STAGE = Path("/tmp/MeoMeoRootProbeCrossUid-20261025-r4")
+KNOWN_CERTIFICATE_SHA256 = "5e4e17510fad0d41d2a3681fa273e5b20057761ef6242e8366290cee91e34f82"
 KNOWN_ARTIFACTS: dict[str, dict[str, str]] = {
     TARGET_PACKAGE: {
         "filename": "MeoMeoRootProbeCrossUid-target.apk",
-        "sha256": "7f4d3935d5aa627d4bd512d48244697659138bfbba07dedaeee467f30411d9b5",
+        "sha256": "92b971cdce8251a662ae8d89970b980433bb520a13d99dfdc96bb7a793074c1e",
     },
     REQUESTER_PACKAGE: {
         "filename": "MeoMeoRootProbeCrossUid-requester.apk",
-        "sha256": "9d6dd3403d3d561642b2b9fd4d6873fcb430f1e26d3a272c2f952905392a8c0e",
+        "sha256": "c68fd294a955505871981f6a537f5c9a6b59407c7a89676f6d066f29ba85331b",
     },
 }
 MAX_WAIT_SECONDS = 120.0

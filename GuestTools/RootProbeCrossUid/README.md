@@ -108,7 +108,7 @@ replace an actual guest run.
 ## Bounded live acceptance runner
 
 The source tree also contains a session-fenced runner for the fixed QA build
-staged at `/tmp/MeoMeoRootProbeCrossUid-20261025-r2`. It checks the managed
+staged at `/tmp/MeoMeoRootProbeCrossUid-20261025-r4`. It checks the managed
 session and guest boot before every mutation, verifies the exact APK hashes and
 shared signer certificate, requires both package IDs to be absent before
 installation, and records the distinct installed UIDs. It accepts only the
