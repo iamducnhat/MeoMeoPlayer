@@ -19,10 +19,11 @@ second taskbar.
 - **Five-column HOME grid.** The home grid keeps five columns by default, as
   required by the product layout. After real window insets and padding are
   applied, a native TextView measures the localized Settings caption as a
-  stable reference shape. The bounded reference-cell policy keeps five
-  columns at normal metrics, moves the 400dp-wide density-640 workspace to
-  four columns at a large accessibility scale when the caption needs it, and
-  permits three columns on a narrower supported viewport. The 48dp target is
+  stable reference shape. The font-aware reference-cell policy keeps five
+  columns at normal metrics and permits four or three columns when density,
+  font scaling or a narrow viewport leaves insufficient usable width. The
+  user explicitly accepted this narrow-workspace exception. The actual
+  Home 0.9.23 400dp-wide/font-scale-2 captures use three columns. The 48dp target is
   never reduced; the longest installed application label is never used to
   reflow the whole grid. The grid scrolls when its measured rows exceed the
   space above Search and the dock.
@@ -30,9 +31,11 @@ second taskbar.
   counts; Android's nonlinear accessibility font scaling is allowed to grow a
   row and the grid scrolls rather than applying a hand-written `fontScale`
   multiplier. The accessibility focus ring remains visible. The reference
-  cell is capped at 80dp so a localized Settings caption cannot collapse the
-  normal layout; installed labels keep their native two-line rendering and
-  full content descriptions.
+  cell budget is derived from the available width, spacing, minimum target
+  and font-scaled reference geometry; Home 0.9.23 removed the fixed 80dp cap
+  that still truncated Settings in the earlier 400dp/font-scale-2 capture.
+  Installed labels retain their native rendering and full content descriptions.
+  Complete long captions are not guaranteed at 225dp width with 200% text.
 - **Home-only favorites dock.** Settings, Files, MeoMeo Root, Play Store, and
   at most one real user app are presented as icon-only favorites at the bottom
   of HOME. The dock is a dynamic-color surface and disappears while the app

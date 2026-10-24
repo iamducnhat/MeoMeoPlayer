@@ -2785,3 +2785,30 @@ returning Home. The three actual host captures and receipt are retained under
 `QA/host036-normal-v2-20261024/host053-root-search-20261025`. No grant/revoke
 button was activated during this search check, and no full accessibility or
 DPI/theme matrix is inferred from it.
+
+### High-density native surfaces and profile follow-up
+
+R12 completed with restoration after the inset-safe, half-viewport probe
+scroll repair. At 640 DPI/font scale 2, the native notification permission,
+media carousel, volume panel and Quickstep Recents were captured. The
+notification-row check still failed: NotificationShade was focused, visible
+and ready, and the owned probe icon appeared in the shelf, but no row with
+its title/body was rendered. This is a shelf-only/collapsed representation,
+not a wholly blank shade or a missing notification record. The next AOSP
+image must be checked for this production layout defect; shelf icons are
+not accepted as substitute notification rows.
+
+Host054 showed that the app-scope fallback guard removed Pinch hints from
+Home, but matching-app activation failed: the target was topResumedActivity
+and three physical Q presses produced no touch receipt. Actual events used
+wm_set_resumed_activity, which the old classifier ignored. Commit 63123a9
+adds that canonical Android 16 event while preserving malformed-event and
+epoch/generation fences. Host055 packaged app-switching acceptance is pending.
+The owned TouchReceiptProbe remains installed in the isolated QA store for
+that bounded regression and must be hash/UID-checked before cleanup.
+
+The first 10be6f8 AOSP finalizer attempt exited before compilation because
+its migration validator rejected the historical predecessor patch filename,
+although its SHA matched. Commit 030d27a accepts that one exact historical
+path with the unchanged revision/source/hash checks. The failed job and old
+receipt remain preserved; a new immutable retry is authorized.
