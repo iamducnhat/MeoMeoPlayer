@@ -2402,9 +2402,10 @@ and `host045-e5-running-wide.jpeg`; the corresponding metrics are under
 not a long stability run or a 240 FPS result.
 
 Rotation, live resize, and failure-state checks remain pending, including
-runtime acceptance of the orientation size memory repair. The Home0919 full
-AOSP export run `adcdda1b-4c14-4765-8d7e-56dbb39c7871` is still active and has
-not been verified.
+runtime acceptance of the orientation size memory repair. At the time of this
+startup snapshot, the Home0919 full AOSP export run
+`adcdda1b-4c14-4765-8d7e-56dbb39c7871` was still active and had not been
+verified.
 
 ### 25 October: Host045 recovery and process-role addendum
 
@@ -2441,3 +2442,45 @@ native Run action: an observer sampled 151 states as Home → Google Settings
 replay receipt is `B36/Metrics-host045/recorded-replay-receipt.json`, SHA-256
 `ca51ae70ec913ee30f557552b68eb4fee50572e824f81fd07d4619b749932ec3`.
 There is still no per-event MotionEvent proof.
+
+### 25 October: Host045 four-rotation input and Host046 hint build
+
+The native physical-T campaign on Host045 reached the same normalized target
+`(0.69, 0.17)` at rotations 0, 1, 2 and 3. The window was focused for every
+case, and every receipt contained a balanced down/up pair at the same point.
+The raw coordinates were rotation 0 `(1102.9297, 152.98438)`, rotation 1
+`(619.959, 272.99805)`, rotation 2 `(1104.0039, 154.00098)`, and rotation 3
+`(621.00195, 271.97266)`. The guest display sizes were `1600 × 900` for
+rotations 0 and 2, and `900 × 1600` for rotations 1 and 3. The probe was
+removed and the native Home and rotation baseline were restored. The receipt
+is
+`QA/rotation-input-QA-20261024/native-host045/runs/host045-native-r4-20261025/parent-four-rotation-observations.json`,
+SHA-256
+`9291f80dd2ba1936c63e1c1bcbfbad5b6534e900a93c6fa3dd82e1e206590698`.
+
+This supports the orientation width round trip. It does not establish
+continuous live-resize smoothness, full-screen transitions, screen changes, or
+an atomic pixel-rotation transaction. The full runbook gate remains false:
+the in-memory transform, watcher and request-boundary state are not exposed;
+the campaign exceeded its 180-second plan; the first portrait revalidation
+hit a fixed-name receipt write refusal after its fence check and a later
+helper completed the revalidation; and no atomic pixel-rotation claim was
+made. The capture windows were `3024 × 1880` for rotations 0, 2 and the
+restored state, `958 × 1880` for rotation 1, and `958 × 1882` for rotation 3.
+
+The source fix `802b203` for portrait control-hint geometry was therefore
+still pending at the time of this Host045 campaign. Host046 then built cleanly
+from `219eaeb`; its executable SHA-256 is
+`7c89022c7f78d29871da786376f59199fb01f5d42f9a7c08c9218262d54e2719`, and its
+release receipt is
+`E/qa/host046-live-hints-build-receipt.json`, SHA-256
+`becbd1a186a55c899259cd8b4769bdef5fd4487ae40f5f2b3431d0c7d296447c`.
+Host046 has not been installed or promoted yet, so the hint alignment fix
+still needs actual Host046 screenshots.
+
+The Home0919 full AOSP export subsequently completed with all recorded hash
+checks passing. The system image SHA-256 is
+`6efa6ff6c5562b5888af2cd116b355c70949289b3092b7d97aa99d7b3878f11a`;
+the export receipt is identified in the handoff by SHA prefix `0b392a86` and
+suffix `6583`. Azure was deallocated and its temporary schedule rule deleted;
+the build cache was retained.
