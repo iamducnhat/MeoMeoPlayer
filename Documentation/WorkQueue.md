@@ -1991,13 +1991,16 @@ unqualified accessibility pass. The report is
 `357ef5964240fcec5bedff5196b98a1efff6177982e3bfb8735ca99ce5fdd11f`.
 
 After the user exposed Host036, native Metal metrics recorded 153 nonzero
-presentation timestamps and 87 unique contents, with zero recorded GPU errors,
+presentation timestamps and 87 distinct frame sequences according to the
+Metal telemetry, with zero recorded GPU errors,
 CPU pixel copies or display upload bytes. Window visibility changed during the
 observation, so these counts do not establish sustained FPS or resize
 smoothness. An actual Mac capture subsequently showed the Android app drawer
 and native host chrome, rather than a black canvas. The capture is retained as
 `host-captures/parent-before-orientation-integration.jpeg` in the external QA
 store. It is a baseline of Host036, not acceptance of the in-progress host.
+The unique-content counter compares frame sequence numbers; it does not hash
+pixels or establish that each counted frame contains a different image.
 
 The first real Swift `GuestDisplayWatcherSession` run at commit `9d3921f`
 failed its initial-state deadline while ADB was UID 0. UID 2000 was not
@@ -2112,3 +2115,44 @@ The target compiles and the 29-file macOS policy check passes; actual
 Pause/Resume, failure recovery and keyboard/menu captures remain pending.
 Console timeout semantics remain a separate limit: a returned command error
 is not independent proof of whether the VM processed that command.
+
+### Home0918 full image exported and composed; Host038 ready for live QA
+
+The full AOSP run `4772cd61-3760-4b77-94a1-c952b8d00e7e` produced 33 selected
+files. Their remote hashes were checked again before and after the resumed
+transfer, and every local file matched before atomic publication. The prior
+uncompressed userdata transfer was interrupted with its partial and logs
+preserved; only that mismatched file resumed using compressed block delta.
+32 already verified files, including the system image, were not rewritten.
+The final export receipt SHA-256 is
+`130e2dc1b0f54c1fde6bcc782c209048df0a98f57ef8cc41eab36e98b6e18b3d`.
+Azure cleanup confirmed only the owned temporary SSH rule removed and the
+build VM deallocated; disks, source/cache and SonataHost were retained.
+
+The guest package and GPU0041 composition both used required `clonefile(2)`
+mode with no fallback. A private normalization view placed the unchanged
+data-tree input bytes under the ABI root expected by the canonical emulator
+input inventory; the published export remained unchanged. All 309 composed
+manifest entries were independently hashed with no missing or changed file.
+The composed manifest SHA-256 is
+`dc51ce0df69093d2c103049b4cb806bd1986063a1af345763452b1f3066d037a`.
+This candidate has not been installed or accepted by a new native lifecycle
+proof. Home/Root versions and pre-baked Google services metadata do not prove
+boot, Store account/download or Play Integrity behavior on this new image.
+
+Host038 is the signed development build of `b5f142d`, using SDK/minimum macOS
+27.0. Its helper receipt and accepted lifecycle helper dex payload match.
+The source was pushed to the private repository after the source audit; the
+audit found no blocked artifacts or high-confidence secret match. Actual
+window checks remain separate from that static result.
+
+A supposed stale-display failure was adjudicated before restarting Host036:
+the screenshot tool read the backing store of an occluded window. Metal had
+received 146415 frames but intentionally skipped 146167 draws for visibility.
+Native AXRaise immediately presented the current Home. Later metrics recorded
+5801 nonzero presentation timestamps and zero GPU errors/CPU pixel copies.
+No renderer change is justified by this observation. The normal, stopped
+empty, and Controls Editor keyboard-selection states were captured before
+the host replacement. Tab/menu-focus attempts that left focus on the window
+are not counted as successful keyboard traversal. The owned QA VM then
+stopped normally with its session-scoped command, and the child quit.
