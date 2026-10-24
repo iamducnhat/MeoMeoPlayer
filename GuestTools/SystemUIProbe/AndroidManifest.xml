@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.meomeoplayer.systemuiprobe">
+    package="dev.meomeoplayer.systemuiprobe"
+    android:versionCode="2026102501"
+    android:versionName="0.2.0">
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

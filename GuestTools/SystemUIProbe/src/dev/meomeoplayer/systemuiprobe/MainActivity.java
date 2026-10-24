@@ -16,6 +16,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -90,7 +91,11 @@ public final class MainActivity extends Activity {
     private View buildContent() {
         final ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
+        // Keep the native scroll viewport clipped to its system-window
+        // padding.  Leaving this false lets a large-font scroll settle with
+        // an action button underneath the status bar, where UiAutomator can
+        // report a clickable node that is not actually tappable.
+        scroll.setClipToPadding(true);
         scroll.setBackgroundColor(backgroundColor());
 
         final LinearLayout root = new LinearLayout(this);
@@ -98,9 +103,20 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(20), dp(16), dp(20), dp(24));
         scroll.addView(root);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            int top = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            int bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            root.setPadding(dp(20), top + dp(16), dp(20), bottom + dp(24));
+            int systemTypes = WindowInsets.Type.statusBars()
+                    | WindowInsets.Type.navigationBars()
+                    | WindowInsets.Type.displayCutout();
+            Insets system = insets.getInsets(systemTypes);
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            // Padding belongs to the ScrollView viewport, not the scrolling
+            // child.  With clipToPadding=true the child can scroll normally
+            // while its controls remain outside status-bar, cutout, nav-bar,
+            // and IME occlusion regions.
+            int left = Math.max(system.left, 0);
+            int top = Math.max(system.top, 0);
+            int right = Math.max(system.right, 0);
+            int bottom = Math.max(system.bottom, ime.bottom);
+            scroll.setPadding(left, top, right, bottom);
             return insets;
         });
 

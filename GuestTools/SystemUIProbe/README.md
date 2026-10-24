@@ -15,6 +15,12 @@ The build needs Android SDK 36, build-tools 36.1.0, `javac`, `d8`, `aapt2`,
 `zipalign`, `apksigner`, and `keytool`. It never installs the APK or starts a
 guest.
 
+The probe keeps its native `ScrollView` content inside the current system
+window insets. Status-bar, display-cutout, navigation-bar, and IME insets are
+applied to the viewport and the viewport clips to that padding, so large font
+scales can scroll to a control without placing its hit target underneath a
+system surface. The layout does not cap the user's density or font scale.
+
 Camera and notification permissions are requested only after an explicit tap.
 The media control creates a real `MediaSession` and media-style notification
 after notification permission is granted.
