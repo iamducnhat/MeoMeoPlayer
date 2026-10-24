@@ -87,6 +87,7 @@ SOURCE_DELTA_MAP = {
     "device/meomeo/meomeo_arm64/MeoMeoHome/AndroidManifest.xml": "GuestTools/MeoMeoHome/AndroidManifest.xml",
     "device/meomeo/meomeo_arm64/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java": "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java",
 }
+SOURCE_ARCHIVE_ROOT = "home0920"
 
 
 class FinalizationError(RuntimeError):
@@ -163,6 +164,17 @@ def normalized_archive_name(name: str) -> str:
     return normalized
 
 
+def normalized_delta_member_name(name: str) -> str:
+    """Normalize the recorded tar layout without accepting arbitrary prefixes."""
+    normalized = normalized_archive_name(name)
+    prefix = f"{SOURCE_ARCHIVE_ROOT}/"
+    if normalized == SOURCE_ARCHIVE_ROOT:
+        return ""
+    if normalized.startswith(prefix):
+        return normalized[len(prefix):]
+    return normalized
+
+
 def load_source_delta(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     delta = load_json(path, "source delta")
     if delta.get("schema") != SOURCE_DELTA_SCHEMA:
@@ -199,7 +211,7 @@ def extract_delta_archive(archive: Path, destination: Path) -> dict[str, Path]:
         members = stream.getmembers()
         regular_members = []
         for member in members:
-            name = normalized_archive_name(member.name)
+            name = normalized_delta_member_name(member.name)
             if member.issym() or member.islnk() or member.isdev() or member.isfifo():
                 fail(f"source archive contains an unsupported member: {member.name!r}")
             if member.isdir():

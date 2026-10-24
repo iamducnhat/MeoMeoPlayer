@@ -42,8 +42,8 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             first.write_text("manifest-after\n", encoding="utf-8")
             second.write_text("main-after\n", encoding="utf-8")
             with tarfile.open(archive, "w") as stream:
-                stream.add(first, arcname=first.relative_to(root).as_posix())
-                stream.add(second, arcname=second.relative_to(root).as_posix())
+                stream.add(first, arcname=f"home0920/{first.relative_to(root).as_posix()}")
+                stream.add(second, arcname=f"home0920/{second.relative_to(root).as_posix()}")
             destination = root / "extracted"
             extracted = MODULE.extract_delta_archive(archive, destination)
             self.assertEqual(set(extracted), set(MODULE.SOURCE_DELTA_MAP.values()))
