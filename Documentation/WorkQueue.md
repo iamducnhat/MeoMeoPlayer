@@ -2481,6 +2481,42 @@ still needs actual Host046 screenshots.
 The Home0919 full AOSP export subsequently completed with all recorded hash
 checks passing. The system image SHA-256 is
 `6efa6ff6c5562b5888af2cd116b355c70949289b3092b7d97aa99d7b3878f11a`;
-the export receipt is identified in the handoff by SHA prefix `0b392a86` and
-suffix `6583`. Azure was deallocated and its temporary schedule rule deleted;
+the selected-export receipt SHA-256 is
+`0b392a86479a2caae15faad9e76ebe5fcf4b097289c4b6844a1818fc1dee6583`.
+Azure was deallocated and its temporary schedule rule deleted;
 the build cache was retained.
+
+### 25 October: Host046 bounded live-hint QA and Home0919 candidate
+
+Host046 was exercised in a bounded live QA run from source revision
+`219eaeb`. The portrait r1 hint marker visually followed normalized `(0.69,
+0.17)` on the actual `900 × 1600` guest canvas. Empty-editor, selected QA Tap,
+and Tab placement-focus captures were recorded. Portrait r3 and landscape r2
+and restored r0 retained the saved mapping, and the rotation policy restored
+exactly. Native Pause disabled guest navigation; Resume returned fresh running
+frames. Native Stop was requested after restoration and engine PID `51435` was
+absent. The receipt is
+`QA/host036-normal-v2-20261024/Metrics-host046/native-hints-observations.json`,
+SHA-256
+`37c7bf601024a724d4db0778471c033e43defab99dc3f013b1559a8130b4f468`.
+
+This accepts the bounded hint, keyboard-focus and orientation-round-trip
+observations for that Host046 session. It does not accept continuous resize,
+fullscreen, physical presentation FPS or full accessibility. The initial
+Command-Shift-A tool attempt did not open the editor; the toolbar-overflow
+Controls Editor path did. No Host046 touch MotionEvent rerun was performed;
+the four-rotation physical-key receipt belongs to Host045. The three-case
+matrix remains incomplete, the diagnostics preserve the explicit-touchscreen
+search versus implicit-focus distinction, and the focused source tests at
+`6bc838b37` were not rerun live. The guest base was still full Home0918 with
+the platform Home0919 APK update, so this is not a claim about the full
+Home0919 image.
+
+The Home0919/GPU0041 candidate composition passed its 309-entry packaging and
+required-clone checks and remains uninstalled and unpromoted. Its candidate
+receipt is
+`QA/host045-home0919-gpu0041-composition-qa-20261025.json`; the receipt
+explicitly records `native900_run=NOT_RUN`, no runtime launch, and Play
+Store/Play Integrity as not validated. The strict Host046 900-second run was
+prepared and released for launch after this composition check; no result is
+claimed yet.
