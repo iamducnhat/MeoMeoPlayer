@@ -114,6 +114,75 @@ not modified or launched. The command does not enable a software-rendering
 fallback. This is an incremental compile/link proof, not a full release build
 or runtime/long-soak GPU result; those remain separate gates.
 
+`new0042-iosurface-request-current.patch` is a separate, candidate-only
+request-current extension. Its exact file inventory, preimage/postimage hashes,
+and limits are recorded in the adjacent
+`new0042-iosurface-request-current.provenance.json`. The normal engine build
+does not apply it. To inspect an external gfxstream checkout without changing
+it, run:
+
+```sh
+python3 Scripts/apply-gpu0042-request-current.py \
+  --source-root /absolute/path/to/AndroidEngine/source
+```
+
+The helper accepts only the pinned gfxstream commit and the recorded regular
+file inventory. It runs in read-only mode by default. Applying the patch
+requires the explicit `--apply` flag and an exact preimage; an already applied
+postimage is checked with Git's reverse patch check. It does not create a
+candidate build, copy an engine, install an image, or start a VM.
+
+The v3 transport keeps the existing normal request path intact while allowing
+one current-frame request to proceed when one normal request is blocked in a
+Mach receive. Current requests serialize with one another, and normal
+requests receive one bounded 125 ms retry lease when current demand is
+continuous. Once a normal request has been rejected, subsequent current
+requests yield while that lease is active, so the retry cannot be consumed by
+the current stream. The lease uses the caller's monotonic `steady_clock` tick,
+is owned by the authenticated session/euid/PID/pidversion tuple, and is
+released when that owner is admitted, explicitly cleaned up, or observed dead.
+Repeated normal failures never extend an active or expired lease; after 125 ms
+a paused or canceled normal client cannot block current repaint indefinitely.
+In the capture worker, an authenticated current request may preempt a normal
+demand that is still pending and reply `NO_FRAME` to that superseded normal identity;
+an already leased or in-flight render operation is not canceled. A current
+request can preempt at most one normal reservation. The current request then
+reposts the existing renderer `ColorBuffer` through the native IOSurface path.
+It does not take a screenshot, read pixels through the CPU, or switch to
+software rendering. Capability negotiation and unknown extension
+opcodes fail in a bounded way, and ABANDON retains the exact session/request
+identity until the producer accepts cleanup. The capture worker submits the
+repost as fire-and-forget work: the non-threaded path has a dedicated one-slot
+current queue, while the threaded path uses a bounded try-send with no
+result-channel wait. A full or stopped queue completes that exact reservation
+with `NO_FRAME`; it does not hold the capture worker while waiting for
+RenderWindow. The service is registered only after the lifetime-gated
+dispatcher is attached, preventing a startup capability response with zero
+features from being cached as permanent unsupported state. ACK and ABANDON
+also match the reserved euid, PID, pidversion, and complete Mach audit token,
+not only the numeric request pair; dead-peer revalidation repeats that full
+peer comparison before reclaiming a slot. Shutdown uses a finite EGL fence
+wait. A fence that remains unsignaled is transferred with the complete slot
+ring, IOSurface pbuffers, worker EGL context/surface, and borrowed display
+handle to an explicit process-lifetime quarantine owner; it is never
+recycled speculatively. Teardown marks the service closed and removes its
+bootstrap publication before stopping the worker, then destroys the receive
+right only after bounded worker cleanup and clears the RenderWindow
+dispatcher last. A stale capability probe therefore gets
+`SERVICE_UNAVAILABLE`, rather than a cached zero-feature response.
+
+This candidate contract covers the host GLES path only. A post-boundary
+IOSurface receipt is evidence that the host received a fresh native surface;
+it does not establish atomic SurfaceFlinger/WMS orientation transaction
+coherence, Vulkan support, a frame-rate target, or runtime stability. The
+patch has source and focused transport/translation-unit checks only; full
+engine, VM, ADB, and long-soak validation remain unrun.
+
+`NO_FRAME` and a bounded `TIMEOUT` are producer/request outcomes and are kept
+distinct from extension `UNSUPPORTED`. A timeout does not prove that the peer
+lacks the extension, and the client does not convert it into an unsupported
+capability result.
+
 The invalidation logic has a bounded fixture test that does not fetch source,
 modify the Android Engine checkout, or build the emulator:
 

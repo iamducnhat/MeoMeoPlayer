@@ -1690,6 +1690,12 @@ public final class DisplayBridge: ObservableObject {
     private var surfaceTransport: IOSurfaceDisplayTransport?
     private var surfaceWorker: DispatchWorkItem?
     private var surfaceWorkerCancellation: IOSurfaceWorkerCancellation?
+    /// At most one authenticated current-frame demand may be in flight. A
+    /// newer orientation/reconnect event marks a retry instead of issuing a
+    /// second Mach request concurrently; the completion then coalesces that
+    /// retry against the newest host request epoch.
+    private var currentFrameRequestInFlight = false
+    private var currentFrameRequestNeedsRetry = false
     private var surfaceServiceName: String?
     private var surfaceServerPID: Int32?
     private var sessionID: String?
@@ -2621,6 +2627,9 @@ public final class DisplayBridge: ObservableObject {
         orientationNeedsFreshRawFrame = true
         guestDisplayOrientationError = nil
         reconcileGuestDisplayPresentation()
+        if let sessionID {
+            requestCurrentNativeFrameIfNeeded(runID: generation, sessionID: sessionID)
+        }
         return true
     }
 
@@ -2643,6 +2652,9 @@ public final class DisplayBridge: ObservableObject {
             error: nil,
             logicalSize: previousRawFrameSize
         )
+        if let sessionID {
+            requestCurrentNativeFrameIfNeeded(runID: generation, sessionID: sessionID)
+        }
     }
 
     private func rejectGuestDisplayOrientation(_ message: String) {
@@ -3192,6 +3204,11 @@ public final class DisplayBridge: ObservableObject {
                 }
                 self.surfaceTransport = transport
                 self.updateSurfaceCompatibilityDemand(enabled: self.frameStore.hasFullRateImageDemand)
+                // A freshly connected producer may be completely static and
+                // therefore never publish a dirty frame on its own. Issue one
+                // authenticated, bounded native repost so reconnect does not
+                // wait for a guest UI change before the first IOSurface lease.
+                self.requestCurrentNativeFrameIfNeeded(runID: runID, sessionID: sessionID)
             }
             while !cancellation.isCancelled {
                 do {
@@ -3272,6 +3289,93 @@ public final class DisplayBridge: ObservableObject {
         surfaceWorkerCancellation = cancellation
         surfaceWorker = workItem
         DispatchQueue.global(qos: .userInteractive).async(execute: workItem)
+    }
+
+    /// Ask the producer to repost its latest GPU-backed frame once. This is a
+    /// host-local demand boundary: it does not claim that the watcher event
+    /// and the compositor transaction are atomic. The transport extension is
+    /// explicitly negotiated and returns a bounded unsupported/timeout result
+    /// on older engines, so the ordinary request loop remains authoritative.
+    ///
+    /// Only one demand is in flight. If an orientation/reconnect boundary
+    /// advances while that demand is waiting, the newest boundary coalesces a
+    /// single retry after the old request has either returned or been fenced.
+    private func requestCurrentNativeFrameIfNeeded(runID: UInt64, sessionID: String) {
+        guard let transport = surfaceTransport,
+              process?.isRunning == true,
+              status != "stopped",
+              status != "stopping" else { return }
+        if currentFrameRequestInFlight {
+            currentFrameRequestNeedsRetry = true
+            return
+        }
+
+        currentFrameRequestInFlight = true
+        currentFrameRequestNeedsRetry = false
+        let coalescer = surfaceFrameCoalescer
+        let boundary = surfaceRequestBoundary
+        let ticket = boundary.beginRequest()
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            var frame: IOSurfaceDisplayFrame?
+            do {
+                frame = try transport.requestCurrent(timeoutMilliseconds: 250)
+            } catch {
+                // Unsupported peers, a bounded timeout, and a disconnect are
+                // all ordinary compatibility outcomes for this optional
+                // one-shot path. The normal request loop reports fatal
+                // transport failures through its existing lifecycle state.
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    frame?.complete()
+                    return
+                }
+                let retry = self.currentFrameRequestNeedsRetry
+                self.currentFrameRequestNeedsRetry = false
+                self.currentFrameRequestInFlight = false
+
+                let isCurrentRun = self.generation == runID
+                    && self.sessionID == sessionID
+                    && self.surfaceTransport === transport
+                    && self.process?.isRunning == true
+                if !isCurrentRun {
+                    frame?.complete()
+                    if retry, let currentSessionID = self.sessionID {
+                        self.requestCurrentNativeFrameIfNeeded(
+                            runID: self.generation,
+                            sessionID: currentSessionID
+                        )
+                    }
+                    return
+                }
+
+                if let frame {
+                    guard boundary.isCurrent(ticket, coalescer: coalescer) else {
+                        frame.complete()
+                        if retry {
+                            self.requestCurrentNativeFrameIfNeeded(
+                                runID: self.generation,
+                                sessionID: sessionID
+                            )
+                        }
+                        return
+                    }
+                    if boundary.offer(frame, ticket: ticket, coalescer: coalescer) {
+                        Task { @MainActor [weak self, coalescer] in
+                            self?.drainSurfaceFrames(
+                                coalescer: coalescer,
+                                runID: runID,
+                                sessionID: sessionID
+                            )
+                        }
+                    }
+                }
+                if retry {
+                    self.requestCurrentNativeFrameIfNeeded(runID: runID, sessionID: sessionID)
+                }
+            }
+        }
     }
 
     private func drainSurfaceFrames(

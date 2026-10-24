@@ -20,6 +20,9 @@
 
 #define MM_SURFACE_MSG_REQUEST ((mach_msg_id_t)0x4d4d5351) /* MMSQ */
 #define MM_SURFACE_MSG_REPLY ((mach_msg_id_t)0x4d4d5352)   /* MMSR */
+#define MM_SURFACE_MSG_REQUEST_CURRENT ((mach_msg_id_t)0x4d4d5353) /* MMSS */
+#define MM_SURFACE_MSG_CAPABILITY ((mach_msg_id_t)0x4d4d5343) /* MMSC */
+#define MM_SURFACE_MSG_CAPABILITY_REPLY ((mach_msg_id_t)0x4d4d5344) /* MMCD */
 #define MM_SURFACE_MSG_ACK ((mach_msg_id_t)0x4d4d5341)     /* M M S A */
 #define MM_SURFACE_MSG_ABANDON ((mach_msg_id_t)0x4d4d5342) /* M M S B */
 
@@ -32,6 +35,26 @@ typedef struct mm_surface_request_message {
     uint64_t session_nonce;
     uint64_t request_id;
 } mm_surface_request_message_t;
+
+typedef struct mm_surface_capability_message {
+    mach_msg_header_t header;
+    uint32_t protocol_version;
+    uint32_t message_type;
+    uint64_t session_nonce;
+    uint64_t request_id;
+    uint64_t requested_features;
+} mm_surface_capability_message_t;
+
+typedef struct mm_surface_capability_reply_message {
+    mach_msg_header_t header;
+    uint32_t protocol_version;
+    uint32_t message_type;
+    int32_t status;
+    uint32_t reserved;
+    uint64_t session_nonce;
+    uint64_t request_id;
+    uint64_t supported_features;
+} mm_surface_capability_reply_message_t;
 
 typedef struct mm_surface_ack_message {
     mach_msg_header_t header;
@@ -76,7 +99,7 @@ struct mm_surface_server {
     uid_t expected_client_euid;
     pid_t expected_client_pid;
     uint32_t expected_client_pidversion;
-    bool registered;
+    atomic_bool registered;
     bool has_send_right;
     char service_name[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME];
 };
@@ -99,12 +122,24 @@ struct mm_surface_client {
     /* The request lock protects the bounded abandon ledger and serializes
        request calls without putting ACK on the request's receive timeout. */
     pthread_mutex_t request_lock;
+    /* Current-frame requests have bounded priority over normal demand.  The
+       gate is separate from request_lock so a current caller can run while a
+       normal caller is blocked in its Mach receive; later normal callers wait
+       until both have completed. */
+    pthread_mutex_t request_gate_lock;
+    pthread_cond_t request_gate_condition;
+    size_t current_request_waiters;
+    bool current_request_active;
+    bool normal_request_active;
     /* Lifetime synchronization keeps destroy from reclaiming the client
        while a bounded Mach operation is still using its immutable ports. */
     pthread_mutex_t lifetime_lock;
     pthread_cond_t lifetime_condition;
     size_t active_operations;
     bool destroying;
+    /* Protected by request_lock; only a valid v3 reply sets known=true. */
+    bool capabilities_known;
+    uint64_t capabilities;
 };
 
 static void mm_client_destroy_sync_primitives(mm_surface_client_t *client) {
@@ -112,8 +147,62 @@ static void mm_client_destroy_sync_primitives(mm_surface_client_t *client) {
         return;
     }
     (void)pthread_mutex_destroy(&client->request_lock);
+    (void)pthread_cond_destroy(&client->request_gate_condition);
+    (void)pthread_mutex_destroy(&client->request_gate_lock);
     (void)pthread_cond_destroy(&client->lifetime_condition);
     (void)pthread_mutex_destroy(&client->lifetime_lock);
+}
+
+static mm_surface_result_t mm_client_request_gate_enter(
+    mm_surface_client_t *client,
+    bool current) {
+    if (client == NULL || pthread_mutex_lock(&client->request_gate_lock) != 0) {
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
+
+    if (current) {
+        client->current_request_waiters += 1u;
+        while (client->current_request_active) {
+            if (pthread_cond_wait(
+                    &client->request_gate_condition,
+                    &client->request_gate_lock) != 0) {
+                client->current_request_waiters -= 1u;
+                (void)pthread_mutex_unlock(&client->request_gate_lock);
+                return MM_SURFACE_RESULT_INTERNAL_ERROR;
+            }
+        }
+        client->current_request_waiters -= 1u;
+        client->current_request_active = true;
+        (void)pthread_mutex_unlock(&client->request_gate_lock);
+        return MM_SURFACE_RESULT_OK;
+    }
+
+    while (client->normal_request_active || client->current_request_active ||
+           client->current_request_waiters != 0) {
+        if (pthread_cond_wait(
+                &client->request_gate_condition,
+                &client->request_gate_lock) != 0) {
+            (void)pthread_mutex_unlock(&client->request_gate_lock);
+            return MM_SURFACE_RESULT_INTERNAL_ERROR;
+        }
+    }
+    client->normal_request_active = true;
+    (void)pthread_mutex_unlock(&client->request_gate_lock);
+    return MM_SURFACE_RESULT_OK;
+}
+
+static void mm_client_request_gate_leave(mm_surface_client_t *client, bool current) {
+    if (client == NULL || pthread_mutex_lock(&client->request_gate_lock) != 0) {
+        return;
+    }
+    if (current) {
+        client->current_request_active = false;
+        (void)pthread_cond_broadcast(&client->request_gate_condition);
+    } else {
+        client->normal_request_active = false;
+        (void)pthread_cond_broadcast(&client->request_gate_condition);
+    }
+    (void)pthread_mutex_unlock(&client->request_gate_lock);
 }
 
 static mm_surface_result_t mm_client_operation_begin(mm_surface_client_t *client) {
@@ -387,6 +476,7 @@ mm_surface_result_t mm_surface_server_create(
     if (server == NULL) {
         return MM_SURFACE_RESULT_INTERNAL_ERROR;
     }
+    atomic_init(&server->registered, false);
     if (!mm_service_name_copy(config->service_name, server->service_name)) {
         free(server);
         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
@@ -428,9 +518,25 @@ mm_surface_result_t mm_surface_server_create(
                    : MM_SURFACE_RESULT_INTERNAL_ERROR;
     }
 
-    server->registered = true;
+    atomic_store_explicit(&server->registered, true, memory_order_release);
     *out_server = server;
     return MM_SURFACE_RESULT_OK;
+}
+
+void mm_surface_server_unpublish(mm_surface_server_t *server) {
+    if (server == NULL ||
+        !atomic_exchange_explicit(&server->registered, false, memory_order_acq_rel)) {
+        return;
+    }
+
+    name_t bootstrap_name = {0};
+    memcpy(bootstrap_name, server->service_name, strlen(server->service_name) + 1u);
+    /*
+     * Keep receive_port intact: the worker may still be draining a bounded
+     * receive operation. New bootstrap lookups fail, while an old client
+     * holding the send right gets a service-unavailable capability result.
+     */
+    (void)mm_bootstrap_register(server->bootstrap_port, bootstrap_name, MACH_PORT_NULL);
 }
 
 void mm_surface_server_destroy(mm_surface_server_t *server) {
@@ -438,11 +544,7 @@ void mm_surface_server_destroy(mm_surface_server_t *server) {
         return;
     }
 
-    if (server->registered) {
-        name_t bootstrap_name = {0};
-        memcpy(bootstrap_name, server->service_name, strlen(server->service_name) + 1u);
-        (void)mm_bootstrap_register(server->bootstrap_port, bootstrap_name, MACH_PORT_NULL);
-    }
+    mm_surface_server_unpublish(server);
 
     if (server->receive_port != MACH_PORT_NULL) {
         mm_destroy_receive_port(server->receive_port, server->has_send_right ? 1 : 0);
@@ -509,7 +611,9 @@ mm_surface_result_t mm_surface_server_receive(
         return MM_SURFACE_RESULT_NOT_AUTHORIZED;
     }
 
-    if (header->msgh_id == MM_SURFACE_MSG_REQUEST) {
+    if (header->msgh_id == MM_SURFACE_MSG_REQUEST ||
+        header->msgh_id == MM_SURFACE_MSG_REQUEST_CURRENT) {
+        const bool isCurrent = header->msgh_id == MM_SURFACE_MSG_REQUEST_CURRENT;
         if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
             header->msgh_size != sizeof(mm_surface_request_message_t) ||
             MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND_ONCE ||
@@ -520,20 +624,57 @@ mm_surface_result_t mm_surface_server_receive(
 
         const mm_surface_request_message_t *message =
             (const mm_surface_request_message_t *)storage.bytes;
-        if (message->protocol_version != MM_SURFACE_TRANSPORT_PROTOCOL_VERSION ||
-            message->message_type != MM_SURFACE_MSG_REQUEST ||
+        const uint32_t expectedVersion =
+            isCurrent ? MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION
+                      : MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
+        const uint32_t expectedType =
+            (uint32_t)(isCurrent ? MM_SURFACE_MSG_REQUEST_CURRENT : MM_SURFACE_MSG_REQUEST);
+        if (message->protocol_version != expectedVersion ||
+            message->message_type != expectedType ||
             message->session_nonce == 0 || message->request_id == 0) {
             mm_destroy_received_message(&storage, true);
             return MM_SURFACE_RESULT_PROTOCOL_ERROR;
         }
 
-        out_event->kind = MM_SURFACE_SERVER_EVENT_REQUEST;
+        out_event->kind = isCurrent ? MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT
+                                     : MM_SURFACE_SERVER_EVENT_REQUEST;
         out_event->peer.euid = peer_euid;
         out_event->peer.pid = peer_pid;
         out_event->peer.pidversion = peer_pidversion;
         out_event->peer.audit_token = peer_audit_token;
         out_event->session_nonce = message->session_nonce;
         out_event->request_id = message->request_id;
+        out_event->reply_port = header->msgh_remote_port;
+        return MM_SURFACE_RESULT_OK;
+    }
+
+    if (header->msgh_id == MM_SURFACE_MSG_CAPABILITY) {
+        if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
+            header->msgh_size != sizeof(mm_surface_capability_message_t) ||
+            MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND_ONCE ||
+            header->msgh_remote_port == MACH_PORT_NULL) {
+            mm_destroy_received_message(&storage, true);
+            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+        }
+
+        const mm_surface_capability_message_t *message =
+            (const mm_surface_capability_message_t *)storage.bytes;
+        if (message->protocol_version != MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION ||
+            message->message_type != MM_SURFACE_MSG_CAPABILITY ||
+            message->session_nonce == 0 || message->request_id == 0 ||
+            message->requested_features == 0) {
+            mm_destroy_received_message(&storage, true);
+            return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+        }
+
+        out_event->kind = MM_SURFACE_SERVER_EVENT_CAPABILITY;
+        out_event->peer.euid = peer_euid;
+        out_event->peer.pid = peer_pid;
+        out_event->peer.pidversion = peer_pidversion;
+        out_event->peer.audit_token = peer_audit_token;
+        out_event->session_nonce = message->session_nonce;
+        out_event->request_id = message->request_id;
+        out_event->requested_features = message->requested_features;
         out_event->reply_port = header->msgh_remote_port;
         return MM_SURFACE_RESULT_OK;
     }
@@ -607,8 +748,17 @@ mm_surface_result_t mm_surface_server_reply(
     mm_surface_result_t status,
     mach_port_t surface_send_right,
     const mm_surface_metadata_t *metadata) {
-    if (server == NULL || event == NULL || event->kind != MM_SURFACE_SERVER_EVENT_REQUEST ||
+    if (server == NULL || event == NULL ||
+        (event->kind != MM_SURFACE_SERVER_EVENT_REQUEST &&
+         event->kind != MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT) ||
         event->reply_port == MACH_PORT_NULL) {
+        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+    }
+    /* The wire enum is intentionally closed.  In particular, an extension
+       capability probe is answered by mm_surface_server_reply_capabilities,
+       never by smuggling a new status through the v2/v3 frame reply. */
+    if (status < MM_SURFACE_RESULT_OK ||
+        status > MM_SURFACE_RESULT_UNSUPPORTED) {
         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
     }
     if (status == MM_SURFACE_RESULT_OK &&
@@ -634,7 +784,10 @@ mm_surface_result_t mm_surface_server_reply(
         message.metadata = *metadata;
         message.metadata.request_id = event->request_id;
     }
-    message.protocol_version = MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
+    message.protocol_version =
+        event->kind == MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT
+            ? MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION
+            : MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
     message.message_type = MM_SURFACE_MSG_REPLY;
     message.status = (int32_t)status;
     message.request_id = event->request_id;
@@ -662,6 +815,50 @@ mm_surface_result_t mm_surface_server_reply(
     return MM_SURFACE_RESULT_OK;
 }
 
+mm_surface_result_t mm_surface_server_reply_capabilities(
+    mm_surface_server_t *server,
+    mm_surface_server_event_t *event,
+    uint64_t supported_features) {
+    if (server == NULL || event == NULL ||
+        event->kind != MM_SURFACE_SERVER_EVENT_CAPABILITY ||
+        event->reply_port == MACH_PORT_NULL) {
+        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+    }
+
+    mm_surface_capability_reply_message_t message = {0};
+    message.header.msgh_bits =
+        MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSG_TYPE_PORT_NONE);
+    message.header.msgh_size = sizeof(message);
+    message.header.msgh_remote_port = event->reply_port;
+    message.header.msgh_local_port = MACH_PORT_NULL;
+    message.header.msgh_id = MM_SURFACE_MSG_CAPABILITY_REPLY;
+    message.protocol_version = MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION;
+    message.message_type = MM_SURFACE_MSG_CAPABILITY_REPLY;
+    const bool published =
+        atomic_load_explicit(&server->registered, memory_order_acquire);
+    message.status = published ? MM_SURFACE_RESULT_OK
+                               : MM_SURFACE_RESULT_SERVICE_UNAVAILABLE;
+    message.session_nonce = event->session_nonce;
+    message.request_id = event->request_id;
+    message.supported_features = published
+                                     ? (supported_features & event->requested_features)
+                                     : 0;
+
+    kern_return_t result = mach_msg(
+        &message.header,
+        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+        message.header.msgh_size,
+        0,
+        MACH_PORT_NULL,
+        MM_SURFACE_DEFAULT_SEND_TIMEOUT_MS,
+        MACH_PORT_NULL);
+    if (result != KERN_SUCCESS) {
+        mm_destroy_send_once_right(event->reply_port);
+    }
+    event->reply_port = MACH_PORT_NULL;
+    return mm_send_result(result);
+}
+
 mm_surface_result_t mm_surface_client_create(
     const mm_surface_client_config_t *config,
     mm_surface_client_t **out_client) {
@@ -683,13 +880,28 @@ mm_surface_result_t mm_surface_client_create(
         free(client);
         return MM_SURFACE_RESULT_INTERNAL_ERROR;
     }
+    if (pthread_mutex_init(&client->request_gate_lock, NULL) != 0) {
+        (void)pthread_mutex_destroy(&client->request_lock);
+        free(client);
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
+    if (pthread_cond_init(&client->request_gate_condition, NULL) != 0) {
+        (void)pthread_mutex_destroy(&client->request_gate_lock);
+        (void)pthread_mutex_destroy(&client->request_lock);
+        free(client);
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
     if (pthread_mutex_init(&client->lifetime_lock, NULL) != 0) {
+        (void)pthread_cond_destroy(&client->request_gate_condition);
+        (void)pthread_mutex_destroy(&client->request_gate_lock);
         (void)pthread_mutex_destroy(&client->request_lock);
         free(client);
         return MM_SURFACE_RESULT_INTERNAL_ERROR;
     }
     if (pthread_cond_init(&client->lifetime_condition, NULL) != 0) {
         (void)pthread_mutex_destroy(&client->lifetime_lock);
+        (void)pthread_cond_destroy(&client->request_gate_condition);
+        (void)pthread_mutex_destroy(&client->request_gate_lock);
         (void)pthread_mutex_destroy(&client->request_lock);
         free(client);
         return MM_SURFACE_RESULT_INTERNAL_ERROR;
@@ -771,6 +983,7 @@ void mm_surface_client_destroy(mm_surface_client_t *client) {
 static mm_surface_result_t mm_client_receive_reply(
     mm_surface_client_t *client,
     mach_port_t reply_port,
+    uint32_t expected_protocol_version,
     uint64_t expected_request_id,
     uint32_t timeout_ms,
     mm_surface_frame_t *out_frame) {
@@ -822,11 +1035,11 @@ static mm_surface_result_t mm_client_receive_reply(
     const mm_surface_reply_message_t *message =
         (const mm_surface_reply_message_t *)storage.bytes;
     if (header->msgh_id != MM_SURFACE_MSG_REPLY ||
-        message->protocol_version != MM_SURFACE_TRANSPORT_PROTOCOL_VERSION ||
+        message->protocol_version != expected_protocol_version ||
         message->message_type != MM_SURFACE_MSG_REPLY ||
         message->request_id != expected_request_id ||
         message->status < MM_SURFACE_RESULT_OK ||
-        message->status > MM_SURFACE_RESULT_INTERNAL_ERROR ||
+        message->status > MM_SURFACE_RESULT_UNSUPPORTED ||
         message->body.msgh_descriptor_count > 1u) {
         mm_destroy_received_message(&storage, true);
         return MM_SURFACE_RESULT_PROTOCOL_ERROR;
@@ -865,6 +1078,149 @@ static mm_surface_result_t mm_client_receive_reply(
     out_frame->surface = surface;
     out_frame->metadata = message->metadata;
     out_frame->request_id = message->request_id;
+    return MM_SURFACE_RESULT_OK;
+}
+
+static mm_surface_result_t mm_client_receive_capability(
+    mm_surface_client_t *client,
+    mach_port_t reply_port,
+    uint64_t expected_request_id,
+    uint32_t timeout_ms,
+    uint64_t requested_features,
+    uint64_t *out_features) {
+    if (client == NULL || reply_port == MACH_PORT_NULL || expected_request_id == 0 ||
+        requested_features == 0 || out_features == NULL) {
+        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+    }
+
+    mm_surface_receive_storage_t storage = {0};
+    kern_return_t result = mach_msg(
+        (mach_msg_header_t *)storage.bytes,
+        MACH_RCV_MSG |
+            MACH_RCV_TIMEOUT |
+            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+            MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
+        0,
+        sizeof(storage),
+        reply_port,
+        timeout_ms,
+        MACH_PORT_NULL);
+    if (result != KERN_SUCCESS) {
+        return mm_receive_result(result);
+    }
+
+    mach_msg_header_t *header = (mach_msg_header_t *)storage.bytes;
+    if (header->msgh_size != sizeof(mm_surface_capability_reply_message_t) ||
+        header->msgh_size > MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE ||
+        !mm_message_body_is_bounded(header)) {
+        mm_destroy_received_message(&storage, false);
+        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+    }
+
+    uid_t peer_euid = (uid_t)-1;
+    pid_t peer_pid = -1;
+    uint32_t peer_pidversion = 0;
+    audit_token_t peer_audit_token = {0};
+    if (!mm_receive_audit(
+            &storage,
+            header->msgh_size,
+            &peer_euid,
+            &peer_pid,
+            &peer_pidversion,
+            &peer_audit_token)) {
+        mm_destroy_received_message(&storage, true);
+        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+    }
+    (void)peer_pidversion;
+    (void)peer_audit_token;
+    if (peer_euid != client->expected_server_euid || peer_pid != client->expected_server_pid ||
+        (client->expected_server_pidversion != 0 &&
+         peer_pidversion != client->expected_server_pidversion)) {
+        mm_destroy_received_message(&storage, true);
+        return MM_SURFACE_RESULT_NOT_AUTHORIZED;
+    }
+
+    const mm_surface_capability_reply_message_t *message =
+        (const mm_surface_capability_reply_message_t *)storage.bytes;
+    if (header->msgh_id != MM_SURFACE_MSG_CAPABILITY_REPLY ||
+        message->protocol_version != MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION ||
+        message->message_type != MM_SURFACE_MSG_CAPABILITY_REPLY ||
+        message->session_nonce != client->session_nonce ||
+        message->request_id != expected_request_id ||
+        message->status < MM_SURFACE_RESULT_OK ||
+        message->status > MM_SURFACE_RESULT_UNSUPPORTED ||
+        message->supported_features & ~requested_features) {
+        mm_destroy_received_message(&storage, true);
+        return MM_SURFACE_RESULT_PROTOCOL_ERROR;
+    }
+
+    const mm_surface_result_t status = (mm_surface_result_t)message->status;
+    if (status != MM_SURFACE_RESULT_OK) {
+        *out_features = 0;
+        return status;
+    }
+    *out_features = message->supported_features;
+    return MM_SURFACE_RESULT_OK;
+}
+
+static mm_surface_result_t mm_client_negotiate_locked(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    uint64_t *out_features) {
+    if (client == NULL || out_features == NULL) {
+        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+    }
+    if (client->capabilities_known) {
+        *out_features = client->capabilities;
+        return MM_SURFACE_RESULT_OK;
+    }
+
+    mach_port_t reply_port = MACH_PORT_NULL;
+    kern_return_t result = mach_port_allocate(
+        mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port);
+    if (result != KERN_SUCCESS) {
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
+
+    const uint64_t request_id = mm_next_request_id(client);
+    mm_surface_capability_message_t message = {0};
+    message.header.msgh_bits =
+        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    message.header.msgh_size = sizeof(message);
+    message.header.msgh_remote_port = client->server_port;
+    message.header.msgh_local_port = reply_port;
+    message.header.msgh_id = MM_SURFACE_MSG_CAPABILITY;
+    message.protocol_version = MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION;
+    message.message_type = MM_SURFACE_MSG_CAPABILITY;
+    message.session_nonce = client->session_nonce;
+    message.request_id = request_id;
+    message.requested_features = MM_SURFACE_FEATURE_REQUEST_CURRENT;
+
+    result = mach_msg(
+        &message.header,
+        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+        message.header.msgh_size,
+        0,
+        MACH_PORT_NULL,
+        timeout_ms,
+        MACH_PORT_NULL);
+    if (result != KERN_SUCCESS) {
+        mm_destroy_receive_port(reply_port, 0);
+        return mm_send_result(result);
+    }
+
+    uint64_t features = 0;
+    const mm_surface_result_t receive_result = mm_client_receive_capability(
+        client, reply_port, request_id, timeout_ms,
+        MM_SURFACE_FEATURE_REQUEST_CURRENT, &features);
+    mm_destroy_receive_port(reply_port, 0);
+    if (receive_result != MM_SURFACE_RESULT_OK) {
+        return receive_result;
+    }
+
+    client->capabilities = features;
+    client->capabilities_known = true;
+    *out_features = features;
     return MM_SURFACE_RESULT_OK;
 }
 
@@ -972,10 +1328,11 @@ static mm_surface_result_t mm_client_retry_abandons(
     return MM_SURFACE_RESULT_OK;
 }
 
-mm_surface_result_t mm_surface_client_request(
+static mm_surface_result_t mm_surface_client_request_impl(
     mm_surface_client_t *client,
     uint32_t timeout_ms,
-    mm_surface_frame_t *out_frame) {
+    mm_surface_frame_t *out_frame,
+    bool current) {
     if (client == NULL || out_frame == NULL) {
         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
     }
@@ -985,17 +1342,40 @@ mm_surface_result_t mm_surface_client_request(
     if (operation_result != MM_SURFACE_RESULT_OK) {
         return operation_result;
     }
-    if (pthread_mutex_lock(&client->request_lock) != 0) {
+    const mm_surface_result_t gate_result =
+        mm_client_request_gate_enter(client, current);
+    if (gate_result != MM_SURFACE_RESULT_OK) {
         mm_client_operation_end(client);
-        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+        return gate_result;
     }
 
     mm_surface_result_t final_result = MM_SURFACE_RESULT_INTERNAL_ERROR;
+    bool request_lock_held = false;
+    if (pthread_mutex_lock(&client->request_lock) != 0) {
+        mm_client_request_gate_leave(client, current);
+        mm_client_operation_end(client);
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
+    request_lock_held = true;
 
     mm_surface_result_t retry_result = mm_client_retry_abandons(client, timeout_ms);
     if (retry_result != MM_SURFACE_RESULT_OK) {
         final_result = retry_result;
         goto request_done;
+    }
+
+    if (current) {
+        uint64_t features = 0;
+        const mm_surface_result_t negotiation_result =
+            mm_client_negotiate_locked(client, timeout_ms, &features);
+        if (negotiation_result != MM_SURFACE_RESULT_OK) {
+            final_result = negotiation_result;
+            goto request_done;
+        }
+        if ((features & MM_SURFACE_FEATURE_REQUEST_CURRENT) == 0) {
+            final_result = MM_SURFACE_RESULT_UNSUPPORTED;
+            goto request_done;
+        }
     }
 
     mach_port_t reply_port = MACH_PORT_NULL;
@@ -1013,9 +1393,11 @@ mm_surface_result_t mm_surface_client_request(
     message.header.msgh_size = sizeof(message);
     message.header.msgh_remote_port = client->server_port;
     message.header.msgh_local_port = reply_port;
-    message.header.msgh_id = MM_SURFACE_MSG_REQUEST;
-    message.protocol_version = MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
-    message.message_type = MM_SURFACE_MSG_REQUEST;
+    message.header.msgh_id = current ? MM_SURFACE_MSG_REQUEST_CURRENT : MM_SURFACE_MSG_REQUEST;
+    message.protocol_version = current
+                                   ? MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION
+                                   : MM_SURFACE_TRANSPORT_PROTOCOL_VERSION;
+    message.message_type = current ? MM_SURFACE_MSG_REQUEST_CURRENT : MM_SURFACE_MSG_REQUEST;
     message.session_nonce = client->session_nonce;
     message.request_id = request_id;
 
@@ -1033,8 +1415,18 @@ mm_surface_result_t mm_surface_client_request(
         goto request_done;
     }
 
+    /* The request is now owned by its private receive right. Release the
+       shared state lock before waiting so a current request can overtake a
+       normal request that is blocked on a static scene. */
+    (void)pthread_mutex_unlock(&client->request_lock);
+    request_lock_held = false;
+
     mm_surface_result_t receive_result = mm_client_receive_reply(
-        client, reply_port, request_id, timeout_ms, out_frame);
+        client, reply_port,
+        current ? MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION
+                : MM_SURFACE_TRANSPORT_PROTOCOL_VERSION,
+        request_id,
+        timeout_ms, out_frame);
 
     if (receive_result == MM_SURFACE_RESULT_OK ||
         receive_result == MM_SURFACE_RESULT_NO_FRAME) {
@@ -1049,6 +1441,17 @@ mm_surface_result_t mm_surface_client_request(
      * accepted the abandon message so a late frame cannot be consumed by a
      * later request or accidentally reach a GPU caller.
      */
+    if (pthread_mutex_lock(&client->request_lock) != 0) {
+        /* The shared lock is unavailable, so the bounded abandon ledger
+           cannot safely take ownership of this right. Close it immediately;
+           it is never reusable by a later request, and the producer's own
+           bounded timeout remains the cleanup path for the lease. */
+        mm_destroy_receive_port(reply_port, 0);
+        final_result = MM_SURFACE_RESULT_INTERNAL_ERROR;
+        goto request_done;
+    }
+    request_lock_held = true;
+
     mm_surface_result_t abandon_result = mm_client_send_abandon(
         client, request_id, timeout_ms);
     if (abandon_result == MM_SURFACE_RESULT_OK ||
@@ -1070,9 +1473,61 @@ mm_surface_result_t mm_surface_client_request(
     final_result = receive_result;
 
 request_done:
-    (void)pthread_mutex_unlock(&client->request_lock);
+    if (request_lock_held) {
+        (void)pthread_mutex_unlock(&client->request_lock);
+    }
+    mm_client_request_gate_leave(client, current);
     mm_client_operation_end(client);
     return final_result;
+}
+
+mm_surface_result_t mm_surface_client_request(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    mm_surface_frame_t *out_frame) {
+    return mm_surface_client_request_impl(client, timeout_ms, out_frame, false);
+}
+
+mm_surface_result_t mm_surface_client_negotiate(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    uint64_t *out_features) {
+    if (client == NULL || out_features == NULL) {
+        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+    }
+    *out_features = 0;
+
+    mm_surface_result_t operation_result = mm_client_operation_begin(client);
+    if (operation_result != MM_SURFACE_RESULT_OK) {
+        return operation_result;
+    }
+    const mm_surface_result_t gate_result =
+        mm_client_request_gate_enter(client, false);
+    if (gate_result != MM_SURFACE_RESULT_OK) {
+        mm_client_operation_end(client);
+        return gate_result;
+    }
+    if (pthread_mutex_lock(&client->request_lock) != 0) {
+        mm_client_request_gate_leave(client, false);
+        mm_client_operation_end(client);
+        return MM_SURFACE_RESULT_INTERNAL_ERROR;
+    }
+
+    mm_surface_result_t result = mm_client_retry_abandons(client, timeout_ms);
+    if (result == MM_SURFACE_RESULT_OK) {
+        result = mm_client_negotiate_locked(client, timeout_ms, out_features);
+    }
+    (void)pthread_mutex_unlock(&client->request_lock);
+    mm_client_request_gate_leave(client, false);
+    mm_client_operation_end(client);
+    return result;
+}
+
+mm_surface_result_t mm_surface_client_request_current(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    mm_surface_frame_t *out_frame) {
+    return mm_surface_client_request_impl(client, timeout_ms, out_frame, true);
 }
 
 mm_surface_result_t mm_surface_client_ack(
@@ -1179,6 +1634,8 @@ const char *mm_surface_result_string(mm_surface_result_t result) {
             return "surface-error";
         case MM_SURFACE_RESULT_INTERNAL_ERROR:
             return "internal-error";
+        case MM_SURFACE_RESULT_UNSUPPORTED:
+            return "unsupported";
     }
     return "unknown";
 }

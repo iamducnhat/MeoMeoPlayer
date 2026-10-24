@@ -17,6 +17,7 @@
 
 #define MM_SURFACE_MSG_REQUEST_TEST ((mach_msg_id_t)0x4d4d5351)
 #define MM_SURFACE_MSG_ABANDON_TEST ((mach_msg_id_t)0x4d4d5342)
+#define MM_SURFACE_MSG_UNKNOWN_EXTENSION_TEST ((mach_msg_id_t)0x4d4d535f)
 
 typedef struct malformed_message {
     mach_msg_header_t header;
@@ -257,6 +258,75 @@ static int run_timeout_child(const char *service, pid_t expected_server_pid) {
     return result == MM_SURFACE_RESULT_TIMEOUT ? 0 : 31;
 }
 
+static int run_current_timeout_child(const char *service, pid_t expected_server_pid) {
+    mm_surface_client_t *client = NULL;
+    if (child_create_client(service, expected_server_pid, &client) != MM_SURFACE_RESULT_OK) {
+        return 100;
+    }
+    mm_surface_frame_t frame = {0};
+    mm_surface_result_t result = mm_surface_client_request_current(client, 50, &frame);
+    const bool valid = result == MM_SURFACE_RESULT_TIMEOUT && frame.surface == NULL;
+    mm_surface_frame_release(&frame);
+    mm_surface_client_destroy(client);
+    return valid ? 0 : 101;
+}
+
+static int run_current_unsupported_child(const char *service, pid_t expected_server_pid) {
+    mm_surface_client_t *client = NULL;
+    if (child_create_client(service, expected_server_pid, &client) != MM_SURFACE_RESULT_OK) {
+        return 110;
+    }
+    mm_surface_frame_t frame = {0};
+    mm_surface_result_t result = mm_surface_client_request_current(client, 1000, &frame);
+    const bool valid = result == MM_SURFACE_RESULT_UNSUPPORTED && frame.surface == NULL;
+    mm_surface_frame_release(&frame);
+    mm_surface_client_destroy(client);
+    return valid ? 0 : 111;
+}
+
+static int run_current_unpublished_child(const char *service, pid_t expected_server_pid) {
+    mm_surface_client_t *client = NULL;
+    if (child_create_client(service, expected_server_pid, &client) != MM_SURFACE_RESULT_OK) {
+        return 115;
+    }
+    mm_surface_frame_t frame = {0};
+    mm_surface_result_t result = mm_surface_client_request_current(client, 1000, &frame);
+    const bool valid = result == MM_SURFACE_RESULT_SERVICE_UNAVAILABLE && frame.surface == NULL;
+    mm_surface_frame_release(&frame);
+    mm_surface_client_destroy(client);
+    return valid ? 0 : 116;
+}
+
+static int run_unknown_extension_child(const char *service, pid_t expected_server_pid) {
+    (void)expected_server_pid;
+    name_t bootstrap_name = {0};
+    size_t service_length = strnlen(service, sizeof(bootstrap_name) - 1u);
+    memcpy(bootstrap_name, service, service_length);
+    bootstrap_name[service_length] = '\0';
+    mach_port_t server_port = MACH_PORT_NULL;
+    kern_return_t lookup = bootstrap_look_up(
+        bootstrap_port, bootstrap_name, &server_port);
+    if (lookup != BOOTSTRAP_SUCCESS || server_port == MACH_PORT_NULL) {
+        return 120;
+    }
+
+    mach_msg_header_t message = {0};
+    message.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_PORT_NONE);
+    message.msgh_size = sizeof(message);
+    message.msgh_remote_port = server_port;
+    message.msgh_id = MM_SURFACE_MSG_UNKNOWN_EXTENSION_TEST;
+    kern_return_t send_result = mach_msg(
+        &message,
+        MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+        message.msgh_size,
+        0,
+        MACH_PORT_NULL,
+        1000,
+        MACH_PORT_NULL);
+    (void)mach_port_deallocate(mach_task_self(), server_port);
+    return send_result == KERN_SUCCESS ? 0 : 121;
+}
+
 static int run_disconnect_child(
     const char *service,
     pid_t expected_server_pid,
@@ -356,6 +426,71 @@ static int run_concurrent_child(
     return ack_result == MM_SURFACE_RESULT_OK && context.result == MM_SURFACE_RESULT_TIMEOUT
                ? 0
                : 92;
+}
+
+typedef struct priority_request_context {
+    mm_surface_client_t *client;
+    bool current;
+    mm_surface_result_t result;
+} priority_request_context_t;
+
+static void *run_priority_request(void *opaque) {
+    priority_request_context_t *context = opaque;
+    mm_surface_frame_t frame = {0};
+    context->result = context->current
+        ? mm_surface_client_request_current(context->client, 2000, &frame)
+        : mm_surface_client_request(context->client, 2000, &frame);
+    mm_surface_frame_release(&frame);
+    return NULL;
+}
+
+static int run_current_priority_child(
+    const char *service,
+    pid_t expected_server_pid,
+    int ready_fd,
+    int release_fd) {
+    mm_surface_client_t *client = NULL;
+    if (child_create_client(service, expected_server_pid, &client) != MM_SURFACE_RESULT_OK) {
+        return 130;
+    }
+
+    priority_request_context_t normal = {
+        .client = client,
+        .current = false,
+        .result = MM_SURFACE_RESULT_INTERNAL_ERROR,
+    };
+    pthread_t normal_thread = {0};
+    if (pthread_create(&normal_thread, NULL, run_priority_request, &normal) != 0) {
+        mm_surface_client_destroy(client);
+        return 131;
+    }
+    send_control_byte(ready_fd, 'N');
+
+    char release = 0;
+    read_control_byte(release_fd, &release);
+    close(release_fd);
+
+    priority_request_context_t current = {
+        .client = client,
+        .current = true,
+        .result = MM_SURFACE_RESULT_INTERNAL_ERROR,
+    };
+    pthread_t current_thread = {0};
+    if (pthread_create(&current_thread, NULL, run_priority_request, &current) != 0) {
+        (void)pthread_join(normal_thread, NULL);
+        mm_surface_client_destroy(client);
+        return 132;
+    }
+    send_control_byte(ready_fd, 'C');
+
+    (void)pthread_join(current_thread, NULL);
+    (void)pthread_join(normal_thread, NULL);
+    const bool valid = current.result == MM_SURFACE_RESULT_NO_FRAME &&
+        normal.result == MM_SURFACE_RESULT_NO_FRAME;
+    send_control_byte(ready_fd, valid ? 'D' : 'F');
+    close(ready_fd);
+    mm_surface_client_destroy(client);
+    return valid ? 0 : 133;
 }
 
 static void test_malformed_port_descriptor_cleanup(mm_surface_server_t *server) {
@@ -506,6 +641,125 @@ static void test_timeout_and_late_reply(
             reply_result == MM_SURFACE_RESULT_SEND_ERROR || reply_result == MM_SURFACE_RESULT_TIMEOUT,
         "late reply produced an unexpected Mach send result");
     wait_child_success(child, "timeout-and-late-reply");
+}
+
+static void test_current_request_abandon_identity(
+    mm_surface_server_t *server,
+    const char *service,
+    const char *executable) {
+    pid_t child = spawn_role(executable, "current-timeout", service, getpid(), -1, -1);
+
+    mm_surface_server_event_t capability = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &capability) == MM_SURFACE_RESULT_OK &&
+            capability.kind == MM_SURFACE_SERVER_EVENT_CAPABILITY &&
+            capability.peer.pid == child &&
+            (capability.requested_features & MM_SURFACE_FEATURE_REQUEST_CURRENT) != 0,
+        "current client did not perform an authenticated capability query");
+    require_true(
+        mm_surface_server_reply_capabilities(
+            server, &capability, MM_SURFACE_FEATURE_REQUEST_CURRENT) == MM_SURFACE_RESULT_OK,
+        "server failed to complete the current-frame capability query");
+
+    mm_surface_server_event_t request = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &request) == MM_SURFACE_RESULT_OK &&
+            request.kind == MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT &&
+            request.peer.pid == child,
+        "current client did not issue the negotiated current-frame request");
+
+    mm_surface_server_event_t abandon = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &abandon) == MM_SURFACE_RESULT_OK &&
+            abandon.kind == MM_SURFACE_SERVER_EVENT_ABANDON && abandon.peer.pid == child &&
+            abandon.session_nonce == request.session_nonce &&
+            abandon.request_id == request.request_id,
+        "current-frame timeout did not abandon the exact reserved identity");
+
+    /* The client has already relinquished the reservation. The stale reply
+       right is still consumed exactly once and may be disconnected, but it
+       must never strand the server worker or change the identity. */
+    mm_surface_result_t reply_result = mm_surface_server_reply(
+        server, &request, MM_SURFACE_RESULT_NO_FRAME, MACH_PORT_NULL, NULL);
+    require_true(
+        reply_result == MM_SURFACE_RESULT_OK || reply_result == MM_SURFACE_RESULT_DISCONNECTED ||
+            reply_result == MM_SURFACE_RESULT_SEND_ERROR || reply_result == MM_SURFACE_RESULT_TIMEOUT,
+        "current-frame late reply produced an unexpected bounded result");
+    wait_child_success(child, "current-request-abandon-identity");
+}
+
+static void test_current_unsupported_does_not_reserve(
+    mm_surface_server_t *server,
+    const char *service,
+    const char *executable) {
+    pid_t child = spawn_role(executable, "current-unsupported", service, getpid(), -1, -1);
+
+    mm_surface_server_event_t capability = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &capability) == MM_SURFACE_RESULT_OK &&
+            capability.kind == MM_SURFACE_SERVER_EVENT_CAPABILITY && capability.peer.pid == child,
+        "unsupported current client did not send a capability query");
+    require_true(
+        mm_surface_server_reply_capabilities(server, &capability, 0) == MM_SURFACE_RESULT_OK,
+        "server failed to complete the unsupported capability query");
+
+    mm_surface_server_event_t unexpected = {0};
+    require_true(
+        mm_surface_server_receive(server, 100, &unexpected) == MM_SURFACE_RESULT_TIMEOUT,
+        "unsupported current request reserved a frame or sent an unbounded follow-up");
+    wait_child_success(child, "current-unsupported-does-not-reserve");
+}
+
+static void test_unpublish_does_not_cache_zero_capability(
+    const char *executable) {
+    char service[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME] = {0};
+    int written = snprintf(
+        service,
+        sizeof(service),
+        "dev.meomeoplayer.transport.unpublish.%d",
+        getpid());
+    require_true(
+        written > 0 && (size_t)written < sizeof(service),
+        "failed to form unpublish service name");
+
+    mm_surface_server_config_t config = {
+        .service_name = service,
+        .bootstrap_port = MACH_PORT_NULL,
+        .expected_client_euid = MM_SURFACE_EUID_CURRENT,
+        .expected_client_pid = 0,
+    };
+    mm_surface_server_t *server = NULL;
+    require_true(
+        mm_surface_server_create(&config, &server) == MM_SURFACE_RESULT_OK,
+        "failed to create unpublish test server");
+
+    pid_t child = spawn_role(executable, "current-unpublished", service, getpid(), -1, -1);
+    mm_surface_server_event_t capability = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &capability) == MM_SURFACE_RESULT_OK &&
+            capability.kind == MM_SURFACE_SERVER_EVENT_CAPABILITY &&
+            capability.peer.pid == child,
+        "unpublish test did not receive an authenticated capability query");
+
+    mm_surface_server_unpublish(server);
+    require_true(
+        mm_surface_server_reply_capabilities(
+            server, &capability, MM_SURFACE_FEATURE_REQUEST_CURRENT) == MM_SURFACE_RESULT_OK,
+        "unpublish test failed to reply with service-unavailable status");
+    wait_child_success(child, "unpublish-does-not-cache-zero-capability");
+    mm_surface_server_destroy(server);
+}
+
+static void test_unknown_extension_is_bounded(
+    mm_surface_server_t *server,
+    const char *service,
+    const char *executable) {
+    pid_t child = spawn_role(executable, "unknown-extension", service, getpid(), -1, -1);
+    mm_surface_server_event_t event = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &event) == MM_SURFACE_RESULT_PROTOCOL_ERROR,
+        "unknown extension opcode was not rejected as a bounded protocol error");
+    wait_child_success(child, "unknown-extension-bounded-failure");
 }
 
 static void test_late_ok_abandon_pool(
@@ -770,6 +1024,73 @@ static void test_ack_concurrent_with_request_and_destroy(
     wait_child_success(child, "ack-concurrent-with-request-and-destroy");
 }
 
+static void test_current_request_is_not_starved_by_normal_demand(
+    mm_surface_server_t *server,
+    const char *service,
+    const char *executable) {
+    int ready_pipe[2] = {-1, -1};
+    int release_pipe[2] = {-1, -1};
+    require_true(pipe(ready_pipe) == 0 && pipe(release_pipe) == 0,
+                 "failed to create current-priority pipes");
+
+    pid_t child = spawn_role(
+        executable,
+        "current-priority",
+        service,
+        getpid(),
+        ready_pipe[1],
+        release_pipe[0]);
+    close(ready_pipe[1]);
+    close(release_pipe[0]);
+
+    char ready = 0;
+    read_control_byte(ready_pipe[0], &ready);
+    require_true(ready == 'N', "priority child did not start normal demand");
+
+    mm_surface_server_event_t normal = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &normal) == MM_SURFACE_RESULT_OK &&
+            normal.kind == MM_SURFACE_SERVER_EVENT_REQUEST && normal.peer.pid == child,
+        "server did not receive the normal request held behind the current request");
+
+    send_control_byte(release_pipe[1], 'C');
+    close(release_pipe[1]);
+    read_control_byte(ready_pipe[0], &ready);
+    require_true(ready == 'C', "priority child did not start current demand");
+
+    mm_surface_server_event_t capability = {0};
+    require_true(
+        mm_surface_server_receive(server, 1000, &capability) == MM_SURFACE_RESULT_OK &&
+            capability.kind == MM_SURFACE_SERVER_EVENT_CAPABILITY &&
+            capability.peer.pid == child,
+        "current demand did not reach the capability handshake while normal demand waited");
+    require_true(
+        mm_surface_server_reply_capabilities(
+            server, &capability, MM_SURFACE_FEATURE_REQUEST_CURRENT) == MM_SURFACE_RESULT_OK,
+        "server failed to complete the priority capability handshake");
+
+    mm_surface_server_event_t current = {0};
+    require_true(
+        mm_surface_server_receive(server, 250, &current) == MM_SURFACE_RESULT_OK &&
+            current.kind == MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT && current.peer.pid == child,
+        "current demand was starved behind the normal request");
+    require_true(
+        mm_surface_server_reply(
+            server, &current, MM_SURFACE_RESULT_NO_FRAME, MACH_PORT_NULL, NULL) ==
+            MM_SURFACE_RESULT_OK,
+        "server failed to complete the prioritized current demand");
+    require_true(
+        mm_surface_server_reply(
+            server, &normal, MM_SURFACE_RESULT_NO_FRAME, MACH_PORT_NULL, NULL) ==
+            MM_SURFACE_RESULT_OK,
+        "server failed to complete the held normal demand");
+
+    read_control_byte(ready_pipe[0], &ready);
+    require_true(ready == 'D', "priority child did not complete both bounded requests");
+    close(ready_pipe[0]);
+    wait_child_success(child, "current-request-priority");
+}
+
 static void test_disconnect_after_client_connect(
     mm_surface_server_t *server,
     const char *service,
@@ -819,6 +1140,18 @@ int main(int argc, char **argv) {
         if (strcmp(argv[1], "timeout") == 0) {
             return run_timeout_child(argv[2], expected_server_pid);
         }
+        if (strcmp(argv[1], "current-timeout") == 0) {
+            return run_current_timeout_child(argv[2], expected_server_pid);
+        }
+        if (strcmp(argv[1], "current-unsupported") == 0) {
+            return run_current_unsupported_child(argv[2], expected_server_pid);
+        }
+        if (strcmp(argv[1], "current-unpublished") == 0) {
+            return run_current_unpublished_child(argv[2], expected_server_pid);
+        }
+        if (strcmp(argv[1], "unknown-extension") == 0) {
+            return run_unknown_extension_child(argv[2], expected_server_pid);
+        }
         if (strcmp(argv[1], "disconnect") == 0 && argc >= 6) {
             int ready_fd = (int)strtol(argv[4], NULL, 10);
             int release_fd = (int)strtol(argv[5], NULL, 10);
@@ -833,6 +1166,11 @@ int main(int argc, char **argv) {
             int ready_fd = (int)strtol(argv[4], NULL, 10);
             int release_fd = (int)strtol(argv[5], NULL, 10);
             return run_concurrent_child(argv[2], expected_server_pid, ready_fd, release_fd);
+        }
+        if (strcmp(argv[1], "current-priority") == 0 && argc >= 6) {
+            int ready_fd = (int)strtol(argv[4], NULL, 10);
+            int release_fd = (int)strtol(argv[5], NULL, 10);
+            return run_current_priority_child(argv[2], expected_server_pid, ready_fd, release_fd);
         }
         return 127;
     }
@@ -866,11 +1204,16 @@ int main(int argc, char **argv) {
     test_happy_path_and_ack(server, surface, service, executable);
     test_wrong_server_pid(server, service, executable);
     test_timeout_and_late_reply(server, service, executable);
+    test_current_request_abandon_identity(server, service, executable);
+    test_current_unsupported_does_not_reserve(server, service, executable);
+    test_unknown_extension_is_bounded(server, service, executable);
     test_late_ok_abandon_pool(server, surface, service, executable);
     test_duplicate_abandon_is_stable(server, service, executable);
     test_wrong_nonce_is_visible_to_lease_layer(server, service, executable);
     test_abandon_ledger_backpressure(server, surface, service, executable);
     test_ack_concurrent_with_request_and_destroy(server, service, executable);
+    test_current_request_is_not_starved_by_normal_demand(server, service, executable);
+    test_unpublish_does_not_cache_zero_capability(executable);
     test_disconnect_after_client_connect(server, service, executable);
 
     CFRelease(surface);

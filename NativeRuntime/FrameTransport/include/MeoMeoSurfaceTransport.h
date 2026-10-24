@@ -26,6 +26,9 @@ extern "C" {
 #endif
 
 #define MM_SURFACE_TRANSPORT_PROTOCOL_VERSION 2u
+/* Extension messages are negotiated explicitly and never reinterpret v2. */
+#define MM_SURFACE_TRANSPORT_EXTENSION_PROTOCOL_VERSION 3u
+#define MM_SURFACE_FEATURE_REQUEST_CURRENT UINT64_C(1)
 #define MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME 128u
 #define MM_SURFACE_TRANSPORT_MAX_MESSAGE_SIZE 512u
 #define MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER 3u
@@ -47,6 +50,8 @@ typedef enum mm_surface_result {
     MM_SURFACE_RESULT_RECEIVE_ERROR = 10,
     MM_SURFACE_RESULT_SURFACE_ERROR = 11,
     MM_SURFACE_RESULT_INTERNAL_ERROR = 12,
+    /* The peer completed extension negotiation without this feature bit. */
+    MM_SURFACE_RESULT_UNSUPPORTED = 13,
 } mm_surface_result_t;
 
 typedef enum mm_surface_server_event_kind {
@@ -54,6 +59,8 @@ typedef enum mm_surface_server_event_kind {
     MM_SURFACE_SERVER_EVENT_REQUEST = 1,
     MM_SURFACE_SERVER_EVENT_ACK = 2,
     MM_SURFACE_SERVER_EVENT_ABANDON = 3,
+    MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT = 4,
+    MM_SURFACE_SERVER_EVENT_CAPABILITY = 5,
 } mm_surface_server_event_kind_t;
 
 /*
@@ -103,6 +110,11 @@ typedef struct mm_surface_client_config {
     uint32_t expected_server_pidversion;
 } mm_surface_client_config_t;
 
+typedef struct mm_surface_request_identity {
+    uint64_t session_nonce;
+    uint64_t request_id;
+} mm_surface_request_identity_t;
+
 typedef struct mm_surface_peer {
     uid_t euid;
     pid_t pid;
@@ -124,6 +136,8 @@ typedef struct mm_surface_server_event {
     mm_surface_peer_t peer;
     uint64_t session_nonce;
     uint64_t request_id;
+    /* Requested extension bits for CAPABILITY events; zero otherwise. */
+    uint64_t requested_features;
     uint32_t slot;
     uint32_t reserved;
     uint64_t generation;
@@ -150,6 +164,15 @@ mm_surface_result_t mm_surface_server_create(
     const mm_surface_server_config_t *config,
     mm_surface_server_t **out_server);
 
+/*
+ * Removes the bootstrap publication while keeping the receive right alive
+ * until the worker has stopped. Existing clients holding the old send right
+ * receive a bounded service-unavailable capability reply instead of a
+ * transient zero-feature response. Idempotent; the final destroy still owns
+ * the receive right and server allocation.
+ */
+void mm_surface_server_unpublish(mm_surface_server_t *server);
+
 void mm_surface_server_destroy(mm_surface_server_t *server);
 
 mach_port_t mm_surface_server_receive_port(const mm_surface_server_t *server);
@@ -158,6 +181,9 @@ mach_port_t mm_surface_server_receive_port(const mm_surface_server_t *server);
  * timeout_ms is bounded by the caller.  A timeout returns
  * MM_SURFACE_RESULT_TIMEOUT.  Malformed or unauthorized messages are
  * destroyed (including any received rights) and return a protocol/auth error.
+ * An older peer that sends an unknown extension opcode therefore gets a
+ * bounded MM_SURFACE_RESULT_PROTOCOL_ERROR; it is never left with a pending
+ * demand or an unbounded receive.
  */
 mm_surface_result_t mm_surface_server_receive(
     mm_surface_server_t *server,
@@ -180,6 +206,12 @@ mm_surface_result_t mm_surface_server_reply(
     mach_port_t surface_send_right,
     const mm_surface_metadata_t *metadata);
 
+/* Completes an authenticated v3 capability query. The event is consumed. */
+mm_surface_result_t mm_surface_server_reply_capabilities(
+    mm_surface_server_t *server,
+    mm_surface_server_event_t *event,
+    uint64_t supported_features);
+
 /* Client lifecycle and bounded request/lease operations. */
 mm_surface_result_t mm_surface_client_create(
     const mm_surface_client_config_t *config,
@@ -194,15 +226,38 @@ void mm_surface_client_destroy(mm_surface_client_t *client);
  * remains in a ledger capped at MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER and
  * later requests are blocked until it can be abandoned.
  *
- * One client permits at most one concurrent request/abandon-ledger operation;
- * a second request waits behind the first.  ACK and explicit ABANDON calls
- * may run concurrently with that request because they only read immutable
- * client identity and server-port state and send one bounded Mach message.
+ * One client permits at most one concurrent normal request and one concurrent
+ * current-frame request. A current-frame request may run while a normal
+ * request is waiting for its private reply right; later normal requests wait
+ * until both have completed. This prevents the continuously refreshed normal
+ * demand loop from starving the one-shot current-frame repaint. Shared ledger
+ * and capability state remain serialized by the internal request lock. ACK and
+ * explicit ABANDON calls may run concurrently with those requests because they
+ * only read immutable client identity and server-port state and send one
+ * bounded Mach message.
  * The client object must remain alive until every operation returns.  Destroy
  * marks the client closed, rejects new operations, waits for active calls to
  * finish, then releases its Mach rights and memory.
  */
 mm_surface_result_t mm_surface_client_request(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    mm_surface_frame_t *out_frame);
+
+/*
+ * Negotiates explicit v3 extensions. A peer that does not answer a valid
+ * capability query is never treated as supporting an extension.
+ */
+mm_surface_result_t mm_surface_client_negotiate(
+    mm_surface_client_t *client,
+    uint32_t timeout_ms,
+    uint64_t *out_features);
+
+/*
+ * Requests one current frame through the authenticated v3 extension. This
+ * does not fall back to the ordinary v2 request when unsupported.
+ */
+mm_surface_result_t mm_surface_client_request_current(
     mm_surface_client_t *client,
     uint32_t timeout_ms,
     mm_surface_frame_t *out_frame);

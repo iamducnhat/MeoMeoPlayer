@@ -55,6 +55,7 @@ public enum IOSurfaceDisplayTransportError: LocalizedError, Sendable {
     case invalidServiceName
     case invalidServerPID
     case unavailable(String)
+    case unsupported
     case notAuthorized
     case protocolError
     case disconnected
@@ -71,6 +72,8 @@ public enum IOSurfaceDisplayTransportError: LocalizedError, Sendable {
             return "The Android engine PID for the IOSurface display is invalid."
         case .unavailable(let message):
             return "The IOSurface display service is unavailable: \(message)"
+        case .unsupported:
+            return "The Android engine does not support an authenticated current-frame request."
         case .notAuthorized:
             return "The IOSurface display service rejected this engine identity."
         case .protocolError:
@@ -378,6 +381,70 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
         return IOSurfaceDisplayFrame(rawFrame: rawFrame, transport: self)
     }
 
+    /// Requests one fresh producer repost through the negotiated native
+    /// current-frame extension. This is a bounded, one-shot demand used only
+    /// after a display reconnect/orientation invalidation; it never falls
+    /// back to the ordinary frame cadence or to a CPU screenshot.
+    public func requestCurrent(timeoutMilliseconds: UInt32 = 100) throws -> IOSurfaceDisplayFrame? {
+        let client: OpaquePointer
+        lock.lock()
+        guard !stopped, let currentClient = self.client else {
+            lock.unlock()
+            throw IOSurfaceDisplayTransportError.stopped
+        }
+        self.requests &+= 1
+        client = currentClient
+        lock.unlock()
+
+        var rawFrame = mm_surface_frame_t()
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let result = mm_surface_client_request_current(client, timeoutMilliseconds, &rawFrame)
+        let latencyMilliseconds = max(
+            0,
+            (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+        )
+        lock.lock()
+        switch result {
+        case MM_SURFACE_RESULT_OK:
+            frames &+= 1
+        case MM_SURFACE_RESULT_NO_FRAME:
+            noFrame &+= 1
+        case MM_SURFACE_RESULT_TIMEOUT:
+            timeouts &+= 1
+        case MM_SURFACE_RESULT_UNSUPPORTED:
+            // The current-frame extension is optional for older or Vulkan
+            // peers. DisplayBridge treats this as a bounded compatibility
+            // result, so it must not inflate the fatal transport-error
+            // counter. Disconnects and protocol/receive failures still use
+            // the default branch below and remain visible as errors.
+            break
+        default:
+            errors &+= 1
+        }
+        requestLatencyMilliseconds.append(latencyMilliseconds)
+        if requestLatencyMilliseconds.count > Self.maxLatencySamples {
+            requestLatencyMilliseconds.removeFirst(
+                requestLatencyMilliseconds.count - Self.maxLatencySamples
+            )
+        }
+        let isStopped = stopped
+        lock.unlock()
+        scheduleMetricsWrite()
+
+        if result == MM_SURFACE_RESULT_NO_FRAME || result == MM_SURFACE_RESULT_TIMEOUT {
+            return nil
+        }
+        guard result == MM_SURFACE_RESULT_OK else {
+            if isStopped { throw IOSurfaceDisplayTransportError.stopped }
+            throw Self.map(result)
+        }
+        guard Self.isValidFrame(rawFrame) else {
+            mm_surface_frame_release(&rawFrame)
+            throw IOSurfaceDisplayTransportError.protocolError
+        }
+        return IOSurfaceDisplayFrame(rawFrame: rawFrame, transport: self)
+    }
+
     private static func isValidFrame(_ rawFrame: mm_surface_frame_t) -> Bool {
         guard let surfaceHandle = rawFrame.surface,
               rawFrame.metadata.width > 0,
@@ -586,6 +653,8 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
             return .disconnected
         case MM_SURFACE_RESULT_SERVICE_UNAVAILABLE:
             return .unavailable(String(cString: mm_surface_result_string(result)))
+        case MM_SURFACE_RESULT_UNSUPPORTED:
+            return .unsupported
         case MM_SURFACE_RESULT_SURFACE_ERROR:
             return .surfaceError
         case MM_SURFACE_RESULT_RECEIVE_ERROR:
