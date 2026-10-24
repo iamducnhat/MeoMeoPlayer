@@ -128,6 +128,19 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(MODULE.parse_probe_permission("Unable to find package: probe", "android.permission.CAMERA", 0), "not_installed")
         self.assertEqual(MODULE.parse_probe_permission("Unknown command: check-permission", "android.permission.CAMERA", 0), "unknown")
 
+    def test_runtime_grants_ignore_android16_queries_user_records(self) -> None:
+        dump = (
+            f"  Package [{MODULE.PACKAGE}] (143ed67):\n"
+            "    User 0: installed=true\n      runtime permissions:\n"
+            "        android.permission.POST_NOTIFICATIONS: granted=true, flags=[]\n"
+            "Queries:\n  queryable via interaction:\n    User 0:\n"
+            "      android.permission.POST_NOTIFICATIONS: granted=false, flags=[]\n"
+        )
+        self.assertEqual(MODULE.parse_probe_permission(dump, "android.permission.POST_NOTIFICATIONS", 0), "granted")
+        self.assertEqual(MODULE.parse_probe_permission(dump.replace("granted=true", "granted=false"), "android.permission.POST_NOTIFICATIONS", 0), "denied")
+        no_grant = dump.replace("        android.permission.POST_NOTIFICATIONS: granted=true, flags=[]\n", "")
+        self.assertEqual(MODULE.parse_probe_permission(no_grant, "android.permission.POST_NOTIFICATIONS", 0), "unknown")
+
     def test_density_parser_distinguishes_override_and_physical_values(self) -> None:
         self.assertEqual(
             MODULE.parse_density("Physical density: 420\nOverride density: 640\n"),

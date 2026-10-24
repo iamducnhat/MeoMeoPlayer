@@ -549,8 +549,21 @@ def parse_probe_permission(output: str, permission: str, user_id: int) -> str:
     """Read an explicit per-user grant; requested permissions are not grants."""
     if "Unable to find package" in output:
         return "not_installed"
-    if f"Package [{PACKAGE}]" not in output:
+    # A full package dump also has Queries/User sections. Only the exact
+    # Package record owns runtime grants; later User labels are not grants.
+    headers = list(re.finditer(
+        r"(?m)^(?P<indent>[ \t]*)Package \[" + re.escape(PACKAGE) + r"\][^\n]*", output
+    ))
+    if len(headers) != 1:
         return "unknown"
+    header = headers[0]
+    indent = len(header.group("indent").expandtabs())
+    body = []
+    for line in output[header.end():].splitlines():
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        body.append(line)
+    output = "\n".join(body)
     users = list(re.finditer(r"(?m)^\s*User (\d+):[^\n]*", output))
     blocks = []
     for index, match in enumerate(users):

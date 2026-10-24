@@ -2633,3 +2633,22 @@ runtime promotion on those helper tests alone. Those lifecycle cases and
 physical scroll/pinch trigger projection remain active implementation work.
 Actual device input, cancellation, cross-window control placement and
 gesture checks remain separate acceptance gates.
+
+
+### 25 October: Host049 bounded editor and input results
+
+Host049 (`8bcb315`) passed the actual unsaved Pinch Cancel reproduction that
+crashed Host048. The editor returned to its empty state without replacing
+the player or guest process. Actual empty/invalid, normal and keyboard
+captures are retained. Physical Q recording, three paired Pinch cycles,
+normal two-contact macro playback, Stop releasing a held pair, and a later
+replacement macro were verified through Android MotionEvent receipts.
+The owned receiver was then uninstalled after installed-APK hash checking.
+See `Documentation/DisplayPerformance.md` and the isolated
+`host049-controls-runtime-20261025` receipts for the exact scope and limits.
+
+Source review still rejects production promotion until failed terminal
+input transitions trigger bounded recovery and key delivery reports enqueue
+failure. Native physical trackpad pinch, live drag placement and the full
+window/gesture matrix remain separate runtime gates. The queued work is not
+closed by the normal-operation observations.

@@ -607,5 +607,44 @@ window came from automatic relaunch without the QA store environment.
 
 Launching with the explicit QA environment reattached the owned engine with
 a new epoch. A native Stop then shut it down cleanly before a separate fresh
-SystemUI campaign. This editor crash is an open host acceptance blocker;
-the completed GPU observation does not establish blanket player stability.
+SystemUI campaign. At that checkpoint, the editor crash remained an open host acceptance
+blocker. The completed GPU observation does not establish blanket player
+stability. The Host049 reproduction below records the subsequent repair.
+
+
+### Host049 editor and normal input verification
+
+Host049 was built from frozen commit `8bcb3151d84d9d0e824e1b7344c06cd94e910a8a`
+with the macOS 27 SDK, Home 0.9.21 and Root 0.5.10. It is a development ad hoc
+build, with no notarization claim. The QA manager generated a distinct child
+bundle for the existing QA UUID; it did not replace the primary library.
+
+The actual previously crashing sequence was repeated: select Scroll, use
+keyboard Down to select Pinch, place a draft, change its trigger to Keyboard,
+change it back to Pinch, then Cancel. Player PID 62225 and engine PID 62275
+survived on the same epoch. Reopening the editor showed no placed draft and
+a disabled Save action. The settled Keyboard inspector disabled Save when
+no key was selected; native Pinch omitted the unused Scale and Duration
+fields. Actual normal, empty/invalid and keyboard-selection captures are
+retained under `QA/host036-normal-v2-20261024/host-captures/host049-*`.
+The exact bounded reproduction is recorded in
+`host049-controls-runtime-20261025/cancel-regression-receipt.json`.
+
+A separate app-scoped QA profile was then created through the editor, and Q
+was recorded as a physical key for Pinch. The owned Android TouchReceiptProbe
+received three complete two-contact down/up cycles. A two-contact macro
+completed normally; Stop released both contacts during a configured
+30-second hold after about 14.54 seconds; a subsequent macro at different
+coordinates also completed. The guest's actual MotionEvent receipt ended
+with no active contact. The final JSONL SHA-256 is
+`2dd10db2a3d56ff444bba5a446559041ebfe02287c3f636aea8726c8e2541a0c`.
+The probe APK was hash-checked against the installed package before owned
+uninstall, and absence was confirmed. No account or unrelated package was
+changed.
+
+These observations validate normal lifecycle operations and the concrete
+Cancel regression. They do not validate physical trackpad magnification,
+continuous pinch trajectories (the probe omits moves), injected transport
+failures, or a deterministic Stop/Start race. Independent source review
+found terminal touch/key delivery gaps that remain separate repair and
+acceptance work; Host049 is not a production-promotion verdict.
