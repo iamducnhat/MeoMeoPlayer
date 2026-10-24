@@ -2773,3 +2773,15 @@ Pinch profile appeared on Home and unrelated apps. Source inspection traced
 this to the arbitrary selected-profile fallback in ControlProfilesStore.
 The fix and packaged app-switching regression remain active work; the root
 and Store observations do not close that controls gate.
+
+### Root manager search: bounded actual check
+
+On the Host053 preserved-data session, physical host text input into the
+Android Root manager's native search field was observed. `zzznoapps` produced
+zero matching apps and the empty state; clearing and entering `play` produced
+two matching installed entries, including Google Play Store. Matching includes
+package names and UIDs as well as display labels. The query was cleared before
+returning Home. The three actual host captures and receipt are retained under
+`QA/host036-normal-v2-20261024/host053-root-search-20261025`. No grant/revoke
+button was activated during this search check, and no full accessibility or
+DPI/theme matrix is inferred from it.
