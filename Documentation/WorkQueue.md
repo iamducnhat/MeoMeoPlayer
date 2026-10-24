@@ -1737,3 +1737,50 @@ through the native Stop control, and its engine process exited. Its logs,
 screenshots and reports remain; only its stopped writable QA images were
 retired under the user's existing cleanup authorization. A clean runtime
 exit code and netsim lifecycle remain explicit gates of the next native run.
+
+
+### CURRENT GPU0041 promotion and native system-surfaces follow-up — 24 October
+
+The current-host v2 review now binds the composed package manifest, current
+backend bytes, build receipt and delta to the package inventory, and requires
+a passed native 900-second IOSurface lifecycle proof. It keeps the old
+IOSurface backend digest as historical lineage. Donor GL records are checked
+for consistency between the receipt and delta; the external donor archives
+are not reopened or independently revalidated by this runtime review. Full
+package verification covers the shipped artifacts. Neither a metadata marker
+nor a diagnostic environment override constitutes normal transport acceptance.
+
+The sidecar loader rechecks the proof and package whenever it consumes a v2
+receipt. An identical package can move from the tested staging location to
+an installation directory without rewriting the proof: the original observed
+paths remain in the report and all content identities must still match. The
+create-only writer refuses an existing path, including a dangling symlink.
+Focused current/legacy review and transactional installer checks passed:
+29 tests, zero failures. The native semantic parser suite passed separately;
+the opt-in long lifecycle was skipped in that unit-test invocation.
+
+The first final-image lifecycle attempt booted with Root UID 0, native
+IOSurface and hardware ANGLE/Metal. It stopped early because its old
+`dumpsys statusbar` markers did not recognize the actual Compose Quick
+Settings surface. Its engine exited with code 0 and netsim was removed.
+That failed report remains excluded from promotion. The test now uses a
+bounded current UiAutomator hierarchy only when legacy markers are absent,
+requires SystemUI-specific QS or notification anchors, and still requires
+the corresponding native window to be visible and ready. A generic shade,
+a hidden window or a Home-package hierarchy cannot satisfy that check.
+
+A fresh system-surfaces retry started at 10:04:51 UTC on 24 October with the
+same immutable final 309-entry package, a new UUID, six-GB disposable storage
+and strict Host GPU/IOSurface. It cycles Home, Quick Settings, notifications,
+volume and Settings. Its private run root is
+`qa/native-final-1a2d-compose-semantic-900s-20261024` under the external build
+evidence directory. Its status is **running, not accepted** until the final
+900-second report, cleanup and promotion review all pass.
+
+Host036 was built for macOS 27.0 with the macOS 27.0 SDK, passed the runtime
+and Android APK resource guards, passed strict recursive code-signature
+verification, and was installed in `~/Applications/MeoMeoPlayer.app` without
+stopping running sessions. Its executable SHA-256 is
+`96bd74df812c8dfc062fe2d85c6901038a2a7a7d63d3df6d6c62d105bb49ba95`.
+Normal launch through the new accepted-receipt path remains unverified.
+The primary Android image and userdata have not been migrated.
