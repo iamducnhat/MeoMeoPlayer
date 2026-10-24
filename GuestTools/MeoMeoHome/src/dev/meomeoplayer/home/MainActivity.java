@@ -174,6 +174,13 @@ public final class MainActivity extends Activity {
     private ImageButton drawerHeaderClose;
     private ImageButton drawerCompactClose;
     private View drawerScrim;
+    // The drawer is a visual sibling of Home, so its z-order alone does not
+    // make the underlying grid modal to accessibility or keyboard focus. Keep
+    // the Home focus contract while the drawer owns the interaction surface.
+    private View homeFocusBeforeDrawer;
+    private boolean drawerAccessibilityModalActive;
+    private FocusBoundaryState homeGridFocusBoundary;
+    private FocusBoundaryState compactHomeFocusBoundary;
     private AlertDialog homeSettingsDialog;
     private boolean showAllApps;
     private AppEntry currentPlayStore;
@@ -201,6 +208,22 @@ public final class MainActivity extends Activity {
     private boolean homeBackCallbackRegistered;
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private static final class FocusBoundaryState {
+        final ViewGroup view;
+        final int importantForAccessibility;
+        final int descendantFocusability;
+        final boolean focusable;
+        final boolean focusableInTouchMode;
+
+        FocusBoundaryState(ViewGroup view) {
+            this.view = view;
+            importantForAccessibility = view.getImportantForAccessibility();
+            descendantFocusability = view.getDescendantFocusability();
+            focusable = view.isFocusable();
+            focusableInTouchMode = view.isFocusableInTouchMode();
+        }
+    }
 
     // A launcher icon is a decoded bitmap in most Android packages. Keep a
     // small LRU of ConstantState objects instead of retaining every Drawable.
@@ -1074,6 +1097,13 @@ public final class MainActivity extends Activity {
         compactHomeContent = null;
         compactSearchSlot = null;
         compactDockSlot = null;
+        // Configuration/wallpaper rebuilds replace the old tree. The new
+        // Home grid must start with its native focus contract; an open drawer
+        // is reapplied by openSearchOverlay() after the new tree is attached.
+        drawerAccessibilityModalActive = false;
+        homeFocusBeforeDrawer = null;
+        homeGridFocusBoundary = null;
+        compactHomeFocusBoundary = null;
         final FrameLayout root = new FrameLayout(this);
         Drawable wallpaper = loadWallpaper();
         root.setBackground(new WallpaperBackdropDrawable(
@@ -2259,10 +2289,149 @@ public final class MainActivity extends Activity {
         return params;
     }
 
+    /**
+     * Makes the visual drawer modal to native accessibility and keyboard
+     * focus. The drawer and Home are siblings in the root FrameLayout, so
+     * bringToFront() alone leaves Home descendants in the traversal order.
+     */
+    private void setDrawerAccessibilityModal(boolean open) {
+        if (open) {
+            if (drawerAccessibilityModalActive) {
+                return;
+            }
+            drawerAccessibilityModalActive = true;
+
+            View focused = getCurrentFocus();
+            if (focused != null && !isDescendantOf(focused, searchOverlay)) {
+                homeFocusBeforeDrawer = focused;
+            }
+
+            // Hide the complete Home subtree from TalkBack/uiautomator and
+            // block Tab/DPAD traversal from entering recycled grid cells.
+            homeGridFocusBoundary = blockHomeFocusBoundary(appsGrid);
+            // Compact Home keeps the GridView inside a ScrollView. Block that
+            // parent too so keyboard focus cannot land on the scroll boundary
+            // and then re-enter the Home subtree behind the drawer.
+            compactHomeFocusBoundary = blockHomeFocusBoundary(compactHomeScroll);
+
+            if (searchOverlay != null) {
+                searchOverlay.setImportantForAccessibility(
+                        View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    searchOverlay.setAccessibilityPaneTitle("App drawer");
+                }
+            }
+            if (drawerPanel != null) {
+                drawerPanel.setImportantForAccessibility(
+                        View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            }
+            return;
+        }
+
+        if (!drawerAccessibilityModalActive) {
+            return;
+        }
+        if (searchOverlay != null) {
+            searchOverlay.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+        if (drawerPanel != null) {
+            drawerPanel.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+        restoreHomeFocusBoundary(homeGridFocusBoundary);
+        restoreHomeFocusBoundary(compactHomeFocusBoundary);
+        homeGridFocusBoundary = null;
+        compactHomeFocusBoundary = null;
+
+        drawerAccessibilityModalActive = false;
+        View focusCandidate = homeFocusBeforeDrawer;
+        homeFocusBeforeDrawer = null;
+        Runnable restoreFocus = () -> {
+            // A close callback can remain queued while the user opens the
+            // drawer again. Never let that stale callback steal drawer focus.
+            if (drawerAccessibilityModalActive
+                    || (searchOverlay != null
+                    && searchOverlay.getVisibility() == View.VISIBLE)) {
+                return;
+            }
+            restoreHomeFocus(focusCandidate);
+        };
+        View layoutAnchor = searchPill != null ? searchPill : appsGrid;
+        if (layoutAnchor != null) {
+            // The search pill/dock become visible in the same close pass. Post
+            // the request so a rebuilt or recycled Home tile can rejoin the
+            // focus tree before restoration is attempted.
+            layoutAnchor.post(restoreFocus);
+        } else {
+            restoreFocus.run();
+        }
+    }
+
+    private FocusBoundaryState blockHomeFocusBoundary(ViewGroup boundary) {
+        if (boundary == null) {
+            return null;
+        }
+        FocusBoundaryState state = new FocusBoundaryState(boundary);
+        boundary.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        boundary.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        boundary.setFocusable(false);
+        boundary.setFocusableInTouchMode(false);
+        boundary.clearFocus();
+        return state;
+    }
+
+    private void restoreHomeFocusBoundary(FocusBoundaryState state) {
+        if (state == null || state.view == null) {
+            return;
+        }
+        state.view.setImportantForAccessibility(state.importantForAccessibility);
+        state.view.setDescendantFocusability(state.descendantFocusability);
+        state.view.setFocusable(state.focusable);
+        state.view.setFocusableInTouchMode(state.focusableInTouchMode);
+    }
+
+    private void restoreHomeFocus(View candidate) {
+        if (canRestoreHomeFocus(candidate) && candidate.requestFocus()) {
+            return;
+        }
+        if (canRestoreHomeFocus(searchPill) && searchPill.requestFocus()) {
+            return;
+        }
+        if (canRestoreHomeFocus(appsGrid)) {
+            appsGrid.requestFocus();
+        }
+    }
+
+    private boolean canRestoreHomeFocus(View view) {
+        return view != null
+                && view.isAttachedToWindow()
+                && view.getVisibility() == View.VISIBLE
+                && view.isShown()
+                && view.isFocusable();
+    }
+
+    private boolean isDescendantOf(View view, View ancestor) {
+        if (view == null || ancestor == null) {
+            return false;
+        }
+        View current = view;
+        while (current != null) {
+            if (current == ancestor) {
+                return true;
+            }
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
     private void openSearchOverlay() {
         if (searchOverlay == null || searchField == null) {
             return;
         }
+        setDrawerAccessibilityModal(true);
         if (searchPill != null) {
             searchPill.setVisibility(View.GONE);
         }
@@ -2312,6 +2481,7 @@ public final class MainActivity extends Activity {
         // visible. Re-evaluate once it is gone so a genuinely empty Home can
         // show its own message without leaking the drawer state.
         filterApps(searchField.getText().toString());
+        setDrawerAccessibilityModal(false);
     }
 
     private void hideKeyboard(View view) {

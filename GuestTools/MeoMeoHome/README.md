@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.15, version code
-2026102402. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.16, version code
+2026102403. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph starts at 40dp
 inside the tile and shrinks only when the measured compact viewport and the
@@ -100,6 +100,13 @@ viewport while scrolling, so the Search surface stays below the status icons.
 The drawer also reserves enough short-window
 height for one complete measured result row; additional results continue to
 use GridView scrolling.
+
+When the app drawer is open, Home's grid is removed from the accessibility
+tree and its descendants cannot receive keyboard or DPAD focus. The drawer is
+announced as an accessibility pane and receives focus through its native
+search field and controls. Closing the drawer restores the saved Home focus
+when that view still exists; a visible Search pill or Home grid receives focus
+when a configuration rebuild or adapter refresh replaced the old view.
 
 Home navigation follows the platform task model. A new `MAIN` + `HOME` intent
 closes the transient app drawer, dismisses its IME, clears the transient query,

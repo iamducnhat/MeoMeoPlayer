@@ -490,7 +490,7 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             ),
         }
         versions = {
-            "home": (2026102402, "0.9.15"),
+            "home": (2026102403, "0.9.16"),
             "root": (2026102401, "0.5.10"),
         }
 
@@ -1119,7 +1119,7 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertIn("package/version/activity does not match the export contract", result.stderr)
         self.assertFalse(output.exists())
 
-    def test_accepts_current_home_0915_source_manifest_profile(self) -> None:
+    def test_accepts_current_home_0916_source_manifest_profile(self) -> None:
         self.use_current_app_resource_contract()
         output = self.root / "current-home-0915"
         result = self.run_packager(output)
