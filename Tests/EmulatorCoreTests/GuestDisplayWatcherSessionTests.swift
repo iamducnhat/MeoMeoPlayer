@@ -145,6 +145,33 @@ private final class DisplayWatcherLauncherFixture: GuestDisplayWatcherProcessLau
     }
 }
 
+private enum FoundationProcessOutputMilestone: Sendable {
+    case initial
+    case final
+}
+
+private actor FoundationProcessOutputCollector {
+    private var output = Data()
+    private var initialSeen = false
+    private var finalSeen = false
+
+    func append(_ chunk: Data) -> [FoundationProcessOutputMilestone] {
+        output.append(chunk)
+        var milestones: [FoundationProcessOutputMilestone] = []
+        if !initialSeen, output.range(of: Data("initial\n".utf8)) != nil {
+            initialSeen = true
+            milestones.append(.initial)
+        }
+        if !finalSeen, output.range(of: Data("final\n".utf8)) != nil {
+            finalSeen = true
+            milestones.append(.final)
+        }
+        return milestones
+    }
+
+    func value() -> Data { output }
+}
+
 @MainActor
 final class GuestDisplayWatcherSessionTests: XCTestCase {
     private let bootID = "watcher-boot"
@@ -476,18 +503,56 @@ final class GuestDisplayWatcherSessionTests: XCTestCase {
     func testFoundationProcessStreamsOutputBeforeLongLivedChildExit() async throws {
         let process = try FoundationGuestDisplayWatcherProcessLauncher().launch(
             executable: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "printf 'initial\\n'; sleep 1"]
+            arguments: ["-c", "printf 'initial\\n'; IFS= read -r command; printf 'final\\n'"]
         )
+        let collector = FoundationProcessOutputCollector()
+        let initialLine = expectation(description: "initial line before child EOF")
+        let finalLine = expectation(description: "final line drained before child EOF")
+        let readerTask = Task {
+            for await chunk in process.stdout {
+                for milestone in await collector.append(chunk) {
+                    switch milestone {
+                    case .initial:
+                        initialLine.fulfill()
+                    case .final:
+                        finalLine.fulfill()
+                    }
+                }
+            }
+        }
+
+        defer {
+            // Keep the exact child fenced to this test even when a bounded
+            // expectation fails before the shell consumes its finish line.
+            readerTask.cancel()
+            process.terminate()
+        }
+
+        await fulfillment(of: [initialLine], timeout: 2)
+        XCTAssertTrue(process.isRunning, "The first line must arrive while the child still owns its pipe.")
+        try? process.write(Data("finish\n".utf8))
+        await fulfillment(of: [finalLine], timeout: 2)
+
+        let status = await process.waitForExit(timeout: 1)
+        XCTAssertEqual(status, 0)
+        let output = await collector.value()
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "initial\nfinal\n")
+    }
+
+    func testFoundationProcessDrainsFinalOutputAfterChildExit() async throws {
+        let process = try FoundationGuestDisplayWatcherProcessLauncher().launch(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'initial\\n'; printf 'final\\n'"]
+        )
+        defer { process.terminate() }
+
         var output = Data()
         for await chunk in process.stdout {
             output.append(chunk)
-            break
         }
 
-        XCTAssertTrue(process.isRunning, "The first line must arrive while the child still owns its pipe.")
-        process.terminate()
         let status = await process.waitForExit(timeout: 1)
-        XCTAssertNotNil(status)
-        XCTAssertEqual(String(decoding: output, as: UTF8.self), "initial\n")
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "initial\nfinal\n")
     }
 }
