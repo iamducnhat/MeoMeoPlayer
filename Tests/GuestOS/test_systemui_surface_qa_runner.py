@@ -44,20 +44,51 @@ def volume_window_dump(*, focus: str = "dev.meomeoplayer.home/.MainActivity",
                        identity: str = "Window{def u0 VolumeDialog}",
                        has_surface: str = "true", ready: str = "true",
                        visible: str = "true", type_value: str = "2020",
-                       owner_uid: str | None = "1000",
-                       owner_package: str | None = None) -> str:
+                       owner_uid: str | None = "10121",
+                       owner_package: str | None = "com.android.systemui",
+                       owner_session: str = "Session{vol 967:u0a10121}",
+                       session_package: str = "com.android.systemui") -> str:
     owner = ""
     if owner_uid is not None:
         owner += f"\n  mOwnerUid={owner_uid}"
-    if owner_package is not None:
-        owner += f"\n  mOwnerPackageName={owner_package}"
+    package = "" if owner_package is None else f"\n  package={owner_package}"
     return (
         f"mCurrentFocus=Window{{aa u0 {focus}}}\n"
+        "WINDOW MANAGER SESSIONS\n"
+        f"  Session {owner_session}:\n"
+        f"    mPackageName={session_package}\n"
+        "WINDOW MANAGER WINDOWS\n"
         f"Window #3 {identity}:\n"
+        f"  mSession={owner_session}\n"
         f"  mAttrs={{(0,0)(fillxfill) sim={{adjust=pan}} ty={type_value} fl=0x0}}"
-        f"{owner}\n"
+        f"{owner}{package}\n"
         f"  mHasSurface={has_surface} isReadyForDisplay()={ready}\n"
         f"  isVisible={visible}\n"
+    )
+
+
+def title_only_focus_dump(*, visible: str = "true", ready: str = "true",
+                          has_surface: str = "true",
+                          session_package: str = "com.android.systemui",
+                          window_package: str = "com.android.systemui",
+                          owner_uid: str = "10121",
+                          duplicate: bool = False) -> str:
+    session = "Session{shade 967:u0a10121}"
+    window = (
+        "Window #2 Window{shade u0 NotificationShade}:\n"
+        f"  mSession={session}\n"
+        f"  mOwnerUid={owner_uid} package={window_package}\n"
+        f"  mHasSurface={has_surface} isReadyForDisplay()={ready}\n"
+        f"  isVisible={visible}\n"
+    )
+    return (
+        "mCurrentFocus=Window{shade u0 NotificationShade}\n"
+        "WINDOW MANAGER SESSIONS\n"
+        f"  Session {session}:\n"
+        f"    numWindow=1 mCanAddInternalSystemWindow=true mPackageName={session_package}\n"
+        "WINDOW MANAGER WINDOWS\n"
+        + window
+        + (window if duplicate else "")
     )
 
 
@@ -73,6 +104,13 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                                  "install-probe", "/owned", install_path=path))
         self.assertFalse(allowed(["install", "--no-streaming", "/other.apk"],
                                  "install-probe", "/owned", install_path=path))
+
+    def test_probe_start_allowlist_accepts_only_exact_owned_component(self) -> None:
+        allowed = MODULE.GuestQA._mutation_is_allowlisted
+        exact = ["shell", "am", "start", "-W", "-n", MODULE.ACTIVITY]
+        self.assertTrue(allowed(exact, "start-probe", "/owned"))
+        self.assertFalse(allowed(exact + ["--es", "extra", "value"], "start-probe", "/owned"))
+        self.assertFalse(allowed(exact[:-1] + ["another.package/.MainActivity"], "start-probe", "/owned"))
 
     def test_permission_parser_uses_only_selected_user_explicit_grants(self) -> None:
         dump = (
@@ -119,6 +157,26 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(MODULE.focused_package(full), "dev.meomeoplayer.home")
         self.assertIsNone(MODULE.focused_package("  mTopFocusedDisplayId=0\n"))
 
+    def test_title_only_focus_requires_exact_ready_window_and_session_owner(self) -> None:
+        self.assertEqual(
+            MODULE.focused_package(title_only_focus_dump()),
+            "com.android.systemui",
+        )
+        for field in ("visible", "ready", "has_surface"):
+            with self.subTest(field=field):
+                self.assertIsNone(
+                    MODULE.focused_package(title_only_focus_dump(**{field: "false"}))
+                )
+        self.assertIsNone(
+            MODULE.focused_package(title_only_focus_dump(session_package="com.example.other"))
+        )
+        self.assertIsNone(
+            MODULE.focused_package(title_only_focus_dump(window_package="com.example.other"))
+        )
+        self.assertIsNone(
+            MODULE.focused_package(title_only_focus_dump(duplicate=True))
+        )
+
     def test_power_state_parser_is_fail_closed(self) -> None:
         self.assertTrue(MODULE.parse_interactive("mInteractive=true"))
         self.assertFalse(MODULE.parse_interactive("mInteractive=false"))
@@ -158,7 +216,16 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(match.identity, "Window{def u0 VolumeDialog}")
         self.assertEqual(match.focused_package, "dev.meomeoplayer.home")
         self.assertEqual(match.type_value, MODULE.VOLUME_OVERLAY_TYPE)
-        self.assertEqual(match.owner_uid, 1000)
+        self.assertEqual(match.owner_uid, 10121)
+        self.assertEqual(match.owner_package, "com.android.systemui")
+        self.assertEqual(match.owner_session_package, "com.android.systemui")
+
+    def test_volume_overlay_accepts_symbolic_aosp_window_type(self) -> None:
+        match = MODULE.volume_overlay_acceptance(
+            volume_window_dump(type_value="VOLUME_OVERLAY")
+        )
+        self.assertIsNone(match.type_value)
+        self.assertEqual(match.type_name, "VOLUME_OVERLAY")
 
     def test_volume_overlay_rejects_systemui_focus_instead_of_faking_focus(self) -> None:
         with self.assertRaisesRegex(MODULE.SurfaceError, "underlying focus"):
@@ -187,14 +254,15 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                 volume_window_dump(owner_package="com.example.other")
             )
 
-        # Some WindowManager builds omit optional type/owner fields.  The
-        # exact visible VolumeDialog window remains sufficient ownership
-        # evidence; the omitted fields are recorded as unavailable.
-        match = MODULE.volume_overlay_acceptance(
-            volume_window_dump(type_value="", owner_uid=None)
-        )
-        self.assertIsNone(match.type_value)
-        self.assertIsNone(match.owner_uid)
+        # A visible title is not ownership evidence when the exact type,
+        # owner UID, or session package is absent.  Failing closed prevents a
+        # stale/foreign VolumeDialog from being accepted.
+        with self.assertRaisesRegex(MODULE.SurfaceError, "window type"):
+            MODULE.volume_overlay_acceptance(volume_window_dump(type_value=""))
+        with self.assertRaisesRegex(MODULE.SurfaceError, "owner UID"):
+            MODULE.volume_overlay_acceptance(volume_window_dump(owner_uid=None))
+        with self.assertRaisesRegex(MODULE.SurfaceError, "session"):
+            MODULE.volume_overlay_acceptance(volume_window_dump(session_package="com.example.other"))
 
     def test_volume_overlay_identity_must_survive_png_bracket(self) -> None:
         before = MODULE.volume_overlay_acceptance(volume_window_dump())

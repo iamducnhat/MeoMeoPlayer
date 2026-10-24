@@ -41,7 +41,7 @@ MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_PROBE_SCROLL_ATTEMPTS = 4
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 BOOT_ID_RE = UUID_RE
-WINDOW_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{[^}]*\s(?P<component>[^\s}]+)")
+WINDOW_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{(?P<body>[^}]+)\}")
 INTERACTIVE_RE = re.compile(r"\bmInteractive=(true|false)\b")
 NULL_VALUES = {"", "null", "none", "NULL"}
 PERMISSION_ACTIONS = {"allow", "don't allow", "don’t allow", "deny"}
@@ -58,6 +58,7 @@ VOLUME_FOCUS_PACKAGES = frozenset(
     set(LAUNCHER_PACKAGES) | {PACKAGE, "com.android.settings"}
 )
 VOLUME_OVERLAY_TYPE = 2020
+VOLUME_OVERLAY_TYPE_NAME = "VOLUME_OVERLAY"
 PERMISSION_PACKAGES = {
     "com.google.android.permissioncontroller",
     "com.android.permissioncontroller",
@@ -195,6 +196,9 @@ class VolumeOverlayMatch:
     type_value: int | None
     owner_uid: int | None
     owner_package: str | None
+    type_name: str | None = None
+    owner_session: str | None = None
+    owner_session_package: str | None = None
 
 
 HOME_SURFACE_SPEC = SurfaceSpec(
@@ -752,11 +756,27 @@ def probe_scroll_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int,
 
 
 def focused_package(window_dump: str) -> str | None:
-    match = WINDOW_FOCUS_RE.search(window_dump)
-    if match is None:
+    matches = list(WINDOW_FOCUS_RE.finditer(window_dump))
+    if len(matches) != 1:
         return None
-    component = re.sub(r"^u\d+:", "", match.group("component"))
-    return component.split("/", 1)[0] or None
+    body = matches[0].group("body").strip()
+    parts = body.split(maxsplit=2)
+    if len(parts) != 3:
+        return None
+    descriptor = parts[2]
+    component = re.sub(r"^u\d+:", "", descriptor)
+    if "/" in component:
+        # Component-style focus remains the normal path for application
+        # windows.  The semantic node check below binds the rendered XML to
+        # this package; no title-to-package inference is needed here.
+        return component.split("/", 1)[0] or None
+
+    # Android 16 can expose a title-only focus such as
+    # ``Window{... u0 NotificationShade}``.  A title is not an owner.  Resolve
+    # it through the exact WindowManager block and its session package, and
+    # reject the title if that complete attribution is unavailable.
+    identity = f"Window{{{body}}}"
+    return _title_window_package(window_dump, identity)
 
 
 def _window_dump_blocks(window_dump: str) -> Iterable[tuple[str, str]]:
@@ -790,6 +810,99 @@ def _window_field_int(block: str, expression: str) -> int | None:
         return None
 
 
+def _window_field_token(block: str, expression: str) -> str | None:
+    match = re.search(expression + r"\s*[:=]\s*([^\s,}]+)", block)
+    return None if match is None else match.group(1)
+
+
+def _window_session_identity(block: str) -> str | None:
+    match = re.search(r"\bmSession\s*[:=]\s*(Session\{[^}]+\})", block)
+    return None if match is None else match.group(1)
+
+
+def _window_package(block: str) -> str | None:
+    # Match the top-level WindowState owner package.  Do not accidentally
+    # accept mPackageName from a nested session or mOwnerPackageName from a
+    # different diagnostic line.
+    match = re.search(r"\bpackage\s*=\s*([^\s,}]+)", block)
+    return None if match is None else match.group(1)
+
+
+def _window_session_packages(window_dump: str) -> tuple[dict[str, str], frozenset[str]]:
+    """Return exact WindowManager session->package bindings and ambiguities."""
+    lines = window_dump.splitlines()
+    starts = [
+        index for index, line in enumerate(lines)
+        if re.match(r"^\s*Session\s+(Session\{[^}]+\}):\s*$", line)
+    ]
+    packages: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        header = lines[start].strip()
+        header_match = re.match(r"^Session\s+(Session\{[^}]+\}):\s*$", header)
+        if header_match is None:
+            continue
+        session = header_match.group(1)
+        values = re.findall(r"\bmPackageName\s*=\s*([^\s,}]+)",
+                            "\n".join(lines[start:end]))
+        unique = set(values)
+        if len(unique) != 1:
+            if values:
+                ambiguous.add(session)
+            continue
+        package = values[0]
+        if session in packages and packages[session] != package:
+            ambiguous.add(session)
+        else:
+            packages[session] = package
+    return packages, frozenset(ambiguous)
+
+
+def _session_uid(session: str) -> int | None:
+    # Current Android 16 dumps use Session{<token> <pid>:u<user>a<uid>}.
+    # Keep this check optional for platform sessions that do not expose an
+    # app UID in their textual identity; package/session binding remains the
+    # required attribution.
+    match = re.search(r"\bu\d+a(\d+)\b", session)
+    if match is None:
+        return None
+    try:
+        return int(match.group(1), 10)
+    except ValueError:
+        return None
+
+
+def _title_window_package(window_dump: str, identity: str) -> str | None:
+    """Resolve a title-only current-focus Window through exact ownership."""
+    matches = [(candidate, block) for candidate, block in _window_dump_blocks(window_dump)
+               if candidate == identity]
+    if len(matches) != 1:
+        return None
+    _, block = matches[0]
+    # A title-only current-focus line must point at a real visible native
+    # surface.  Hidden or not-ready stale windows are not focus evidence.
+    if any(_window_field_bool(block, expression) is not True for expression in (
+        r"\bmHasSurface\b", r"\bisReadyForDisplay\(\)", r"\bisVisible\b",
+    )):
+        return None
+    package = _window_package(block)
+    session = _window_session_identity(block)
+    owner_uid = _window_field_int(block, r"\bmOwnerUid\b")
+    if package is None or session is None or owner_uid is None:
+        return None
+    session_packages, ambiguous = _window_session_packages(window_dump)
+    session_package = session_packages.get(session)
+    if session in ambiguous or session_package is None:
+        return None
+    if package.casefold() != session_package.casefold():
+        return None
+    session_uid = _session_uid(session)
+    if session_uid is not None and session_uid != owner_uid:
+        return None
+    return package
+
+
 def volume_overlay_acceptance(
     window_dump: str,
     *,
@@ -799,9 +912,12 @@ def volume_overlay_acceptance(
 
     ``mCurrentFocus`` deliberately names the underlying guest window.  The
     overlay itself is accepted only when the exact ``VolumeDialog`` window is
-    visible, ready, and backed by a surface.  Optional type/owner fields are
-    checked when WindowManager exposes them; absent fields are recorded as
-    unavailable rather than guessed.
+    visible, ready, and backed by a surface.  Its owner package and session
+    must resolve to the same SystemUI package.  The owner UID is checked
+    against the UID encoded in the session when the latter is available; the
+    parser never assumes the platform's UID 1000 because Android builds can
+    assign SystemUI a different application UID.  AOSP may print the window
+    type as either the symbolic ``VOLUME_OVERLAY`` name or its numeric value.
     """
     current = focused_package(window_dump)
     allowed = {value.casefold() for value in allowed_focus_packages}
@@ -834,30 +950,55 @@ def volume_overlay_acceptance(
     if visible is not True:
         raise SurfaceError(f"VolumeDialog is not visible: {visible!r}")
 
-    type_value = _window_field_int(block, r"\b(?:ty|type)\b")
-    if type_value is not None and type_value != VOLUME_OVERLAY_TYPE:
-        raise SurfaceError(
-            f"VolumeDialog has an unexpected window type: observed={type_value} "
-            f"expected={VOLUME_OVERLAY_TYPE}"
-        )
+    type_token = _window_field_token(block, r"\b(?:ty|type)\b")
+    if type_token is None:
+        raise SurfaceError("VolumeDialog window type is unavailable")
+    type_value: int | None = None
+    type_name: str | None = None
+    if type_token.casefold() == VOLUME_OVERLAY_TYPE_NAME.casefold():
+        type_name = VOLUME_OVERLAY_TYPE_NAME
+    else:
+        try:
+            type_value = int(type_token, 0)
+        except ValueError:
+            type_value = None
+        if type_value != VOLUME_OVERLAY_TYPE:
+            raise SurfaceError(
+                f"VolumeDialog has an unexpected window type: observed={type_token!r} "
+                f"expected={VOLUME_OVERLAY_TYPE_NAME} or {VOLUME_OVERLAY_TYPE}"
+            )
 
-    owner_uid = _window_field_int(block, r"\b(?:mOwnerUid|ownerUid)\b")
-    if owner_uid is not None and owner_uid != 1000:
+    owner_uid = _window_field_int(block, r"\bmOwnerUid\b")
+    if owner_uid is None:
+        raise SurfaceError("VolumeDialog owner UID is unavailable")
+    owner_package = _window_package(block)
+    if owner_package is None:
+        raise SurfaceError("VolumeDialog owner package is unavailable")
+    owner_session = _window_session_identity(block)
+    if owner_session is None:
+        raise SurfaceError("VolumeDialog owner session is unavailable")
+    session_packages, ambiguous_sessions = _window_session_packages(window_dump)
+    owner_session_package = session_packages.get(owner_session)
+    if owner_session in ambiguous_sessions or owner_session_package is None:
         raise SurfaceError(
-            f"VolumeDialog owner UID is not the Android system owner: observed={owner_uid}"
+            "VolumeDialog owner session has no unique package attribution: "
+            f"session={owner_session!r}"
         )
-
-    owner_match = re.search(
-        r"\b(?:mOwnerPackageName|mOwnerPackage|ownerPackage)\s*[:=]\s*([^\s,}]+)",
-        block,
-    )
-    owner_package = owner_match.group(1) if owner_match else None
-    if owner_package is not None and owner_package.casefold() not in {
-        value.casefold() for value in SYSTEM_UI_PACKAGES
-    }:
+    if owner_package.casefold() not in {value.casefold() for value in SYSTEM_UI_PACKAGES}:
         raise SurfaceError(
             "VolumeDialog owner package is not SystemUI: "
             f"observed={owner_package!r}"
+        )
+    if owner_session_package.casefold() != owner_package.casefold():
+        raise SurfaceError(
+            "VolumeDialog owner package does not match its WindowManager session: "
+            f"window={owner_package!r} session={owner_session_package!r}"
+        )
+    session_uid = _session_uid(owner_session)
+    if session_uid is not None and session_uid != owner_uid:
+        raise SurfaceError(
+            "VolumeDialog owner UID does not match its WindowManager session: "
+            f"window={owner_uid} session={session_uid}"
         )
 
     return VolumeOverlayMatch(
@@ -869,6 +1010,9 @@ def volume_overlay_acceptance(
         type_value=type_value,
         owner_uid=owner_uid,
         owner_package=owner_package,
+        type_name=type_name,
+        owner_session=owner_session,
+        owner_session_package=owner_session_package,
     )
 
 
@@ -1317,8 +1461,8 @@ class GuestQA:
             return label == "locale-restore"
         if args[:4] == ["shell", "settings", "delete", "system"] and args[4:5] == ["system_locales"]:
             return label == "locale-restore"
-        if args[:4] == ["shell", "am", "start"]:
-            return label == "start-probe" and ACTIVITY in args
+        if args[:3] == ["shell", "am", "start"]:
+            return label == "start-probe" and list(args) == ["shell", "am", "start", "-W", "-n", ACTIVITY]
         if args[:3] == ["shell", "am", "force-stop"]:
             return label == "force-stop-probe" and list(args[3:4]) == [PACKAGE]
         if args[:4] == ["shell", "cmd", "statusbar", "expand-notifications"]:
@@ -1833,8 +1977,11 @@ class GuestQA:
                 "focused_package_before_png": before.focused_package,
                 "focused_package_after_png": after.focused_package,
                 "type_value": after.type_value,
+                "type_name": after.type_name,
                 "owner_uid": after.owner_uid,
                 "owner_package": after.owner_package,
+                "owner_session": after.owner_session,
+                "owner_session_package": after.owner_session_package,
                 "uiautomator_xml_role": "supplemental_after_png",
             },
         )
