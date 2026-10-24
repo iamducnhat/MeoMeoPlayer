@@ -45,6 +45,13 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 BOOT_ID_RE = UUID_RE
 WINDOW_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{(?P<body>[^}]+)\}")
 INTERACTIVE_RE = re.compile(r"\bmInteractive=(true|false)\b")
+KEYGUARD_SHOWING_RE = re.compile(
+    r"\b(?:mKeyguardShowing|KeyguardShowing|isKeyguardShowing)\s*[:=]\s*(true|false)\b",
+    flags=re.IGNORECASE,
+)
+LONG_PRESS_POWER_BEHAVIOR_RE = re.compile(
+    r"\bmLongPressOnPowerBehavior\s*=\s*([A-Z0-9_]+)\b",
+)
 NULL_VALUES = {"", "null", "none", "NULL"}
 PERMISSION_ACTIONS = {"allow", "don't allow", "don’t allow", "deny"}
 SYSTEM_UI_PACKAGES = {"com.android.systemui", "com.android.keyguard"}
@@ -210,6 +217,15 @@ class MediaCarouselMatch:
     controls_bounds: tuple[int, int, int, int]
     title: str
     semantic_match: SemanticMatch
+
+
+@dataclasses.dataclass(frozen=True)
+class NotificationStackMatch:
+    """Native SystemUI notification-stack ownership and geometry evidence."""
+
+    focused_package: str
+    stack_bounds: tuple[int, int, int, int]
+    visible_row_bounds: tuple[tuple[int, int, int, int], ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -585,6 +601,32 @@ def parse_interactive(output: str) -> bool | None:
     if not matches or len(set(matches)) != 1:
         return None
     return matches[0] == "true"
+
+
+def parse_keyguard_showing(*outputs: str) -> bool | None:
+    """Read the global keyguard state from bounded Window/Activity dumps.
+
+    Android's dumps expose the same state under slightly different field
+    names across builds.  A missing field, or contradictory values from the
+    two authoritative dumps, is deliberately unknown; a stale/partial dump
+    must not be treated as an unlocked or locked screen.
+    """
+    values = [
+        match.group(1).casefold() == "true"
+        for output in outputs
+        for match in KEYGUARD_SHOWING_RE.finditer(output)
+    ]
+    if not values or len(set(values)) != 1:
+        return None
+    return values[0]
+
+
+def parse_long_press_power_behavior(window_dump: str) -> str | None:
+    """Return the effective long-press power policy when it is unambiguous."""
+    values = {match.group(1).upper() for match in LONG_PRESS_POWER_BEHAVIOR_RE.finditer(window_dump)}
+    if len(values) != 1:
+        return None
+    return next(iter(values))
 
 
 def normal_setting(value: str) -> str | None:
@@ -1559,6 +1601,108 @@ def notification_empty_evidence(xml_bytes: bytes) -> bool:
     return stack_present and visible_rows == 0
 
 
+def notification_stack_acceptance(
+    window_dump: str, xml_bytes: bytes,
+) -> NotificationStackMatch:
+    """Accept the native expanded notification stack with or without rows.
+
+    The stack itself is the stable AOSP ownership anchor.  Existing system
+    notifications (for example the Root and serial-console rows on the
+    managed guest) are valid content and must not be mistaken for a failed
+    surface.  The separate empty-state check below is conditional on the
+    baseline notification inventory being empty.
+    """
+    current = focused_package(window_dump)
+    allowed = {item.casefold() for item in SYSTEM_UI_PACKAGES}
+    if current is None or current.casefold() not in allowed:
+        raise SurfaceError(
+            "notification shade is not owned by SystemUI: "
+            f"observed focused package={current!r}"
+        )
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        raise SurfaceError("notification hierarchy has no producer viewport")
+    system_ui_packages = allowed
+    stacks: list[tuple[int, int, int, int]] = []
+    rows: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() not in system_ui_packages:
+            continue
+        resource_id = _resource_id(node)
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not node_visible(
+            node, require_clickable=False, viewport=viewport,
+        ):
+            continue
+        if resource_id == NOTIFICATION_STACK_RESOURCE_ID:
+            stacks.append(bounds)
+        elif resource_id == NOTIFICATION_ROW_RESOURCE_ID:
+            rows.append(bounds)
+    if len(stacks) != 1:
+        raise SurfaceError(
+            "native notification stack anchor is missing or ambiguous: "
+            f"{len(stacks)} visible anchors"
+        )
+    stack = stacks[0]
+    contained_rows = tuple(bounds for bounds in rows if bounds_fully_contained(bounds, stack))
+    if len(contained_rows) != len(rows):
+        raise SurfaceError("a visible notification row escaped the native stack bounds")
+    return NotificationStackMatch(
+        focused_package=current, stack_bounds=stack,
+        visible_row_bounds=contained_rows,
+    )
+
+
+def notification_inventory(notification_dump: str) -> dict[str, Any]:
+    """Classify the pre-run active notification inventory without clearing it.
+
+    Only record identity fields are retained.  Notification text and other
+    user content are intentionally excluded from the report.  ``unknown`` is
+    fail-closed: an unrecognised or failed dump cannot authorize an empty
+    notification-state claim.
+    """
+    text = notification_dump.strip()
+    if not text:
+        return {"status": "unknown", "record_count": None, "records": []}
+    record_markers = re.compile(
+        r"(?:NotificationRecord\b|StatusBarNotification\s*\(|sbn\s*=\s*StatusBarNotification\s*\()",
+        flags=re.IGNORECASE,
+    )
+    lines = text.splitlines()
+    records: list[dict[str, str | None]] = []
+    for index, line in enumerate(lines):
+        if not record_markers.search(line):
+            continue
+        block = "\n".join(lines[index:index + 24])
+        package_match = re.search(
+            r"\b(?:pkg|package)\s*[=:]\s*([A-Za-z0-9_.]+)", block,
+            flags=re.IGNORECASE,
+        )
+        id_match = re.search(
+            r"\b(?:id|notificationid)\s*[=:]\s*(-?\d+)", block,
+            flags=re.IGNORECASE,
+        )
+        channel_match = re.search(
+            r"\b(?:channelId|channel)\s*[=:]\s*([A-Za-z0-9_.-]+)", block,
+            flags=re.IGNORECASE,
+        )
+        records.append({
+            "package": package_match.group(1) if package_match else None,
+            "id": id_match.group(1) if id_match else None,
+            "channel": channel_match.group(1) if channel_match else None,
+        })
+    if records:
+        return {
+            "status": "nonempty", "record_count": len(records), "records": records,
+        }
+    if re.search(
+        r"(?:no\s+active\s+records|no\s+notifications|active\s+notifications\s*[:=]\s*0)",
+        text, flags=re.IGNORECASE,
+    ):
+        return {"status": "empty", "record_count": 0, "records": []}
+    return {"status": "unknown", "record_count": None, "records": []}
+
+
 def notification_surface_evidence(xml_bytes: bytes, labels: Sequence[str]) -> bool:
     """Require a visible notification stack row containing the probe label."""
     viewport = xml_viewport(xml_bytes)
@@ -1775,6 +1919,9 @@ class GuestQA:
         self.grant_notifications_for_media = grant_notifications_for_media
         self.remote_prefix = f"{REMOTE_ROOT}/{uuid.uuid4().hex}"
         self.restore_state: RestoreState | None = None
+        self.baseline_notification_inventory: dict[str, Any] = {
+            "status": "unknown", "record_count": None, "records": [],
+        }
         self.boot_id: str | None = None
         self.probe_uid: int | None = None
         self.mutation_started = False
@@ -1792,7 +1939,8 @@ class GuestQA:
                 "XML and PNG are captured separately and are not an atomic frame proof.",
                 "Semantic acceptance requires the current focused package to equal the semantic node package (unless an explicit surface mapping exists), a producer-visible node fully contained by the hierarchy viewport, and an enabled semantic anchor; an explicit visible-to-user=false is rejected.",
                 "The optional media surface is skipped unless explicitly requested.",
-                "The runner never confirms power-menu actions.",
+                "The runner reads the effective long-press power policy before dispatch; unsupported policies are recorded as skipped without sending a long-press.",
+                "Keyguard capture toggles the global interactive state in a bounded off/on sequence and is unavailable when the awake state reports mKeyguardShowing=false; no secure lock settings are changed.",
             ],
         }
         self._write_report()
@@ -2019,6 +2167,19 @@ class GuestQA:
         interactive = parse_interactive(self.shell("dumpsys", "power", label="read-power"))
         if interactive is None:
             raise QAError("baseline interactive state is unavailable")
+        notification_result = self.adb(
+            ["shell", "dumpsys", "notification", "--noredact"],
+            label="read-baseline-notifications", check=False,
+        )
+        if notification_result.returncode == 0:
+            self.baseline_notification_inventory = notification_inventory(
+                notification_result.stdout
+            )
+        else:
+            self.baseline_notification_inventory = {
+                "status": "unknown", "record_count": None, "records": [],
+                "read_error": f"dumpsys notification returned {notification_result.returncode}",
+            }
         self.restore_state = RestoreState(
             density_override=override, physical_density=physical, font_scale=font,
             night_mode=night, system_locales=locales, interactive=interactive,
@@ -2031,6 +2192,7 @@ class GuestQA:
             "system_locales": locales, "interactive": interactive,
             "camera_permission": self.restore_state.camera_permission,
             "notification_permission": self.restore_state.notification_permission,
+            "notification_inventory": self.baseline_notification_inventory,
         }
         self._write_report()
 
@@ -2432,24 +2594,112 @@ class GuestQA:
 
     def wait_for_notification_empty(
         self, name: str, seconds: float = 10.0,
-    ) -> tuple[bytes, str, SemanticMatch]:
+    ) -> tuple[bytes, str, NotificationStackMatch]:
+        """Wait for an empty stack after baseline applicability was proven."""
         deadline, last_reason = time.monotonic() + seconds, ""
-        spec = SurfaceSpec(
-            frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
-            ("Internet", "Display brightness", "Open settings", "Power menu"),
-        )
         while time.monotonic() < deadline:
             window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             try:
-                match = semantic_acceptance(window, xml, spec)
+                match = notification_stack_acceptance(window, xml)
                 if not notification_empty_evidence(xml):
-                    raise SurfaceError("notification stack contains a visible row or lacks its AOSP empty-list anchor")
+                    raise SurfaceError(
+                        "notification stack contains a visible row or lacks its AOSP empty-list anchor"
+                    )
                 return xml, window, match
             except SurfaceError as exc:
                 last_reason = str(exc)
             time.sleep(0.35)
-        raise SurfaceError(f"surface {name} did not reach an evidenced empty notification list: {last_reason}")
+        raise SurfaceError(
+            f"surface {name} did not reach an evidenced empty notification list: {last_reason}"
+        )
+
+    def wait_for_notification_stack(
+        self, name: str, seconds: float = 10.0,
+    ) -> tuple[bytes, str, NotificationStackMatch]:
+        """Wait for the expanded SystemUI stack, regardless of row contents."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            try:
+                return xml, window, notification_stack_acceptance(window, xml)
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"surface {name} did not reach native notification-stack readiness: {last_reason}"
+        )
+
+    def wait_for_interactive(self, expected: bool, seconds: float = 6.0) -> None:
+        """Wait for the global PowerManager wakefulness state to settle."""
+        deadline, last_state = time.monotonic() + seconds, None
+        while time.monotonic() < deadline:
+            current = parse_interactive(self.shell("dumpsys", "power", label="read-power"))
+            last_state = current
+            if current is expected:
+                return
+            time.sleep(0.25)
+        raise SurfaceError(
+            f"global interactive state did not settle to {expected}: observed={last_state!r}"
+        )
+
+    def ensure_interactive(self, expected: bool, seconds: float = 6.0) -> None:
+        """Toggle power only when the observed global state differs."""
+        current = parse_interactive(self.shell("dumpsys", "power", label="read-power"))
+        if current is None:
+            raise SurfaceError("global interactive state is unknown; power toggle refused")
+        if current != expected:
+            self.adb(
+                ["shell", "input", "keyevent", "KEYCODE_POWER"],
+                label="key-power", mutate=True,
+            )
+            self.wait_for_interactive(expected, seconds=seconds)
+
+    def wait_for_keyguard_surface(
+        self, name: str = "keyguard", seconds: float = 10.0,
+    ) -> tuple[bytes, str, str, SemanticMatch]:
+        """Require an awake native keyguard before capturing it.
+
+        The runner does not alter secure lock settings.  A guest that wakes to
+        Home with ``mKeyguardShowing=false`` is a valid device configuration,
+        but it has no keyguard surface for this acceptance run and is reported
+        as unavailable rather than represented by a Home screenshot.
+        """
+        deadline, last_reason = time.monotonic() + seconds, ""
+        spec = SurfaceSpec(
+            frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+            ("Emergency", "Enter PIN", "Swipe up to unlock", "Lock screen"),
+        )
+        while time.monotonic() < deadline:
+            power = self.shell("dumpsys", "power", label="read-keyguard-power")
+            interactive = parse_interactive(power)
+            if interactive is not True:
+                last_reason = f"screen is not globally interactive: {interactive!r}"
+                time.sleep(0.25)
+                continue
+            window = self.shell("dumpsys", "window", label="read-keyguard-window")
+            activity = self.shell(
+                "dumpsys", "activity", "activities", label="read-keyguard-activity",
+            )
+            keyguard = parse_keyguard_showing(window, activity)
+            if keyguard is False:
+                raise SurfaceError(
+                    "keyguard unavailable after wake: mKeyguardShowing=false"
+                )
+            if keyguard is not True:
+                last_reason = "keyguard state is unavailable or contradictory"
+                time.sleep(0.25)
+                continue
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            try:
+                return xml, window, activity, semantic_acceptance(window, xml, spec)
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"surface {name} did not reach an awake native keyguard: {last_reason}"
+        )
 
     def wait_for_focusless_capture(self, name: str, seconds: float = 5.0) -> tuple[bytes, str]:
         deadline = time.monotonic() + seconds
@@ -3137,15 +3387,56 @@ class GuestQA:
         try:
             self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
                      label="expand-notifications", mutate=True)
-            empty_xml, empty_window, empty_match = self.wait_for_notification_empty(
-                "visible-notification-stack-empty"
+            stack_xml, stack_window, stack = self.wait_for_notification_stack(
+                "visible-notification-stack"
             )
-            path = self.capture(profile, "visible-notification-stack-empty", empty_xml, empty_window,
-                                 match=empty_match,
-                                 note="visible notification stack empty: AOSP notification_stack_scroller had no fully contained visible rows")
-            self.record_success(profile, "visible-notification-stack-empty", path)
+            path = self.capture(
+                profile, "visible-notification-stack", stack_xml, stack_window,
+                note=(
+                    "visible native SystemUI notification_stack_scroller; existing rows "
+                    "are accepted as guest-owned content"
+                ),
+                evidence={
+                    "surface_kind": "aosp_notification_stack",
+                    "focused_package": stack.focused_package,
+                    "stack_bounds": stack.stack_bounds,
+                    "visible_row_bounds": stack.visible_row_bounds,
+                    "baseline_inventory": self.baseline_notification_inventory,
+                },
+            )
+            self.record_success(profile, "visible-notification-stack", path)
+            baseline_status = self.baseline_notification_inventory.get("status")
+            if baseline_status == "empty":
+                empty_xml, empty_window, empty_match = self.wait_for_notification_empty(
+                    "visible-notification-stack-empty"
+                )
+                empty_path = self.capture(
+                    profile, "visible-notification-stack-empty", empty_xml, empty_window,
+                    note=(
+                        "baseline notification inventory was empty and the native "
+                        "notification_stack_scroller contained no visible rows"
+                    ),
+                    evidence={
+                        "surface_kind": "aosp_notification_stack_empty",
+                        "stack": dataclasses.asdict(empty_match),
+                        "baseline_inventory": self.baseline_notification_inventory,
+                    },
+                )
+                self.record_success(profile, "visible-notification-stack-empty", empty_path)
+            elif baseline_status == "nonempty":
+                self.record_skipped(
+                    profile, "visible-notification-stack-empty",
+                    "baseline notification inventory was non-empty; empty-state capture is not applicable and no notification was cleared",
+                    details={"baseline_inventory": self.baseline_notification_inventory},
+                )
+            else:
+                self.record_skipped(
+                    profile, "visible-notification-stack-empty",
+                    "baseline notification inventory was unavailable; empty-state applicability could not be proven",
+                    details={"baseline_inventory": self.baseline_notification_inventory},
+                )
         except SurfaceError as exc:
-            self.record_failure(profile, "visible-notification-stack-empty", exc)
+            self.record_failure(profile, "visible-notification-stack", exc)
         finally:
             self.back()
             self.home()
@@ -3177,35 +3468,60 @@ class GuestQA:
             try:
                 self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
                          label="key-power", mutate=True)
-                path = self.capture_current(
-                    profile, "keyguard",
-                    SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
-                                ("Emergency", "Enter PIN", "Swipe up to unlock", "Lock screen")),
+                self.wait_for_interactive(False)
+                self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
+                         label="key-power", mutate=True)
+                keyguard_xml, keyguard_window, keyguard_activity, keyguard_match = \
+                    self.wait_for_keyguard_surface("keyguard")
+                path = self.capture(
+                    profile, "keyguard", keyguard_xml, keyguard_window,
+                    match=keyguard_match, activity=keyguard_activity,
+                    note="awake native keyguard after bounded global off/on transition",
                 )
                 self.record_success(profile, "keyguard", path)
             except SurfaceError as exc:
                 self.record_failure(profile, "keyguard", exc)
             finally:
-                self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
-                         label="key-power", mutate=True)
+                self.ensure_interactive(self.restore_state.interactive)
                 self.home()
         else:
             self.record_failure(profile, "keyguard", SurfaceError("baseline interactive state was unknown/false"))
 
+        policy_read_error: Exception | None = None
         try:
-            self.adb(["shell", "input", "keyevent", "--longpress", "KEYCODE_POWER"],
-                     label="key-power-menu", mutate=True)
-            path = self.capture_current(
+            policy_dump = self.shell("dumpsys", "window", label="read-power-menu-policy")
+        except Exception as exc:
+            policy_read_error = exc
+            policy_dump = ""
+        policy = parse_long_press_power_behavior(policy_dump)
+        if policy_read_error is not None:
+            self.record_failure(profile, "power-menu", policy_read_error)
+        elif policy is None:
+            self.record_failure(
                 profile, "power-menu",
-                SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
-                            ("Power off", "Restart", "Emergency", "Lockdown"), clickable=True),
+                SurfaceError("effective long-press power policy is unavailable or contradictory; no long-press dispatched"),
             )
-            self.record_success(profile, "power-menu", path)
-        except SurfaceError as exc:
-            self.record_failure(profile, "power-menu", exc)
-        finally:
-            self.back()
-            self.home()
+        elif policy != "LONG_PRESS_POWER_GLOBAL_ACTIONS":
+            self.record_skipped(
+                profile, "power-menu",
+                f"unsupported long-press power policy {policy}; no power-menu input was dispatched",
+                details={"long_press_power_behavior": policy},
+            )
+        else:
+            try:
+                self.adb(["shell", "input", "keyevent", "--longpress", "KEYCODE_POWER"],
+                         label="key-power-menu", mutate=True)
+                path = self.capture_current(
+                    profile, "power-menu",
+                    SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+                                ("Power off", "Restart", "Emergency", "Lockdown"), clickable=True),
+                )
+                self.record_success(profile, "power-menu", path)
+            except SurfaceError as exc:
+                self.record_failure(profile, "power-menu", exc)
+            finally:
+                self.back()
+                self.home()
 
     def record_success(self, profile: Profile, surface: str, path: Path) -> None:
         self.report["surfaces"].append({
@@ -3254,6 +3570,21 @@ class GuestQA:
             "profile": profile.name, "surface": surface, "status": "skipped_optional",
             "reason": reason, "recorded_at_utc": utc_now(),
         })
+        self._write_report()
+
+    def record_skipped(
+        self, profile: Profile, surface: str, reason: str,
+        *, details: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Record an inapplicable native surface without claiming capture."""
+        row: dict[str, Any] = {
+            "profile": profile.name, "surface": surface, "status": "skipped",
+            "readiness_accepted": False, "reason": reason,
+            "recorded_at_utc": utc_now(),
+        }
+        if details is not None:
+            row["details"] = dict(details)
+        self.report["surfaces"].append(row)
         self._write_report()
 
     def wait_process_gone(self) -> None:

@@ -252,6 +252,35 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertIsNone(MODULE.parse_interactive(
             "Wakefulness Session Observer:\n    mIsInteractive: false\n"))
 
+    def test_keyguard_parser_requires_an_unambiguous_authoritative_state(self) -> None:
+        self.assertTrue(MODULE.parse_keyguard_showing(
+            "mKeyguardShowing=true\n", "KeyguardShowing=true\n"
+        ))
+        self.assertFalse(MODULE.parse_keyguard_showing(
+            "isKeyguardShowing=false\n"
+        ))
+        self.assertIsNone(MODULE.parse_keyguard_showing("KeyguardShowing=true\n", "mKeyguardShowing=false\n"))
+        self.assertIsNone(MODULE.parse_keyguard_showing("Power Manager State:\n"))
+
+    def test_long_press_power_policy_parser_is_fail_closed(self) -> None:
+        self.assertEqual(
+            MODULE.parse_long_press_power_behavior(
+                "mLongPressOnPowerBehavior=LONG_PRESS_POWER_ASSISTANT\n"
+            ),
+            "LONG_PRESS_POWER_ASSISTANT",
+        )
+        self.assertEqual(
+            MODULE.parse_long_press_power_behavior(
+                "mLongPressOnPowerBehavior=LONG_PRESS_POWER_GLOBAL_ACTIONS\n"
+            ),
+            "LONG_PRESS_POWER_GLOBAL_ACTIONS",
+        )
+        self.assertIsNone(MODULE.parse_long_press_power_behavior("mLongPressOnPowerBehavior=\n"))
+        self.assertIsNone(MODULE.parse_long_press_power_behavior(
+            "mLongPressOnPowerBehavior=LONG_PRESS_POWER_ASSISTANT\n"
+            "mLongPressOnPowerBehavior=LONG_PRESS_POWER_GLOBAL_ACTIONS\n"
+        ))
+
     def test_bounds_parser_requires_positive_rectangular_bounds(self) -> None:
         self.assertEqual(MODULE.parse_bounds("[10,20][110,80]"), (10, 20, 110, 80))
         self.assertIsNone(MODULE.parse_bounds("[10,20][10,80]"))
@@ -490,6 +519,57 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             '</node>',
         )
         self.assertFalse(MODULE.notification_empty_evidence(with_row))
+
+    def test_notification_stack_accepts_existing_root_and_serial_rows(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.systemui" bounds="[0,0][1600,900]">'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" '
+            'bounds="[0,64][1600,836]" enabled="true">'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" '
+            'text="MeoMeo Root is active" bounds="[0,80][1600,300]" enabled="true" />'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" '
+            'text="Performance is impacted" bounds="[0,300][1600,520]" enabled="true" />'
+            '</node></node>'
+        )
+        match = MODULE.notification_stack_acceptance(
+            title_only_focus_dump(), hierarchy,
+        )
+        self.assertEqual(match.focused_package, "com.android.systemui")
+        self.assertEqual(len(match.visible_row_bounds), 2)
+        self.assertFalse(MODULE.notification_empty_evidence(hierarchy))
+
+    def test_notification_stack_rejects_foreign_or_escaped_rows(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.systemui" bounds="[0,0][1600,900]">'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" '
+            'bounds="[0,64][1600,400]" enabled="true" />'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" '
+            'bounds="[0,500][1600,700]" enabled="true" />'
+            '</node>'
+        )
+        with self.assertRaisesRegex(MODULE.SurfaceError, "escaped"):
+            MODULE.notification_stack_acceptance(title_only_focus_dump(), hierarchy)
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.notification_stack_acceptance(
+                component_window("dev.meomeoplayer.home/.MainActivity"), hierarchy,
+            )
+
+    def test_notification_inventory_is_conditional_and_fail_closed(self) -> None:
+        self.assertEqual(
+            MODULE.notification_inventory("NotificationManager: no active records")['status'],
+            "empty",
+        )
+        inventory = MODULE.notification_inventory(
+            "NotificationRecord(0x01: pkg=dev.meomeoplayer.root user=UserHandle{0})\n"
+            "  channelId=root_watcher\n  id=4101\n"
+            "StatusBarNotification(pkg=dev.meomeoplayer.serial id=12)\n"
+        )
+        self.assertEqual(inventory["status"], "nonempty")
+        self.assertEqual(inventory["record_count"], 2)
+        self.assertEqual(
+            MODULE.notification_inventory("framework output without a record marker")["status"],
+            "unknown",
+        )
 
     def test_notification_surface_evidence_requires_stack_row_and_probe_label(self) -> None:
         hierarchy = xml(
@@ -1022,6 +1102,23 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertFalse(diagnostics["same_session_fence"])
         self.assertFalse(diagnostics["readiness_accepted"])
         self.assertTrue(any("session changed" in error for error in diagnostics["errors"]))
+
+    def test_record_skipped_is_explicitly_not_readiness_acceptance(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.report = {"surfaces": []}
+        runner._write_report = lambda: None
+        runner.record_skipped(
+            MODULE.Profile("baseline-320-font1", 320, "1.0"),
+            "power-menu", "unsupported long-press power policy ASSISTANT",
+            details={"long_press_power_behavior": "LONG_PRESS_POWER_ASSISTANT"},
+        )
+        row = runner.report["surfaces"][0]
+        self.assertEqual(row["status"], "skipped")
+        self.assertFalse(row["readiness_accepted"])
+        self.assertIn("unsupported", row["reason"])
+        self.assertEqual(
+            row["details"]["long_press_power_behavior"], "LONG_PRESS_POWER_ASSISTANT"
+        )
 
     def test_owned_permission_cleanup_sends_one_back_and_verifies_focus_left(self) -> None:
         runner = object.__new__(MODULE.GuestQA)
