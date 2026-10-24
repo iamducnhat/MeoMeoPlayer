@@ -294,21 +294,8 @@ private struct MacroManagerContent: View {
     }
 
     private var syntaxReference: some View {
-        DisclosureGroup(isExpanded: $showSyntaxReference) {
-            VStack(alignment: .leading, spacing: 5) {
-                MacroSyntaxLine(command: "tap at 0.50, 0.50", detail: "one touch")
-                MacroSyntaxLine(command: "swipe from 0.20, 0.50 to 0.80, 0.50 duration 0.35 seconds", detail: "drag")
-                MacroSyntaxLine(command: "touch 1 at 0.50, 0.50 pressure 1", detail: "multi-touch contact")
-                MacroSyntaxLine(command: "scroll at 0.50, 0.50 by 0, -1", detail: "wheel input")
-                MacroSyntaxLine(command: "key \"SPACE\" down", detail: "key down / up")
-                MacroSyntaxLine(command: "type \"Hello\"", detail: "text input")
-                MacroSyntaxLine(command: "wait 0.25 seconds", detail: "pause")
-                MacroSyntaxLine(command: "launch \"com.example.game\"", detail: "start an app")
-                MacroSyntaxLine(command: "hold \"SHIFT\" for 0.5 seconds", detail: "press and release")
-                MacroSyntaxLine(command: "repeat 3 times … end repeat", detail: "repeat a block")
-            }
-            .padding(.top, 7)
-            .padding(.bottom, 5)
+        Button {
+            showSyntaxReference.toggle()
         } label: {
             HStack(spacing: 7) {
                 MeoIcon("info", size: 14)
@@ -317,9 +304,30 @@ private struct MacroManagerContent: View {
                     .font(.caption.weight(.medium))
             }
         }
+        .buttonStyle(.borderless)
+        .help("Show the macro command reference")
+        .accessibilityLabel("Command reference")
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.22))
+        .popover(isPresented: $showSyntaxReference, arrowEdge: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    MacroSyntaxLine(command: "tap at 0.50, 0.50", detail: "one touch")
+                    MacroSyntaxLine(command: "swipe from 0.20, 0.50 to 0.80, 0.50 duration 0.35 seconds", detail: "drag")
+                    MacroSyntaxLine(command: "touch 1 at 0.50, 0.50 pressure 1", detail: "multi-touch contact")
+                    MacroSyntaxLine(command: "scroll at 0.50, 0.50 by 0, -1", detail: "wheel input")
+                    MacroSyntaxLine(command: "key \"SPACE\" down", detail: "key down / up")
+                    MacroSyntaxLine(command: "type \"Hello\"", detail: "text input")
+                    MacroSyntaxLine(command: "wait 0.25 seconds", detail: "pause")
+                    MacroSyntaxLine(command: "launch \"com.example.game\"", detail: "start an app")
+                    MacroSyntaxLine(command: "hold \"SHIFT\" for 0.5 seconds", detail: "press and release")
+                    MacroSyntaxLine(command: "repeat 3 times … end repeat", detail: "repeat a block")
+                }
+                .padding(16)
+            }
+            .frame(width: 460, height: 300)
+        }
     }
 
     private var editorFooter: some View {
