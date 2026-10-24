@@ -688,8 +688,48 @@ bytes during this bounded check. The raw receipt is
 received-FPS status snapshot points at the canonical store; it is not used
 as a substitute for the explicitly bound QA player and Metal metrics.
 
-The nine-workload/900-second observation started at
-`2026-10-24T22:42:57Z`. Its results remain pending here. This is a fresh QA
-guest with Host049; later input-only source repairs are not in that binary.
-No 240 FPS gameplay, physical 240 Hz scanout, primary rollout or blanket
-RAM reduction is inferred from the lightweight draw-submission result.
+The nine-workload observation completed 900.072046 seconds with 901 host
+observations and nine of nine workloads complete. Player PID 8896, engine
+PID 11223 and the runtime epoch remained unchanged; the observer recorded no
+failures. Each workload measured 90 seconds after five seconds of warmup.
+The three scroll runs recorded 5,348, 5,393 and 5,389 Android FrameMetrics
+callbacks. The six GPU runs recorded 21,258, 21,491, 21,401, 21,227, 21,441
+and 21,438 draw submissions (128,256 total), approximately 236–239 per second.
+All nine runs reported zero GL errors. Callback cadence and submission rate
+are separate measurements from physical display FPS.
+
+The associated Metal snapshot recorded zero CPU pixel-copy bytes, display
+upload bytes, staging bytes, errors, exhausted retries and drawable-unavailable
+events. Its allocation was 17,280,000 bytes. Native request/window maximum
+was 120 Hz while the guest target was 240 Hz. Surface-service timeouts were
+nonzero and are retained separately from Metal presentation counters. The
+runtime capture probe recorded zero capture frames and samples; successful
+IOSurface keepalive does not convert that negative result into capture proof.
+
+Engine physical footprint was 8,265,834,656 bytes initially, a median of
+8,398,102,664, a maximum observed value of 8,605,950,088 and 8,319,869,088 at
+the end. Player footprint ranged up to 288,312,512 bytes during the observer;
+a later vmmap summary separately reported a lifetime peak of 4.5G. No RAM
+reduction is claimed. The analysis receipt is
+`Metrics-fresh-gpu0042-host049-20261025/gpu0042-host049-900s-analysis.json`,
+SHA-256 `c6d3faa4cc17a99dfbc49bbf8d05634d083257a2f0c8218ecb3256175bb82339`.
+It hashes 115 retained evidence files. This is a fresh QA guest with Host049;
+later input repairs are outside that binary. No 240 FPS gameplay, physical
+240 Hz scanout or primary rollout is inferred from this bounded result.
+
+### Bounded integrity hashing and Host053 candidate
+
+A native benchmark of four passes over one 256 MiB scratch file reproduced
+FileHandle autorelease retention while verifying identical SHA-256 results.
+The old read loop reached 1,081,181,432 bytes of peak footprint; placing each
+read and digest update in an autorelease pool reached 4,719,096 bytes. These
+are bounded benchmark results, not a matched whole-app startup comparison.
+Commit `85213e9` applies the pooled streaming helper to managed system,
+engine, runtime, upgrade, graphics and native artifact/disk hashing without
+skipping integrity checks. Focused integrity tests passed.
+
+Host053 freezes commit `b17d64c` with that repair and strict GPU0042 successor
+validation. It built with SDK/minimum macOS 27.0 and verified Home 0.9.23,
+Root 0.5.10, Python resources, authored icons and ad-hoc signing. Actual
+old-userdata upgrade, startup-footprint and repaired input acceptance remain
+separate runtime checks; a successful product build alone does not close them.

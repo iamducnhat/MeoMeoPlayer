@@ -2666,9 +2666,16 @@ host presentation or accessibility acceptance. The 400dp/font-scale-2 capture
 still ellipsized Settings because an 80dp reference-cell cap selected four
 columns. Home 0.9.23 replaces that cap with a font-aware geometry budget;
 its platform-signed APK was built and installed in the fresh GPU0042 QA
-guest, but the new rendered comparison is still pending. Narrow layouts
-retain three columns where 48dp targets fit; complete long captions cannot
-be promised at a 225dp width with 200% text.
+guest. Six further actual captures separated font scale and light/dark
+appearance, including the 225dp portrait case. The 400dp/font-scale-2 Home
+uses three columns with complete Files, Play Store and Root captions in the
+first visible row. The scrollable second row and all interaction/accessibility
+states still need review. Narrow layouts retain three columns where 48dp
+targets fit; complete long captions cannot be promised at a 225dp width with
+200% text. The original restore report conservatively flagged the lexical
+font setting change from 1.00 to 1.0; a same-boot reconciliation verified equal
+numeric font scale and unchanged size, density and night mode. Its negative
+history was preserved.
 
 SystemUI surface runs R8 and R9 verified native notification, media-carousel,
 volume and Quickstep Recents surfaces at the baseline metrics. R9 also
@@ -2695,5 +2702,23 @@ expected backend SHA-256
 `df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94`.
 The 30-second lightweight GPU probe completed at 7,134 submissions, with ANGLE
 Metal on the M3 Pro. Zero CPU pixel copies and zero Metal errors were
-observed. The nine-workload/900-second observation is running; no long-soak,
-primary-rollout, game-FPS or physical-scanout acceptance is claimed here.
+observed. The later observer completed 900.072046 seconds and all nine
+workloads with stable player/engine/epoch and no observer failures. Six GPU
+runs measured approximately 236–239 draw submissions per second and all
+workloads reported zero GL errors. Engine footprint remained high (about
+8.3–8.6 billion bytes); no RAM reduction is claimed. See the detailed bounded
+result and evidence hash in DisplayPerformance.md. This does not establish
+primary rollout, 240 FPS gameplay or physical 240 Hz presentation.
+
+Host053 contains the tested source repair for streamed-hash autorelease
+retention and the strict GPU0042 successor validator. The SDK 27 product
+build passed; actual preserved-userdata upgrade, startup peak measurement and
+new input/focus acceptance are in progress. The existing GPU0041 rollback
+package and failed Host049 upgrade record remain preserved.
+
+The compact SystemUI source now restores a single bounded Compose viewport
+and scroll owner, with verified legacy-patch migration. The high-density blank
+shade remains an actual defect until the new AOSP image is built and tested.
+Resolved battery dimensions are fixed dp in the current guest, but actual
+font-scale-2 captures still show an enlarged battery; source investigation
+continues rather than treating resource lookup as visual acceptance.
