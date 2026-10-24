@@ -548,3 +548,64 @@ The clean-restart idle point measured current physical footprint of
 Their simultaneous RSS values were 873,552 KiB and 54,432 KiB. This is a
 single accounting sample, not a peak, a resident-RAM total or a matched RAM
 reduction comparison with the previous long-lived session.
+
+### Completed Host048 900-second observation
+
+The subsequent observer completed 900.0596 seconds with 901 observations and
+an unchanged player PID, engine PID and session epoch. All nine owned
+workloads completed: three scroll runs and three runs each of GPU-async at
+0 and 128 shader iterations, with five seconds of warmup and 90 seconds of
+measurement per run. The workload runner and observer both exited zero.
+
+Across the observer, the Metal report remained visible, with zero errors,
+zero drawable-unavailable events, zero exhausted retries and a constant
+17,280,000-byte allocation. The preserved final raw report has IOSurface
+upload mode, generation 3, CPU pixel bytes copied zero and staging bytes
+zero. The final surface report retains the two startup errors already
+recorded above and no acknowledgement failures. Its final idle metrics are
+explicitly marked as a recorded idle snapshot after all nine workloads
+completed; they are not fabricated fresh-rendering samples.
+
+| Workload | Repeat 1 | Repeat 2 | Repeat 3 | Unit |
+| --- | ---: | ---: | ---: | --- |
+| Scroll | 59.29 | 59.97 | 58.57 | FrameMetrics callbacks per measurement second |
+| GPU-async, 0 iterations | 237.80 | 59.81 | 229.52 | Draw submissions per measurement second |
+| GPU-async, 128 iterations | 234.96 | 232.92 | 225.09 | Draw submissions per measurement second |
+
+The near-60 second GPU-async repeat is a retained pacing outlier requiring
+investigation. The other rates do not make this a 240 FPS gameplay result.
+No physical scanout or GPU completion rate is inferred from submissions.
+
+Current physical-footprint samples were bounded in this observation:
+
+| Process | First | Median | Sampled maximum | Last | Unit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Engine | 6,413,818,648 | 6,580,558,664 | 6,842,784,656 | 6,483,532,616 | bytes |
+| Player | 146,149,792 | 260,149,664 | 265,179,552 | 147,231,136 | bytes |
+
+This population does not show monotonically increasing footprint. It does
+not establish the cause of the older 9.52 GB snapshot or a reduction in
+resident RAM. The raw observer SHA-256 is
+`b47dd4298c79ffce43c8fc57b12f52426e98e3ffa77ee4e8c32089994cbbd922`;
+the workload receipt SHA-256 is
+`297783b47bb774ed944b8d2ece61ebe284da25e864fde8468874c7b05ceaaf95`.
+`long-soak-derived-receipt.json` and
+`long-soak-final-metrics-index.json` retain the calculations and final raw
+metrics hashes in the same QA directory.
+
+### Separate host editor crash after the completed observation
+
+After the observer and all workloads had completed, cancelling an unsaved
+Pinch control caused player PID 32287 to exit with SIGTRAP (exit 133). The
+crash PC symbolicates to the frozen Host048
+`GameControlsEditorView.binding(at:keyPath:)` getter at line 504. Engine PID
+32316 survived. The actual screenshot, crash report, steps and symbolication
+are preserved under
+`QA/host036-normal-v2-20261024/host048-control-cancel-crash-20261025/`.
+The QA library still contained the device; the temporary “Device unavailable”
+window came from automatic relaunch without the QA store environment.
+
+Launching with the explicit QA environment reattached the owned engine with
+a new epoch. A native Stop then shut it down cleanly before a separate fresh
+SystemUI campaign. This editor crash is an open host acceptance blocker;
+the completed GPU observation does not establish blanket player stability.
