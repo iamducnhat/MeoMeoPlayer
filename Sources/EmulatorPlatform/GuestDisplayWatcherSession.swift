@@ -46,6 +46,7 @@ public enum GuestDisplayWatcherSessionError: Error, LocalizedError, Equatable, S
     case initialStateTimeout
     case heartbeatTimeout
     case processExited(Int32?)
+    case teardownFailed(processID: Int32)
 
     public var errorDescription: String? {
         switch self {
@@ -82,6 +83,8 @@ public enum GuestDisplayWatcherSessionError: Error, LocalizedError, Equatable, S
         case let .processExited(status):
             if let status { return "The Android display watcher exited unexpectedly (\(status))." }
             return "The Android display watcher exited unexpectedly."
+        case let .teardownFailed(processID):
+            return "The Android display watcher could not be reaped (process \(processID) is still running)."
         }
     }
 }
@@ -144,6 +147,19 @@ public final class GuestDisplayWatcherSession {
     private var failureDelivered = false
     private var standardError = Data()
     private var lifecycleSequence: UInt64 = 0
+    /// A start request is allocated before its first suspension. This keeps
+    /// an older start from resuming after a newer start has superseded it.
+    private var activeStartRequest: UUID?
+    /// A child that ignored both bounded shutdown waits remains retained. A
+    /// later stop may retry the exact handle; a new watcher is refused while
+    /// ownership is unresolved.
+    private var unreapedProcess: (any GuestDisplayWatcherProcess)?
+    private var unreapedRemoteJarPath: String?
+    private var unreapedADBClient: ADBClient?
+    private var unreapedExpectedBootID: String?
+    private var unreapedSessionFence: (@Sendable () async -> Bool)?
+    private var teardownInProgress = false
+    private var teardownWaiters: [CheckedContinuation<Void, Never>] = []
 
     public private(set) var state: GuestDisplayOrientationState?
 
@@ -163,6 +179,10 @@ public final class GuestDisplayWatcherSession {
         if let process, process.isRunning {
             process.terminate()
         }
+        unreapedProcess?.closeInput()
+        if let process = unreapedProcess, process.isRunning {
+            process.terminate()
+        }
     }
 
     /// Starts one watcher for the supplied runtime session. Validation errors
@@ -180,7 +200,16 @@ public final class GuestDisplayWatcherSession {
         onState: @escaping StateHandler,
         onFailure: @escaping FailureHandler
     ) async throws -> GuestDisplayOrientationState {
-        await stop()
+        let startRequest = UUID()
+        activeStartRequest = startRequest
+        _ = await stop(cancelReadiness: true, invalidateStartRequest: false)
+        try requireCurrentStartRequest(startRequest)
+        guard unreapedProcess == nil else {
+            activeStartRequest = nil
+            throw GuestDisplayWatcherSessionError.teardownFailed(
+                processID: unreapedProcess?.processID ?? -1
+            )
+        }
         let operationGeneration = UUID()
         generation = operationGeneration
         try await validateTransport(
@@ -190,10 +219,11 @@ public final class GuestDisplayWatcherSession {
             client: client,
             session: session
         )
+        try requireCurrentStartRequest(startRequest)
         guard expectedBootID.isEmpty == false else { throw GuestDisplayWatcherSessionError.invalidBootID }
 
         let localHash = try Self.sha256OfHelper(at: helperJarURL)
-        let remotePath = Self.remotePath(for: session.epoch)
+        let remotePath = Self.remotePath(for: session.epoch, startNonce: UUID())
         var uploaded = false
 
         do {
@@ -202,11 +232,14 @@ public final class GuestDisplayWatcherSession {
                 expectedBootID: expectedBootID,
                 sessionIsCurrent: sessionIsCurrent
             )
+            try requireCurrentStartRequest(startRequest)
             try requireCurrentGeneration(operationGeneration)
 
             uploaded = true
             _ = try await client.push(local: helperJarURL, to: remotePath)
+            try requireCurrentStartRequest(startRequest)
             let remoteHash = try await readRemoteHash(client: client, remotePath: remotePath)
+            try requireCurrentStartRequest(startRequest)
             guard remoteHash == localHash else {
                 throw GuestDisplayWatcherSessionError.remoteHashMismatch
             }
@@ -217,6 +250,7 @@ public final class GuestDisplayWatcherSession {
                 expectedBootID: expectedBootID,
                 sessionIsCurrent: sessionIsCurrent
             )
+            try requireCurrentStartRequest(startRequest)
             try requireCurrentGeneration(operationGeneration)
 
             let arguments = Self.adbArguments(
@@ -230,6 +264,7 @@ public final class GuestDisplayWatcherSession {
             } catch {
                 throw GuestDisplayWatcherSessionError.launchFailed(String(describing: error))
             }
+            try requireCurrentStartRequest(startRequest)
             try requireCurrentGeneration(operationGeneration)
 
             process = launched
@@ -255,15 +290,27 @@ public final class GuestDisplayWatcherSession {
                     expectedBootID: expectedBootID,
                     sessionIsCurrent: sessionIsCurrent
                 )
+                try requireCurrentStartRequest(startRequest)
                 try requireCurrentGeneration(operationGeneration)
             } catch {
-                await terminateExactProcess(launched)
-                if generation == operationGeneration {
+                let terminated = await terminateExactProcess(launched)
+                if terminated, generation == operationGeneration {
                     process = nil
                     remoteJarPath = nil
                     adbClient = nil
                     self.expectedBootID = nil
                     self.sessionFence = nil
+                } else if !terminated {
+                    retainUnreapedProcess(
+                        launched,
+                        remoteJarPath: remoteJarPath,
+                        client: client,
+                        expectedBootID: expectedBootID,
+                        sessionFence: sessionIsCurrent
+                    )
+                }
+                if !terminated {
+                    throw GuestDisplayWatcherSessionError.teardownFailed(processID: launched.processID)
                 }
                 throw error
             }
@@ -275,25 +322,47 @@ public final class GuestDisplayWatcherSession {
                 }
             } onCancel: {
                 Task { @MainActor [weak self] in
-                    await self?.stop()
+                    guard let self,
+                          self.activeStartRequest == startRequest,
+                          self.generation == operationGeneration else { return }
+                    self.activeStartRequest = nil
+                    await self.stop(cancelReadiness: true, invalidateStartRequest: false)
                 }
             }
+            try requireCurrentStartRequest(startRequest)
             return initialState
         } catch {
+            let isCurrentRequest = activeStartRequest == startRequest
             if generation == operationGeneration, let ownedProcess = process {
-                await terminateExactProcess(ownedProcess)
-                process = nil
-                remoteJarPath = nil
-                adbClient = nil
-                self.expectedBootID = nil
-                self.sessionFence = nil
+                let terminated = await terminateExactProcess(ownedProcess)
+                if terminated {
+                    process = nil
+                    remoteJarPath = nil
+                    adbClient = nil
+                    self.expectedBootID = nil
+                    self.sessionFence = nil
+                } else {
+                    retainUnreapedProcess(
+                        ownedProcess,
+                        remoteJarPath: remoteJarPath,
+                        client: adbClient,
+                        expectedBootID: self.expectedBootID,
+                        sessionFence: self.sessionFence
+                    )
+                }
             }
-            if uploaded {
+            if uploaded, unreapedProcess == nil {
                 await cleanupRemoteJarIfSafe(
                     client: client,
                     remotePath: remotePath,
                     expectedBootID: expectedBootID,
                     sessionIsCurrent: sessionIsCurrent
+                )
+            }
+            if isCurrentRequest { activeStartRequest = nil }
+            if unreapedProcess != nil {
+                throw GuestDisplayWatcherSessionError.teardownFailed(
+                    processID: unreapedProcess?.processID ?? -1
                 )
             }
             throw error
@@ -303,10 +372,20 @@ public final class GuestDisplayWatcherSession {
     /// Stops only the exact host child owned by this session. The guest JAR is
     /// removed only after the caller's instance/boot fence still matches.
     public func stop() async {
-        await stop(cancelReadiness: true)
+        activeStartRequest = nil
+        let callback = failureHandler
+        let processID = process?.processID ?? unreapedProcess?.processID
+        let terminated = await stop(cancelReadiness: true, invalidateStartRequest: false)
+        if !terminated, let processID {
+            callback?(.teardownFailed(processID: processID))
+        }
     }
 
-    private func stop(cancelReadiness: Bool) async {
+    @discardableResult
+    private func stop(cancelReadiness: Bool, invalidateStartRequest: Bool) async -> Bool {
+        if invalidateStartRequest { activeStartRequest = nil }
+        await waitForTeardownIfNeeded()
+        teardownInProgress = true
         lifecycleSequence &+= 1
         if cancelReadiness, let waiter = initialStateWaiter {
             initialStateWaiter = nil
@@ -320,13 +399,13 @@ public final class GuestDisplayWatcherSession {
         stderrTask = nil
         watchdogTask = nil
 
-        let ownedProcess = process
-        let ownedJar = remoteJarPath
-        let client = adbClient
-        let bootID = expectedBootID
-        let fence = sessionFence
+        let ownedProcess = process ?? unreapedProcess
+        let ownedJar = remoteJarPath ?? unreapedRemoteJarPath
+        let client = adbClient ?? unreapedADBClient
+        let bootID = expectedBootID ?? unreapedExpectedBootID
+        let fence = sessionFence ?? unreapedSessionFence
 
-        process = nil
+        self.process = nil
         remoteJarPath = nil
         adbClient = nil
         expectedBootID = nil
@@ -339,10 +418,22 @@ public final class GuestDisplayWatcherSession {
         startedUptime = nil
         standardError.removeAll(keepingCapacity: true)
 
+        var terminated = true
         if let ownedProcess {
-            await terminateExactProcess(ownedProcess)
+            terminated = await terminateExactProcess(ownedProcess)
+            if terminated {
+                clearUnreapedProcess()
+            } else {
+                retainUnreapedProcess(
+                    ownedProcess,
+                    remoteJarPath: ownedJar,
+                    client: client,
+                    expectedBootID: bootID,
+                    sessionFence: fence
+                )
+            }
         }
-        if let ownedJar, let client, let bootID, let fence {
+        if terminated, let ownedJar, let client, let bootID, let fence {
             await cleanupRemoteJarIfSafe(
                 client: client,
                 remotePath: ownedJar,
@@ -350,6 +441,22 @@ public final class GuestDisplayWatcherSession {
                 sessionIsCurrent: fence
             )
         }
+        finishTeardown()
+        return terminated
+    }
+
+    private func waitForTeardownIfNeeded() async {
+        guard teardownInProgress else { return }
+        await withCheckedContinuation { continuation in
+            teardownWaiters.append(continuation)
+        }
+    }
+
+    private func finishTeardown() {
+        teardownInProgress = false
+        let waiters = teardownWaiters
+        teardownWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters { waiter.resume() }
     }
 
     private func installReaders(
@@ -445,13 +552,22 @@ public final class GuestDisplayWatcherSession {
         failureDelivered = true
         let callback = failureHandler
         let sequenceBeforeStop = lifecycleSequence
-        await stop(cancelReadiness: false)
+        let processID = process?.processID ?? unreapedProcess?.processID
+        let terminated = await stop(cancelReadiness: false, invalidateStartRequest: false)
         guard lifecycleSequence == sequenceBeforeStop + 1 else { return }
+        let deliveredError: GuestDisplayWatcherSessionError
+        if terminated {
+            deliveredError = error
+        } else if let processID {
+            deliveredError = .teardownFailed(processID: processID)
+        } else {
+            deliveredError = error
+        }
         if let waiter = initialStateWaiter {
             initialStateWaiter = nil
-            waiter.resume(throwing: error)
+            waiter.resume(throwing: deliveredError)
         }
-        callback?(error)
+        callback?(deliveredError)
     }
 
     private func appendStandardError(_ data: Data) {
@@ -462,15 +578,25 @@ public final class GuestDisplayWatcherSession {
         }
     }
 
-    private func terminateExactProcess(_ process: any GuestDisplayWatcherProcess) async {
-        guard process.isRunning else { return }
-        do { try process.write(Data("{\"event\":\"stop\"}\n".utf8)) } catch { }
+    private func terminateExactProcess(_ process: any GuestDisplayWatcherProcess) async -> Bool {
+        guard process.isRunning else { return true }
+        do { try process.write(Data("stop\n".utf8)) } catch { }
         process.closeInput()
-        _ = await process.waitForExit(timeout: timing.stopGracePeriod)
+        _ = await waitForExitIgnoringCancellation(process, timeout: timing.stopGracePeriod)
         if process.isRunning {
             process.terminate()
-            _ = await process.waitForExit(timeout: timing.stopGracePeriod)
+            _ = await waitForExitIgnoringCancellation(process, timeout: timing.stopGracePeriod)
         }
+        return !process.isRunning
+    }
+
+    private func waitForExitIgnoringCancellation(
+        _ process: any GuestDisplayWatcherProcess,
+        timeout: TimeInterval
+    ) async -> Int32? {
+        await Task.detached(priority: .utility) {
+            await process.waitForExit(timeout: timeout)
+        }.value
     }
 
     private func validateTransport(
@@ -502,6 +628,42 @@ public final class GuestDisplayWatcherSession {
         guard generation == expected else {
             throw GuestDisplayWatcherSessionError.sessionChanged
         }
+    }
+
+    private func requireCurrentStartRequest(_ expected: UUID) throws {
+        guard activeStartRequest == expected else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+    }
+
+    private func retainUnreapedProcess(
+        _ process: any GuestDisplayWatcherProcess,
+        remoteJarPath: String?,
+        client: ADBClient?,
+        expectedBootID: String?,
+        sessionFence: (@Sendable () async -> Bool)?
+    ) {
+        // The retained handle becomes the sole owner. This also prevents a
+        // later stop or deinit from attempting to signal the same child twice
+        // when a launch-validation failure is being unwound.
+        self.process = nil
+        self.remoteJarPath = nil
+        adbClient = nil
+        self.expectedBootID = nil
+        self.sessionFence = nil
+        unreapedProcess = process
+        unreapedRemoteJarPath = remoteJarPath
+        unreapedADBClient = client
+        unreapedExpectedBootID = expectedBootID
+        unreapedSessionFence = sessionFence
+    }
+
+    private func clearUnreapedProcess() {
+        unreapedProcess = nil
+        unreapedRemoteJarPath = nil
+        unreapedADBClient = nil
+        unreapedExpectedBootID = nil
+        unreapedSessionFence = nil
     }
 
     private func validateFence(
@@ -537,8 +699,8 @@ public final class GuestDisplayWatcherSession {
         _ = try? await client.shell(["rm", "-f", remotePath], maxOutputBytes: 4 * 1_024)
     }
 
-    private static func remotePath(for epoch: UUID) -> String {
-        "/data/local/tmp/meomeoplayer-display-watcher-\(epoch.uuidString.lowercased()).jar"
+    private static func remotePath(for epoch: UUID, startNonce: UUID) -> String {
+        "/data/local/tmp/meomeoplayer-display-watcher-\(epoch.uuidString.lowercased())-\(startNonce.uuidString.lowercased()).jar"
     }
 
     private static func adbArguments(serial: String, serverPort: Int, remotePath: String) -> [String] {
@@ -622,10 +784,6 @@ private final class FoundationGuestDisplayWatcherProcess: GuestDisplayWatcherPro
         process.standardInput = input
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.terminationHandler = { [weak self] _ in
-            self?.stdoutContinuation.finish()
-            self?.stderrContinuation.finish()
-        }
         do {
             try process.run()
         } catch {
@@ -663,9 +821,15 @@ private final class FoundationGuestDisplayWatcherProcess: GuestDisplayWatcherPro
         let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
         while process.isRunning {
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            await Self.sleepIgnoringCancellation(nanoseconds: 20_000_000)
         }
         return process.terminationStatus
+    }
+
+    private static func sleepIgnoringCancellation(nanoseconds: UInt64) async {
+        _ = await Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }.value
     }
 
     private static func makeStream() -> (stream: AsyncStream<Data>, continuation: AsyncStream<Data>.Continuation) {
