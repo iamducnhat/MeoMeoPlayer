@@ -1546,6 +1546,7 @@ public final class DisplayBridge: ObservableObject {
         let discoveryDirectory: URL?
         let preferMMap: Bool
         let maxFPS: Int
+        let guestTargetFPS: Int
         let runtimeBridgeScript: URL?
         let runtimePython: URL?
         let surfaceServiceName: String?
@@ -1601,6 +1602,21 @@ public final class DisplayBridge: ObservableObject {
     /// leaf that renders guest pixels.
     public let frameStore: DisplayFrameStore
     @Published public private(set) var fps: Double = 0
+    /// The Android compositor target requested from the guest. This remains
+    /// independent from the host window's capture/request cadence.
+    @Published public private(set) var guestTargetFPS: Int = DisplayFrameRatePolicy.conservativeFallback
+    /// The maximum refresh rate advertised by the screen containing the
+    /// player window. A missing value means AppKit has not supplied a usable
+    /// screen limit yet; the native worker then uses its conservative
+    /// fallback request budget.
+    @Published public private(set) var windowMaximumFPS: Int?
+    /// Native IOSurface request cadence derived from the guest target and the
+    /// current player window screen. This is a request budget, not a physical
+    /// scan-out measurement.
+    @Published public private(set) var nativeRequestFPS: Int = DisplayFrameRatePolicy.conservativeFallback
+    /// Legacy MMAP/compatibility screenshot cadence. It is intentionally
+    /// separate from `nativeRequestFPS` and remains bounded at 60 Hz.
+    @Published public private(set) var compatCaptureFPS: Int = DisplayFrameRatePolicy.conservativeFallback
     @Published public private(set) var status: String = "stopped"
     /// Logical guest dimensions used by host layout and input. Native frame
     /// storage continues to retain the raw physical dimensions.
@@ -1734,11 +1750,46 @@ public final class DisplayBridge: ObservableObject {
     private var configuredRuntimeBridgeScript: URL?
     private var configuredRuntimePython: URL?
     private var activeStartConfiguration: StartConfiguration?
+    /// Shared between the MainActor window lifecycle and the background
+    /// IOSurface request worker. Updating its screen limit never restarts the
+    /// authenticated transport or invalidates an in-flight lease.
+    private let captureCadence = DisplayCaptureCadence(
+        guestTargetFPS: DisplayFrameRatePolicy.conservativeFallback
+    )
     public init() {
         frameStore = DisplayFrameStore()
         frameStore.compatibilityDemandChanged = { [weak self] enabled in
             self?.updateSurfaceCompatibilityDemand(enabled: enabled)
         }
+    }
+
+    /// The current native/compatibility cadence values for diagnostics and
+    /// host surface lifecycle owners. `nativeRequestFPS` is the IOSurface
+    /// worker's request budget; it must not be presented as physical display
+    /// FPS.
+    public var displayFrameRateSnapshot: DisplayFrameRateSnapshot {
+        captureCadence.snapshot()
+    }
+
+    /// Apply the maximum refresh rate of the screen containing the player.
+    /// AppKit may deliver this more than once while moving a window or when
+    /// display parameters change, so the holder deduplicates equivalent
+    /// updates. The worker reads the next snapshot between requests and does
+    /// not restart the transport.
+    @discardableResult
+    public func updateWindowMaximumFPS(_ value: Int?) -> Bool {
+        windowMaximumFPS = DisplayFrameRatePolicy.normalizedWindowMaximumFPS(value)
+        let changed = captureCadence.update(windowMaximumFPS: value)
+        if changed { publishCadenceSnapshot() }
+        return changed
+    }
+
+    private func publishCadenceSnapshot() {
+        let snapshot = captureCadence.snapshot()
+        guestTargetFPS = snapshot.guestTargetFPS
+        windowMaximumFPS = snapshot.windowMaximumFPS
+        nativeRequestFPS = snapshot.nativeRequestFPS
+        compatCaptureFPS = snapshot.compatCaptureFPS
     }
 
     /// Register a synchronous presentation-change observer. The observer is
@@ -1833,12 +1884,16 @@ public final class DisplayBridge: ObservableObject {
 
     /// Start a bridge using either a raw token file or an emulator discovery
     /// file containing `grpc.token`. A nil token is valid for plaintext local
-    /// gRPC when the emulator was started without `-grpc-use-token`.
+    /// gRPC when the emulator was started without `-grpc-use-token`. `maxFPS`
+    /// is retained as the bounded compatibility/MMAP capture rate; native
+    /// IOSurface requests use `guestTargetFPS` plus the live player-window
+    /// screen limit.
     public func start(
         grpcPort: Int,
         tokenFile: URL? = nil,
         preferMMap: Bool = true,
         maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback,
+        guestTargetFPS: Int? = nil,
         requireGuestDisplayOrientation: Bool = false
     ) async throws {
         try await start(
@@ -1847,6 +1902,7 @@ public final class DisplayBridge: ObservableObject {
             discoveryDirectory: nil,
             preferMMap: preferMMap,
             maxFPS: maxFPS,
+            guestTargetFPS: guestTargetFPS,
             requireGuestDisplayOrientation: requireGuestDisplayOrientation
         )
     }
@@ -1854,12 +1910,15 @@ public final class DisplayBridge: ObservableObject {
     /// Variant used by a runtime session that keeps `grpc.token` in a private
     /// discovery directory. The directory itself is passed through; Python
     /// resolves its `grpc.token`/discovery file without looking at `~/.android`.
+    /// The compatibility/MMAP rate and native guest target remain separate so
+    /// a 240 Hz guest target is not reduced by an unrelated host display.
     public func start(
         grpcPort: Int,
         tokenFile: URL?,
         discoveryDirectory: URL?,
         preferMMap: Bool = true,
         maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback,
+        guestTargetFPS: Int? = nil,
         runtimeBridgeScript: URL? = nil,
         runtimePython: URL? = nil,
         surfaceServiceName: String? = nil,
@@ -1872,6 +1931,7 @@ public final class DisplayBridge: ObservableObject {
             discoveryDirectory: discoveryDirectory,
             preferMMap: preferMMap,
             maxFPS: maxFPS,
+            guestTargetFPS: guestTargetFPS,
             runtimeBridgeScript: runtimeBridgeScript,
             runtimePython: runtimePython,
             surfaceServiceName: surfaceServiceName,
@@ -1887,6 +1947,7 @@ public final class DisplayBridge: ObservableObject {
         discoveryDirectory: URL?,
         preferMMap: Bool,
         maxFPS: Int,
+        guestTargetFPS: Int?,
         runtimeBridgeScript: URL?,
         runtimePython: URL?,
         surfaceServiceName: String?,
@@ -1900,6 +1961,9 @@ public final class DisplayBridge: ObservableObject {
         guard DisplayFrameRatePolicy.supportedRange.contains(maxFPS) else {
             throw DisplayBridgeError.invalidFrameRate(maxFPS)
         }
+        let normalizedGuestTargetFPS = DisplayFrameRatePolicy.normalizedAndroidTargetFPS(
+            requested: guestTargetFPS ?? maxFPS
+        )
 
         switch reason {
         case .external:
@@ -1971,6 +2035,9 @@ public final class DisplayBridge: ObservableObject {
         // diagnostic callers may intentionally keep the legacy identity path
         // until they have started a watcher and opt into the fence.
         requiresGuestDisplayOrientation = requireGuestDisplayOrientation
+        _ = captureCadence.update(guestTargetFPS: normalizedGuestTargetFPS)
+        _ = captureCadence.update(windowMaximumFPS: windowMaximumFPS)
+        publishCadenceSnapshot()
         if case .external = reason {
             activeStartConfiguration = StartConfiguration(
                 grpcPort: grpcPort,
@@ -1978,6 +2045,7 @@ public final class DisplayBridge: ObservableObject {
                 discoveryDirectory: discoveryDirectory,
                 preferMMap: preferMMap,
                 maxFPS: maxFPS,
+                guestTargetFPS: normalizedGuestTargetFPS,
                 runtimeBridgeScript: runtimeBridgeScript,
                 runtimePython: runtimePython,
                 surfaceServiceName: surfaceServiceName,
@@ -2024,6 +2092,8 @@ public final class DisplayBridge: ObservableObject {
             arguments += [
                 "--transport", "mmap",
                 "--mmap-path", newMMapBuffer.fileURL.path,
+                // `maxFPS` is the compatibility/MMAP cap. The native
+                // IOSurface worker reads `captureCadence` independently.
                 "--mmap-fps", String(maxFPS),
                 "--mmap-ack-timeout", "1.5",
             ]
@@ -2086,6 +2156,7 @@ public final class DisplayBridge: ObservableObject {
                             discoveryDirectory: discoveryDirectory,
                             preferMMap: false,
                             maxFPS: maxFPS,
+                            guestTargetFPS: normalizedGuestTargetFPS,
                             runtimeBridgeScript: self.configuredRuntimeBridgeScript,
                             runtimePython: self.configuredRuntimePython,
                             surfaceServiceName: self.surfaceServiceName,
@@ -2149,7 +2220,7 @@ public final class DisplayBridge: ObservableObject {
             startSurfaceTransport(
                 serviceName: surfaceServiceName,
                 serverPID: surfaceServerPID,
-                maxFPS: maxFPS,
+                guestTargetFPS: normalizedGuestTargetFPS,
                 runID: runID,
                 sessionID: session
             )
@@ -2516,6 +2587,7 @@ public final class DisplayBridge: ObservableObject {
                 discoveryDirectory: configuration.discoveryDirectory,
                 preferMMap: true,
                 maxFPS: configuration.maxFPS,
+                guestTargetFPS: configuration.guestTargetFPS,
                 runtimeBridgeScript: configuration.runtimeBridgeScript,
                 runtimePython: configuration.runtimePython,
                 surfaceServiceName: configuration.surfaceServiceName,
@@ -3149,7 +3221,7 @@ public final class DisplayBridge: ObservableObject {
     private func startSurfaceTransport(
         serviceName: String,
         serverPID: Int32,
-        maxFPS: Int,
+        guestTargetFPS: Int,
         runID: UInt64,
         sessionID: String
     ) {
@@ -3164,8 +3236,8 @@ public final class DisplayBridge: ObservableObject {
         let cancellation = IOSurfaceWorkerCancellation()
         let coalescer = surfaceFrameCoalescer
         let requestBoundary = surfaceRequestBoundary
-        let requestInterval = IOSurfaceRequestCadence.interval(forFPS: maxFPS)
-        let noFrameInterval = IOSurfaceRequestCadence.noFrameInterval(forFPS: maxFPS)
+        let cadence = captureCadence
+        _ = cadence.update(guestTargetFPS: guestTargetFPS)
         let workItem = DispatchWorkItem { [weak self] in
             var transport: IOSurfaceDisplayTransport?
             var lastError: Error?
@@ -3193,6 +3265,7 @@ public final class DisplayBridge: ObservableObject {
                 }
                 return
             }
+            transport.updateNativeRequestCadence(cadence.snapshot())
             var nextRequestDeadline = ProcessInfo.processInfo.systemUptime
             Task { @MainActor [weak self] in
                 guard let self,
@@ -3221,8 +3294,20 @@ public final class DisplayBridge: ObservableObject {
                     // waking the worker and can add a second full period when
                     // the bounded request itself takes one cadence interval.
                     let requestStart = ProcessInfo.processInfo.systemUptime
+                    let cadenceSnapshot = cadence.snapshot()
+                    let requestInterval = IOSurfaceRequestCadence.interval(
+                        forFPS: cadenceSnapshot.nativeRequestFPS
+                    )
+                    let noFrameInterval = IOSurfaceRequestCadence.noFrameInterval(
+                        forFPS: cadenceSnapshot.nativeRequestFPS
+                    )
                     let requestTicket = requestBoundary.beginRequest()
+                    transport.recordNativeRequestStart(
+                        at: requestStart,
+                        cadence: cadenceSnapshot
+                    )
                     guard let frame = try transport.request(timeoutMilliseconds: 100) else {
+                        transport.recordNativeEmptyResponse()
                         let requestEnd = ProcessInfo.processInfo.systemUptime
                         // Empty responses use the same start-budget rule as
                         // frames, with the separate 120 Hz no-frame bound.
@@ -3233,6 +3318,7 @@ public final class DisplayBridge: ObservableObject {
                         )
                         continue
                     }
+                    transport.recordNativeFrameResponse()
                     let requestEnd = ProcessInfo.processInfo.systemUptime
                     guard !cancellation.isCancelled else {
                         frame.complete()

@@ -69,7 +69,10 @@ public struct AndroidDisplayView: View {
             Color.black
             AndroidMetalFrameView(
                 store: frameStore,
-                presentationTransform: bridge.presentationTransform
+                presentationTransform: bridge.presentationTransform,
+                onWindowMaximumFramesPerSecondChange: { maximumFPS in
+                    bridge.updateWindowMaximumFPS(maximumFPS)
+                }
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 

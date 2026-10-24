@@ -994,6 +994,13 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
     /// reaches back into `NSView`/`NSWindow` from a background queue.
     private var presentationVisibility: AndroidMetalPresentationVisibility = .detached
     private var windowNotificationObservers: [NSObjectProtocol] = []
+    /// Main-thread callback used by the display bridge to keep its native
+    /// IOSurface request budget aligned with the screen containing this
+    /// player window. The callback reports AppKit's advertised maximum only;
+    /// it is not a physical scan-out measurement.
+    var onWindowMaximumFramesPerSecondChange: ((Int?) -> Void)?
+    private var hasReportedWindowMaximumFramesPerSecond = false
+    private var lastReportedWindowMaximumFramesPerSecond: Int?
     /// These values are main-thread lifecycle state. The work item is also
     /// scheduled on the main queue; `drawRetryToken` invalidates a queued
     /// item even when DispatchWorkItem.cancel() cannot remove it from the
@@ -1110,6 +1117,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         for observer in windowNotificationObservers {
             NotificationCenter.default.removeObserver(observer)
         }
+        onWindowMaximumFramesPerSecondChange = nil
     }
 
     /// Invalidate every queued display retry. DispatchWorkItem cancellation
@@ -1649,6 +1657,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             scheduleUploadIfNeeded()
             scheduleSurfaceUploadIfNeeded()
         } else {
+            reportWindowMaximumFramesPerSecond(nil)
             updatePresentationVisibility(
                 .detached,
                 applicationVisible: false,
@@ -1682,13 +1691,23 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             NSWindow.didExposeNotification,
             NSWindow.didResizeNotification,
             NSWindow.didEndLiveResizeNotification,
+            NSWindow.didChangeScreenNotification,
             NSApplication.didHideNotification,
-            NSApplication.didUnhideNotification
+            NSApplication.didUnhideNotification,
+            NSApplication.didChangeScreenParametersNotification,
+            NSScreen.colorSpaceDidChangeNotification
         ]
         windowNotificationObservers = names.map { name in
-            let object: AnyObject? = name == NSApplication.didHideNotification || name == NSApplication.didUnhideNotification
-                ? NSApp
-                : window
+            let object: AnyObject?
+            switch name {
+            case NSApplication.didHideNotification,
+                 NSApplication.didUnhideNotification,
+                 NSApplication.didChangeScreenParametersNotification,
+                 NSScreen.colorSpaceDidChangeNotification:
+                object = name == NSScreen.colorSpaceDidChangeNotification ? nil : NSApp
+            default:
+                object = window
+            }
             return notificationCenter.addObserver(
                 forName: name,
                 object: object,
@@ -1711,6 +1730,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
     /// The resulting enum is the only visibility state consumed by the upload
     /// worker and is read there under `stateLock`.
     private func refreshPresentationVisibility() {
+        reportWindowMaximumFramesPerSecond(window?.screen?.maximumFramesPerSecond)
         let attachedWindow = window
         let applicationVisible = !NSApp.isHidden
         let windowVisible = attachedWindow?.isVisible ?? false
@@ -1776,6 +1796,25 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             scheduleSurfaceUploadIfNeeded()
         }
         schedulePendingAllocationRetryIfNeeded()
+    }
+
+    /// Publish the screen maximum only when it changes. AppKit emits several
+    /// overlapping notifications while a window moves between displays and
+    /// when display parameters change; the bridge holder performs a second
+    /// normalization/deduplication boundary, but keeping this callback quiet
+    /// avoids needless MainActor work as well.
+    func refreshWindowMaximumFramesPerSecond() {
+        reportWindowMaximumFramesPerSecond(window?.screen?.maximumFramesPerSecond)
+    }
+
+    private func reportWindowMaximumFramesPerSecond(_ value: Int?) {
+        guard !hasReportedWindowMaximumFramesPerSecond
+                || lastReportedWindowMaximumFramesPerSecond != value else {
+            return
+        }
+        hasReportedWindowMaximumFramesPerSecond = true
+        lastReportedWindowMaximumFramesPerSecond = value
+        onWindowMaximumFramesPerSecondChange?(value)
     }
 
     private func schedulePendingAllocationRetryIfNeeded() {
@@ -2623,12 +2662,14 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
 struct AndroidMetalFrameView: View {
     let store: DisplayFrameStore
     let presentationTransform: GuestDisplayPresentationTransform?
+    var onWindowMaximumFramesPerSecondChange: ((Int?) -> Void)? = nil
     @State private var initializationError: String?
 
     var body: some View {
         ZStack {
             AndroidMetalCanvasRepresentable(
-                store: store
+                store: store,
+                onWindowMaximumFramesPerSecondChange: onWindowMaximumFramesPerSecondChange
             ) { message in
                 initializationError = message
             }
@@ -2654,6 +2695,7 @@ struct AndroidMetalFrameView: View {
 
 private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
     let store: DisplayFrameStore
+    let onWindowMaximumFramesPerSecondChange: ((Int?) -> Void)?
     let onSurfaceError: (String?) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -2668,6 +2710,7 @@ private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
         surface.onPresentationFailure = { message in
             onSurfaceError(message)
         }
+        surface.onWindowMaximumFramesPerSecondChange = onWindowMaximumFramesPerSecondChange
         context.coordinator.attach(surface)
         if let initializationError = surface.initializationError {
             DispatchQueue.main.async {
@@ -2679,11 +2722,17 @@ private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: AndroidMetalSurface, context: Context) {
         context.coordinator.attach(nsView)
+        nsView.onWindowMaximumFramesPerSecondChange = onWindowMaximumFramesPerSecondChange
+        // SwiftUI may install the callback after AppKit has already delivered
+        // the first window lifecycle notification. Re-sample here so the
+        // bridge receives the current screen capability without a restart.
+        nsView.refreshWindowMaximumFramesPerSecond()
     }
 
     static func dismantleNSView(_ nsView: AndroidMetalSurface, coordinator: Coordinator) {
         coordinator.detach()
         nsView.onPresentationFailure = nil
+        nsView.onWindowMaximumFramesPerSecondChange = nil
         nsView.clearFrame()
     }
 

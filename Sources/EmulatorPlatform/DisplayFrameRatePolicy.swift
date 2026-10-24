@@ -47,10 +47,12 @@ public enum DisplayFrameRatePolicy {
     /// the player. A missing, zero, or negative AppKit value means that the
     /// host did not provide a usable screen limit; callers retain that fact as
     /// `nil` in `DisplayFrameRateSnapshot` and use the conservative fallback
-    /// only when deriving a request cadence.
+    /// only when deriving a request cadence. Keep a positive value intact in
+    /// the snapshot: AppKit's advertised maximum is capability metadata and
+    /// must not be rewritten to the guest's current 240 FPS ceiling.
     public static func normalizedWindowMaximumFPS(_ value: Int?) -> Int? {
         guard let value, value > 0 else { return nil }
-        return min(max(value, supportedRange.lowerBound), supportedRange.upperBound)
+        return value
     }
 
     /// Normalize the requested Android rendering target without consulting
@@ -69,8 +71,14 @@ public enum DisplayFrameRatePolicy {
         windowMaximumFPS: Int?
     ) -> Int {
         let guestTarget = normalizedAndroidTargetFPS(requested: guestTargetFPS)
-        let windowMaximum = normalizedWindowMaximumFPS(windowMaximumFPS)
-            ?? conservativeFallback
+        let windowMaximum = min(
+            max(
+                normalizedWindowMaximumFPS(windowMaximumFPS)
+                    ?? conservativeFallback,
+                supportedRange.lowerBound
+            ),
+            supportedRange.upperBound
+        )
         return min(guestTarget, windowMaximum)
     }
 

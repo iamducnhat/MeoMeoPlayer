@@ -379,7 +379,8 @@ final class AppModel: ObservableObject {
                     grpcPort: session.grpcPort,
                     tokenFile: nil,
                     discoveryDirectory: runtime.discoveryDirectory(session: session),
-                    maxFPS: DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: launchConfiguration.maxFPS),
+                    maxFPS: DisplayFrameRatePolicy.compatCaptureFPS(guestTargetFPS: launchConfiguration.maxFPS),
+                    guestTargetFPS: DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchConfiguration.maxFPS),
                     runtimeBridgeScript: bridgeResources.script,
                     runtimePython: bridgeResources.python,
                     surfaceServiceName: session.surfaceServiceName,
@@ -2180,7 +2181,8 @@ final class AppModel: ObservableObject {
                         grpcPort: session.grpcPort,
                         tokenFile: nil,
                         discoveryDirectory: self.runtime.discoveryDirectory(session: session),
-                        maxFPS: DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: launchInstance.configuration.maxFPS),
+                        maxFPS: DisplayFrameRatePolicy.compatCaptureFPS(guestTargetFPS: launchInstance.configuration.maxFPS),
+                        guestTargetFPS: DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchInstance.configuration.maxFPS),
                         runtimeBridgeScript: bridgeResources.script,
                         runtimePython: bridgeResources.python,
                         surfaceServiceName: session.surfaceServiceName,
@@ -3071,7 +3073,6 @@ final class AppModel: ObservableObject {
               displayReconnectTasks[id] == nil else { return }
         let bridgeGenerationAtRequest = bridge.sessionGeneration
         let requestedFPS = activeConfigurations[id]?.maxFPS ?? device(id)?.configuration.maxFPS ?? DisplayFrameRatePolicy.conservativeFallback
-        let captureFPS = DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: requestedFPS)
         let token = UUID()
         displayReconnectTokens[id] = token
         let task: Task<Void, Never> = Task { @MainActor [weak self] in
@@ -3107,7 +3108,8 @@ final class AppModel: ObservableObject {
                         grpcPort: session.grpcPort,
                         tokenFile: nil,
                         discoveryDirectory: self.runtime.discoveryDirectory(session: session),
-                        maxFPS: captureFPS,
+                        maxFPS: DisplayFrameRatePolicy.compatCaptureFPS(guestTargetFPS: requestedFPS),
+                        guestTargetFPS: DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: requestedFPS),
                         runtimeBridgeScript: bridgeResources.script,
                         runtimePython: bridgeResources.python,
                         surfaceServiceName: session.surfaceServiceName,

@@ -265,6 +265,10 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
     private let serviceName: String
     private let expectedServerPID: Int32
     private let metricsURL: URL?
+    /// Each transport run gets a token so a lease-retained, older transport
+    /// cannot publish a late snapshot over the current run's metrics file.
+    private let metricsGeneration: UUID?
+    private let nativeRequestTelemetry: IOSurfaceRequestTelemetry?
     private var metricsWriteScheduled = false
 
     private var requests: UInt64 = 0
@@ -276,8 +280,12 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
     private var acknowledgementFailures: UInt64 = 0
     private var requestLatencyMilliseconds: [Double] = []
 
-    private static let metricsSchema = 1
+    private static let metricsSchema = 2
     private static let maxLatencySamples = 120
+    private static let metricsWriteSerializationQueue = DispatchQueue(
+        label: "dev.meomeoplayer.iosurface-metrics-generation"
+    )
+    private static var latestMetricsGenerationByPath: [String: UUID] = [:]
 
     public init(serviceName: String, expectedServerPID: Int32) throws {
         guard !serviceName.isEmpty,
@@ -290,12 +298,25 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
         }
         self.serviceName = serviceName
         self.expectedServerPID = expectedServerPID
+        let resolvedMetricsURL: URL?
         if let path = ProcessInfo.processInfo.environment["MEOMEOPLAYER_SURFACE_METRICS_PATH"],
            path.hasPrefix("/"),
            !path.isEmpty {
-            metricsURL = URL(fileURLWithPath: path).standardizedFileURL
+            resolvedMetricsURL = URL(fileURLWithPath: path).standardizedFileURL
         } else {
-            metricsURL = nil
+            resolvedMetricsURL = nil
+        }
+        metricsURL = resolvedMetricsURL
+        if let resolvedMetricsURL {
+            let generation = UUID()
+            metricsGeneration = generation
+            Self.registerMetricsGeneration(generation, for: resolvedMetricsURL)
+            nativeRequestTelemetry = IOSurfaceRequestTelemetry(
+                metricsGeneration: generation.uuidString
+            )
+        } else {
+            metricsGeneration = nil
+            nativeRequestTelemetry = nil
         }
 
         var createdClient: OpaquePointer?
@@ -445,6 +466,42 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
         return IOSurfaceDisplayFrame(rawFrame: rawFrame, transport: self)
     }
 
+    /// Set the current per-window native cadence for diagnostics. This is
+    /// separate from RuntimeBridge's compatibility/MMAP `requested_fps` and
+    /// has no effect on transport timing.
+    func updateNativeRequestCadence(_ cadence: DisplayFrameRateSnapshot) {
+        nativeRequestTelemetry?.updateCadence(cadence)
+    }
+
+    /// Record the actual start of one periodic native IOSurface request.
+    /// Callers must invoke this immediately before `request()` so the
+    /// resulting span measures request starts rather than scheduled deadlines.
+    func recordNativeRequestStart(
+        at uptimeSeconds: TimeInterval,
+        cadence: DisplayFrameRateSnapshot
+    ) {
+        guard let nativeRequestTelemetry else { return }
+        nativeRequestTelemetry.recordRequestStart(
+            at: uptimeSeconds,
+            cadence: cadence
+        )
+        scheduleMetricsWrite()
+    }
+
+    /// Record a periodic request that returned without a ready frame.
+    func recordNativeEmptyResponse() {
+        guard let nativeRequestTelemetry else { return }
+        nativeRequestTelemetry.recordEmptyResponse()
+        scheduleMetricsWrite()
+    }
+
+    /// Record a periodic request that returned a valid native frame lease.
+    func recordNativeFrameResponse() {
+        guard let nativeRequestTelemetry else { return }
+        nativeRequestTelemetry.recordFrameResponse()
+        scheduleMetricsWrite()
+    }
+
     private static func isValidFrame(_ rawFrame: mm_surface_frame_t) -> Bool {
         guard let surfaceHandle = rawFrame.surface,
               rawFrame.metadata.width > 0,
@@ -565,6 +622,7 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
     private struct MetricsSnapshot: Codable {
         let schema: Int
         let generatedAt: Date
+        let metricsGeneration: String?
         let serviceName: String
         let expectedServerPID: Int32
         let requests: UInt64
@@ -577,6 +635,13 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
         let requestLatencyP50Milliseconds: Double?
         let requestLatencyP95Milliseconds: Double?
         let recentRequestLatencyMilliseconds: [Double]
+        let nativeRequestTelemetry: IOSurfaceRequestTelemetrySnapshot?
+    }
+
+    private static func registerMetricsGeneration(_ generation: UUID, for url: URL) {
+        metricsWriteSerializationQueue.sync {
+            latestMetricsGenerationByPath[url.path] = generation
+        }
     }
 
     private func scheduleMetricsWrite() {
@@ -601,6 +666,7 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
         snapshot = MetricsSnapshot(
             schema: Self.metricsSchema,
             generatedAt: Date(),
+            metricsGeneration: metricsGeneration?.uuidString,
             serviceName: serviceName,
             expectedServerPID: expectedServerPID,
             requests: requests,
@@ -612,22 +678,32 @@ public final class IOSurfaceDisplayTransport: @unchecked Sendable {
             acknowledgementFailures: acknowledgementFailures,
             requestLatencyP50Milliseconds: Self.percentile(latencies, fraction: 0.50),
             requestLatencyP95Milliseconds: Self.percentile(latencies, fraction: 0.95),
-            recentRequestLatencyMilliseconds: latencies
+            recentRequestLatencyMilliseconds: latencies,
+            nativeRequestTelemetry: nativeRequestTelemetry?.snapshot()
         )
         metricsWriteScheduled = false
         lock.unlock()
 
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        do {
-            let directory = metricsURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-            try data.write(to: metricsURL, options: [.atomic])
-        } catch {
-            // Metrics are diagnostic only. A non-writable path must never
-            // affect frame transport or acknowledgement timing.
+        // Serialize the generation check and atomic replacement with every
+        // other transport writing the same path. A previous transport may be
+        // retained briefly by an outstanding frame lease; its late writer is
+        // therefore rejected before it can replace the current run's file.
+        Self.metricsWriteSerializationQueue.sync {
+            guard let metricsGeneration,
+                  Self.latestMetricsGenerationByPath[metricsURL.path]
+                    == metricsGeneration else { return }
+            do {
+                let directory = metricsURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: metricsURL, options: [.atomic])
+            } catch {
+                // Metrics are diagnostic only. A non-writable path must never
+                // affect frame transport or acknowledgement timing.
+            }
         }
     }
 
