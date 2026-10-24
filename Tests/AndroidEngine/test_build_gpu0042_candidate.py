@@ -215,6 +215,46 @@ Load command 15
             MODULE.resource_plan_binding(fallback_plan, fallback)["sha256"],
         )
 
+    def test_resource_plan_counts_stage_and_summary_source_sizes_identically(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "baseline.a"
+            archive.write_bytes(b"archive")
+            baseline = {
+                "expected_members": ["changed.cpp.o"],
+                "records": {"changed.cpp.o": {"object_size_bytes": 20}},
+                "archive": archive,
+                "candidate": root / "baseline-candidate",
+            }
+            closure = {
+                "affected_members": ["changed.cpp.o"],
+                "reused_members": [],
+            }
+            reuse = {"eligible": True}
+            # stage_overlay uses size_bytes for a copied source, whereas the
+            # pre-stage summary uses source_size_bytes.  These must produce
+            # one identical reviewed/build-time estimate.
+            stage_overlay = {
+                "postimages": [{"size_bytes": 10}],
+                "mirrored_affected_sources": [
+                    {"source": "/tmp/changed.cpp", "size_bytes": 17}
+                ],
+            }
+            summary_overlay = {
+                "postimages": [{"size_bytes": 10}],
+                "mirrored_affected_sources": [
+                    {"source": "/tmp/changed.cpp", "source_size_bytes": 17}
+                ],
+            }
+            stage_plan = MODULE.resource_plan(
+                baseline, closure, reuse, stage_overlay, root / "candidate"
+            )
+            summary_plan = MODULE.resource_plan(
+                baseline, closure, reuse, summary_overlay, root / "candidate"
+            )
+            self.assertEqual(stage_plan["overlay_bytes"], 27)
+            self.assertEqual(stage_plan["overlay_bytes"], summary_plan["overlay_bytes"])
+
     def test_link_command_binds_exported_symbols_list_and_preserves_token(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -2235,7 +2235,11 @@ def resource_plan(
     source_bytes = sum(
         int(item.get("size_bytes", 0)) for item in overlay["postimages"]
     ) + sum(
-        int(item.get("source_size_bytes", 0))
+        # ``stage_overlay`` emits ``size_bytes`` for copied source files,
+        # while the pre-stage accounting summary uses the more explicit
+        # ``source_size_bytes`` name.  Accept both representations so the
+        # reviewed plan and the build-time recheck measure the same bytes.
+        int(item.get("source_size_bytes", item.get("size_bytes", 0)))
         for item in overlay["mirrored_affected_sources"]
         if item.get("source") != "patched_postimage"
     )
