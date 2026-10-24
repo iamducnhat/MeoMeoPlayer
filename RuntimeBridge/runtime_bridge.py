@@ -254,6 +254,24 @@ class BoundedInputQueue:
             self._condition.notify_all()
             return command
 
+    def drain(self) -> list[dict[str, Any]]:
+        """Take the current bounded snapshot without waiting.
+
+        Stream transport recovery runs on the same thread that normally
+        consumes this queue.  A blocking drain would deadlock that worker, so
+        recovery takes one atomic snapshot, resets the queue's coalescing
+        state, and leaves commands arriving after the snapshot for the unary
+        fallback.  The caller decides which snapshot entries are safe to
+        preserve.
+        """
+
+        with self._condition:
+            commands = list(self._items)
+            self._items.clear()
+            self._active_touch_ids.clear()
+            self._condition.notify_all()
+            return commands
+
     def close(self) -> None:
         with self._condition:
             self._closed = True
@@ -1872,16 +1890,141 @@ class RuntimeBridge:
                 yield message
             command = self.input_queue.get()
 
-    def _requeue_stream_commands(self, *, replay_stream: bool) -> list[dict[str, Any]]:
+    @classmethod
+    def _is_idempotent_release(cls, command: Mapping[str, Any]) -> bool:
+        """Return whether repeating ``command`` only clears guest state."""
+
+        kind = str(command.get("type", ""))
+        if kind == "touch":
+            return cls._is_touch_release(command)
+        if kind == "key":
+            return str(command.get("event_type", "keypress")).lower() == "keyup"
+        return False
+
+    @classmethod
+    def _depends_on_uncertain_prefix(
+        cls,
+        command: Mapping[str, Any],
+        uncertain_commands: Sequence[Mapping[str, Any]],
+    ) -> bool:
+        """Identify queued positive input whose state depends on the prefix.
+
+        The stream has no per-event acknowledgement.  A queued touch update
+        for an identifier mentioned by the uncertain prefix could therefore
+        move or reassert a contact that recovery is trying to release.  The
+        same applies to a key transition for an uncertain key.  Other input
+        domains remain replayable because they were never passed to the
+        stream iterator after the failed prefix; discarding the whole input
+        queue would lose unrelated user actions.
+        """
+
+        if cls._is_idempotent_release(command):
+            return False
+        kind = str(command.get("type", ""))
+        if kind == "touch":
+            positive_ids: set[int] = set()
+            points = command.get("touches", [])
+            if isinstance(points, list):
+                for point in points:
+                    if not isinstance(point, Mapping):
+                        continue
+                    try:
+                        if int(point.get("pressure", 1)) > 0:
+                            positive_ids.add(max(0, int(point.get("identifier", 0))))
+                    except (TypeError, ValueError):
+                        continue
+            if not positive_ids:
+                return False
+            uncertain_ids: set[int] = set()
+            for prefix in uncertain_commands:
+                if str(prefix.get("type", "")) != "touch":
+                    continue
+                prefix_points = prefix.get("touches", [])
+                if not isinstance(prefix_points, list):
+                    continue
+                for point in prefix_points:
+                    if not isinstance(point, Mapping):
+                        continue
+                    try:
+                        uncertain_ids.add(max(0, int(point.get("identifier", 0))))
+                    except (TypeError, ValueError):
+                        continue
+            return bool(positive_ids & uncertain_ids)
+        if kind == "key":
+            event_type = str(command.get("event_type", "keypress")).lower()
+            if event_type == "keyup":
+                return False
+            try:
+                identity = (
+                    max(0, int(command.get("code", 0))),
+                    str(command.get("code_type", "mac")),
+                )
+            except (TypeError, ValueError):
+                return False
+            for prefix in uncertain_commands:
+                if str(prefix.get("type", "")) != "key":
+                    continue
+                prefix_event = str(prefix.get("event_type", "keypress")).lower()
+                if prefix_event == "keyup":
+                    continue
+                try:
+                    prefix_identity = (
+                        max(0, int(prefix.get("code", 0))),
+                        str(prefix.get("code_type", "mac")),
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if identity == prefix_identity:
+                    return True
+            return False
+        return False
+
+    def _drain_after_uncertain_stream_prefix(
+        self,
+        uncertain_commands: Sequence[Mapping[str, Any]],
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Filter the bounded post-prefix snapshot without a global reset.
+
+        Idempotent releases and commands unrelated to the uncertain touch or
+        key identities stay in their original order and are replayed through
+        unary input.  Only dependent positive transitions are dropped.  This
+        is deliberately a bounded snapshot: commands arriving after this
+        method returns are handled by the normal unary path.
+
+        Returns ``(replayable_commands, dropped_count)``.
+        """
+
+        candidates: list[dict[str, Any]] = []
+        if self.pending_unary_command is not None:
+            candidates.append(self.pending_unary_command)
+            self.pending_unary_command = None
+        candidates.extend(self.input_queue.drain())
+        replayable: list[dict[str, Any]] = []
+        dropped = 0
+        for command in candidates:
+            if self._depends_on_uncertain_prefix(command, uncertain_commands):
+                dropped += 1
+            else:
+                replayable.append(command)
+        return replayable, dropped
+
+    def _requeue_stream_commands(
+        self,
+        *,
+        replay_stream: bool,
+        extra_commands: Sequence[dict[str, Any]] = (),
+    ) -> list[dict[str, Any]]:
         """Requeue only commands known not to have reached the guest.
 
         The return value is a bounded batch that could not be prepended
         without blocking. The input worker sends that batch directly through
         unary RPCs, which preserves ordering relative to commands still in
-        ``input_queue``.
+        ``input_queue``. ``extra_commands`` is used for the filtered,
+        post-prefix snapshot; it contains no dependent positive transitions.
         """
 
         commands = list(self.input_stream_commands) if replay_stream else []
+        commands.extend(extra_commands)
         if self.pending_unary_command is not None:
             # The barrier was read after the streamed batch. Reinsert it after
             # that batch so a fallback cannot move clipboard/text ahead of a
@@ -2079,12 +2222,35 @@ class RuntimeBridge:
             unimplemented = code == getattr(self.grpc.StatusCode, "UNIMPLEMENTED", object())
             uncertain = self.input_stream_messages_yielded > 0
             uncertain_commands = list(self.input_stream_commands) if uncertain else []
-            safe_replay = self._requeue_stream_commands(replay_stream=not uncertain)
             if uncertain:
-                # The server may have executed a prefix. Only repeat
-                # idempotent releases; drop uncertain down/text/wheel events
-                # instead of duplicating game actions.
+                # The server may have executed a prefix. Release the
+                # uncertain events first, then replay only the bounded queue
+                # snapshot entries that are unrelated to those touch/key
+                # identities. Dependent positive transitions are discarded;
+                # they could otherwise reassert a contact after recovery.
+                replayable, dropped_dependent = self._drain_after_uncertain_stream_prefix(
+                    uncertain_commands
+                )
+                safe_replay = self._requeue_stream_commands(
+                    replay_stream=False,
+                    extra_commands=replayable,
+                )
                 self._send_known_safe_commands(self._uncertain_release_commands(uncertain_commands))
+            elif unimplemented:
+                # An explicit UNIMPLEMENTED before the iterator is consumed
+                # proves that no event reached the guest, so keep the
+                # lossless unary fallback for the first command.
+                dropped_dependent = 0
+                safe_replay = self._requeue_stream_commands(replay_stream=True)
+            else:
+                # A transient transport failure before the first yield does
+                # not establish a replay-safe contract. Preserve an
+                # idempotent release, but do not replay a positive tap,
+                # key-down, text or wheel command. The command is removed from
+                # the stream ledger below; later stdin commands remain queued.
+                dropped_dependent = 0 if self._is_idempotent_release(first) else 1
+                self._requeue_stream_commands(replay_stream=False)
+                safe_replay = [first] if self._is_idempotent_release(first) else []
             if safe_replay:
                 self._send_known_safe_commands(safe_replay)
             if unimplemented:
@@ -2095,6 +2261,8 @@ class RuntimeBridge:
                         "streamInputEvent returned UNIMPLEMENTED after an input prefix; "
                         "uncertain events were not replayed; using unary input RPCs"
                     )
+                if uncertain and dropped_dependent:
+                    detail += f"; dropped {dropped_dependent} dependent queued input command(s)"
                 self.status(
                     "streaming",
                     detail,
@@ -2106,14 +2274,31 @@ class RuntimeBridge:
                 self.stream_input_enabled = False
                 detail = "input stream interrupted; uncertain events were not replayed"
                 if not uncertain:
-                    detail = "input stream interrupted before any event; using unary input RPCs"
+                    detail = (
+                        "input stream interrupted before any event; no positive input was replayed; "
+                        "using unary input RPCs"
+                    )
+                if uncertain and dropped_dependent:
+                    detail += f"; dropped {dropped_dependent} dependent queued input command(s)"
                 self.status("streaming", f"{detail}: {message}")
         except AttributeError:
             uncertain = self.input_stream_messages_yielded > 0
             uncertain_commands = list(self.input_stream_commands) if uncertain else []
-            safe_replay = self._requeue_stream_commands(replay_stream=not uncertain)
             if uncertain:
+                replayable, dropped_dependent = self._drain_after_uncertain_stream_prefix(
+                    uncertain_commands
+                )
+                safe_replay = self._requeue_stream_commands(
+                    replay_stream=False,
+                    extra_commands=replayable,
+                )
                 self._send_known_safe_commands(self._uncertain_release_commands(uncertain_commands))
+            else:
+                # AttributeError means this generated gRPC binding has no
+                # stream method at all; no RPC was made, so unary replay is
+                # known safe and remains the documented compatibility path.
+                dropped_dependent = 0
+                safe_replay = self._requeue_stream_commands(replay_stream=True)
             if safe_replay:
                 self._send_known_safe_commands(safe_replay)
             self.stream_input_enabled = False
@@ -2123,6 +2308,8 @@ class RuntimeBridge:
                     "streamInputEvent binding failed after an input prefix; uncertain events "
                     "were not replayed; using unary input RPCs"
                 )
+                if dropped_dependent:
+                    detail += f"; dropped {dropped_dependent} dependent queued input command(s)"
             self.status(
                 "streaming",
                 detail,
@@ -2130,13 +2317,33 @@ class RuntimeBridge:
         except BridgeProtocolError as error:
             uncertain = self.input_stream_messages_yielded > 0
             uncertain_commands = list(self.input_stream_commands) if uncertain else []
-            safe_replay = self._requeue_stream_commands(replay_stream=not uncertain)
             if uncertain:
+                replayable, dropped_dependent = self._drain_after_uncertain_stream_prefix(
+                    uncertain_commands
+                )
+                safe_replay = self._requeue_stream_commands(
+                    replay_stream=False,
+                    extra_commands=replayable,
+                )
                 self._send_known_safe_commands(self._uncertain_release_commands(uncertain_commands))
+            else:
+                # A protocol conversion error is not evidence that the
+                # guest accepted the first positive event. Keep only a
+                # release; a later command can be retried through the unary
+                # path once the stream is disabled.
+                dropped_dependent = 0 if self._is_idempotent_release(first) else 1
+                self._requeue_stream_commands(replay_stream=False)
+                safe_replay = [first] if self._is_idempotent_release(first) else []
             if safe_replay:
                 self._send_known_safe_commands(safe_replay)
             self.stream_input_enabled = False
-            detail = "input stream rejected; uncertain events were not replayed" if uncertain else "input stream rejected before any event"
+            detail = (
+                "input stream rejected; uncertain events were not replayed"
+                if uncertain
+                else "input stream rejected before any event; no positive input was replayed"
+            )
+            if uncertain and dropped_dependent:
+                detail += f"; dropped {dropped_dependent} dependent queued input command(s)"
             self.status("streaming", f"{detail}; using unary input RPCs: {error}")
         finally:
             self.input_stream_commands.clear()

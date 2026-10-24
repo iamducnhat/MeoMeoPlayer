@@ -720,6 +720,76 @@ class RuntimeBridgeProtocolTests(unittest.TestCase):
         self.assertEqual(unary[0]["touches"][0]["pressure"], 0)
         self.assertIsNone(bridge.input_queue.get(timeout=0.01))
 
+    def test_stream_failure_filters_dependent_queued_input_but_preserves_unrelated_order(self) -> None:
+        class FakeGrpc:
+            class StatusCode:
+                UNAVAILABLE = "UNAVAILABLE"
+                UNIMPLEMENTED = "UNIMPLEMENTED"
+
+            class RpcError(Exception):
+                def __init__(self, code, detail):
+                    super().__init__(detail)
+                    self._code = code
+                    self._detail = detail
+
+                def code(self):
+                    return self._code
+
+                def details(self):
+                    return self._detail
+
+        class Stub:
+            def streamInputEvent(self, iterator, metadata):
+                next(iterator)  # The contact may have reached the guest.
+                try:
+                    next(iterator)  # Reads the unary text barrier into pending state.
+                except StopIteration:
+                    pass
+                else:
+                    raise AssertionError("the unary text barrier should end the stream iterator")
+                raise FakeGrpc.RpcError(FakeGrpc.StatusCode.UNAVAILABLE, "connection reset")
+
+        args = runtime_bridge.parse_args(["--grpc-port", "8555", "--session", "test-session"])
+        args.metadata = ()
+        bridge = runtime_bridge.RuntimeBridge(args, FakeGrpc, None, None)
+        bridge.stub = Stub()
+        bridge._stream_input_messages = lambda command: [object()]
+        bridge.status = lambda state, message="": None
+        unary = []
+        bridge.send_input = lambda command: unary.append(dict(command))
+
+        # A non-ASCII text barrier and an unrelated contact must keep their
+        # order. The move for ID 7 depends on the uncertain prefix and must
+        # be discarded, otherwise it can reassert the contact after recovery.
+        self.assertTrue(bridge.input_queue.put({"type": "text", "text": "xin chào"}))
+        self.assertTrue(bridge.input_queue.put({
+            "type": "touch",
+            "touches": [{"identifier": 7, "x": 110, "y": 210, "pressure": 1}],
+        }))
+        self.assertTrue(bridge.input_queue.put({
+            "type": "touch",
+            "touches": [{"identifier": 8, "x": 310, "y": 410, "pressure": 1}],
+        }))
+        self.assertTrue(bridge.input_queue.put({
+            "type": "touch",
+            "touches": [{"identifier": 9, "x": 0, "y": 0, "pressure": 0}],
+        }))
+
+        bridge._send_input_with_transport({
+            "type": "touch",
+            "touches": [{"identifier": 7, "x": 100, "y": 200, "pressure": 1}],
+        })
+
+        self.assertEqual(len(unary), 1)
+        self.assertEqual(unary[0]["touches"][0]["identifier"], 7)
+        self.assertEqual(unary[0]["touches"][0]["pressure"], 0)
+        queued = [bridge.input_queue.get(timeout=0.01) for _ in range(3)]
+        self.assertEqual([command["type"] for command in queued], ["text", "touch", "touch"])
+        self.assertEqual(queued[1]["touches"][0]["identifier"], 8)
+        self.assertEqual(queued[2]["touches"][0]["identifier"], 9)
+        self.assertEqual(queued[2]["touches"][0]["pressure"], 0)
+        self.assertIsNone(bridge.input_queue.get(timeout=0.01))
+
     def test_unary_touch_failure_after_prefix_releases_every_affected_id(self) -> None:
         class FakeGrpc:
             class StatusCode:
@@ -909,6 +979,76 @@ class RuntimeBridgeProtocolTests(unittest.TestCase):
         requeued = bridge.input_queue.get(timeout=0.01)
         self.assertIsNotNone(requeued)
         self.assertTrue(requeued["touches"][0]["pressure"] > 0)
+        self.assertFalse(bridge.stream_input_enabled)
+
+    def test_transient_before_iterator_drops_positive_frame_without_replay(self) -> None:
+        class FakeGrpc:
+            class StatusCode:
+                UNAVAILABLE = "UNAVAILABLE"
+                UNIMPLEMENTED = "UNIMPLEMENTED"
+
+            class RpcError(Exception):
+                def __init__(self, code, detail):
+                    super().__init__(detail)
+                    self._code = code
+                    self._detail = detail
+
+                def code(self):
+                    return self._code
+
+                def details(self):
+                    return self._detail
+
+        class Stub:
+            def streamInputEvent(self, iterator, metadata):
+                # The transport fails before gRPC requests an iterator item.
+                raise FakeGrpc.RpcError(FakeGrpc.StatusCode.UNAVAILABLE, "connection reset")
+
+        args = runtime_bridge.parse_args(["--grpc-port", "8555", "--session", "test-session"])
+        args.metadata = ()
+        bridge = runtime_bridge.RuntimeBridge(args, FakeGrpc, None, None)
+        bridge.stub = Stub()
+        bridge._stream_input_messages = lambda command: [object()]
+        statuses = []
+        bridge.status = lambda state, message="": statuses.append(message)
+        unary = []
+        bridge.send_input = lambda command: unary.append(dict(command))
+
+        bridge._send_input_with_transport({
+            "type": "touch",
+            "touches": [{"identifier": 4, "x": 90, "y": 120, "pressure": 1}],
+        })
+
+        self.assertEqual(unary, [])
+        self.assertIsNone(bridge.input_queue.get(timeout=0.01))
+        self.assertFalse(bridge.stream_input_enabled)
+        self.assertIn("no positive input was replayed", statuses[-1])
+
+    def test_missing_stream_binding_keeps_lossless_unary_fallback(self) -> None:
+        class FakeGrpc:
+            class StatusCode:
+                UNIMPLEMENTED = "UNIMPLEMENTED"
+
+            class RpcError(Exception):
+                pass
+
+        args = runtime_bridge.parse_args(["--grpc-port", "8555", "--session", "test-session"])
+        args.metadata = ()
+        bridge = runtime_bridge.RuntimeBridge(args, FakeGrpc, None, None)
+        bridge.stub = object()  # no streamInputEvent attribute in this binding
+        bridge.status = lambda state, message="": None
+        command = {
+            "type": "touch",
+            "touches": [{"identifier": 5, "x": 90, "y": 120, "pressure": 1}],
+        }
+
+        bridge._send_input_with_transport(command)
+
+        requeued = bridge.input_queue.get(timeout=0.01)
+        self.assertIsNotNone(requeued)
+        assert requeued is not None
+        self.assertEqual(requeued["touches"][0]["identifier"], 5)
+        self.assertGreater(requeued["touches"][0]["pressure"], 0)
         self.assertFalse(bridge.stream_input_enabled)
 
     def test_bottom_up_rgba_is_flipped(self) -> None:
