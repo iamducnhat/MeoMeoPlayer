@@ -115,11 +115,6 @@ public final class MainActivity extends Activity {
     private static final int APP_MENU_INFO = 2;
     private static final int HOME_GRID_COLUMNS = 5;
     private static final int MINIMUM_TILE_TARGET_DP = 48;
-    // A stable Settings caption is a reference shape, not a request to fit
-    // every installed label on one line. Bounding it keeps a large
-    // accessibility caption from collapsing the supported 400dp workspace
-    // below four columns; labels remain native two-line TextViews.
-    private static final int MAXIMUM_READABLE_CELL_DP = 80;
     private static final int LAUNCHER_LABEL_MAX_LINES = 2;
     private static final int ICON_CACHE_LIMIT = 96;
 
@@ -1608,6 +1603,12 @@ public final class MainActivity extends Activity {
 
     private int adaptiveColumnsForAvailableWidth(int availableWidth, int maximumColumns) {
         int labelPadding = dp(ultraCompactLauncher() ? 2 : 4);
+        int readableCellCap = GuestHomeBudget.fontAwareReadableCellWidthCapPx(
+                availableWidth,
+                maximumColumns,
+                dp(8),
+                minimumTileWidthPx(),
+                getResources().getConfiguration().fontScale);
         return GuestHomeBudget.adaptiveColumnCount(
                 availableWidth,
                 maximumColumns,
@@ -1615,7 +1616,7 @@ public final class MainActivity extends Activity {
                 minimumTileWidthPx(),
                 measuredLauncherReferenceLabelWidthPx(),
                 labelPadding,
-                dp(MAXIMUM_READABLE_CELL_DP));
+                readableCellCap);
     }
 
     /**

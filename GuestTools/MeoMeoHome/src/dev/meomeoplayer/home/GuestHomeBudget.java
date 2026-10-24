@@ -76,6 +76,48 @@ public final class GuestHomeBudget {
     }
 
     /**
+     * Computes the readable-cell cap for the current accessibility scale.
+     *
+     * <p>The cap is derived from the number of columns the supported layout
+     * should be able to give a scaled caption: normal metrics retain the
+     * maximum column count, while larger native text metrics progressively
+     * reserve a three-column target. The cap is therefore tied to the actual
+     * viewport and spacing instead of an arbitrary global dp ceiling. The
+     * caller still supplies the measured native caption to
+     * {@link #adaptiveColumnCount(int, int, int, int, int, int, int)}.</p>
+     *
+     * <p>This method changes no font or density configuration. It only gives
+     * the layout policy a bounded cell width against which the real
+     * TextView measurement can be compared.</p>
+     */
+    public static int fontAwareReadableCellWidthCapPx(
+            int availableWidthPx,
+            int maximumColumns,
+            int spacingPx,
+            int minimumTileWidthPx,
+            float fontScale) {
+        int maximum = Math.max(1, maximumColumns);
+        int minimum = Math.max(1, minimumTileWidthPx);
+        int available = Math.max(0, availableWidthPx);
+        int spacing = Math.max(0, spacingPx);
+        float scale = fontScale > 1f
+                && !Float.isNaN(fontScale)
+                && !Float.isInfinite(fontScale)
+                ? fontScale : 1f;
+
+        int preferredColumns = Math.round(maximum / scale);
+        int minimumReadableColumns = Math.min(maximum, maximum >= 3 ? 3 : maximum);
+        int targetColumns = Math.max(
+                minimumReadableColumns,
+                Math.min(maximum, Math.max(1, preferredColumns)));
+        long gaps = (long) Math.max(0, targetColumns - 1) * (long) spacing;
+        long remaining = (long) available - gaps;
+        int cap = remaining > 0 && remaining / targetColumns <= Integer.MAX_VALUE
+                ? (int) (remaining / targetColumns) : minimum;
+        return Math.max(minimum, cap);
+    }
+
+    /**
      * Chooses a bounded column count from the actual laid-out width.
      * Readability is preferred while the 48dp target remains a hard floor.
      * When a readable reference cell would otherwise leave only one or two

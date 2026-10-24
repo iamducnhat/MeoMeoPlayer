@@ -49,16 +49,23 @@ public final class BudgetHarness {
                 240, 2, 2, 41, 1, 2, 40, 24));
 
         // Native reference-caption policy: normal metrics keep five columns,
-        // fontScale 2 moves the 400dp content width to four, and a narrower
-        // viewport reaches three without ever shrinking the 48dp target.
+        // fontScale 2 derives a three-column support cap for the 400dp
+        // content width, and a narrower viewport retains three without ever
+        // shrinking the 48dp target.
+        expect("normal-cap", 64,
+                GuestHomeBudget.fontAwareReadableCellWidthCapPx(
+                        352, 5, 8, 48, 1.0f));
+        expect("font2-cap", 112,
+                GuestHomeBudget.fontAwareReadableCellWidthCapPx(
+                        352, 5, 8, 48, 2.0f));
         expect("normal-five", 5, GuestHomeBudget.adaptiveColumnCount(
-                352, 5, 8, 48, 40, 4, 80));
-        expect("font2-four", 4, GuestHomeBudget.adaptiveColumnCount(
-                352, 5, 8, 48, 104, 4, 80));
+                352, 5, 8, 48, 40, 4, 64));
+        expect("font2-three", 3, GuestHomeBudget.adaptiveColumnCount(
+                352, 5, 8, 48, 104, 4, 112));
         expect("narrow-three", 3, GuestHomeBudget.adaptiveColumnCount(
-                280, 5, 8, 48, 104, 4, 80));
+                280, 5, 8, 48, 104, 4, 88));
         expect("target-floor-three", 3, GuestHomeBudget.adaptiveColumnCount(
-                160, 5, 8, 48, 104, 4, 80));
+                160, 5, 8, 48, 104, 4, 48));
         expect("too-narrow-two", 2, GuestHomeBudget.adaptiveColumnCount(
                 150, 5, 8, 48, 104, 4, 80));
         expect("bounded-readable", 80,

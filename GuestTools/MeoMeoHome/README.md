@@ -47,20 +47,22 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.22, version code
-2026102503. While the app drawer is open, the Home grid is made invisible
+The current development package is MeoMeoHome 0.9.23, version code
+2026102504. While the app drawer is open, the Home grid is made invisible
 while retaining its measured bounds and outer scroll position; this keeps
 recycled Home tile descendants out of the native accessibility hierarchy.
 Dismissal restores the grid and gives the Search pill first refusal for focus.
 Long-pressing an installed app tile opens the platform PopupMenu
 with `Open` and `App info`; the Settings tile keeps its Home settings shortcut.
 At the compact 400 x 225dp workspace used by the high-density
-accessibility matrix, HOME keeps five columns at normal text metrics and
-keeps the 48dp tile target. A native TextView measures the localized Settings
-caption as a stable reference shape; at a large accessibility scale the
-bounded readable-cell policy moves the grid to four columns (or three on a
-narrower viewport) instead of leaving five truncated labels. It never uses
-the longest installed app name to reflow the launcher. The app glyph starts
+accessibility matrix, HOME keeps the 48dp tile target. A native TextView
+measures the localized Settings caption as a stable reference shape. The
+font-aware readable-cell policy derives its cap from the current viewport,
+spacing, target size, and native font scale; normal metrics retain the
+maximum columns, while a large accessibility scale can move the grid from
+five to four or three columns so a single-word label receives a cell wide
+enough to remain readable. It never uses the longest installed app name to
+reflow the launcher. The app glyph starts
 at 40dp inside the tile and shrinks only when the measured compact viewport
 and the native, scaled label metrics require it (with a 24dp visual floor). Inside
 the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
@@ -85,11 +87,11 @@ height, keeping the final row reachable without overlap. The regular-height
 composition keeps its existing fixed controls and protected GridView viewport.
 The grid reduces its column count when the stable native reference caption
 cannot fit the actual inset-adjusted width, while retaining at least three
-48dp target-sized cells whenever that geometry fits. A bounded 80dp readable
-reference prevents one localized caption from collapsing a normal workspace;
-real labels remain native two-line TextViews and their full names remain in
-content descriptions. This is a layout adaptation for the available viewport,
-not a forced density or font-scale change. Production installation
+48dp target-sized cells whenever that geometry fits. The readable cap is
+bounded by the target column geometry rather than a fixed global width; real
+labels remain native two-line TextViews and their full names remain in content
+descriptions. This is a layout adaptation for the available viewport, not a
+forced density or font-scale change. Production installation
 still requires the platform certificate belonging to the managed Android image;
 the local build script defaults to a developer signature when no platform key
 is supplied.

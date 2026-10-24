@@ -43,17 +43,19 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("measuredLauncherReferenceLabelWidthPx()", self.source)
         self.assertIn("localizedSettingsCaption()", self.source)
         self.assertIn("GuestHomeBudget.adaptiveColumnCount", self.source)
-        self.assertIn("MAXIMUM_READABLE_CELL_DP", self.source)
+        self.assertIn("fontAwareReadableCellWidthCapPx", self.source)
+        self.assertIn("getResources().getConfiguration().fontScale", self.source)
         self.assertIn("longest installed label", self.source)
 
         # The matrix's 400dp landscape width has 48dp side insets and four
-        # 8dp gaps. Five 48dp targets fit normally; the bounded 80dp
-        # reference cell fits four columns at the large accessibility scale.
+        # 8dp gaps. Five 48dp targets fit normally; the font-aware cap uses
+        # the supported three-column geometry at the large accessibility
+        # scale when the native caption needs it.
         required = 2 * 24 + 5 * 48 + 4 * 8
         self.assertEqual(required, 320)
         self.assertGreaterEqual(400, required)
-        self.assertEqual(4 * 80 + 3 * 8, 344)
-        self.assertLessEqual(344, 400 - 2 * 24)
+        self.assertEqual(3 * 112 + 2 * 8, 352)
+        self.assertLessEqual(352, 400 - 2 * 24)
 
     def test_accessibility_labels_are_measured_multiline_text_views(self) -> None:
         self.assertRegex(self.source, r"LAUNCHER_LABEL_MAX_LINES\s*=\s*2")
@@ -176,8 +178,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.22"', self.manifest)
-        self.assertIn('android:versionCode="2026102503"', self.manifest)
+        self.assertIn('android:versionName="0.9.23"', self.manifest)
+        self.assertIn('android:versionCode="2026102504"', self.manifest)
 
     def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
         self.assertIn("homeGridVisibilityBeforeDrawer", self.source)
