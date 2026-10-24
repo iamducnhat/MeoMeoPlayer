@@ -2418,3 +2418,26 @@ transient state remains a limitation of the check.
 
 A Tab capture also exists, but focus stayed on the window. It does not establish
 full keyboard acceptance.
+
+### 25 October: Host045 watcher recovery and recorded macro replay
+
+A controlled watcher stop sent `SIGTERM` to watcher PID `24682`. The same
+Host045 session remained in place: per-instance app PID `24291`, engine PID
+`24350`, runtime epoch
+`EB91ACAB-BF66-45CA-AB89-FCC0C33C1D8C`, and guest boot
+`dbd1b2fa-81d1-465f-b4fe-89c5a3b73d48`. Replacement watcher PID `27494`
+reconnected without an engine restart. The last Home frame stayed visible
+while the recovery warning waited for a fresh frame; the warning later cleared
+and Settings and Home rendered again. The recovery took tens of seconds, and
+the first-frame latency was not timed, so this is not low-latency recovery
+acceptance. Evidence is in
+`B36/Metrics-host045/watcher-native-recovery-observations.json`.
+
+The first unfocused physical T stayed on Home, which does not establish an
+input fence. A later focused click followed by T reached Settings, but that
+does not isolate a key-only path. Recorded macro replay did run through the
+native Run action: an observer sampled 151 states as Home → Google Settings
+(the last retained Settings subpage) → Home, and Stop Macro disappeared. The
+replay receipt is `B36/Metrics-host045/recorded-replay-receipt.json`, SHA-256
+`ca51ae70ec913ee30f557552b68eb4fee50572e824f81fd07d4619b749932ec3`.
+There is still no per-event MotionEvent proof.
