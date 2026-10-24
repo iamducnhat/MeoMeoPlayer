@@ -2339,3 +2339,45 @@ process identity fences. A separate instance-process sample shows synchronous
 command-directory reads on MainActor; moving those reads to a serialized
 background worker is in progress. Neither observation establishes the cause
 of the separate manager timeout.
+
+### 25 October: consumer recovery and live controls
+
+A second native Reconnect Display action recreated the display consumer while
+the watcher was healthy. Actual Home returned without changing the Android
+engine, runtime epoch or guest boot. Later native captures show Settings and
+Home updates again. The time to the first recovered frame was not measured.
+The earlier Mach wait stacks and unchanged periodic log line do not prove a
+deadlock: the request/reply calls use bounded receive timeouts, and logged
+publication counters are not live occupancy measurements. No speculative Mach
+protocol patch was made. Watcher-only recovery remains a separate acceptance
+gap, particularly the pending-frame/input boundary and the early dismissal
+of its recovery banner.
+
+On that recovered Host043 session, a saved three-command macro opened
+Settings, waited eight seconds and returned Home. A bounded foreground sampler
+observed Home → Settings → Home, and a timed native window capture showed
+Settings during playback. Recording then captured a real focus tap, a mapped
+touch and the native Home action as editable DSL with balanced down/up events.
+The generated source validated and matched the saved document. Replay of the
+recorded document is still unverified; ordinary DSL playback and recording
+are distinct results.
+
+The separate Controls Editor was checked with a live canvas: Add at center,
+physical-key recording, marker dragging, arrow-key nudging, Save and reopening
+the persisted position all worked. The first two coordinate attempts missed
+the marker and are retained as unsuccessful tool attempts. A later drag moved
+it from the center, and the property sliders and JSON agreed on the resulting
+normalized position. After moving the QA binding over Settings, pressing its
+physical T key opened the actual Android Settings activity. Home was restored.
+Cross-window dragging from the palette, all four rotation/input phases and
+VoiceOver remain unaccepted. Evidence lives under B36 `Metrics-host043` and
+`host-captures`; this does not establish the entire controls catalog.
+
+The off-main command poller at `f93b822` passed seven command-channel tests,
+including serialized consumption/order and cancellation. The orientation
+window-size memory repair at `d1dd34a` passed 23 geometry tests. It remembers
+at most four canvas widths per player so a temporary portrait app does not
+permanently shrink the landscape window. Actual orientation round-trip and
+resize checks on the next signed host build remain required. The source
+through `8635f16` was audited and pushed privately; the later geometry commit
+and in-progress display-boundary work are not included in that push.
