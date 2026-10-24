@@ -13,7 +13,7 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
 
         XCTAssertEqual(
             error.errorDescription,
-            "The Android system image changed, so this device cannot be migrated automatically. Create a new device to use the updated image. Your existing data is preserved. Open Runtime Log for details."
+            "The Android system image changed, so this device cannot be migrated automatically. Create a new device to use the updated image. Your existing data is preserved."
         )
     }
 
