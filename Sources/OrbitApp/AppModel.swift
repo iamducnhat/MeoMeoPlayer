@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -63,6 +64,14 @@ final class AppModel: ObservableObject {
     private var inputCoordinators: [UUID: ControlContactCoordinator] = [:]
     private var controlsWorkspaces: [UUID: ControlsEditorWorkspace] = [:]
     private var screenRecorders: [UUID: ScreenRecordingController] = [:]
+    private var displayWatchers: [UUID: GuestDisplayWatcherSession] = [:]
+    private var displayWatcherEpochs: [UUID: UUID] = [:]
+    private var displayWatcherTokens: [UUID: UUID] = [:]
+    private var displayWatcherNeedsRestart: Set<UUID> = []
+    /// A start task must clear only its own slot. A cancelled old boot may
+    /// finish after a replacement job has already been installed for the
+    /// same device ID.
+    private var startJobTokens: [UUID: UUID] = [:]
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var apkInstallJobs: [UUID: Task<Void, Never>] = [:]
     private var apkInstallTokens: [UUID: UUID] = [:]
@@ -86,6 +95,22 @@ final class AppModel: ObservableObject {
     /// A binding validated during launch or ownership-safe recovery. UI reads
     /// this set instead of rehashing the engine and image on every render.
     private var verifiedManagedBindingByDevice: Set<UUID> = []
+
+    private struct DisplayWatcherBuildReceipt: Decodable {
+        let schema: String
+        let jarName: String
+        let jarSHA256: String
+        let jarBytes: Int
+        let sourceFileInventorySHA256: String
+
+        enum CodingKeys: String, CodingKey {
+            case schema
+            case jarName = "jar_name"
+            case jarSHA256 = "jar_sha256"
+            case jarBytes = "jar_bytes"
+            case sourceFileInventorySHA256 = "source_file_inventory_sha256"
+        }
+    }
 
     var selectedDevice: DeviceInstance? { devices.first { $0.id == selectedID } }
     var runningCount: Int { phases.values.filter(\.isActive).count }
@@ -160,22 +185,9 @@ final class AppModel: ObservableObject {
         } catch { self.error = error.localizedDescription; storeReadable = false }
         runtimeSubscription = runtime.$activeSessions.dropFirst().sink { [weak self] active in
             guard let self else { return }
-            for id in self.sessions.keys where active[id] == nil && self.phases[id] != .stopping {
-                self.cancelManagedRootControl(id)
-                self.invalidateAPKInstall(id)
-                self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil
-                self.sessions[id] = nil; self.clients[id] = nil
-                self.remoteADBSerials[id] = nil; self.remoteFrameFPS[id] = nil
-                self.resolvedSDKByDevice[id] = nil
-                self.verifiedManagedBindingByDevice.remove(id)
-                self.managedRootStatuses[id] = nil; self.adbRootStatuses[id] = nil; self.managedRootSuVerified[id] = nil; self.managedRootPackages[id] = nil
-                self.managedRootMessages[id] = nil
-                self.monitors[id]?.cancel(); self.monitors[id] = nil
-                if self.phases[id] != .stopped {
-                    self.phases[id] = .failed
-                    self.progress[id] = "The Android process exited. Open the runtime log for details."
-                    self.error = "Android stopped unexpectedly. Open Runtime Log in the player for details, then try again."
-                    self.log(id, "Android process exited", level: "error")
+            for (id, session) in self.sessions where active[id] == nil && self.phases[id] != .stopping {
+                Task { @MainActor [weak self] in
+                    await self?.handleUnexpectedRuntimeExit(id, expectedSession: session)
                 }
             }
         }
@@ -223,6 +235,7 @@ final class AppModel: ObservableObject {
             guard id == ownedID else { continue }
             guard let instance = device(id), sessions[id] == nil, !phase(id).isActive else { continue }
             var recoveryNavigationPolicyFailed = false
+            var adoptedSession: RuntimeSession?
             do {
                 let sessionSDK: SDKInstallation
                 var hasVerifiedManagedBinding = false
@@ -260,6 +273,7 @@ final class AppModel: ObservableObject {
                     log(id, "Recovered Android using its saved engine path. The system files could not be verified, so root controls are unavailable until they are repaired. You can still view or stop the device.", level: "warning")
                 }
                 let session = try await runtime.adoptLingeringSession(session: previous)
+                adoptedSession = session
                 resolvedSDKByDevice[id] = sessionSDK
                 if hasVerifiedManagedBinding {
                     verifiedManagedBindingByDevice.insert(id)
@@ -333,7 +347,14 @@ final class AppModel: ObservableObject {
                     runtimeBridgeScript: bridgeResources.script,
                     runtimePython: bridgeResources.python,
                     surfaceServiceName: session.surfaceServiceName,
-                    surfaceServerPID: session.processID
+                    surfaceServerPID: session.processID,
+                    requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                )
+                try await startDisplayWatcher(
+                    id: id,
+                    session: session,
+                    sdk: sessionSDK,
+                    bootID: observation.bootID
                 )
                 phases[id] = .running; progress[id] = nil
                 monitor(session: session, client: client)
@@ -347,12 +368,27 @@ final class AppModel: ObservableObject {
                 // Once adoptLingeringSession succeeds, keep the exact SDK
                 // pin even if display or observation recovery fails.  The
                 // controls must still be able to stop that owned process.
+                if let adoptedSession,
+                   sessions[id] != adoptedSession || phases[id] == .stopping {
+                    return
+                }
                 if sessions[id] == nil {
                     resolvedSDKByDevice[id] = nil
                     verifiedManagedBindingByDevice.remove(id)
                 }
                 phases[id] = sessions[id] == nil || recoveryNavigationPolicyFailed ? .failed : .running
-                progress[id] = error.localizedDescription
+                if error is GuestDisplayWatcherSessionError
+                    || error.localizedDescription.localizedCaseInsensitiveContains("display watcher") {
+                    bridges[id]?.invalidateGuestDisplayOrientation()
+                    progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                    log(
+                        id,
+                        "Android display orientation watcher could not be restored: \(error.localizedDescription). Reconnect the display to retry.",
+                        level: "error"
+                    )
+                } else {
+                    progress[id] = error.localizedDescription
+                }
                 report(error, id: id)
             }
         }
@@ -360,6 +396,38 @@ final class AppModel: ObservableObject {
 
     private func runtimeSDK(for id: UUID) -> SDKInstallation? {
         resolvedSDKByDevice[id] ?? verifiedManagedSystem?.sdk
+    }
+
+    private func handleUnexpectedRuntimeExit(_ id: UUID, expectedSession: RuntimeSession) async {
+        guard sessions[id] == expectedSession,
+              runtime.activeSessions[id] == nil,
+              phases[id] != .stopping else { return }
+        cancelManagedRootControl(id)
+        invalidateAPKInstall(id)
+        // The watcher owns a guest process and remote JAR. Reap it before
+        // dropping the session identity or stopping the host bridge so its
+        // cleanup fence can still validate the exact boot.
+        await stopDisplayWatcher(id, expectedSession: expectedSession)
+        // Stopping the helper is asynchronous. A user stop/restart can win
+        // that race and install a new session for the same device ID, so the
+        // old exit notification must never tear down the replacement.
+        guard sessions[id] == expectedSession,
+              runtime.activeSessions[id] == nil,
+              phases[id] != .stopping else { return }
+        bridges[id]?.stop(); bridges[id] = nil; activeConfigurations[id] = nil
+        sessions[id] = nil; clients[id] = nil
+        remoteADBSerials[id] = nil; remoteFrameFPS[id] = nil
+        resolvedSDKByDevice[id] = nil
+        verifiedManagedBindingByDevice.remove(id)
+        managedRootStatuses[id] = nil; adbRootStatuses[id] = nil; managedRootSuVerified[id] = nil; managedRootPackages[id] = nil
+        managedRootMessages[id] = nil
+        monitors[id]?.cancel(); monitors[id] = nil
+        if phases[id] != .stopped {
+            phases[id] = .failed
+            progress[id] = "The Android process exited. Open the runtime log for details."
+            error = "Android stopped unexpectedly. Open Runtime Log in the player for details, then try again."
+            log(id, "Android process exited", level: "error")
+        }
     }
 
     private struct ManagedRootContext {
@@ -1256,6 +1324,246 @@ final class AppModel: ObservableObject {
         )
     }
 
+    /// Resolve the display watcher only from the signed app resource tree and
+    /// bind the helper to the adjacent build receipt. The receipt's source
+    /// inventory digest is provenance metadata; the host verifies that it is
+    /// present and well formed but never treats an end-user checkout as a
+    /// trusted source of runtime code.
+    private func bundledDisplayWatcherResource() throws -> URL {
+        guard let helperURL = bundledGuestResource("MeoMeoDisplayWatcher", extension: "jar"),
+              let receiptURL = bundledGuestResource("MeoMeoDisplayWatcherBuild", extension: "json") else {
+            throw OrbitError.message(
+                "The Android display watcher is missing from this MeoMeoPlayer build. Reinstall the signed app before starting Android."
+            )
+        }
+
+        let fileManager = FileManager.default
+        func regularFileData(_ url: URL, field: String, maximumBytes: Int) throws -> Data {
+            let values: URLResourceValues
+            do {
+                values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            } catch {
+                throw OrbitError.message("The bundled display watcher \(field) could not be inspected.")
+            }
+            guard values.isRegularFile == true, values.isSymbolicLink == false else {
+                throw OrbitError.message("The bundled display watcher \(field) is not a regular non-symlink file.")
+            }
+            guard let fileSize = values.fileSize,
+                  fileSize >= 0,
+                  fileSize <= Int64(maximumBytes) else {
+                throw OrbitError.message("The bundled display watcher \(field) exceeds its safety bound.")
+            }
+            guard fileManager.fileExists(atPath: url.path) else {
+                throw OrbitError.message("The bundled display watcher \(field) is missing.")
+            }
+            do {
+                return try Data(contentsOf: url, options: [.mappedIfSafe])
+            } catch {
+                throw OrbitError.message("The bundled display watcher \(field) could not be read.")
+            }
+        }
+
+        let helperData = try regularFileData(helperURL, field: "JAR", maximumBytes: 1 * 1_048_576)
+        let receiptData = try regularFileData(receiptURL, field: "build receipt", maximumBytes: 256 * 1_024)
+        let receipt: DisplayWatcherBuildReceipt
+        do {
+            receipt = try JSONDecoder().decode(DisplayWatcherBuildReceipt.self, from: receiptData)
+        } catch {
+            throw OrbitError.message("The bundled display watcher build receipt is invalid.")
+        }
+
+        guard receipt.schema == "meomeoplayer.display-watcher-build.v1",
+              receipt.jarName == helperURL.lastPathComponent,
+              receipt.jarBytes == helperData.count,
+              Self.isDisplayWatcherDigest(receipt.jarSHA256),
+              Self.isDisplayWatcherDigest(receipt.sourceFileInventorySHA256) else {
+            throw OrbitError.message("The bundled display watcher build receipt does not describe this helper.")
+        }
+        let actualHash = SHA256.hash(data: helperData).map { String(format: "%02x", $0) }.joined()
+        guard actualHash.caseInsensitiveCompare(receipt.jarSHA256) == .orderedSame else {
+            throw OrbitError.message("The bundled display watcher JAR failed its build receipt hash check.")
+        }
+        return helperURL
+    }
+
+    private static func isDisplayWatcherDigest(_ value: String) -> Bool {
+        value.count == 64 && value.allSatisfy(\.isHexDigit)
+    }
+
+    private func displayWatcherClient(
+        sdk: SDKInstallation,
+        session: RuntimeSession,
+        bootID: String
+    ) -> ADBClient {
+        ADBClient(
+            adb: sdk.adb,
+            serial: session.adbSerial,
+            runner: ProcessRunnerADBAdapter(timeout: 5),
+            sessionFence: MemorySessionFence(runtimeSession: session, bootID: bootID, configRevision: 1),
+            serverPort: session.adbServerPort
+        )
+    }
+
+    private func isCurrentDisplayWatcherSession(_ id: UUID, session: RuntimeSession) -> Bool {
+        sessions[id]?.epoch == session.epoch
+            && runtime.activeSessions[id]?.epoch == session.epoch
+    }
+
+    /// Start or reattach the one watcher owned by a runtime session. The
+    /// watcher waits for its initial state before returning; callbacks are
+    /// fenced again at the bridge boundary so a late line cannot reach a new
+    /// bridge or session.
+    private func startDisplayWatcher(
+        id: UUID,
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        bootID: String
+    ) async throws {
+        guard self.isCurrentDisplayWatcherSession(id, session: session),
+              phases[id] != .stopping else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        guard let bridgeAtEntry = bridges[id] else {
+            throw OrbitError.message("The Android display bridge is unavailable. Reconnect the display to retry.")
+        }
+
+        // Reap only the watcher generation that was present at entry. The
+        // exact epoch fence matters because a replacement session may install
+        // its own watcher while the old process is being stopped.
+        if let existingEpoch = displayWatcherEpochs[id], existingEpoch != session.epoch {
+            await stopDisplayWatcher(id, expectedEpoch: existingEpoch)
+            guard self.isCurrentDisplayWatcherSession(id, session: session),
+                  phases[id] != .stopping,
+                  let currentBridge = bridges[id], currentBridge === bridgeAtEntry else {
+                throw GuestDisplayWatcherSessionError.sessionChanged
+            }
+        }
+
+        // The helper is required only for the native IOSurface path. Legacy
+        // pipe/MMAP bridges keep their identity-compatible input behavior and
+        // must not be blocked on an orientation helper they do not consume.
+        guard bridgeAtEntry.requiresGuestDisplayOrientation else {
+            if displayWatcherEpochs[id] == session.epoch {
+                await stopDisplayWatcher(id, expectedSession: session)
+                guard self.isCurrentDisplayWatcherSession(id, session: session),
+                      phases[id] != .stopping,
+                      let currentBridge = bridges[id], currentBridge === bridgeAtEntry else {
+                    throw GuestDisplayWatcherSessionError.sessionChanged
+                }
+            }
+            return
+        }
+
+        let helperURL = try bundledDisplayWatcherResource()
+        guard self.isCurrentDisplayWatcherSession(id, session: session),
+              phases[id] != .stopping,
+              let activeBridge = bridges[id], activeBridge === bridgeAtEntry else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        let watcher = displayWatchers[id] ?? GuestDisplayWatcherSession()
+        displayWatchers[id] = watcher
+        displayWatcherEpochs[id] = session.epoch
+
+        let needsRestart = displayWatcherNeedsRestart.remove(id) != nil
+        if !needsRestart, let currentState = watcher.state {
+            // A healthy watcher can be reattached after the host bridge was
+            // recreated. Reset the bridge's presentation baseline before
+            // accepting its retained state; generation one is valid only at a
+            // new bridge-session boundary, and a fresh native frame must cross
+            // the bridge before input is admitted again.
+            activeBridge.invalidateGuestDisplayOrientation()
+            guard activeBridge.applyGuestDisplayOrientation(currentState) else {
+                throw OrbitError.message(
+                    "The Android display orientation could not be applied after reconnect. Reconnect the display again."
+                )
+            }
+            return
+        }
+
+        let callbackToken = UUID()
+        displayWatcherTokens[id] = callbackToken
+        let watcherClient = displayWatcherClient(sdk: sdk, session: session, bootID: bootID)
+        let currentSession: @Sendable () async -> Bool = { [weak self] in
+            guard let self else { return false }
+            return await self.isCurrentDisplayWatcherSession(id, session: session)
+        }
+        _ = try await watcher.start(
+            adbURL: sdk.adb,
+            serial: session.adbSerial,
+            serverPort: session.adbServerPort,
+            client: watcherClient,
+            helperJarURL: helperURL,
+            session: session,
+            expectedBootID: bootID,
+            sessionIsCurrent: currentSession,
+            onState: { @MainActor [weak self] state in
+                guard let self,
+                      self.displayWatcherTokens[id] == callbackToken,
+                      self.isCurrentDisplayWatcherSession(id, session: session),
+                      let bridge = self.bridges[id] else { return }
+                let wasUnavailable = state.event == .unavailable
+                guard bridge.applyGuestDisplayOrientation(state) else {
+                    self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                    self.reportDisplayWatcherIssue(
+                        id,
+                        message: "Android display orientation was rejected. Use Reconnect Display to try again.",
+                        detail: "Android display orientation was rejected; reconnect the display to retry."
+                    )
+                    return
+                }
+                guard wasUnavailable else { return }
+                self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                let detail = state.unavailabilityReason.map {
+                    "Android display orientation is unavailable: \($0). Reconnect the display to retry."
+                } ?? "Android display orientation is unavailable. Reconnect the display to retry."
+                self.reportDisplayWatcherIssue(
+                    id,
+                    message: "Android display orientation is unavailable. Use Reconnect Display to try again.",
+                    detail: detail
+                )
+            },
+            onFailure: { @MainActor [weak self] failure in
+                guard let self,
+                      self.displayWatcherTokens[id] == callbackToken,
+                      self.isCurrentDisplayWatcherSession(id, session: session) else { return }
+                self.displayWatcherNeedsRestart.insert(id)
+                self.bridges[id]?.invalidateGuestDisplayOrientation()
+                self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                self.reportDisplayWatcherIssue(
+                    id,
+                    message: "Android display orientation watcher stopped. Use Reconnect Display to try again.",
+                    detail: "Android display orientation watcher stopped: \(failure.localizedDescription). Reconnect the display to retry."
+                )
+            }
+        )
+        guard self.isCurrentDisplayWatcherSession(id, session: session),
+              phases[id] != .stopping,
+              let currentBridge = bridges[id], currentBridge === bridgeAtEntry else {
+            await stopDisplayWatcher(id, expectedSession: session)
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+    }
+
+    private func stopDisplayWatcher(
+        _ id: UUID,
+        expectedSession: RuntimeSession? = nil,
+        expectedEpoch: UUID? = nil
+    ) async {
+        if let expectedSession,
+           displayWatcherEpochs[id] != expectedSession.epoch {
+            return
+        }
+        if let expectedEpoch,
+           displayWatcherEpochs[id] != expectedEpoch {
+            return
+        }
+        displayWatcherTokens[id] = nil
+        displayWatcherEpochs[id] = nil
+        displayWatcherNeedsRestart.remove(id)
+        guard let watcher = displayWatchers.removeValue(forKey: id) else { return }
+        await watcher.stop()
+    }
+
     /// RuntimeBridge is shared by the manager and every generated child app.
     /// A child has deliberately no copied Resources directory, so resolve the
     /// two executable inputs through the manager bundle recorded in its
@@ -1598,8 +1906,12 @@ final class AppModel: ObservableObject {
         resolvedSDKByDevice[id] = selectedSDK
         verifiedManagedBindingByDevice.remove(id)
         error = nil; phases[id] = .preparing; activeConfigurations[id] = launchInstance.configuration; progress[id] = "Preparing Android…"
+        let startJobToken = UUID()
+        startJobTokens[id] = startJobToken
         jobs[id] = Task { [weak self] in
             guard let self else { return }
+            defer { self.clearStartJob(id, token: startJobToken) }
+            var startedSession: RuntimeSession?
             do {
                 // Revalidate the managed package off the UI thread before every
                 // new boot; cached Settings status never authorizes changed files.
@@ -1614,6 +1926,7 @@ final class AppModel: ObservableObject {
                 try Task.checkCancellation()
                 self.phases[id] = .starting; self.progress[id] = "Starting virtual machine…"
                 let session = try await self.runtime.start(instance: launchInstance, sdk: selectedSDK, image: checkedSystem.image, engineIdentity: engineIdentity, distribution: checkedSystem.runtimeDistributionIdentity)
+                startedSession = session
                 self.sessions[id] = session
                 self.verifiedManagedBindingByDevice.insert(id)
                 self.activeConfigurations[id] = launchInstance.configuration
@@ -1685,7 +1998,8 @@ final class AppModel: ObservableObject {
                         runtimeBridgeScript: bridgeResources.script,
                         runtimePython: bridgeResources.python,
                         surfaceServiceName: session.surfaceServiceName,
-                        surfaceServerPID: session.processID
+                        surfaceServerPID: session.processID,
+                        requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
                     )
                 }
                 catch { self.log(id, "Display connection: \(error.localizedDescription)", level: "warning") }
@@ -1782,6 +2096,12 @@ final class AppModel: ObservableObject {
                 self.managedRootStatuses[id] = brokerStatus
                 self.managedRootSuVerified[id] = instance.configuration.rootEnabled
                 self.managedRootPackages[id] = []
+                try await self.startDisplayWatcher(
+                    id: id,
+                    session: session,
+                    sdk: selectedSDK,
+                    bootID: observation.bootID
+                )
                 self.phases[id] = .running; self.progress[id] = nil
                 if let index = self.devices.firstIndex(where: { $0.id == id }) {
                     let openedAt = Date()
@@ -1792,15 +2112,58 @@ final class AppModel: ObservableObject {
                 self.monitor(session: session, client: client)
             } catch is CancellationError {
                 self.cancelManagedRootControl(id)
-                await self.bridges[id]?.stopAndDrain()
-                if let session = self.sessions[id] { try? await self.runtime.stop(session: session, sdk: selectedSDK) }
-                self.finishStop(id)
+                if let startedSession {
+                    await self.stopDisplayWatcher(id, expectedSession: startedSession)
+                }
+                guard self.isCurrentStartJob(id, token: startJobToken),
+                      self.sessions[id] == startedSession else {
+                    return
+                }
+                if let startedSession {
+                    await self.bridges[id]?.stopAndDrain()
+                    guard self.isCurrentStartJob(id, token: startJobToken),
+                          self.sessions[id] == startedSession else { return }
+                    try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
+                    guard self.isCurrentStartJob(id, token: startJobToken),
+                          self.sessions[id] == startedSession else { return }
+                    self.finishStop(id, expectedSession: startedSession)
+                } else {
+                    // No runtime session was created by this task. Avoid a
+                    // nil-fenced watcher/bridge cleanup that could belong to
+                    // a separate recovery path.
+                    guard self.displayWatchers[id] == nil,
+                          self.sessions[id] == nil else { return }
+                    self.activeConfigurations[id] = nil
+                    self.phases[id] = .stopped
+                    self.progress[id] = nil
+                }
+                guard self.isCurrentStartJob(id, token: startJobToken) else { return }
                 await self.flushInstanceStatus(id: id)
             } catch {
                 self.cancelManagedRootControl(id)
-                await self.bridges[id]?.stopAndDrain()
-                if let session = self.sessions[id] { try? await self.runtime.stop(session: session, sdk: selectedSDK) }
-                self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil; self.sessions[id] = nil; self.clients[id] = nil
+                if let startedSession {
+                    await self.stopDisplayWatcher(id, expectedSession: startedSession)
+                }
+                guard self.isCurrentStartJob(id, token: startJobToken),
+                      self.sessions[id] == startedSession else {
+                    return
+                }
+                if let startedSession {
+                    await self.bridges[id]?.stopAndDrain()
+                    guard self.isCurrentStartJob(id, token: startJobToken),
+                          self.sessions[id] == startedSession else { return }
+                    try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
+                    guard self.isCurrentStartJob(id, token: startJobToken),
+                          self.sessions[id] == startedSession else { return }
+                    self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil; self.sessions[id] = nil; self.clients[id] = nil
+                } else {
+                    // Nothing owned a runtime session, so leave any unrelated
+                    // bridge/watcher untouched and only surface the failure if
+                    // this task still owns the device slot.
+                    guard self.displayWatchers[id] == nil,
+                          self.sessions[id] == nil else { return }
+                    self.activeConfigurations[id] = nil
+                }
                 self.resolvedSDKByDevice[id] = nil
                 self.verifiedManagedBindingByDevice.remove(id)
                 self.managedRootStatuses[id] = nil; self.adbRootStatuses[id] = nil; self.managedRootSuVerified[id] = nil; self.managedRootPackages[id] = nil; self.managedRootMessages[id] = nil
@@ -1809,12 +2172,13 @@ final class AppModel: ObservableObject {
                     .appendingPathComponent("runtime", isDirectory: true)
                     .appendingPathComponent("emulator.log")
                 let logTail = await Self.readStartupLogTail(at: logURL)
+                guard self.isCurrentStartJob(id, token: startJobToken),
+                      self.sessions[id] == nil else { return }
                 let message = Self.startupFailureMessage(fallback: fallback, logTail: logTail)
                 self.phases[id] = .failed; self.progress[id] = message
                 self.error = message
                 self.log(id, message, level: "error")
             }
-            self.jobs[id] = nil
         }
     }
 
@@ -1839,9 +2203,12 @@ final class AppModel: ObservableObject {
         }
         guard let session = sessions[id], let sdk = runtimeSDK(for: id) else {
             if jobs[id] == nil {
-                finishStop(id)
                 Task { @MainActor [weak self] in
-                    await self?.flushInstanceStatus(id: id)
+                    guard let self else { return }
+                    await self.stopDisplayWatcher(id)
+                    guard self.sessions[id] == nil else { return }
+                    self.finishStop(id)
+                    await self.flushInstanceStatus(id: id)
                 }
             }
             return
@@ -1850,10 +2217,14 @@ final class AppModel: ObservableObject {
         monitors[id]?.cancel(); monitors[id] = nil
         Task {
             await managedRootJob?.value
+            await stopDisplayWatcher(id, expectedSession: session)
+            guard sessions[id] == session else { return }
             await bridges[id]?.stopAndDrain()
+            guard sessions[id] == session else { return }
             do {
                 try await runtime.stop(session: session, sdk: sdk)
-                finishStop(id)
+                guard sessions[id] == session else { return }
+                finishStop(id, expectedSession: session)
                 await flushInstanceStatus(id: id)
                 if let status = runtime.lastProcessExitStatuses[id], status != 0 {
                     report(OrbitError.message("Android stopped with exit status \(status). Open Runtime Log for details."), id: id)
@@ -1889,12 +2260,15 @@ final class AppModel: ObservableObject {
         for (id, session) in sessions {
             guard let sdk = runtimeSDK(for: id) else { continue }
             phases[id] = .stopping
+            await stopDisplayWatcher(id, expectedSession: session)
+            guard sessions[id] == session else { continue }
             await bridges[id]?.stopAndDrain()
+            guard sessions[id] == session else { continue }
             try? await runtime.stop(session: session, sdk: sdk)
             if let status = runtime.lastProcessExitStatuses[id], status != 0 {
                 log(id, "Android shutdown process exit status \(status)", level: "warning")
             }
-            finishStop(id)
+            finishStop(id, expectedSession: session)
             await flushInstanceStatus(id: id)
         }
     }
@@ -2040,6 +2414,16 @@ final class AppModel: ObservableObject {
         apkInstallTokens[id] = nil
     }
 
+    private func isCurrentStartJob(_ id: UUID, token: UUID) -> Bool {
+        startJobTokens[id] == token
+    }
+
+    private func clearStartJob(_ id: UUID, token: UUID) {
+        guard startJobTokens[id] == token else { return }
+        startJobTokens[id] = nil
+        jobs[id] = nil
+    }
+
     private func invalidateAPKInstall(_ id: UUID) {
         apkInstallJobs[id]?.cancel()
         apkInstallJobs[id] = nil
@@ -2067,11 +2451,18 @@ final class AppModel: ObservableObject {
     }
 
     func reconnectDisplay(_ id: UUID) {
-        guard let session = sessions[id], let bridge = bridges[id] else { return }
+        guard let session = sessions[id],
+              let bridge = bridges[id],
+              let sdk = runtimeSDK(for: id),
+              let client = clients[id] else { return }
         let requestedFPS = activeConfigurations[id]?.maxFPS ?? device(id)?.configuration.maxFPS ?? DisplayFrameRatePolicy.conservativeFallback
         let captureFPS = DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: requestedFPS)
         Task {
             do {
+                let bootID = try await client.bootID()
+                guard self.isCurrentDisplayWatcherSession(id, session: session) else {
+                    throw GuestDisplayWatcherSessionError.sessionChanged
+                }
                 let bridgeResources = try displayBridgeResources()
                 try await bridge.start(
                     grpcPort: session.grpcPort,
@@ -2081,10 +2472,29 @@ final class AppModel: ObservableObject {
                     runtimeBridgeScript: bridgeResources.script,
                     runtimePython: bridgeResources.python,
                     surfaceServiceName: session.surfaceServiceName,
-                    surfaceServerPID: session.processID
+                    surfaceServerPID: session.processID,
+                    requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                )
+                try await startDisplayWatcher(
+                    id: id,
+                    session: session,
+                    sdk: sdk,
+                    bootID: bootID
                 )
             }
-            catch { report(error, id: id) }
+            catch {
+                // A reconnect can outlive a stop/restart for the same device
+                // ID. Do not report the old operation or invalidate the new
+                // bridge when its session fence no longer matches.
+                guard self.isCurrentDisplayWatcherSession(id, session: session),
+                      self.phases[id] != .stopping,
+                      let currentBridge = self.bridges[id], currentBridge === bridge else {
+                    return
+                }
+                currentBridge.invalidateGuestDisplayOrientation()
+                progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                report(error, id: id)
+            }
         }
     }
 
@@ -2111,14 +2521,40 @@ final class AppModel: ObservableObject {
 
     func restoreSnapshot(_ id: UUID, name: String) async throws {
         guard let session = sessions[id], let sdk = runtimeSDK(for: id), let client = clients[id] else { throw OrbitError.message("Start the device before restoring a snapshot.") }
+        // Snapshot loading changes the guest boot identity and session epoch.
+        // Reap the helper that is fenced to the old epoch before allowing the
+        // restored runtime to publish a state to this bridge.
+        await stopDisplayWatcher(id, expectedSession: session)
+        guard sessions[id] == session else { throw ADBClientError.sessionChanged }
+        bridges[id]?.invalidateGuestDisplayOrientation()
         await client.setSessionFence(nil)
         let restored: RuntimeSession
         do { restored = try await runtime.loadSnapshot(session: session, name: name, sdk: sdk) }
         catch {
             let observation = try? await client.observation()
+            guard sessions[id] == session, phases[id] != .stopping else { throw ADBClientError.sessionChanged }
             await client.setSessionFence(.init(instanceID: id, sessionEpoch: session.epoch, bootID: observation?.bootID, configRevision: 1))
+            if let observation, !observation.bootID.isEmpty, let bridge = bridges[id] {
+                do {
+                    try await startDisplayWatcher(
+                        id: id,
+                        session: session,
+                        sdk: sdk,
+                        bootID: observation.bootID
+                    )
+                } catch {
+                    guard sessions[id] == session,
+                          phases[id] != .stopping,
+                          let currentBridge = bridges[id], currentBridge === bridge else {
+                        throw error
+                    }
+                    currentBridge.invalidateGuestDisplayOrientation()
+                    log(id, "Android display orientation watcher could not be restored after the snapshot operation: \(error.localizedDescription)", level: "error")
+                }
+            }
             throw error
         }
+        guard sessions[id] == session, phases[id] != .stopping else { throw ADBClientError.sessionChanged }
         sessions[id] = restored
         phases[id] = .booting; progress[id] = "Reconnecting after snapshot restore…"
         do {
@@ -2126,9 +2562,23 @@ final class AppModel: ObservableObject {
             let observation = try await client.observation()
             observations[id] = observation
             await client.setSessionFence(.init(instanceID: id, sessionEpoch: restored.epoch, bootID: observation.bootID.isEmpty ? nil : observation.bootID, configRevision: 1))
+            guard sessions[id] == restored,
+                  runtime.activeSessions[id]?.epoch == restored.epoch,
+                  phases[id] != .stopping,
+                  !observation.bootID.isEmpty else { throw ADBClientError.sessionChanged }
+            if bridges[id] != nil {
+                try await startDisplayWatcher(
+                    id: id,
+                    session: restored,
+                    sdk: sdk,
+                    bootID: observation.bootID
+                )
+            }
             phases[id] = .running; progress[id] = nil
             monitor(session: restored, client: client)
         } catch {
+            guard sessions[id] == restored, phases[id] != .stopping else { throw error }
+            bridges[id]?.invalidateGuestDisplayOrientation()
             monitor(session: restored, client: client)
             throw error
         }
@@ -2153,6 +2603,11 @@ final class AppModel: ObservableObject {
     func log(_ id: UUID? = nil, _ message: String, level: String = "info") {
         activity.insert(.init(deviceID: id, level: level, message: message), at: 0)
         if activity.count > 500 { activity.removeLast(activity.count - 500) }
+    }
+
+    private func reportDisplayWatcherIssue(_ id: UUID, message: String, detail: String? = nil) {
+        error = message
+        log(id, detail ?? message, level: "error")
     }
 
     func report(_ error: Error, id: UUID? = nil) { self.error = error.localizedDescription; log(id, error.localizedDescription, level: "error") }
@@ -2216,13 +2671,20 @@ final class AppModel: ObservableObject {
         )
     }
 
-    private func finishStop(_ id: UUID) {
+    private func finishStop(_ id: UUID, expectedSession: RuntimeSession? = nil) {
+        if let expectedSession, sessions[id] != expectedSession {
+            return
+        }
         invalidateAPKInstall(id)
         cancelManagedRootControl(id)
         bridges[id]?.stop(); bridges[id] = nil; activeConfigurations[id] = nil; sessions[id] = nil; clients[id] = nil
         remoteADBSerials[id] = nil; remoteFrameFPS[id] = nil
         resolvedSDKByDevice[id] = nil
         verifiedManagedBindingByDevice.remove(id)
+        displayWatchers[id] = nil
+        displayWatcherEpochs[id] = nil
+        displayWatcherTokens[id] = nil
+        displayWatcherNeedsRestart.remove(id)
         managedRootStatuses[id] = nil; adbRootStatuses[id] = nil; managedRootSuVerified[id] = nil; managedRootPackages[id] = nil; managedRootMessages[id] = nil
         monitors[id]?.cancel(); monitors[id] = nil
         inputCoordinators[id]?.reset()
@@ -2244,6 +2706,10 @@ final class AppModel: ObservableObject {
                 guard self.runtime.isRunning(session: session) else {
                     self.cancelManagedRootControl(session.deviceID)
                     self.invalidateAPKInstall(session.deviceID)
+                    await self.stopDisplayWatcher(session.deviceID, expectedSession: session)
+                    guard self.sessions[session.deviceID] == session,
+                          self.phases[session.deviceID] != .stopping,
+                          !self.runtime.isRunning(session: session) else { return }
                     self.bridges[session.deviceID]?.stop(); self.bridges[session.deviceID] = nil
                     self.sessions[session.deviceID] = nil; self.clients[session.deviceID] = nil
                     self.resolvedSDKByDevice[session.deviceID] = nil
