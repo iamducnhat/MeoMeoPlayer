@@ -308,19 +308,40 @@ class PerformanceWorkloadRunnerTests(unittest.TestCase):
             module.parse_target_fps_strategy("every-frame")
 
         events = [
-            {"kind": "surface_changed", "timestamp_nano": 1, "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "surface_changed", "timestamp_nano": 1, "strategy": "reapply-after-first-swap", "trigger": "surface", "mode_hz": 240.0, "display_api_hz": 240.0},
             {"kind": "set_frame_rate_attempt", "timestamp_nano": 2, "attempt": 1,
-             "strategy": "reapply-after-first-swap", "requested_fps": 240,
+             "strategy": "reapply-after-first-swap", "trigger": "initial", "requested_fps": 240,
              "mode_hz": 240.0, "display_api_hz": 240.0},
             {"kind": "draw_entry", "timestamp_nano": 3, "ordinal": 1,
-             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+             "strategy": "reapply-after-first-swap", "trigger": "draw-entry", "mode_hz": 240.0, "display_api_hz": 240.0},
             {"kind": "draw_entry", "timestamp_nano": 4, "ordinal": 2,
-             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+             "strategy": "reapply-after-first-swap", "trigger": "draw-entry", "mode_hz": 240.0, "display_api_hz": 240.0},
             {"kind": "reapply_post", "timestamp_nano": 5,
-             "strategy": "reapply-after-first-swap", "mode_hz": 240.0, "display_api_hz": 240.0},
+             "strategy": "reapply-after-first-swap", "trigger": "first-swap", "outcome": "scheduled", "mode_hz": 240.0, "display_api_hz": 240.0},
             {"kind": "set_frame_rate_attempt", "timestamp_nano": 6, "attempt": 2,
-             "strategy": "reapply-after-first-swap", "requested_fps": 240,
+             "strategy": "reapply-after-first-swap", "trigger": "first-swap", "requested_fps": 240,
              "mode_hz": 240.0, "display_api_hz": 240.0},
+            {"kind": "display_changed", "timestamp_nano": 7,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "reapply_post", "timestamp_nano": 8,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "outcome": "scheduled", "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "set_frame_rate_attempt", "timestamp_nano": 9, "attempt": 3,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change", "requested_fps": 240,
+             "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "display_changed", "timestamp_nano": 10,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "reapply_post", "timestamp_nano": 11,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "outcome": "coalesced", "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "display_changed", "timestamp_nano": 12,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "mode_hz": 240.0, "display_api_hz": 60.0},
+            {"kind": "reapply_post", "timestamp_nano": 13,
+             "strategy": "reapply-after-first-swap", "trigger": "display-change",
+             "outcome": "budget_exhausted", "mode_hz": 240.0, "display_api_hz": 60.0},
         ]
         payload = {
             "schema_version": 1, "status": "complete", "run_id": "gpu-32-1-strategy",
@@ -349,7 +370,13 @@ class PerformanceWorkloadRunnerTests(unittest.TestCase):
             },
             "frame_rate_diagnostic": {
                 "strategy": "reapply-after-first-swap", "strategy_requested": True,
-                "setFrameRate_attempt_count": 2, "reapply_post_count": 1,
+                "setFrameRate_attempt_count": 3, "reapply_post_count": 1,
+                "display_change_reapply_enabled": True,
+                "display_change_reapply_budget": 4,
+                "display_change_reapply_post_count": 1,
+                "display_change_reapply_coalesced_count": 1,
+                "display_change_reapply_budget_exhausted_count": 1,
+                "display_change_reapply_stale_callback_count": 0,
                 "event_count": len(events), "event_dropped": 0, "events": events,
             },
             "scope": {
@@ -377,6 +404,29 @@ class PerformanceWorkloadRunnerTests(unittest.TestCase):
         bounded_failure["frame_rate_diagnostic"]["event_count"] = 129
         with self.assertRaisesRegex(module.RunnerError, "event bounds"):
             module.validate_worker_result(bounded_failure, {
+                "run_id": "gpu-32-1-strategy", "mode": "gpu", "worker_mode": "gpu",
+                "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+                "finish_each_frame": True, "target_fps": 240,
+                "target_fps_strategy": "reapply-after-first-swap",
+            })
+
+        unknown_trigger = dict(payload)
+        unknown_trigger["frame_rate_diagnostic"] = dict(payload["frame_rate_diagnostic"])
+        unknown_trigger["frame_rate_diagnostic"]["events"] = list(events)
+        unknown_trigger["frame_rate_diagnostic"]["events"][0] = dict(events[0], trigger="unbounded")
+        with self.assertRaisesRegex(module.RunnerError, "trigger is missing or unknown"):
+            module.validate_worker_result(unknown_trigger, {
+                "run_id": "gpu-32-1-strategy", "mode": "gpu", "worker_mode": "gpu",
+                "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
+                "finish_each_frame": True, "target_fps": 240,
+                "target_fps_strategy": "reapply-after-first-swap",
+            })
+
+        missing_policy = dict(payload)
+        missing_policy["frame_rate_diagnostic"] = dict(payload["frame_rate_diagnostic"])
+        missing_policy["frame_rate_diagnostic"].pop("display_change_reapply_budget")
+        with self.assertRaisesRegex(module.RunnerError, "policy telemetry"):
+            module.validate_worker_result(missing_policy, {
                 "run_id": "gpu-32-1-strategy", "mode": "gpu", "worker_mode": "gpu",
                 "iterations": 32, "duration_ms": 30000, "warmup_ms": 5000,
                 "finish_each_frame": True, "target_fps": 240,

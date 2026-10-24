@@ -22,6 +22,7 @@ import android.view.FrameMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -78,6 +79,10 @@ public final class MainActivity extends Activity {
     private static final String TARGET_FPS_STRATEGY_INITIAL = "initial";
     private static final String TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP =
             "reapply-after-first-swap";
+    private static final int DISPLAY_RATE_REAPPLY_BUDGET =
+            FrameRateReapplyPolicy.DEFAULT_DISPLAY_REAPPLY_BUDGET;
+    private static final long DISPLAY_RATE_REAPPLY_COALESCE_NANOS =
+            FrameRateReapplyPolicy.DEFAULT_COALESCE_WINDOW_NANOS;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
@@ -101,6 +106,8 @@ public final class MainActivity extends Activity {
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
     private int observedDisplayId = Display.DEFAULT_DISPLAY;
+    private FrameRateReapplyPolicy displayRateReapplyPolicy;
+    private boolean gpuSurfaceAvailable;
     private ListView listView;
     private GpuProbeView gpuView;
 
@@ -131,6 +138,8 @@ public final class MainActivity extends Activity {
         metrics = new MetricsCollector(runId, mode.wireName, iterations, warmupMs, durationMs,
                 finishEachFrame, targetFpsProvided, targetFps, targetFpsStrategy,
                 targetFpsStrategyProvided, targetFpsStrategyError);
+        displayRateReapplyPolicy = new FrameRateReapplyPolicy(targetFps,
+                DISPLAY_RATE_REAPPLY_BUDGET, DISPLAY_RATE_REAPPLY_COALESCE_NANOS);
         metrics.captureDisplayModes(currentDisplay(), "initial");
         installFrameMetricsListener();
         installDisplayListener();
@@ -185,6 +194,9 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         if (runStarted && !finishing.get()) {
             finishRun("activity_destroyed");
+        }
+        if (displayRateReapplyPolicy != null) {
+            displayRateReapplyPolicy.close();
         }
         uninstallDisplayListener();
         writer.shutdown();
@@ -341,7 +353,9 @@ public final class MainActivity extends Activity {
             @Override
             public void onDisplayChanged(int displayId) {
                 if (displayId != observedDisplayId || displayManager == null) return;
-                metrics.recordDisplayChanged(displayId, displayManager.getDisplay(displayId));
+                Display display = displayManager.getDisplay(displayId);
+                metrics.recordDisplayChanged(displayId, display);
+                scheduleDisplayRateReapply(display);
             }
         };
         try {
@@ -366,6 +380,51 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void scheduleDisplayRateReapply(Display display) {
+        if (mode != Mode.GPU || !targetFpsProvided || metrics == null
+                || displayRateReapplyPolicy == null || !gpuSurfaceAvailable
+                || !TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP.equals(targetFpsStrategy)
+                || finishing.get()) {
+            return;
+        }
+        FrameRateReapplyPolicy.Decision decision = displayRateReapplyPolicy
+                .onDisplayChanged(System.nanoTime());
+        if (decision.kind == FrameRateReapplyPolicy.DecisionKind.COALESCED) {
+            metrics.recordDisplayRateReapplyCoalesced(display);
+            return;
+        }
+        if (decision.kind == FrameRateReapplyPolicy.DecisionKind.BUDGET_EXHAUSTED) {
+            metrics.recordDisplayRateReapplyBudgetExhausted(display);
+            return;
+        }
+        if (!decision.schedulesCallback()) return;
+
+        long delayNanos = Math.max(0L, decision.dueNano - System.nanoTime());
+        long delayMillis = Math.max(1L, (delayNanos + 999_999L) / 1_000_000L);
+        final long generation = decision.generation;
+        boolean posted = mainHandler.postDelayed(() -> {
+            FrameRateReapplyPolicy.Decision callback = displayRateReapplyPolicy
+                    .onScheduledCallback(generation, System.nanoTime());
+            if (callback.kind == FrameRateReapplyPolicy.DecisionKind.EXECUTE) {
+                metrics.recordDisplayRateReapplyCallback(display,
+                        FrameRateReapplyPolicy.DecisionKind.EXECUTE);
+                if (!finishing.get() && gpuSurfaceAvailable && gpuView != null) {
+                    metrics.requestFrameRate(gpuView.getHolder().getSurface(), currentDisplay(),
+                            targetFpsStrategy, "display-change");
+                }
+            } else if (callback.kind == FrameRateReapplyPolicy.DecisionKind.STALE_CALLBACK
+                    || callback.kind == FrameRateReapplyPolicy.DecisionKind.CLOSED) {
+                metrics.recordDisplayRateReapplyCallback(display, callback.kind);
+            }
+        }, delayMillis);
+        if (posted) {
+            metrics.recordDisplayRateReapplyPost(display, true);
+        } else {
+            displayRateReapplyPolicy.cancelScheduledCallback(generation);
+            metrics.recordDisplayRateReapplyPost(display, false);
+        }
+    }
+
     private void beginRun() {
         if (runStarted || finishing.get()) return;
         runStarted = true;
@@ -381,12 +440,30 @@ public final class MainActivity extends Activity {
 
     private void onGpuSurfaceReady() {
         if (mode == Mode.GPU) {
+            gpuSurfaceAvailable = true;
+            if (displayRateReapplyPolicy != null) {
+                displayRateReapplyPolicy.onSurfaceReady();
+            }
             if (gpuView != null) {
                 Rect frame = gpuView.getHolder().getSurfaceFrame();
                 metrics.setViewAndSurfaceFrame(gpuView.getWidth(), gpuView.getHeight(), frame);
                 gpuView.requestTargetFrameRate();
             }
             beginRun();
+        }
+    }
+
+    private void onGpuSurfaceCreated() {
+        gpuSurfaceAvailable = true;
+        if (displayRateReapplyPolicy != null) {
+            displayRateReapplyPolicy.onSurfaceCreated();
+        }
+    }
+
+    private void onGpuSurfaceDestroyed() {
+        gpuSurfaceAvailable = false;
+        if (displayRateReapplyPolicy != null) {
+            displayRateReapplyPolicy.onSurfaceDestroyed();
         }
     }
 
@@ -410,6 +487,10 @@ public final class MainActivity extends Activity {
 
     private void finishRun(String reason) {
         if (!finishing.compareAndSet(false, true)) return;
+        gpuSurfaceAvailable = false;
+        if (displayRateReapplyPolicy != null) {
+            displayRateReapplyPolicy.close();
+        }
         if (frameCallback != null) {
             Choreographer.getInstance().removeFrameCallback(frameCallback);
         }
@@ -568,7 +649,20 @@ public final class MainActivity extends Activity {
             if (targetFrameRateRequestAttempted) return;
             targetFrameRateRequestAttempted = true;
             metrics.requestFrameRate(getHolder().getSurface(), activity.currentDisplay(),
-                    activity.targetFpsStrategy);
+                    activity.targetFpsStrategy, "initial");
+        }
+
+        @Override
+        public void surfaceCreated(SurfaceHolder holder) {
+            targetFrameRateRequestAttempted = false;
+            activity.onGpuSurfaceCreated();
+            super.surfaceCreated(holder);
+        }
+
+        @Override
+        public void surfaceDestroyed(SurfaceHolder holder) {
+            activity.onGpuSurfaceDestroyed();
+            super.surfaceDestroyed(holder);
         }
 
         @Override
@@ -785,7 +879,7 @@ public final class MainActivity extends Activity {
                         ? null : activity.gpuView.getHolder().getSurface();
                 boolean posted = activity.mainHandler.post(() -> metrics.requestFrameRate(
                         surface, activity.currentDisplay(),
-                        TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP));
+                        TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP, "first-swap"));
                 metrics.recordReapplyAfterFirstSwapPostResult(posted,
                         activity.currentDisplay());
             }
@@ -1288,6 +1382,10 @@ public final class MainActivity extends Activity {
         private int diagnosticEventDropped;
         private boolean reapplyAfterFirstSwapPostClaimed;
         private int reapplyAfterFirstSwapPostCount;
+        private int displayChangeReapplyPostCount;
+        private int displayChangeReapplyCoalescedCount;
+        private int displayChangeReapplyBudgetExhaustedCount;
+        private int displayChangeReapplyStaleCallbackCount;
         private String displayListenerStatus = "not_registered";
         private DisplaySnapshot initialDisplayModes;
         private DisplaySnapshot afterFrameRateRequestDisplayModes;
@@ -1467,6 +1565,43 @@ public final class MainActivity extends Activity {
             }
         }
 
+        void recordDisplayRateReapplyPost(Display display, boolean posted) {
+            synchronized (lock) {
+                if (posted) displayChangeReapplyPostCount++;
+                appendDiagnosticEventLocked(FrameRateDiagnosticEvent.reapplyPost(
+                        System.nanoTime(), display, targetFpsStrategy, posted,
+                        "display-change", posted ? "scheduled" : "rejected"));
+            }
+        }
+
+        void recordDisplayRateReapplyCoalesced(Display display) {
+            synchronized (lock) {
+                displayChangeReapplyCoalescedCount++;
+                appendDiagnosticEventLocked(FrameRateDiagnosticEvent.reapplyPost(
+                        System.nanoTime(), display, targetFpsStrategy, false,
+                        "display-change", "coalesced"));
+            }
+        }
+
+        void recordDisplayRateReapplyBudgetExhausted(Display display) {
+            synchronized (lock) {
+                displayChangeReapplyBudgetExhaustedCount++;
+                appendDiagnosticEventLocked(FrameRateDiagnosticEvent.reapplyPost(
+                        System.nanoTime(), display, targetFpsStrategy, false,
+                        "display-change", "budget_exhausted"));
+            }
+        }
+
+        void recordDisplayRateReapplyCallback(Display display,
+                FrameRateReapplyPolicy.DecisionKind kind) {
+            synchronized (lock) {
+                if (kind == FrameRateReapplyPolicy.DecisionKind.STALE_CALLBACK
+                        || kind == FrameRateReapplyPolicy.DecisionKind.CLOSED) {
+                    displayChangeReapplyStaleCallbackCount++;
+                }
+            }
+        }
+
         void setDisplayListenerStatus(String status) {
             synchronized (lock) {
                 displayListenerStatus = status == null ? "" : status;
@@ -1493,7 +1628,8 @@ public final class MainActivity extends Activity {
             synchronized (lock) {
                 if (posted) reapplyAfterFirstSwapPostCount++;
                 appendDiagnosticEventLocked(FrameRateDiagnosticEvent.reapplyPost(
-                        System.nanoTime(), display, targetFpsStrategy, posted));
+                        System.nanoTime(), display, targetFpsStrategy, posted,
+                        "first-swap", posted ? "scheduled" : "rejected"));
             }
         }
 
@@ -1511,6 +1647,11 @@ public final class MainActivity extends Activity {
         }
 
         void requestFrameRate(Surface surface, Display display, String requestStrategy) {
+            requestFrameRate(surface, display, requestStrategy, "initial");
+        }
+
+        void requestFrameRate(Surface surface, Display display, String requestStrategy,
+                String requestTrigger) {
             if (!targetFpsProvided) return;
             boolean validTarget = targetFps >= MIN_TARGET_FPS && targetFps <= MAX_TARGET_FPS;
             boolean validSurface = surface != null && surface.isValid();
@@ -1530,7 +1671,8 @@ public final class MainActivity extends Activity {
                 synchronized (lock) {
                     attempt = ++frameRateRequestAttemptCount;
                     appendDiagnosticEventLocked(FrameRateDiagnosticEvent.setFrameRateAttempt(
-                            attemptNano, attempt, targetFps, display, requestStrategy));
+                            attemptNano, attempt, targetFps, display, requestStrategy,
+                            requestTrigger));
                 }
                 try {
                     surface.setFrameRate((float) targetFps,
@@ -1686,6 +1828,9 @@ public final class MainActivity extends Activity {
                         frameRateRequestCalled, frameRateRequestSurfaceValid, frameRateRequestError,
                         targetFpsStrategy, targetFpsStrategyProvided, targetFpsStrategyError,
                         frameRateRequestAttemptCount, reapplyAfterFirstSwapPostCount,
+                        displayChangeReapplyPostCount, displayChangeReapplyCoalescedCount,
+                        displayChangeReapplyBudgetExhaustedCount,
+                        displayChangeReapplyStaleCallbackCount,
                         displayListenerStatus, new ArrayList<>(frameRateDiagnosticEvents),
                         diagnosticEventDropped,
                         initialDisplayModes, afterFrameRateRequestDisplayModes, finalDisplayModes);
@@ -1977,6 +2122,16 @@ public final class MainActivity extends Activity {
             field(out, "strategy_error", s.targetFpsStrategyError).append(',');
             field(out, "setFrameRate_attempt_count", s.frameRateRequestAttemptCount).append(',');
             field(out, "reapply_post_count", s.reapplyAfterFirstSwapPostCount).append(',');
+            field(out, "display_change_reapply_enabled",
+                    TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP.equals(s.targetFpsStrategy)).append(',');
+            field(out, "display_change_reapply_budget", DISPLAY_RATE_REAPPLY_BUDGET).append(',');
+            field(out, "display_change_reapply_post_count", s.displayChangeReapplyPostCount).append(',');
+            field(out, "display_change_reapply_coalesced_count",
+                    s.displayChangeReapplyCoalescedCount).append(',');
+            field(out, "display_change_reapply_budget_exhausted_count",
+                    s.displayChangeReapplyBudgetExhaustedCount).append(',');
+            field(out, "display_change_reapply_stale_callback_count",
+                    s.displayChangeReapplyStaleCallbackCount).append(',');
             field(out, "display_listener_status", s.displayListenerStatus).append(',');
             field(out, "event_count", s.frameRateDiagnosticEvents.size()).append(',');
             field(out, "event_dropped", s.frameRateDiagnosticDropped).append(',');
@@ -2007,6 +2162,7 @@ public final class MainActivity extends Activity {
             out.append("\"display_api_hz\":");
             appendNullableFloat(out, event.displayApiHz).append(',');
             field(out, "strategy", event.strategy).append(',');
+            field(out, "trigger", event.trigger).append(',');
             field(out, "outcome", event.outcome);
             out.append('}');
             return out;
@@ -2365,6 +2521,10 @@ public final class MainActivity extends Activity {
             final String frameRateRequestError;
             final int frameRateRequestAttemptCount;
             final int reapplyAfterFirstSwapPostCount;
+            final int displayChangeReapplyPostCount;
+            final int displayChangeReapplyCoalescedCount;
+            final int displayChangeReapplyBudgetExhaustedCount;
+            final int displayChangeReapplyStaleCallbackCount;
             final String displayListenerStatus;
             final List<FrameRateDiagnosticEvent> frameRateDiagnosticEvents;
             final int frameRateDiagnosticDropped;
@@ -2400,6 +2560,10 @@ public final class MainActivity extends Activity {
                     String frameRateRequestError, String targetFpsStrategy,
                     boolean targetFpsStrategyProvided, String targetFpsStrategyError,
                     int frameRateRequestAttemptCount, int reapplyAfterFirstSwapPostCount,
+                    int displayChangeReapplyPostCount,
+                    int displayChangeReapplyCoalescedCount,
+                    int displayChangeReapplyBudgetExhaustedCount,
+                    int displayChangeReapplyStaleCallbackCount,
                     String displayListenerStatus, List<FrameRateDiagnosticEvent> frameRateDiagnosticEvents,
                     int frameRateDiagnosticDropped, DisplaySnapshot initialDisplayModes,
                     DisplaySnapshot afterFrameRateRequestDisplayModes,
@@ -2470,6 +2634,10 @@ public final class MainActivity extends Activity {
                 this.frameRateRequestError = frameRateRequestError;
                 this.frameRateRequestAttemptCount = frameRateRequestAttemptCount;
                 this.reapplyAfterFirstSwapPostCount = reapplyAfterFirstSwapPostCount;
+                this.displayChangeReapplyPostCount = displayChangeReapplyPostCount;
+                this.displayChangeReapplyCoalescedCount = displayChangeReapplyCoalescedCount;
+                this.displayChangeReapplyBudgetExhaustedCount = displayChangeReapplyBudgetExhaustedCount;
+                this.displayChangeReapplyStaleCallbackCount = displayChangeReapplyStaleCallbackCount;
                 this.displayListenerStatus = displayListenerStatus;
                 this.frameRateDiagnosticEvents = frameRateDiagnosticEvents;
                 this.frameRateDiagnosticDropped = frameRateDiagnosticDropped;
@@ -2567,11 +2735,12 @@ public final class MainActivity extends Activity {
             final float modeHz;
             final float displayApiHz;
             final String strategy;
+            final String trigger;
             final String outcome;
 
             FrameRateDiagnosticEvent(String kind, long timestampNano, int ordinal, int attempt,
                     int displayId, int width, int height, int requestedFps, float modeHz,
-                    float displayApiHz, String strategy, String outcome) {
+                    float displayApiHz, String strategy, String trigger, String outcome) {
                 this.kind = kind;
                 this.timestampNano = timestampNano;
                 this.ordinal = ordinal;
@@ -2583,6 +2752,7 @@ public final class MainActivity extends Activity {
                 this.modeHz = modeHz;
                 this.displayApiHz = displayApiHz;
                 this.strategy = strategy == null ? "" : strategy;
+                this.trigger = trigger == null ? "" : trigger;
                 this.outcome = outcome == null ? "" : outcome;
             }
 
@@ -2590,35 +2760,35 @@ public final class MainActivity extends Activity {
                     int height, Display display, String strategy) {
                 return new FrameRateDiagnosticEvent("surface_changed", timestampNano, 0, 0,
                         displayId(display), width, height, -1, modeHz(display), apiHz(display),
-                        strategy, "observed");
+                        strategy, "surface", "observed");
             }
 
             static FrameRateDiagnosticEvent drawEntry(long timestampNano, int ordinal,
                     Display display, String strategy) {
                 return new FrameRateDiagnosticEvent("draw_entry", timestampNano, ordinal, 0,
                         displayId(display), -1, -1, -1, modeHz(display), apiHz(display),
-                        strategy, "observed");
+                        strategy, "draw-entry", "observed");
             }
 
             static FrameRateDiagnosticEvent displayChanged(long timestampNano, int displayId,
                     Display display, String strategy) {
                 return new FrameRateDiagnosticEvent("display_changed", timestampNano, 0, 0,
                         displayId, -1, -1, -1, modeHz(display), apiHz(display), strategy,
-                        "observed");
+                        "display-change", "observed");
             }
 
             static FrameRateDiagnosticEvent setFrameRateAttempt(long timestampNano, int attempt,
-                    int requestedFps, Display display, String strategy) {
+                    int requestedFps, Display display, String strategy, String trigger) {
                 return new FrameRateDiagnosticEvent("set_frame_rate_attempt", timestampNano,
                         0, attempt, displayId(display), -1, -1, requestedFps, modeHz(display),
-                        apiHz(display), strategy, "called");
+                        apiHz(display), strategy, trigger, "called");
             }
 
             static FrameRateDiagnosticEvent reapplyPost(long timestampNano, Display display,
-                    String strategy, boolean posted) {
+                    String strategy, boolean posted, String trigger, String outcome) {
                 return new FrameRateDiagnosticEvent("reapply_post", timestampNano, 0, 0,
                         displayId(display), -1, -1, -1, modeHz(display), apiHz(display), strategy,
-                        posted ? "scheduled" : "rejected");
+                        trigger, outcome == null ? (posted ? "scheduled" : "rejected") : outcome);
             }
 
             private static int displayId(Display display) {

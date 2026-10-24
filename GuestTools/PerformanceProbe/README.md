@@ -187,11 +187,19 @@ entries, and `DisplayManager.DisplayListener.onDisplayChanged` callbacks.
 Each event records the Android active-mode refresh rate and
 `Display.getRefreshRate()` value observed at that event. The
 `reapply-after-first-swap` strategy posts exactly one second request after the
-second `onDrawFrame` entry. That entry is a Java callback boundary after the
+second `onDrawFrame` entry, then permits at most four display-change-triggered
+reapply callbacks per surface generation. Consecutive display-change events
+within a bounded coalescing window share one callback; callbacks from a
+destroyed or replaced surface are discarded by a lifecycle generation fence.
+The diagnostic records the trigger (`initial`, `first-swap`, or
+`display-change`), scheduled/coalesced/budget-exhausted outcomes, and the
+bounded policy counters. That entry is a Java callback boundary after the
 first GLSurfaceView callback has returned (and therefore brackets the normal
 GLSurfaceView swap path); Java callback timing still does not prove a physical
 display scanout rate. The default strategy remains `initial`, with only the
-first request. No per-frame Display polling is added.
+first request. No per-frame Display polling is added. This policy changes
+request lifecycle handling in the benchmark probe; it does not establish an
+engine/game performance improvement.
 
 The host runner exposes the request as an optional bounded argument. It adds
 the `target_fps` intent extra only when supplied and only validates the new
@@ -203,8 +211,9 @@ python3 Scripts/run-performance-workloads.py \
   --live --apk /path/to/MeoMeoPerformanceProbe.apk \
   --modes gpu --gpu-iterations 128 --target-fps 240
 
-# Explicitly opt into the one-reapply diagnostic strategy. The runner validates
-# the reported strategy, exactly two setFrameRate attempts, and the trace cap.
+# Explicitly opt into the bounded reapply diagnostic strategy. The runner
+# validates the policy counters, trigger/outcome records, bounded request count,
+# and trace cap.
 python3 Scripts/run-performance-workloads.py \
   --live --apk /path/to/MeoMeoPerformanceProbe-provider-v6.apk \
   --modes gpu --gpu-iterations 128 --target-fps 240 \
