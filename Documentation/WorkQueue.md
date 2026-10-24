@@ -1926,3 +1926,33 @@ whole-pixel arithmetic boundary. Passing this lower-bound check is not an
 allocation guarantee; the native IOSurface allocation-size check still owns
 stride and platform alignment. The host with this change has not yet been
 built or installed.
+
+### Display orientation helper acceptance and Home modal follow-up
+
+Commit `2889e1c` adds the bounded Swift orientation decoder and pure coordinate
+transforms; all ten focused tests passed. The guest DisplayWatcher was compiled
+and exercised through the disposable Host036 authenticated ADB session. It
+reported rotation 0/2 as 1600x900 and rotation 1/3 as 900x1600, advanced state
+generations 1 through 4, and retained the generation for heartbeats. Both
+explicit stop and stdin EOF exited with status 0; the owned helper process was
+absent after each shutdown. The original free-rotation policy and settings were
+restored. The accepted external report is `display-watcher-QA/live-20261024T120409Z/qa-report.json`
+under the Host036 fixture, SHA-256
+`7fe65d6c43a4b890b4e946fdc0e0ff79c38a91e952360253513d1f47e1cad521`.
+This establishes the guest event contract only. Production resource packaging,
+watcher lifetime, Metal projection and input integration are still underway;
+DisplayManager events have no atomic pairing with IOSurface pixel posts.
+
+Commit `9d87ce4` makes the rebuilt Home dock participate in the same modal
+accessibility and keyboard boundary and excludes the Home root container as a
+focus restoration target. Home 0.9.18/code 2026102405 compiled locally; the 71
+relevant resource, packaging and adaptive-budget checks passed. Runtime
+regression acceptance is pending a platform-signed APK. The existing
+Home0916 density/font and Escape failures remain preserved.
+
+A native window zoom action and its reversal were exercised on Host036. The
+actual captures still showed a black canvas and Metal metrics still reported
+window occlusion with zero presented frames. Those captures do not establish
+resize smoothness or successful desktop projection. No visibility guard was
+bypassed. Reviewed source through `a29cc51` was pushed to the existing private
+repository; later work remains subject to review and a subsequent push.
