@@ -790,8 +790,8 @@ public final class MainActivity extends Activity {
             BoundedCommandOutput.Result drained = BoundedCommandOutput.drain(
                     process.getInputStream(), OUTPUT_DRAIN_TIMEOUT_MS, MAX_OUTPUT_BYTES);
             output.write(drained.bytes, 0, drained.bytes.length);
-            String cleanupStatus = cleanupProcess(process, false, true)
-                    + drainStatus(drained);
+            String cleanupStatus = CommandCleanupStatus.withOutputDrain(
+                    cleanupProcess(process, false, true), drained);
             return new CommandResult(exitCode, output.toByteArray(), cleanupStatus,
                     false, drained.complete());
         } catch (IOException error) {
@@ -813,13 +813,6 @@ public final class MainActivity extends Activity {
             return new CommandResult(125, output.toByteArray(),
                     cleanupProcess(process, true, terminated), true, false);
         }
-    }
-
-    private static String drainStatus(BoundedCommandOutput.Result result) {
-        if (result.timedOut) return ";output-drain-timeout";
-        if (result.truncated) return ";output-truncated";
-        if (!result.complete()) return ";output-drain-failed";
-        return ";output-drained";
     }
 
     private static String cleanupProcess(java.lang.Process process, boolean timedOut,

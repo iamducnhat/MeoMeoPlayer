@@ -170,6 +170,7 @@ javac \
     "$script_dir/src/dev/meomeoplayer/rootprobe/MemoryProbeOutput.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/BoundedCommandOutput.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/CommandTimeoutClassifier.java" \
+    "$script_dir/src/dev/meomeoplayer/rootprobe/CommandCleanupStatus.java" \
     "$script_dir/src/dev/meomeoplayer/rootprobe/CompanionCanaryService.java"
 
 class_files=()

@@ -21,14 +21,17 @@ javac \
     "$source_dir/MemoryProbeOutput.java" \
     "$source_dir/BoundedCommandOutput.java" \
     "$source_dir/CommandTimeoutClassifier.java" \
+    "$source_dir/CommandCleanupStatus.java" \
     "$script_dir/OwnCanaryCommandTest.java" \
     "$script_dir/CompanionCanaryCommandTest.java" \
     "$script_dir/MemoryProbeOutputTest.java" \
     "$script_dir/BoundedCommandOutputTest.java" \
-    "$script_dir/CommandTimeoutClassifierTest.java"
+    "$script_dir/CommandTimeoutClassifierTest.java" \
+    "$script_dir/CommandCleanupStatusTest.java"
 
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.OwnCanaryCommandTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.CompanionCanaryCommandTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.MemoryProbeOutputTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.BoundedCommandOutputTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.CommandTimeoutClassifierTest
+java -cp "$work_dir" dev.meomeoplayer.rootprobe.CommandCleanupStatusTest
