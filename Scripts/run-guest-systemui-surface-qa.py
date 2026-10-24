@@ -39,6 +39,7 @@ REMOTE_ROOT = "/data/local/tmp/meomeo-systemui-surface-qa"
 PRIVATE_ADB_PORT_MIN = 5038
 MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_PROBE_SCROLL_ATTEMPTS = 4
+FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 BOOT_ID_RE = UUID_RE
 WINDOW_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{(?P<body>[^}]+)\}")
@@ -1566,17 +1567,20 @@ class GuestQA:
             raise QAError(f"ADB command failed ({result.returncode}): {message[:400]}")
         return result
 
-    def shell(self, *args: str, label: str, mutate: bool = False, check: bool = True) -> str:
-        return self.adb(["shell", *args], label=label, mutate=mutate, check=check).stdout
+    def shell(self, *args: str, label: str, mutate: bool = False, check: bool = True,
+              timeout: float | None = None) -> str:
+        return self.adb(
+            ["shell", *args], label=label, mutate=mutate, check=check, timeout=timeout,
+        ).stdout
 
-    def shell_bytes(self, *args: str) -> bytes:
+    def shell_bytes(self, *args: str, timeout: float | None = None) -> bytes:
         self.fence()
         command = [str(self.binding.adb_path), "-H", "127.0.0.1",
                    "-P", str(self.binding.adb_server_port), "-s", self.binding.adb_serial,
                    "exec-out", *args]
         try:
             result = subprocess.run(
-                command, capture_output=True, timeout=self.timeout, check=False,
+                command, capture_output=True, timeout=timeout or self.timeout, check=False,
                 env={**os.environ,
                      "ANDROID_ADB_SERVER_PORT": str(self.binding.adb_server_port),
                      "ADB_SERVER_SOCKET": f"tcp:127.0.0.1:{self.binding.adb_server_port}"},
@@ -1774,17 +1778,19 @@ class GuestQA:
             time.sleep(0.35)
         raise QAError(f"profile did not settle: {profile.name}")
 
-    def ui_dump(self, name: str) -> bytes:
-        self.shell("mkdir", "-p", self.remote_prefix, label="mkdir-remote", mutate=True)
+    def ui_dump(self, name: str, *, timeout: float | None = None) -> bytes:
+        self.shell("mkdir", "-p", self.remote_prefix, label="mkdir-remote", mutate=True,
+                   timeout=timeout)
         remote = f"{self.remote_prefix}/{name}.xml"
-        self.shell("uiautomator", "dump", remote, label=f"ui-dump:{name}", mutate=True)
-        data = self.shell_bytes("cat", remote)
+        self.shell("uiautomator", "dump", remote, label=f"ui-dump:{name}", mutate=True,
+                   timeout=timeout)
+        data = self.shell_bytes("cat", remote, timeout=timeout)
         if b"<?xml" not in data and b"<hierarchy" not in data:
             raise SurfaceError(f"UiAutomator dump is not XML for {name}")
         return data
 
-    def screenshot(self) -> bytes:
-        return self.shell_bytes("screencap", "-p")
+    def screenshot(self, *, timeout: float | None = None) -> bytes:
+        return self.shell_bytes("screencap", "-p", timeout=timeout)
 
     def capture(self, profile: Profile, surface: str, xml: bytes, window: str,
                 *, match: SemanticMatch | None = None, note: str = "",
@@ -2100,6 +2106,270 @@ class GuestQA:
         xml, window, match = self.wait_for_surface(spec, surface)
         return self.capture(profile, surface, xml, window, match=match, note=note)
 
+    def _failure_diagnostic_timeout(self) -> float:
+        """Keep failure evidence bounded even when normal commands are long."""
+        configured = getattr(self, "timeout", FAILURE_DIAGNOSTIC_TIMEOUT)
+        try:
+            configured = float(configured)
+        except (TypeError, ValueError):
+            configured = FAILURE_DIAGNOSTIC_TIMEOUT
+        return max(0.5, min(FAILURE_DIAGNOSTIC_TIMEOUT, configured))
+
+    def _capture_failure_diagnostics(self, profile: Profile, surface: str) -> dict[str, Any]:
+        """Best-effort evidence for an incomplete native surface.
+
+        These reads are deliberately separate from readiness acceptance.  Each
+        read is fenced before and after the command so a session change cannot
+        turn a failure artifact into evidence from another guest.  The PNG,
+        WindowManager dump, and UiAutomator hierarchy are still separate
+        observations; this helper never presents them as an atomic frame.
+        """
+        safe_surface = re.sub(r"[^A-Za-z0-9_.-]+", "_", surface).strip("._") or "surface"
+        diagnostics: dict[str, Any] = {
+            "status": "unavailable", "readiness_accepted": False,
+            "same_session_fence": False, "fence_checks": 0,
+            "files": {}, "errors": [], "commands": {},
+        }
+        try:
+            destination = (
+                Path(self.output) / "failure-diagnostics" / profile.name
+                / f"{safe_surface}-{uuid.uuid4().hex}"
+            )
+            destination.mkdir(parents=True, exist_ok=False)
+            diagnostics["path"] = str(destination)
+        except Exception as exc:
+            diagnostics["errors"].append(f"create diagnostic directory: {exc}")
+            return diagnostics
+
+        timeout = self._failure_diagnostic_timeout()
+        fence_failures = 0
+
+        def fenced_read(name: str, action: Callable[[], Any]) -> Any | None:
+            nonlocal fence_failures
+            try:
+                self.fence()
+                diagnostics["fence_checks"] += 1
+                value = action()
+                self.fence()
+                diagnostics["fence_checks"] += 1
+                return value
+            except Exception as exc:
+                fence_failures += 1
+                diagnostics["errors"].append(f"{name}: {exc}")
+                return None
+
+        def write_text(name: str, value: str) -> None:
+            try:
+                path = destination / name
+                path.write_text(value, encoding="utf-8")
+                diagnostics["files"][name] = str(path)
+            except Exception as exc:
+                diagnostics["errors"].append(f"write {name}: {exc}")
+
+        def write_bytes(name: str, value: bytes) -> None:
+            try:
+                path = destination / name
+                path.write_bytes(value)
+                diagnostics["files"][name] = str(path)
+            except Exception as exc:
+                diagnostics["errors"].append(f"write {name}: {exc}")
+
+        window_result = fenced_read(
+            "window dump",
+            lambda: self.adb(
+                ["shell", "dumpsys", "window"],
+                label="failure-read-window", check=False, timeout=timeout,
+            ),
+        )
+        if isinstance(window_result, ADBResult):
+            diagnostics["commands"]["window"] = {"returncode": window_result.returncode}
+            write_text("window.txt", window_result.stdout)
+            if window_result.returncode != 0:
+                diagnostics["errors"].append(
+                    f"window dump command returned {window_result.returncode}"
+                )
+
+        activity_result = fenced_read(
+            "activity dump",
+            lambda: self.adb(
+                ["shell", "dumpsys", "activity", "activities"],
+                label="failure-read-activity", check=False, timeout=timeout,
+            ),
+        )
+        if isinstance(activity_result, ADBResult):
+            diagnostics["commands"]["activity"] = {"returncode": activity_result.returncode}
+            write_text("activity.txt", activity_result.stdout)
+            if activity_result.returncode != 0:
+                diagnostics["errors"].append(
+                    f"activity dump command returned {activity_result.returncode}"
+                )
+
+        hierarchy = fenced_read(
+            "UiAutomator hierarchy",
+            lambda: self.ui_dump(
+                f"failure-{safe_surface}-{uuid.uuid4().hex}", timeout=timeout,
+            ),
+        )
+        if isinstance(hierarchy, bytes):
+            write_bytes("hierarchy.xml", hierarchy)
+
+        screenshot = fenced_read("PNG screenshot", lambda: self.screenshot(timeout=timeout))
+        if isinstance(screenshot, bytes):
+            try:
+                validate_png(screenshot)
+            except Exception as exc:
+                diagnostics["errors"].append(f"screenshot validation: {exc}")
+            else:
+                write_bytes("screenshot.png", screenshot)
+
+        diagnostics["same_session_fence"] = fence_failures == 0 and diagnostics["fence_checks"] > 0
+        required_files = {"window.txt", "hierarchy.xml", "screenshot.png"}
+        if required_files.issubset(diagnostics["files"]) and not diagnostics["errors"]:
+            diagnostics["status"] = "captured"
+        elif diagnostics["files"]:
+            diagnostics["status"] = "partial"
+        diagnostics["completed_at_utc"] = utc_now()
+        return diagnostics
+
+    def _permission_dialog_context(self) -> dict[str, Any]:
+        """Read minimal ownership evidence before a possible dismiss action."""
+        context: dict[str, Any] = {
+            "focused_package": None, "focused_permission_controller": False,
+            "activity_attributed_to_probe": False, "context_known": False,
+            "reason": None,
+        }
+        try:
+            self.fence()
+            window_result = self.adb(
+                ["shell", "dumpsys", "window"],
+                label="permission-cleanup-read-window", check=False,
+                timeout=self._failure_diagnostic_timeout(),
+            )
+            self.fence()
+            activity_result = self.adb(
+                ["shell", "dumpsys", "activity", "activities"],
+                label="permission-cleanup-read-activity", check=False,
+                timeout=self._failure_diagnostic_timeout(),
+            )
+            if window_result.returncode != 0 or activity_result.returncode != 0:
+                context["reason"] = "permission cleanup ownership dumps failed"
+                return context
+            focused = focused_package(window_result.stdout)
+            focused_allowed = (
+                focused is not None
+                and focused.casefold() in {item.casefold() for item in PERMISSION_PACKAGES}
+            )
+            attributed = permission_dialog_attributed_to_probe(
+                activity_result.stdout, getattr(self, "probe_uid", None),
+            )
+            context.update({
+                "focused_package": focused,
+                "focused_permission_controller": focused_allowed,
+                "activity_attributed_to_probe": attributed,
+                "context_known": focused is not None,
+            })
+            if focused_allowed and attributed:
+                context["reason"] = "focused PermissionController attributed to probe UID/package"
+            else:
+                context["reason"] = (
+                    "ownership not proven; no permission Back was sent"
+                )
+            return context
+        except Exception as exc:
+            context["reason"] = f"permission cleanup ownership read failed: {exc}"
+            return context
+
+    def dismiss_owned_permission_dialog(self) -> dict[str, Any]:
+        """Dismiss one owned permission dialog only after exact attribution.
+
+        A PermissionController package alone is insufficient: the focused
+        window and the current top GrantPermissionsActivity must both be tied
+        to this probe's package and installed UID.  Ambiguous or foreign state
+        is left untouched so a later restore can report it honestly.
+        """
+        initial = self._permission_dialog_context()
+        result: dict[str, Any] = {
+            "dialog_attributed": bool(
+                initial["focused_permission_controller"]
+                and initial["activity_attributed_to_probe"]
+            ),
+            "focused_package": initial.get("focused_package"),
+            "back_attempted": False, "dismissed": False,
+            "reason": initial.get("reason"),
+        }
+        if not result["dialog_attributed"]:
+            return result
+
+        try:
+            self.adb(
+                ["shell", "input", "keyevent", "KEYCODE_BACK"],
+                label="key-back", mutate=True,
+                timeout=self._failure_diagnostic_timeout(),
+            )
+            result["back_attempted"] = True
+        except Exception as exc:
+            result["reason"] = f"owned permission dialog Back dispatch failed: {exc}"
+            return result
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            current = self._permission_dialog_context()
+            still_owned = bool(
+                current["focused_permission_controller"]
+                and current["activity_attributed_to_probe"]
+            )
+            if (
+                current["context_known"]
+                and not still_owned
+                and current.get("focused_package") is not None
+            ):
+                result.update({
+                    "dismissed": True,
+                    "focused_package_after": current.get("focused_package"),
+                    "reason": "owned permission dialog dismissed and focus left PermissionController",
+                })
+                return result
+            time.sleep(0.2)
+        result["reason"] = "owned permission dialog remained or dismissal could not be verified"
+        return result
+
+    def _record_permission_failure(
+        self, profile: Profile, surface: str, permission: str, error: Exception,
+    ) -> None:
+        try:
+            current_permission = self.permission_state(permission)
+        except Exception as exc:
+            current_permission = "unknown"
+            permission_state_error = str(exc)
+        else:
+            permission_state_error = None
+        if current_permission.casefold() == "granted":
+            self.record_verified_permission_skip(
+                profile, surface, permission, current_permission,
+            )
+        else:
+            self.record_failure(
+                profile, surface, error,
+                details={
+                    "permission_state": current_permission,
+                    **({"permission_state_error": permission_state_error}
+                       if permission_state_error is not None else {}),
+                },
+            )
+        # Capture the failed dialog before cleanup so the diagnostic PNG/XML
+        # preserves what the user actually saw.  Only then dismiss a dialog
+        # whose current focus and ActivityRecord are both owned by the probe.
+        cleanup = self.dismiss_owned_permission_dialog()
+        if current_permission.casefold() != "granted":
+            row = self.report["surfaces"][-1]
+            row.setdefault("details", {})["permission_cleanup"] = cleanup
+            self._write_report()
+        if cleanup["dialog_attributed"] and not cleanup["dismissed"]:
+            raise QAError(
+                f"{surface}: owned PermissionController dialog cleanup was not verified; "
+                "aborting before another probe launch"
+            )
+
     def run_permission_notification_media(self, profile: Profile) -> None:
         xml, _, _ = self.launch_probe()
         camera_permission = self.permission_state("android.permission.CAMERA")
@@ -2123,13 +2393,9 @@ class GuestQA:
                     packages=PERMISSION_PACKAGES, label="camera-deny",
                 )
             except SurfaceError as exc:
-                current_permission = self.permission_state("android.permission.CAMERA")
-                if current_permission.casefold() == "granted":
-                    self.record_verified_permission_skip(
-                        profile, "permission-camera", "android.permission.CAMERA", current_permission,
-                    )
-                else:
-                    self.record_failure(profile, "permission-camera", exc)
+                self._record_permission_failure(
+                    profile, "permission-camera", "android.permission.CAMERA", exc,
+                )
         self.home()
 
         xml, _, _ = self.launch_probe()
@@ -2158,16 +2424,10 @@ class GuestQA:
                         label="notification-allow",
                     )
                 except SurfaceError as exc:
-                    current_permission = self.permission_state(
-                        "android.permission.POST_NOTIFICATIONS"
+                    self._record_permission_failure(
+                        profile, "permission-notification",
+                        "android.permission.POST_NOTIFICATIONS", exc,
                     )
-                    if current_permission.casefold() == "granted":
-                        self.record_verified_permission_skip(
-                            profile, "permission-notification",
-                            "android.permission.POST_NOTIFICATIONS", current_permission,
-                        )
-                    else:
-                        self.record_failure(profile, "permission-notification", exc)
             self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
                      label="expand-notifications", mutate=True)
             notification_xml, notification_window, notification_match = \
@@ -2308,11 +2568,20 @@ class GuestQA:
         })
         self._write_report()
 
-    def record_failure(self, profile: Profile, surface: str, error: Exception) -> None:
-        self.report["surfaces"].append({
+    def record_failure(
+        self, profile: Profile, surface: str, error: Exception,
+        *, details: Mapping[str, Any] | None = None,
+    ) -> None:
+        diagnostics = self._capture_failure_diagnostics(profile, surface)
+        row: dict[str, Any] = {
             "profile": profile.name, "surface": surface, "status": "incomplete",
+            "readiness_accepted": False,
             "reason": str(error), "recorded_at_utc": utc_now(),
-        })
+            "failure_diagnostics": diagnostics,
+        }
+        if details is not None:
+            row["details"] = dict(details)
+        self.report["surfaces"].append(row)
         self._write_report()
 
     def record_verified_permission_skip(

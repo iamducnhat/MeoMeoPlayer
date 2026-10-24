@@ -8,7 +8,9 @@ import contextlib
 import io
 import pathlib
 import sys
+import tempfile
 import unittest
+import zlib
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -26,6 +28,21 @@ def xml(*nodes: str) -> bytes:
         + "".join(nodes)
         + "</hierarchy>"
     ).encode()
+
+
+def valid_png(width: int = 2, height: int = 2) -> bytes:
+    """Return a complete tiny PNG for failure-evidence tests."""
+    signature = b"\x89PNG\r\n\x1a\n"
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            len(payload).to_bytes(4, "big") + kind + payload
+            + (zlib.crc32(kind + payload) & 0xFFFFFFFF).to_bytes(4, "big")
+        )
+
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+    idat = zlib.compress(b"\x00\x00\x00\x00")
+    return signature + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 def node(package: str, *, text: str = "", content_desc: str = "",
@@ -579,6 +596,136 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertIn("verified_already_granted_skip", row["reason"])
         self.assertTrue(row["verification"]["verified"])
         self.assertEqual(row["verification"]["state"], "granted")
+
+    def test_record_failure_keeps_bounded_evidence_incomplete(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            runner = object.__new__(MODULE.GuestQA)
+            runner.output = pathlib.Path(temporary)
+            runner.timeout = 1.0
+            runner.remote_prefix = "/data/local/tmp/meomeo-systemui-surface-qa/test"
+            runner.report = {"surfaces": []}
+            runner._write_report = lambda: None
+            fence_calls = []
+            runner.fence = lambda: fence_calls.append(True)
+
+            def adb(args, **kwargs):
+                if args == ["shell", "dumpsys", "window"]:
+                    return MODULE.ADBResult(tuple(args), 0, "window-dump", "")
+                if args == ["shell", "dumpsys", "activity", "activities"]:
+                    return MODULE.ADBResult(tuple(args), 0, "activity-dump", "")
+                raise AssertionError(f"unexpected diagnostic command: {args}")
+
+            runner.adb = adb
+            runner.ui_dump = lambda name, **kwargs: b"<hierarchy />"
+            runner.screenshot = lambda **kwargs: valid_png()
+            runner.record_failure(
+                MODULE.Profile("high-640-font2", 640, "2.0"),
+                "permission-notification", MODULE.SurfaceError("allow control was outside viewport"),
+            )
+
+            row = runner.report["surfaces"][0]
+            diagnostics = row["failure_diagnostics"]
+            self.assertEqual(row["status"], "incomplete")
+            self.assertFalse(row["readiness_accepted"])
+            self.assertEqual(diagnostics["status"], "captured")
+            self.assertFalse(diagnostics["readiness_accepted"])
+            self.assertTrue(diagnostics["same_session_fence"])
+            self.assertGreaterEqual(len(fence_calls), 8)
+            for filename in ("window.txt", "activity.txt", "hierarchy.xml", "screenshot.png"):
+                self.assertTrue((pathlib.Path(diagnostics["path"]) / filename).is_file())
+
+    def test_record_failure_fence_error_cannot_claim_diagnostic_capture(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.output = pathlib.Path(tempfile.mkdtemp())
+        runner.timeout = 1.0
+        runner.report = {"surfaces": []}
+        runner._write_report = lambda: None
+        runner.fence = lambda: (_ for _ in ()).throw(MODULE.FenceError("session changed"))
+        runner.record_failure(
+            MODULE.Profile("baseline-320-font1", 320, "1.0"),
+            "home", MODULE.SurfaceError("surface disappeared"),
+        )
+        diagnostics = runner.report["surfaces"][0]["failure_diagnostics"]
+        self.assertEqual(diagnostics["status"], "unavailable")
+        self.assertFalse(diagnostics["same_session_fence"])
+        self.assertFalse(diagnostics["readiness_accepted"])
+        self.assertTrue(any("session changed" in error for error in diagnostics["errors"]))
+
+    def test_owned_permission_cleanup_sends_one_back_and_verifies_focus_left(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10234
+        runner.timeout = 1.0
+        runner.fence = lambda: None
+        permission_window = (
+            "mCurrentFocus=Window{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity}\n"
+        )
+        probe_window = (
+            f"mCurrentFocus=Window{{bb u0 {MODULE.PACKAGE}/.MainActivity}}\n"
+        )
+        owned_activity = (
+            "mResumedActivity: ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t12}\n"
+            "  launchedFromUid=10234\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+        probe_activity = (
+            f"mResumedActivity: ActivityRecord{{bb u0 {MODULE.PACKAGE}/.MainActivity t12}}\n"
+        )
+        reads = iter([
+            permission_window, owned_activity,
+            probe_window, probe_activity,
+        ])
+        calls = []
+
+        def adb(args, **kwargs):
+            calls.append((list(args), kwargs))
+            if args[-1] == "KEYCODE_BACK":
+                return MODULE.ADBResult(tuple(args), 0, "", "")
+            if args == ["shell", "dumpsys", "window"]:
+                return MODULE.ADBResult(tuple(args), 0, next(reads), "")
+            if args == ["shell", "dumpsys", "activity", "activities"]:
+                return MODULE.ADBResult(tuple(args), 0, next(reads), "")
+            raise AssertionError(args)
+
+        runner.adb = adb
+        result = runner.dismiss_owned_permission_dialog()
+        self.assertTrue(result["dialog_attributed"])
+        self.assertTrue(result["back_attempted"])
+        self.assertTrue(result["dismissed"])
+        self.assertEqual(
+            sum(1 for args, _ in calls if args[-1] == "KEYCODE_BACK"), 1,
+        )
+
+    def test_permission_cleanup_never_backs_unattributed_permission_window(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10234
+        runner.timeout = 1.0
+        runner.fence = lambda: None
+        calls = []
+
+        def adb(args, **kwargs):
+            calls.append(list(args))
+            if args == ["shell", "dumpsys", "window"]:
+                return MODULE.ADBResult(tuple(args), 0, (
+                    "mCurrentFocus=Window{aa u0 "
+                    "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity}\n"
+                ), "")
+            if args == ["shell", "dumpsys", "activity", "activities"]:
+                return MODULE.ADBResult(tuple(args), 0, (
+                    "mResumedActivity: ActivityRecord{aa u0 "
+                    "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t12}\n"
+                    "  launchedFromUid=10235\n"
+                    "  launchedFromPackage=com.example.other\n"
+                ), "")
+            raise AssertionError(args)
+
+        runner.adb = adb
+        result = runner.dismiss_owned_permission_dialog()
+        self.assertFalse(result["dialog_attributed"])
+        self.assertFalse(result["back_attempted"])
+        self.assertFalse(any(args[-1] == "KEYCODE_BACK" for args in calls))
+        self.assertIn("no permission Back", result["reason"])
 
     def test_package_certificate_parser_only_reads_signing_fields(self) -> None:
         digest = "a" * 64
