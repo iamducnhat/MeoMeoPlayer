@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Apply the pinned Android 16 r4 compact Quick Settings Compose patch.
 
-The 400x225dp high-density landscape guest needs one bounded vertical scroll
-owner whose content is measured beyond the short viewport.  This helper stages
-the small source patch in the pinned ``frameworks/base`` checkout, verifies the
-exact r4 project revision and both reviewed source hashes, and writes a receipt
-that the guest build can export.
+The 400x225dp high-density landscape guest needs the AOSP bounded vertical
+scroll owner to remain intact while the horizontal tile pager keeps a complete
+minimum row.  This helper stages that small source patch in the pinned
+``frameworks/base`` checkout, verifies the exact r4 project revision and both
+reviewed source hashes, and writes a receipt that the guest build can export.
 
 It is deliberately idempotent: an exact r4 source file pair is patched once;
 the exact reviewed after-state is accepted on a resumed build.  Any other
@@ -29,7 +29,7 @@ AOSP_TAG = "android-16.0.0_r4"
 SYSTEMUI_PROJECT = Path("frameworks/base")
 SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path("GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch")
-PATCH_SHA256 = "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
+PATCH_SHA256 = "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-compact-qs-patch.v1"
 
 SOURCE_FILES = {
@@ -39,7 +39,7 @@ SOURCE_FILES = {
     ): {
         "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
         "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
-        "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+        "after_sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4",
     },
     Path(
         "packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/"
@@ -47,7 +47,7 @@ SOURCE_FILES = {
     ): {
         "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
         "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
-        "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+        "after_sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d",
     },
 }
 
@@ -245,7 +245,7 @@ def apply_patch(
             "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement",
             "fixed_footer": True,
             "pager_minimum_tile_height_dp": 72,
-            "pager_content_measurement": "unbounded_vertical_wrap_content",
+            "pager_content_measurement": "intrinsic_in_outer_vertical_scroll",
             "pager_clips_to_viewport": True,
             "nested_vertical_scroll": False,
             "font_scale_clamped": False,

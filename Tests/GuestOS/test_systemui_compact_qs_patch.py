@@ -33,8 +33,19 @@ class SystemUICompactQSPatchTests(unittest.TestCase):
             self.assertIn(f"--- a/{helper.SYSTEMUI_PROJECT / relative}", text)
             self.assertIn(f"+++ b/{helper.SYSTEMUI_PROJECT / relative}", text)
         self.assertIn("requiredHeightIn(min = Dimensions.TileMinimumHeight)", text)
-        self.assertIn("wrapContentHeight(unbounded = true)", text)
         self.assertIn("clipToBounds()", text)
+
+    def test_patch_preserves_one_aosp_scroll_owner(self) -> None:
+        text = PATCH.read_text(encoding="utf-8")
+        # The high-density fix must not introduce a second unbounded Compose
+        # measurement topology.  AOSP's existing Column remains the bounded
+        # viewport and retains the translation used by shade expansion.
+        self.assertNotIn("wrapContentHeight(unbounded = true)", text)
+        self.assertNotIn("-                    Column(", text)
+        self.assertNotIn("-                                .offset", text)
+        self.assertNotIn("-                                .verticalScroll", text)
+        self.assertIn("Modifier.fillMaxSize()", text)
+        self.assertIn(".clipToBounds()", text)
 
     def test_helper_applies_and_resumes_exact_fixture(self) -> None:
         helper = load_helper()

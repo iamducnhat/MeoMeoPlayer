@@ -1,14 +1,6 @@
 --- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
 +++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
-@@ -48,6 +48,7 @@
- import androidx.compose.foundation.layout.requiredHeightIn
- import androidx.compose.foundation.layout.systemBars
- import androidx.compose.foundation.layout.windowInsetsBottomHeight
-+import androidx.compose.foundation.layout.wrapContentHeight
- import androidx.compose.foundation.verticalScroll
- import androidx.compose.material3.MaterialTheme
- import androidx.compose.runtime.Composable
-@@ -63,6 +64,7 @@
+@@ -63,6 +63,7 @@
  import androidx.compose.runtime.snapshotFlow
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
@@ -16,63 +8,25 @@
  import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.graphics.graphicsLayer
  import androidx.compose.ui.layout.approachLayout
-@@ -828,9 +830,13 @@
-                             }
-                     }
- 
--                    Column(
-+                    // Keep the weighted QS viewport separate from its scroll content.
-+                    // The footer is a fixed sibling; clipping this viewport prevents an
-+                    // oversized tile child from painting into or receiving input through it.
-+                    Box(
+@@ -831,6 +832,7 @@
+                     Column(
                          modifier =
                              Modifier.fillMaxSize()
 +                                .clipToBounds()
                                  .onPlaced { coordinates ->
                                      val positionOnScreen = coordinates.positionOnScreen()
                                      val left = positionOnScreen.x
-@@ -851,10 +857,18 @@
-                                     )
-                                 }
-                                 .onSizeChanged { viewModel.qsScrollHeight = it.height }
--                                .verticalScroll(scrollState)
--                                .padding(bottom = 8.dp)
--                                .sysuiResTag(ResIdTags.qsScroll)
-                     ) {
-+                        // The scroll node receives unbounded height so the pager can report
-+                        // its complete row/span content.  Box above remains the one bounded
-+                        // viewport and owns clipping; there is no second vertical scroll.
-+                        Column(
-+                            modifier =
-+                                Modifier.verticalScroll(scrollState)
-+                                    .fillMaxWidth()
-+                                    .wrapContentHeight(unbounded = true)
-+                                    .padding(bottom = 8.dp)
-+                                    .sysuiResTag(ResIdTags.qsScroll)
-+                        ) {
-                         val containerViewModel = viewModel.containerViewModel
-                         Spacer(
-                             modifier = Modifier.height { qqsPadding + qsExtraPadding.roundToPx() }
-@@ -956,6 +970,7 @@
-                                 mediaInRow = viewModel.qsMediaInRow,
-                             )
-                         }
-+                        }
-                     }
-                 }
-                 QuickSettingsTheme {
 --- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
 +++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
-@@ -23,6 +23,8 @@
+@@ -23,6 +23,7 @@
  import androidx.compose.foundation.layout.Spacer
  import androidx.compose.foundation.layout.fillMaxWidth
  import androidx.compose.foundation.layout.requiredHeight
 +import androidx.compose.foundation.layout.requiredHeightIn
-+import androidx.compose.foundation.layout.wrapContentHeight
  import androidx.compose.foundation.layout.wrapContentWidth
  import androidx.compose.foundation.pager.HorizontalPager
  import androidx.compose.foundation.pager.PagerState
-@@ -34,6 +36,7 @@
+@@ -34,6 +35,7 @@
  import androidx.compose.runtime.snapshotFlow
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
@@ -80,47 +34,25 @@
  import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
  import androidx.compose.ui.input.nestedscroll.nestedScroll
  import androidx.compose.ui.res.integerResource
-@@ -104,7 +107,11 @@
-             snapshotFlow { pagerState.currentPage == 0 }.collect { viewModel.inFirstPage = it }
-         }
- 
--        Column(modifier) {
-+        // The parent owns the bounded viewport and its vertical scroll.  Let the
-+        // pager row measure its full tile content even when the remaining viewport
-+        // is smaller than one tile row; otherwise HorizontalPager reports the
-+        // sliver height (29dp at 400x225dp) and the tile children paint outside it.
-+        Column(modifier.wrapContentHeight(unbounded = true)) {
-             val contentPaddingValue =
-                 if (pages.size > 1) {
-                     InterPageSpacing
-@@ -129,7 +136,19 @@
+@@ -129,7 +131,10 @@
              HorizontalPager(
                  state = pagerState,
                  modifier =
 -                    Modifier.sysuiResTag("qs_pager")
 +                    Modifier
-+                        // A 400x225dp landscape surface can leave less than one tile
-+                        // row after the header and brightness slider.  Keep the pager's
-+                        // intrinsic tile height in the outer QS scroll content instead
-+                        // of allowing it to be measured to the remaining sliver.  The
-+                        // unbounded parent above makes this minimum effective instead of
-+                        // clamping it to the remaining viewport.
 +                        .requiredHeightIn(min = Dimensions.TileMinimumHeight)
-+                        // The outer QS viewport owns vertical scrolling.  Clip the
-+                        // horizontal pager at its measured viewport so a tile cannot
-+                        // paint through the fixed footer.
 +                        .clipToBounds()
 +                        .sysuiResTag("qs_pager")
                          .padding(horizontal = { -contentPaddingValue.roundToPx() })
                          .nestedScroll(nestedScrollConnection),
                  contentPadding = contentPadding,
-@@ -160,6 +179,10 @@
+@@ -160,6 +165,10 @@
  }
  
  private object Dimensions {
-+    // Material Expressive tiles use a 72dp row.  This is a minimum only:
-+    // multi-row pages can grow beyond it and remain reachable through the outer
-+    // vertical scroll.  The 48dp interaction target remains inside the tile.
++    // Keep one complete expressive tile row in the outer QS scroll content.
++    // This is a minimum only; the AOSP outer vertical scroll remains the sole
++    // owner of vertical overflow and the 48dp interaction target is preserved.
 +    val TileMinimumHeight = 72.dp
      val FooterHeight = 48.dp
      val InterPageSpacing = 16.dp
