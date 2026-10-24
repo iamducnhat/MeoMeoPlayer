@@ -720,6 +720,72 @@ class RuntimeBridgeProtocolTests(unittest.TestCase):
         self.assertEqual(unary[0]["touches"][0]["pressure"], 0)
         self.assertIsNone(bridge.input_queue.get(timeout=0.01))
 
+    def test_malformed_stream_touch_disables_stream_and_allows_next_unary_command(self) -> None:
+        """A generator conversion error must not reopen the same stream forever."""
+
+        class FakeGrpc:
+            class RpcError(Exception):
+                pass
+
+        stream_calls = []
+
+        class Stub:
+            def streamInputEvent(self, iterator, metadata):
+                stream_calls.append(metadata)
+                try:
+                    next(iterator)
+                except StopIteration:
+                    # The real stream-unary stub returns normally after the
+                    # generator records a unary barrier/protocol error.
+                    pass
+
+        args = runtime_bridge.parse_args(["--grpc-port", "8555", "--session", "test-session"])
+        args.metadata = ()
+        bridge = runtime_bridge.RuntimeBridge(args, FakeGrpc, None, None)
+        bridge.stub = Stub()
+        bridge.status = lambda state, message="": None
+        errors = []
+        bridge.error = lambda message: errors.append(message)
+        sent = []
+
+        malformed = {
+            "type": "touch",
+            "marker": "malformed",
+            "touches": [{"identifier": 4, "x": "invalid", "y": 120, "pressure": 1}],
+        }
+        valid = {"type": "key", "code": 30, "event_type": "keyup", "code_type": "evdev"}
+
+        def stream_messages(command):
+            if command.get("marker") == "malformed":
+                raise runtime_bridge.BridgeProtocolError("malformed stream touch")
+            return [object()]
+
+        def send_unary(command):
+            if command.get("marker") == "malformed":
+                raise runtime_bridge.BridgeProtocolError("unary malformed touch")
+            sent.append(dict(command))
+
+        bridge._stream_input_messages = stream_messages
+        bridge.send_input = send_unary
+        worker = threading.Thread(target=bridge.input_worker)
+        worker.start()
+        try:
+            self.assertTrue(bridge.input_queue.put(malformed))
+            self.assertTrue(bridge.input_queue.put(valid))
+            self.assertTrue(_wait_until(lambda: len(sent) == 1, timeout=1.0))
+        finally:
+            bridge.stop_event.set()
+            bridge.input_queue.close()
+            worker.join(timeout=1.0)
+
+        self.assertEqual(len(stream_calls), 1)
+        self.assertEqual(
+            {key: sent[0][key] for key in valid},
+            valid,
+        )
+        self.assertFalse(bridge.stream_input_enabled)
+        self.assertTrue(any("unary malformed touch" in message for message in errors))
+
     def test_stream_failure_filters_dependent_queued_input_but_preserves_unrelated_order(self) -> None:
         class FakeGrpc:
             class StatusCode:

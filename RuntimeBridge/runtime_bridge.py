@@ -993,6 +993,12 @@ class RuntimeBridge:
         # key-downs or text.
         self.input_stream_started = False
         self.input_stream_messages_yielded = 0
+        # A conversion failure inside the generator normally makes a
+        # stream-unary stub return normally: the iterator records the unary
+        # barrier and simply stops.  Keep the protocol error separately so a
+        # normal stub return cannot be mistaken for a healthy stream and
+        # cause the same malformed command to be retried forever.
+        self.input_stream_protocol_error: BridgeProtocolError | None = None
         self.stream_thread: threading.Thread | None = None
         self.input_thread: threading.Thread | None = None
         self.notification_thread: threading.Thread | None = None
@@ -1877,8 +1883,9 @@ class RuntimeBridge:
                 return
             try:
                 messages = self._stream_input_messages(command)
-            except BridgeProtocolError:
+            except BridgeProtocolError as error:
                 self.pending_unary_command = command
+                self.input_stream_protocol_error = error
                 return
             if not self.input_stream_commands or self.input_stream_commands[-1] is not command:
                 self.input_stream_commands.append(command)
@@ -2208,6 +2215,7 @@ class RuntimeBridge:
         self.input_stream_commands = [first]
         self.input_stream_started = False
         self.input_stream_messages_yielded = 0
+        self.input_stream_protocol_error = None
         try:
             # streamInputEvent is stream-unary. The iterator remains alive for
             # the player session and closes at a unary-only command boundary.
@@ -2215,6 +2223,11 @@ class RuntimeBridge:
                 self._stream_input_iterator(first),
                 metadata=self.args.metadata,
             )
+            if self.input_stream_protocol_error is not None:
+                # The generator stopped after recording a conversion error;
+                # surface it through the existing bounded protocol-recovery
+                # path instead of treating a normal stream return as success.
+                raise self.input_stream_protocol_error
             self.stream_input_enabled = True
         except self.grpc.RpcError as error:
             message = _rpc_message(error)
@@ -2349,6 +2362,7 @@ class RuntimeBridge:
             self.input_stream_commands.clear()
             self.input_stream_started = False
             self.input_stream_messages_yielded = 0
+            self.input_stream_protocol_error = None
 
     def send_input(self, command: Mapping[str, Any]) -> None:
         assert self.stub is not None
