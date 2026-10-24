@@ -24,5 +24,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!--
+            Opt-in QA target only. The private bound service runs in a second
+            process under the same ordinary application UID; it is never an
+            exported component and is not part of the normal root probe.
+        -->
+        <service
+            android:name=".CompanionCanaryService"
+            android:exported="false"
+            android:process=":root_target" />
     </application>
 </manifest>

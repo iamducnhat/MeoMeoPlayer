@@ -17,6 +17,9 @@ javac \
     -Xlint:-options \
     -d "$work_dir" \
     "$source_dir/OwnCanaryCommand.java" \
-    "$script_dir/OwnCanaryCommandTest.java"
+    "$source_dir/CompanionCanaryCommand.java" \
+    "$script_dir/OwnCanaryCommandTest.java" \
+    "$script_dir/CompanionCanaryCommandTest.java"
 
 java -cp "$work_dir" dev.meomeoplayer.rootprobe.OwnCanaryCommandTest
+java -cp "$work_dir" dev.meomeoplayer.rootprobe.CompanionCanaryCommandTest

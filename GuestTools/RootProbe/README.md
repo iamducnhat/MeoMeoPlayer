@@ -148,6 +148,79 @@ RootProbe APK ignores the unknown memory mode and keeps its existing
 ADB-root `/proc/<pid>/mem` read from the host is a separate capability and does
 not satisfy this app-facing acceptance.
 
+## Opt-in same-UID cross-process canary
+
+The `--own-canary` APK also supports the explicit
+`root_probe_memory=companion-canary` mode. It starts a private, non-exported
+bound service in the second process `:root_target` under the same ordinary
+application UID. The target creates one fresh `SecureRandom` 32-byte marker in
+that process, places it in one private native page, changes the page to
+read-only, and keeps the page alive while the controller remains bound.
+
+Only the target PID, target address, target UID, target process name, and the
+marker SHA-256 cross the private Binder. The controller does not accept a PID,
+address, length, path, or shell command from an Intent. It constructs exactly
+one fixed command internally:
+
+```text
+id -u; dd if=/proc/<target-pid>/mem bs=1 skip=<target-address> count=32 2>/dev/null
+```
+
+The result is complete only when the reader and target PIDs are distinct, both
+processes remain alive, the root command returns UID 0, the page remains
+intact, the output is exactly 32 bytes, and the returned-byte SHA-256 matches
+the target's private marker digest. The log contains digests and bounded
+metadata only; it never contains the marker bytes. The result uses
+`memory_mode:"companion-canary"`, `memory_target_self:false`,
+`memory_status:"complete"`, and `memory_marker_match:true` for a successful
+read. This is a **same-UID cross-process** gate. It is not evidence of
+cross-UID or arbitrary third-party process memory access.
+
+Build the companion-capable APK outside the repository with the stable QA
+debug keystore:
+
+```bash
+SDK="$HOME/Library/Android/sdk"
+NDK="${ANDROID_NDK_ROOT:?set ANDROID_NDK_ROOT to an Android NDK}"
+QA_KEYSTORE="$HOME/Library/Developer/MeoMeoPlayer/RootProbe/debug.keystore"
+ANDROID_SDK_ROOT="$SDK" ANDROID_NDK_ROOT="$NDK" \
+  GuestTools/RootProbe/build.sh \
+    --own-canary \
+    --keystore "$QA_KEYSTORE" \
+    --output "$HOME/Library/Developer/MeoMeoPlayer/RootProbe/MeoMeoRootProbe-companion-canary.apk"
+```
+
+The live QA runner must use a fresh nonce and a fresh target process for each
+case:
+
+```bash
+NONCE="companion-canary-$(date +%s)"
+$ADB shell am force-stop dev.meomeoplayer.rootprobe
+$ADB shell am start -W \
+  -n dev.meomeoplayer.rootprobe/.MainActivity \
+  --es root_probe_nonce "$NONCE" \
+  --es root_probe_memory companion-canary \
+  --es root_probe_command_timeout_ms 60000
+$ADB logcat -d -s RootProbe:V '*:S' | grep 'ROOT_PROBE_RESULT'
+```
+
+The **Allow once** case must require the companion-memory fields above; a
+plain `status:"root"` or `su_uid:0` is insufficient. The **Deny** case must
+leave `memory_status:"not_attempted"`, a nonzero `su_exit`, no UID 0, no
+returned digest, and no persistent UID grant while the target remains alive.
+The **timeout** case must leave the target alive, return a bounded
+`memory_status:"timeout"` with no bytes or grant, and be reported as an
+authorization timeout. Denial and timeout happen before `meomeorootd` executes
+the command, so they are fail-closed authorization gates rather than separate
+SELinux memory-denial evidence.
+
+The current source transitions approved commands into the AOSP userdebug `su`
+domain for the developer `/proc` and ptrace path, but the complete base AOSP
+`su` policy is outside this checkout. A successful companion match on the
+actual guest is therefore required before claiming cross-process behavior; an
+AVC or permission failure remains a failed/unsupported gate and must not be
+repaired by broadening policy for this QA probe.
+
 ## Manager-route rejection diagnostic (opt-in)
 
 The ordinary app can also verify that it cannot reach the root manager's

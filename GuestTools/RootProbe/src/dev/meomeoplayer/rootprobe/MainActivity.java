@@ -4,11 +4,17 @@
 package dev.meomeoplayer.rootprobe;
 
 import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.graphics.Color;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.Process;
+import android.os.RemoteException;
 import android.util.Log;
 import android.view.Gravity;
 import android.widget.LinearLayout;
@@ -27,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.security.MessageDigest;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -37,9 +44,11 @@ import java.util.concurrent.TimeUnit;
  * inside this app process. That makes the broker see this app's UID and SELinux
  * peer rather than the UID of an adb shell.
  *
- * The app has no runtime permissions and does not inspect another process. It
- * emits one JSON log line per launch so the host can verify the caller UID,
- * the app-side su result, and the nonce belonging to one fenced guest boot.
+ * The app has no runtime permissions. The normal and own-canary modes inspect
+ * only this process. The opt-in companion-canary mode binds a private target
+ * service in a second same-UID process and records that boundary explicitly.
+ * It emits one JSON log line per launch so the host can verify the caller UID,
+ * app-side su result, and nonce belonging to one fenced guest boot.
  *
  * An explicit {@code root_probe_protocol=manager-routes} launch extra selects a
  * separate diagnostic. It opens the daemon's real filesystem LocalSocket from
@@ -86,6 +95,7 @@ public final class MainActivity extends Activity {
             "root control requires the MeoMeoRoot manager\n";
     private static final String MEMORY_MODE_EXTRA = "root_probe_memory";
     private static final String OWN_CANARY_MEMORY_MODE = "own-canary";
+    private static final String COMPANION_CANARY_MEMORY_MODE = "companion-canary";
     /** Test-only launch override for the 45-second native consent window. */
     private static final String COMMAND_TIMEOUT_EXTRA =
             "root_probe_command_timeout_ms";
@@ -216,7 +226,8 @@ public final class MainActivity extends Activity {
         memoryMode = null;
         if (intent == null) return;
         String requested = intent.getStringExtra(MEMORY_MODE_EXTRA);
-        if (OWN_CANARY_MEMORY_MODE.equals(requested)) {
+        if (OWN_CANARY_MEMORY_MODE.equals(requested)
+                || COMPANION_CANARY_MEMORY_MODE.equals(requested)) {
             memoryMode = requested;
         } else if (requested != null && !requested.trim().isEmpty()) {
             Log.w(TAG, "Ignoring unknown root memory probe mode: " + requested);
@@ -251,6 +262,22 @@ public final class MainActivity extends Activity {
             }
             executor.execute(() -> {
                 ProbeResult result = executeOwnCanaryProbe(
+                        requestedNonce, requestedTimeoutMs);
+                if (!destroyed) {
+                    runOnUiThread(() -> {
+                        if (resultView != null) resultView.setText(result.summary());
+                    });
+                }
+                Log.i(TAG, RESULT_MARKER + result.toJSON());
+            });
+            return;
+        }
+        if (COMPANION_CANARY_MEMORY_MODE.equals(requestedMemoryMode)) {
+            if (resultView != null) {
+                resultView.setText("Running same-UID cross-process canary root probe…");
+            }
+            executor.execute(() -> {
+                ProbeResult result = executeCompanionCanaryProbe(
                         requestedNonce, requestedTimeoutMs);
                 if (!destroyed) {
                     runOnUiThread(() -> {
@@ -403,6 +430,218 @@ public final class MainActivity extends Activity {
                 suOutput.isEmpty() ? su.output : suOutput,
                 requestedTimeoutMs,
                 memory);
+    }
+
+    /**
+     * Runs the opt-in same-UID cross-process canary diagnostic. The companion
+     * service supplies the target PID/address through a private Binder; no
+     * target identity or shell fragment is accepted from the launch Intent.
+     */
+    private ProbeResult executeCompanionCanaryProbe(
+            String requestedNonce, long requestedTimeoutMs) {
+        final int callerUID = Process.myUid();
+        final int callerPID = Process.myPid();
+        CommandResult callerIdentity = runCommand(
+                new String[]{"/system/bin/id", "-Z"}, requestedTimeoutMs);
+        String callerContext = callerIdentity.output.trim();
+
+        CompanionCanaryService.Endpoint target = null;
+        CompanionBinding binding = null;
+        boolean bound = false;
+        CompanionCanaryResult memory = null;
+        CommandResult su = null;
+        Integer suUID = null;
+        String suOutput = "";
+        String status = "probe_failed";
+        int targetPID = 0;
+        int targetUID = 0;
+        boolean targetAliveBefore = false;
+        boolean targetAliveAfter = false;
+        boolean targetNativeIntact = false;
+        String markerSHA256 = "unavailable";
+        String returnedSHA256 = "unavailable";
+
+        try {
+            binding = new CompanionBinding();
+            Intent intent = new Intent(this, CompanionCanaryService.class);
+            bound = bindService(intent, binding, Context.BIND_AUTO_CREATE);
+            if (!bound) {
+                throw new IllegalStateException("private companion service could not bind");
+            }
+            long bindTimeoutMs = Math.min(requestedTimeoutMs, MAX_COMMAND_TIMEOUT_MS);
+            if (!binding.connected.await(bindTimeoutMs, TimeUnit.MILLISECONDS)
+                    || binding.binder == null) {
+                throw new IllegalStateException("private companion service did not connect");
+            }
+            target = binding.binder;
+            CompanionCanaryService.Snapshot snapshot = target.snapshot();
+            targetPID = snapshot.pid;
+            targetUID = snapshot.uid;
+            markerSHA256 = snapshot.markerSHA256;
+            targetAliveBefore = snapshot.ready && snapshot.intact;
+            targetNativeIntact = snapshot.intact;
+            if (!snapshot.ready || !snapshot.intact
+                    || snapshot.pid <= 0
+                    || snapshot.pid == callerPID
+                    || snapshot.uid != callerUID
+                    || snapshot.address <= 0
+                    || !isSHA256(snapshot.markerSHA256)) {
+                throw new IllegalStateException(
+                        "private companion metadata failed bounded validation");
+            }
+
+            String command = CompanionCanaryCommand.build(snapshot.pid, snapshot.address);
+            su = runCommand(
+                    new String[]{"/system/bin/su", "-c", command}, requestedTimeoutMs);
+            suUID = parseUIDPrefix(su.outputBytes);
+            boolean root = su.exitCode == 0 && suUID != null && suUID == 0;
+            CompanionCanaryService.Snapshot afterSnapshot = target.snapshot();
+            targetAliveAfter = afterSnapshot.ready && afterSnapshot.intact;
+            targetNativeIntact = afterSnapshot.intact;
+            if (!root) {
+                status = "denied";
+                boolean timedOut = isConsentTimeout(su);
+                memory = CompanionCanaryResult.notAttempted(
+                        targetPID,
+                        targetUID,
+                        CompanionCanaryService.PROCESS_NAME,
+                        markerSHA256,
+                        targetAliveBefore,
+                        targetAliveAfter,
+                        targetNativeIntact,
+                        timedOut,
+                        timedOut
+                                ? "app-facing su consent request timed out"
+                                : "app-facing su did not return UID 0; canary read was not attempted");
+                suOutput = timedOut ? "uid=not-root;consent=timeout" : "uid=not-root";
+            } else {
+                byte[] returned;
+                try {
+                    returned = CompanionCanaryCommand.parse(su.outputBytes);
+                } catch (IllegalArgumentException error) {
+                    returned = new byte[0];
+                }
+                if (returned.length == CompanionCanaryCommand.CANARY_BYTES) {
+                    returnedSHA256 = sha256(returned);
+                }
+                boolean processStillReader = Process.myPid() == callerPID;
+                boolean markerMatch = markerSHA256.equals(returnedSHA256);
+                boolean complete = processStillReader
+                        && targetPID != callerPID
+                        && targetAliveBefore
+                        && targetAliveAfter
+                        && targetNativeIntact
+                        && returned.length == CompanionCanaryCommand.CANARY_BYTES
+                        && markerMatch;
+                status = "root";
+                suOutput = complete
+                        ? "uid=0;companion-canary=matched"
+                        : "uid=0;companion-canary=invalid";
+                memory = new CompanionCanaryResult(
+                        complete ? "complete" : "failed",
+                        complete ? "" : "reader, target, page, or marker validation failed",
+                        targetPID,
+                        targetUID,
+                        CompanionCanaryService.PROCESS_NAME,
+                        markerSHA256,
+                        returnedSHA256,
+                        targetAliveBefore,
+                        targetAliveAfter,
+                        targetNativeIntact,
+                        markerMatch,
+                        false);
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            status = "probe_failed";
+            memory = CompanionCanaryResult.setupFailed(
+                    targetPID, targetUID, CompanionCanaryService.PROCESS_NAME,
+                    markerSHA256, "companion service wait was interrupted");
+            su = new CommandResult(125, memory.reason);
+        } catch (RemoteException error) {
+            status = "probe_failed";
+            memory = CompanionCanaryResult.setupFailed(
+                    targetPID, targetUID, CompanionCanaryService.PROCESS_NAME,
+                    markerSHA256, "companion service disconnected");
+            su = new CommandResult(125, memory.reason);
+        } catch (LinkageError | RuntimeException error) {
+            status = "probe_failed";
+            memory = CompanionCanaryResult.setupFailed(
+                    targetPID, targetUID, CompanionCanaryService.PROCESS_NAME,
+                    markerSHA256, "companion canary setup failed: "
+                            + error.getClass().getSimpleName());
+            su = new CommandResult(125, memory.reason);
+        } finally {
+            if (target != null) {
+                try {
+                    target.releaseMarker();
+                } catch (RemoteException | RuntimeException | LinkageError ignored) {
+                    // The result already records any target state observed
+                    // before cleanup; release failure cannot become success.
+                }
+            }
+            if (bound && binding != null) {
+                try {
+                    unbindService(binding);
+                } catch (IllegalArgumentException ignored) {
+                    // The service may already have disconnected after a
+                    // bounded failure; no result is upgraded by cleanup.
+                }
+            }
+        }
+
+        if (su == null) {
+            su = new CommandResult(125, "companion-canary su request was not created");
+        }
+        if (memory == null) {
+            memory = CompanionCanaryResult.setupFailed(
+                    targetPID, targetUID, CompanionCanaryService.PROCESS_NAME,
+                    markerSHA256, "companion-canary result was not created");
+        }
+        return new ProbeResult(
+                requestedNonce,
+                getPackageName(),
+                callerPID,
+                callerUID,
+                callerContext,
+                callerIdentity.exitCode,
+                status,
+                su.exitCode,
+                suUID,
+                suOutput,
+                requestedTimeoutMs,
+                null,
+                memory);
+    }
+
+    private static boolean isSHA256(String value) {
+        return value != null && value.matches("[0-9a-f]{64}");
+    }
+
+    private static boolean isConsentTimeout(CommandResult result) {
+        if (result == null) return false;
+        if (result.exitCode == 124) return true;
+        return result.output.contains("root access request timed out without a decision");
+    }
+
+    private static final class CompanionBinding implements ServiceConnection {
+        final CountDownLatch connected = new CountDownLatch(1);
+        CompanionCanaryService.Endpoint binder;
+
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            try {
+                binder = CompanionCanaryService.endpoint(service);
+            } catch (RuntimeException error) {
+                binder = null;
+            }
+            connected.countDown();
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            connected.countDown();
+        }
     }
 
     private static Integer parseUIDPrefix(byte[] output) {
@@ -671,17 +910,26 @@ public final class MainActivity extends Activity {
         final String suOutput;
         final long commandTimeoutMs;
         final OwnCanaryResult ownCanary;
+        final CompanionCanaryResult companionCanary;
 
         ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
                 int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
                 long commandTimeoutMs) {
             this(nonce, packageName, pid, callerUID, callerContext, callerContextExit, status,
-                    suExit, suUID, suOutput, commandTimeoutMs, null);
+                    suExit, suUID, suOutput, commandTimeoutMs, null, null);
         }
 
         ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
                 int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
                 long commandTimeoutMs, OwnCanaryResult ownCanary) {
+            this(nonce, packageName, pid, callerUID, callerContext, callerContextExit, status,
+                    suExit, suUID, suOutput, commandTimeoutMs, ownCanary, null);
+        }
+
+        ProbeResult(String nonce, String packageName, int pid, int callerUID, String callerContext,
+                int callerContextExit, String status, int suExit, Integer suUID, String suOutput,
+                long commandTimeoutMs, OwnCanaryResult ownCanary,
+                CompanionCanaryResult companionCanary) {
             this.nonce = nonce;
             this.packageName = packageName;
             this.pid = pid;
@@ -694,6 +942,7 @@ public final class MainActivity extends Activity {
             this.suOutput = suOutput == null ? "" : suOutput;
             this.commandTimeoutMs = commandTimeoutMs;
             this.ownCanary = ownCanary;
+            this.companionCanary = companionCanary;
         }
 
         String toJSON() {
@@ -714,6 +963,9 @@ public final class MainActivity extends Activity {
                 if (ownCanary != null) {
                     ownCanary.writeJSON(object);
                 }
+                if (companionCanary != null) {
+                    companionCanary.writeJSON(object);
+                }
             } catch (JSONException impossible) {
                 return "{\"status\":\"internal_error\"}";
             }
@@ -730,7 +982,8 @@ public final class MainActivity extends Activity {
                     + "su exit=" + suExit + "\n"
                     + "su UID=" + (suUID == null ? "unknown" : suUID) + "\n"
                     + "command timeout ms=" + commandTimeoutMs
-                    + (ownCanary == null ? "" : "\n" + ownCanary.summary());
+                    + (ownCanary == null ? "" : "\n" + ownCanary.summary())
+                    + (companionCanary == null ? "" : "\n" + companionCanary.summary());
         }
     }
 
@@ -806,6 +1059,92 @@ public final class MainActivity extends Activity {
                     + " via=" + via
                     + " target self=" + targetSelf
                     + " bytes=" + bytes
+                    + " marker match=" + markerMatch;
+        }
+    }
+
+    private static final class CompanionCanaryResult {
+        final String status;
+        final String reason;
+        final int targetPID;
+        final int targetUID;
+        final String targetProcess;
+        final String markerSHA256;
+        final String returnedSHA256;
+        final boolean targetAliveBefore;
+        final boolean targetAliveAfter;
+        final boolean nativeIntact;
+        final boolean markerMatch;
+        final boolean timedOut;
+
+        CompanionCanaryResult(String status, String reason, int targetPID, int targetUID,
+                String targetProcess, String markerSHA256, String returnedSHA256,
+                boolean targetAliveBefore, boolean targetAliveAfter, boolean nativeIntact,
+                boolean markerMatch, boolean timedOut) {
+            this.status = status;
+            this.reason = reason == null ? "" : reason;
+            this.targetPID = targetPID;
+            this.targetUID = targetUID;
+            this.targetProcess = targetProcess == null ? "unavailable" : targetProcess;
+            this.markerSHA256 = markerSHA256 == null ? "unavailable" : markerSHA256;
+            this.returnedSHA256 = returnedSHA256 == null ? "unavailable" : returnedSHA256;
+            this.targetAliveBefore = targetAliveBefore;
+            this.targetAliveAfter = targetAliveAfter;
+            this.nativeIntact = nativeIntact;
+            this.markerMatch = markerMatch;
+            this.timedOut = timedOut;
+        }
+
+        static CompanionCanaryResult setupFailed(int targetPID, int targetUID,
+                String targetProcess, String markerSHA256, String reason) {
+            return new CompanionCanaryResult(
+                    "setup_failed", reason, targetPID, targetUID, targetProcess,
+                    markerSHA256, "unavailable", false, false, false, false, false);
+        }
+
+        static CompanionCanaryResult notAttempted(int targetPID, int targetUID,
+                String targetProcess, String markerSHA256, boolean targetAliveBefore,
+                boolean targetAliveAfter, boolean nativeIntact, boolean timedOut,
+                String reason) {
+            return new CompanionCanaryResult(
+                    timedOut ? "timeout" : "not_attempted",
+                    reason,
+                    targetPID,
+                    targetUID,
+                    targetProcess,
+                    markerSHA256,
+                    "unavailable",
+                    targetAliveBefore,
+                    targetAliveAfter,
+                    nativeIntact,
+                    false,
+                    timedOut);
+        }
+
+        void writeJSON(JSONObject object) throws JSONException {
+            object.put("memory_mode", "companion-canary");
+            object.put("memory_status", status);
+            object.put("memory_reason", reason);
+            object.put("memory_read_via", "app-facing-su");
+            object.put("memory_target_pid", targetPID);
+            object.put("memory_target_uid", targetUID);
+            object.put("memory_target_process", targetProcess);
+            object.put("memory_target_self", false);
+            object.put("memory_marker_source", "target-secure-random");
+            object.put("memory_target_alive_before", targetAliveBefore);
+            object.put("memory_target_alive_after", targetAliveAfter);
+            object.put("memory_bytes", CompanionCanaryCommand.CANARY_BYTES);
+            object.put("memory_native_intact", nativeIntact);
+            object.put("memory_marker_match", markerMatch);
+            object.put("memory_marker_sha256", markerSHA256);
+            object.put("memory_returned_sha256", returnedSHA256);
+            object.put("memory_timed_out", timedOut);
+        }
+
+        String summary() {
+            return "memory mode=same-uid-cross-process"
+                    + " status=" + status
+                    + " target pid=" + targetPID
                     + " marker match=" + markerMatch;
         }
     }
