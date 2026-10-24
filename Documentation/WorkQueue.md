@@ -2285,3 +2285,57 @@ findings, and that revision is pushed to the private repository. One manager
 process timed out during native UI inspection; its sample was preserved and
 the owned QA manager was restarted before installation. No root cause or
 general stability fix is claimed for that isolated host-process incident.
+
+### 24 October: fresh consent, adaptive Home and loader follow-up
+
+The fresh E5ED device completed a separate Root/Store check in one Android
+boot. Before Root Manager was opened, an ordinary probe received the automatic
+consent dialog. Allow once returned UID 0 and read its own 32-byte canary; the
+next request prompted again. Deny and an untouched timeout returned exit 125
+without a memory read or persistent grant. Actual Play Store sign-in surfaces
+were captured before and after those requests in the same boot. The probe was
+removed and Home restored. Account login, downloads and Play Integrity were
+not tested. Evidence is in the B36 QA library under
+`Acceptance-home0918-e5ed-20261024/0700`; the final path component is a literal
+directory name, not an acceptance label.
+
+Actual density checks covered landscape 1600×900 at 320 and 640 DPI, portrait
+900×1600 at 640 DPI, and font scales 1 and 2. Visible tiles retained at least
+48dp touch bounds without overlap. Home kept five columns in landscape and
+used three at the narrow portrait size. Large text can truncate labels; this
+is not complete accessibility acceptance. The user confirmed five columns
+normally with three or four when the available width requires it.
+
+The Home0918 drawer hierarchy exposed Home tiles behind the modal drawer.
+Home0919 keeps that grid measured but invisible while the drawer is open,
+then restores it and returns focus to Search. The platform-signed APK was
+checked on E5ED at 320 DPI/font 1 and 640 DPI/font 2: only the drawer grid and
+one Files tile remained in the hierarchy, DPAD and Tab stayed within the
+drawer, and closing restored Search focus. Home bounds survived a compact
+scroll/open/close round trip. This verifies native hierarchy and keyboard
+behavior on that updated-APK fixture, not independent TalkBack acceptance.
+The full image still contains Home0918 until a new AOSP build is exported
+and accepted. The source repair is `30193eb`; its QA receipt is
+`QA/home0919-focus-repair-20261024/home0919-focus-repair-receipt.json`.
+
+The shared installed-package loader repair passed 23 loader tests and the
+host-update compatibility checks. Actual Host044 startup on the old B36
+device now reaches the intended guest-image mismatch gate instead of the
+false package-changed error. No old Android VM starts, and its userdata stays
+preserved. The failure/footer captures cover narrow and wide windows; the
+status badge remains on one line. Running/APK-progress footer checks and
+keyboard traversal remain pending. A subsequent source change replaces the
+raw image hashes in that failure message with the supported recovery path;
+the revised copy has not yet been captured in a new host build.
+
+The fresh player's orientation watcher later stopped while Android remained
+running. No parent failure signal had been sent. Native Reconnect Display
+started a replacement watcher and cleared the banner in the same engine,
+runtime epoch and guest boot, but the actual player still showed a black
+display and zero received FPS after raising it. Recovery is therefore not
+accepted yet. The original guard's missing-field refusal is preserved; its
+corrected dry-run uses the actual session schema without weakening the
+process identity fences. A separate instance-process sample shows synchronous
+command-directory reads on MainActor; moving those reads to a serialized
+background worker is in progress. Neither observation establishes the cause
+of the separate manager timeout.
