@@ -1340,15 +1340,10 @@ def _activity_process_uid(record: tuple[str, list[str]]) -> int | None:
     return user_id * 100000 + full_app_id
 
 
-def probe_main_activity_acceptance(
-    window_dump: str, activity_dump: str, xml_bytes: bytes, expected_uid: int | None,
-) -> SemanticMatch:
-    """Bind probe readiness to its focused MainActivity and installed UID.
-
-    The probe's large-font ScrollView can legitimately leave its headline off
-    screen.  A fresh visible known action anchor is therefore sufficient, but
-    a background package, a stale headline, or a different UID is not.
-    """
+def probe_main_activity_identity(
+    window_dump: str, activity_dump: str, expected_uid: int | None,
+) -> None:
+    """Fence the probe's focused MainActivity to its installed package UID."""
     if expected_uid is None:
         raise SurfaceError("owned probe UID is unavailable for MainActivity readiness")
     focus = focused_component(window_dump)
@@ -1366,6 +1361,20 @@ def probe_main_activity_acceptance(
             f"owned probe MainActivity UID does not match installed package: "
             f"observed={process_uid!r} expected={expected_uid!r}"
         )
+
+
+def probe_main_activity_acceptance(
+    window_dump: str, activity_dump: str, xml_bytes: bytes, expected_uid: int | None,
+) -> SemanticMatch:
+    """Bind probe readiness to its focused MainActivity and installed UID.
+
+    The probe's large-font ScrollView can legitimately leave its headline off
+    screen.  A fresh visible known action anchor is therefore sufficient, but
+    a background package, a stale headline, or a different UID is not.  The
+    caller may use :func:`probe_main_activity_identity` for the bounded native
+    ScrollView recovery path when every action is initially below the viewport.
+    """
+    probe_main_activity_identity(window_dump, activity_dump, expected_uid)
     viewport = xml_viewport(xml_bytes)
     match = find_visible_semantic_node(
         xml_bytes, packages={PACKAGE}, labels=PROBE_CONTROL_LABELS,
@@ -2242,8 +2251,18 @@ class GuestQA:
     def wait_for_probe_surface(
         self, name: str = "probe", seconds: float = 10.0,
     ) -> tuple[bytes, str, str, SemanticMatch]:
-        """Wait for the owned MainActivity, UID, and a visible known anchor."""
+        """Wait for the owned MainActivity, UID, and a visible known anchor.
+
+        At high density and font scale the probe's native ``ScrollView`` can
+        legitimately place every action below the first viewport.  In that
+        state readiness is established by the exact Activity/UID fence plus a
+        package-owned native scroll container, then at most four gestures are
+        derived from that fresh container until a real action anchor appears.
+        The gesture is re-fenced after every hierarchy update; a headline or a
+        synthetic container match alone never satisfies readiness.
+        """
         deadline, last_reason = time.monotonic() + seconds, ""
+        scroll_attempts = 0
         while time.monotonic() < deadline:
             window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
@@ -2255,6 +2274,53 @@ class GuestQA:
                 return xml, window, activity, match
             except SurfaceError as exc:
                 last_reason = str(exc)
+                # Do not dispatch a guessed swipe after an ownership failure.
+                # The fallback is allowed only when the exact focused
+                # ActivityRecord/UID is healthy and the current producer
+                # hierarchy exposes a real native ScrollView.
+                try:
+                    probe_main_activity_identity(
+                        window, activity, getattr(self, "probe_uid", None),
+                    )
+                    if scroll_attempts >= MAX_PROBE_SCROLL_ATTEMPTS:
+                        raise SurfaceError(
+                            "probe readiness scroll budget exhausted before a known action anchor"
+                        )
+                    before_signature = probe_scroll_signature(xml)
+                    swipe = probe_scroll_swipe(xml)
+                    if swipe is None or not before_signature:
+                        raise SurfaceError(
+                            "owned ProbeScrollView is unavailable before bounded readiness scroll"
+                        )
+                    self.adb(
+                        ["shell", "input", "swipe", *(str(value) for value in swipe)],
+                        label=f"scroll-probe:readiness-{scroll_attempts}", mutate=True,
+                    )
+                    scroll_attempts += 1
+                    after_xml = self.ui_dump(
+                        f"probe-readiness-after-scroll-{uuid.uuid4().hex}"
+                    )
+                    after_window = self.shell("dumpsys", "window", label="read-window-after-scroll")
+                    after_activity = self.shell(
+                        "dumpsys", "activity", "activities",
+                        label="read-activity-after-scroll",
+                    )
+                    probe_main_activity_identity(
+                        after_window, after_activity, getattr(self, "probe_uid", None),
+                    )
+                    after_signature = probe_scroll_signature(after_xml)
+                    if not after_signature or after_signature == before_signature:
+                        raise SurfaceError(
+                            "owned ProbeScrollView did not expose geometry progress after readiness scroll"
+                        )
+                    match = find_visible_semantic_node(
+                        after_xml, packages={PACKAGE}, labels=PROBE_CONTROL_LABELS,
+                        require_clickable=True, viewport=xml_viewport(after_xml),
+                    )
+                    if match is not None:
+                        return after_xml, after_window, after_activity, match
+                except SurfaceError as fallback_error:
+                    last_reason = f"{last_reason}; bounded scroll fallback: {fallback_error}"
             time.sleep(0.35)
         raise SurfaceError(f"surface {name} did not reach owned MainActivity readiness: {last_reason}")
 

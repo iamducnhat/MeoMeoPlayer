@@ -720,6 +720,110 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                 activity_dump(MODULE.ACTIVITY, 10153), hierarchy, 10152,
             )
 
+    def test_probe_readiness_scrolls_native_container_when_actions_start_below_fold(self) -> None:
+        initial = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][320,400]">'
+            + node(
+                MODULE.PACKAGE, text=MODULE.PROBE_LABEL,
+                bounds="[20,32][300,80]", clickable="false",
+            )
+            + node(
+                MODULE.PACKAGE, content_desc="Request camera permission",
+                text="Request camera access", bounds="[20,420][300,492]",
+                clickable="true",
+            )
+            + '</node>'
+        )
+        after = initial.replace(
+            b'bounds="[20,420][300,492]"', b'bounds="[20,200][300,272]"'
+        )
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([initial, after])
+        runner.swipes = []
+
+        def ui_dump(_name: str) -> bytes:
+            return next(runner._ui_dumps)
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            if args[:2] == ("dumpsys", "window"):
+                return component_window(MODULE.ACTIVITY)
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                return activity_dump(MODULE.ACTIVITY, 10152)
+            raise AssertionError(args)
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        runner.adb = adb
+        _xml, _window, _activity, match = runner.wait_for_probe_surface(seconds=1)
+
+        self.assertEqual(match.label, "Request camera access Request camera permission")
+        self.assertEqual(runner.swipes, [[
+            "shell", "input", "swipe", "160", "350", "160", "50", "250",
+        ]])
+
+    def test_probe_readiness_scroll_fallback_rejects_context_change_after_gesture(self) -> None:
+        initial = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][320,400]">'
+            + node(MODULE.PACKAGE, text=MODULE.PROBE_LABEL, bounds="[20,32][300,80]")
+            + node(
+                MODULE.PACKAGE, content_desc="Request camera permission",
+                text="Request camera access", bounds="[20,420][300,492]",
+                clickable="true",
+            )
+            + '</node>'
+        )
+        after = initial.replace(
+            b'bounds="[20,420][300,492]"', b'bounds="[20,200][300,272]"'
+        )
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([initial, after])
+        runner.swipes = []
+        window_calls = 0
+
+        def ui_dump(_name: str) -> bytes:
+            try:
+                return next(runner._ui_dumps)
+            except StopIteration:
+                return after
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            nonlocal window_calls
+            if args[:2] == ("dumpsys", "window"):
+                window_calls += 1
+                return component_window(
+                    MODULE.ACTIVITY if window_calls == 1 else "dev.meomeoplayer.home/.MainActivity"
+                )
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                return activity_dump(MODULE.ACTIVITY, 10152)
+            raise AssertionError(args)
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        runner.adb = adb
+        with self.assertRaises(MODULE.SurfaceError):
+            runner.wait_for_probe_surface(seconds=1)
+        self.assertEqual(runner.swipes, [[
+            "shell", "input", "swipe", "160", "350", "160", "50", "250",
+        ]])
+
     def test_recents_acceptance_requires_quickstep_activity_and_native_anchors(self) -> None:
         hierarchy = xml(
             '<node package="com.android.launcher3" bounds="[0,0][1600,900]">'
