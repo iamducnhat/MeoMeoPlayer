@@ -364,3 +364,35 @@ not establish feature parity or Android input correctness in this project.
 SDK 27 compilation, profile/geometry tests, actual window captures, and live
 guest drag/input checks are separate acceptance gates. Record each result and
 its limits rather than treating the policy checker as visual approval.
+
+## Macro presentation contract — 24 October 2026
+
+The Macro Manager is a native SwiftUI sheet whose root is the existing
+`NavigationSplitView`. Apple documents `PresentationSizing.fitted` as sizing
+the presentation from the content's ideal size and recommends explicit frame
+bounds on macOS because fitted presentations remain user-resizable. See
+[presentationSizing(_:)](https://developer.apple.com/documentation/swiftui/view/presentationsizing%28_%3A%29)
+and [PresentationSizing.fitted](https://developer.apple.com/documentation/swiftui/presentationsizing/fitted).
+The local macOS 27 SDK declares this API as available from macOS 15, so it is
+an established API available under this product's minimum target, not a
+macOS 27-only API.
+
+The project choice is to keep the sheet resizable while giving the split view
+a stable native proposal: `presentationSizing(.fitted)` followed by
+`frame(minWidth: 860, idealWidth: 960, minHeight: 560, idealHeight: 640)`.
+The dynamic validation footer remains in a bottom `safeAreaInset` with a
+native `Divider`; parser, controls, and player geometry stay outside this
+presentation contract.
+
+The evidence boundary is explicit. Host042's footer-only change failed: an
+invalid macro moved both the sidebar Library header and the detail header
+above the sheet while the footer remained visible. Host043's presentation
+sizing candidate was then observed with the complete sidebar and editor
+header visible, the validation error and Done action visible at the bottom,
+and Command-S verified in the keyboard-invalid flow. The saved invalid macro
+was byte-identical to the expected persisted file. The observed captures are
+`host-captures/host043-macro-normal.jpeg` and
+`host-captures/host043-macro-invalid-keyboard.jpeg` in the Host036 QA record.
+VoiceOver and Full Keyboard Access acceptance for the complete Macro Manager
+remain unverified and must be tested before treating this contract as fully
+accepted.
