@@ -2008,3 +2008,30 @@ report remains intact under
 successful Java helper run and seven passing lifecycle unit tests do not
 establish that this production Swift launch path works. Diagnosis and a fresh
 runtime run are required before host promotion.
+
+The watcher timeout was isolated with the same ADB argv in Python and Swift,
+and independently with a local long-lived shell process. The frozen
+Foundation `read(upToCount:)` reader delivered the small flushed records only
+after EOF. Commit `7fd18be` changes the reader to `readabilityHandler` plus
+`availableData`. Commit `8efba2b` retains final-output drain coverage and adds
+a bounded test whose child waits on stdin, proving delivery before exit
+without a sleep-based scheduling assumption; all eight lifecycle tests pass.
+
+A fresh immutable `7fd18be` harness then passed against the real disposable
+guest at both UID 0 and UID 2000. Each phase received the initial 1600x900,
+rotation-0 state and survived 16.5 seconds with no failure callback, exceeding
+the 15-second watchdog deadline. Stop returned and no owned process or new
+remote helper remained. UID 0, the original boot ID, runtime epoch and engine
+PID were restored. The API does not expose heartbeat callbacks; this accepts
+liveness under the watchdog, not individually observed heartbeat callbacks.
+The report is `swift-display-watcher-QA/live-20261024T125744Z/qa-report.json`,
+SHA-256 `a4cc5d54fff8ab02db8ba4cd996a764af8311c03f5ac33996a867cf38544b65a`.
+The original timeout and raw diagnostics remain intact. Production Metal,
+input, reconnect and actual window integration are separate gates.
+
+Full AOSP candidate run `4772cd61-3760-4b77-94a1-c952b8d00e7e`, using the
+frozen Home0918 source, reached `succeeded_build_not_boot_verified` with exit
+0 on the authorized Azure builder. Selected artifact export, local hash
+verification, packaging and fresh runtime acceptance remain required. This
+build status does not replace the immutable accepted 1a2d package or its
+native 900-second proof.
