@@ -18,7 +18,12 @@ The Activity is orientation-neutral:
 Android can therefore recreate the Activity for each real WMS rotation. The
 probe records a lifecycle/window line after each recreation, including the
 current display rotation, real display size, window bounds, visible display
-frame, root view bounds on screen, view size, and system-bar/cutout insets.
+frame, root view bounds on screen, view size, system-bar/cutout insets, and the
+window's focus state. Focus transitions are recorded from the Activity's real
+`onWindowFocusChanged` callback. The callback state is preserved as its own
+receipt before a later posted line records any settled layout geometry.
+
+This source revision is QA version `2026102402` (`1.0.1-qa`).
 
 ## Build
 
@@ -70,9 +75,11 @@ one of `activity`, `window_state`, or `touch`.
 Touch lines record `down`, `pointer_down`, `up`, `pointer_up`, and `cancel`.
 Move events are intentionally omitted to keep the diagnostic bounded. Each
 touch line contains the Android `action_code`, `action_index`, `pointer_index`,
-`pointer_id`, `event_time_nanos`, local view coordinates, screen coordinates,
-pressure, and event size. `cancel` records every pointer still present in the
-cancel event.
+`pointer_id`, `event_time_nanos`, local view coordinates, the reconstructed
+screen coordinates, the raw display coordinates returned by
+`MotionEvent.getRawX(pointerIndex)` / `getRawY(pointerIndex)`, pressure, and
+event size. `cancel` records every pointer still present in the cancel event.
+Lifecycle and window lines keep `raw_x` and `raw_y` as `null`.
 
 `state` contains:
 
@@ -80,6 +87,7 @@ cancel event.
 rotation
 display_id
 display_real_width / display_real_height
+window_has_focus
 view_width / view_height
 window_bounds
 visible_display_frame
@@ -88,10 +96,14 @@ insets { left, top, right, bottom }
 ```
 
 The local coordinates are the coordinates that Android delivered to the
-orientation-neutral view. A host acceptance runner should compare them with
-the logical points submitted through `DisplayBridge.sendLogicalTouch`, after
-first verifying that the recorded rotation, view bounds, and display geometry
-match the current `DisplayWatcher` state.
+orientation-neutral view. `raw_x` and `raw_y` are the coordinates Android
+reported in display space for the same pointer. A host acceptance runner should
+compare them with the logical points submitted through
+`DisplayBridge.sendLogicalTouch`, after first verifying that the recorded
+focus, rotation, view bounds, and display geometry match the current
+`DisplayWatcher` state. A focus callback is evidence that the guest Activity
+received a focus transition; it does not by itself prove that the host window
+was focused at the same instant.
 
 This tool is a diagnostic receiver. It does not inject input, alter rotation,
 grant root, access `/proc`, or provide any emulator control API.

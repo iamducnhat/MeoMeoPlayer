@@ -86,6 +86,26 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (receipt != null) {
+            // The callback argument is the authoritative focus transition.
+            // Capture it directly instead of inferring it from a later view
+            // traversal, which may run after the window has changed again.
+            StateSnapshot callbackState = stateSnapshot(Boolean.valueOf(hasFocus));
+            receipt.windowState(callbackState);
+            receipt.activity(hasFocus ? "window_focused" : "window_unfocused",
+                    callbackState);
+            // Window/layout geometry may settle after the focus callback. Keep
+            // that settled observation as a separate line without replacing
+            // the callback evidence.
+            if (root != null) {
+                root.post(this::recordWindowState);
+            }
+        }
+    }
+
+    @Override
     protected void onPause() {
         if (receipt != null) {
             receipt.activity("paused", stateSnapshot());
@@ -138,6 +158,10 @@ public final class MainActivity extends Activity {
     }
 
     private StateSnapshot stateSnapshot() {
+        return stateSnapshot(null);
+    }
+
+    private StateSnapshot stateSnapshot(Boolean windowFocusOverride) {
         Rect windowBounds = new Rect();
         Rect visibleFrame = new Rect();
         Rect viewBounds = new Rect();
@@ -176,7 +200,10 @@ public final class MainActivity extends Activity {
         }
         return new StateSnapshot(windowBounds, visibleFrame, viewBounds,
                 viewWidth, viewHeight, insets, rotation, displayId,
-                realSize.x, realSize.y);
+                realSize.x, realSize.y,
+                windowFocusOverride != null
+                        ? windowFocusOverride.booleanValue()
+                        : root != null && root.hasWindowFocus());
     }
 
     private static String parseRunID(String requested) {
@@ -226,10 +253,12 @@ public final class MainActivity extends Activity {
         final int displayId;
         final int displayWidth;
         final int displayHeight;
+        final boolean windowHasFocus;
 
         StateSnapshot(Rect windowBounds, Rect visibleFrame, Rect viewBounds,
                 int viewWidth, int viewHeight, Insets insets, int rotation,
-                int displayId, int displayWidth, int displayHeight) {
+                int displayId, int displayWidth, int displayHeight,
+                boolean windowHasFocus) {
             this.windowBounds = new Rect(windowBounds);
             this.visibleFrame = new Rect(visibleFrame);
             this.viewBounds = new Rect(viewBounds);
@@ -240,6 +269,7 @@ public final class MainActivity extends Activity {
             this.displayId = displayId;
             this.displayWidth = displayWidth;
             this.displayHeight = displayHeight;
+            this.windowHasFocus = windowHasFocus;
         }
     }
 
@@ -299,6 +329,8 @@ public final class MainActivity extends Activity {
                 field(json, "local_y", (String) null).append(',');
                 field(json, "screen_x", (String) null).append(',');
                 field(json, "screen_y", (String) null).append(',');
+                field(json, "raw_x", (String) null).append(',');
+                field(json, "raw_y", (String) null).append(',');
                 field(json, "pressure", (String) null).append(',');
                 field(json, "size", (String) null).append(',');
             } else {
@@ -311,6 +343,11 @@ public final class MainActivity extends Activity {
                 field(json, "local_y", y).append(',');
                 field(json, "screen_x", x + state.viewBounds.left).append(',');
                 field(json, "screen_y", y + state.viewBounds.top).append(',');
+                // getRawX/Y are Android's authoritative display-coordinate
+                // values. Keep the reconstructed local+view-origin values
+                // above as a separate diagnostic for comparison.
+                field(json, "raw_x", motion.getRawX(pointerIndex)).append(',');
+                field(json, "raw_y", motion.getRawY(pointerIndex)).append(',');
                 field(json, "pressure", pressure).append(',');
                 field(json, "size", size).append(',');
             }
@@ -354,6 +391,7 @@ public final class MainActivity extends Activity {
             field(json, "display_id", state.displayId).append(',');
             field(json, "display_real_width", state.displayWidth).append(',');
             field(json, "display_real_height", state.displayHeight).append(',');
+            field(json, "window_has_focus", state.windowHasFocus).append(',');
             field(json, "view_width", state.viewWidth).append(',');
             field(json, "view_height", state.viewHeight).append(',');
             json.append("\"window_bounds\":");
@@ -392,6 +430,11 @@ public final class MainActivity extends Activity {
         }
 
         private static StringBuilder field(StringBuilder json, String name, long value) {
+            json.append('"').append(escape(name)).append("\":").append(value);
+            return json;
+        }
+
+        private static StringBuilder field(StringBuilder json, String name, boolean value) {
             json.append('"').append(escape(name)).append("\":").append(value);
             return json;
         }
