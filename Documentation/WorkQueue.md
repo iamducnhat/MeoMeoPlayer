@@ -2035,3 +2035,31 @@ frozen Home0918 source, reached `succeeded_build_not_boot_verified` with exit
 verification, packaging and fresh runtime acceptance remain required. This
 build status does not replace the immutable accepted 1a2d package or its
 native 900-second proof.
+
+Commits `0ca1cad` and `994d090` integrate logical orientation with native
+Metal presentation, physical input mapping and the host-owned watcher
+lifecycle. The frame store publishes the native transform directly to the
+Metal coordinator before admitting the matching frame, rather than relying
+on a later SwiftUI update. Pending orientation retains the last valid image
+and logical size while blocking input; contact release uses the previous
+mapping. Repeated unchanged frame geometry does not republish host layout
+state. The orientation requirement is an explicit caller flag, preserving
+native diagnostic callers that do not own a watcher. These changes do not
+make DisplayManager events atomic with guest pixel production.
+
+A coherent focused run passed 52 tests: 21 host tests and 31 core tests,
+including hardware Metal readback of a non-symmetric 4x3 texture at all four
+rotations using independently authored expected pixel orders. Macro parser,
+playback fencing, persistence and contact allocation were included. The
+readback exists only as bounded diagnostic support; it is not a production
+CPU presentation path or a live guest input result.
+
+Host037 was built from clean source `994d090` and passed strict codesign
+verification. Its Mach-O records minimum macOS 27.0 and SDK 27.0. The bundled
+Home and Root APKs are the accepted platform-signed 0.9.18/0.5.10 pair. The
+freshly built watcher JAR matches its bundled receipt; its dex payload is
+byte-identical to the helper used by the accepted real lifecycle run, while
+the JAR archive hash differs. The build receipt is
+`qa/host037-build-verification-20261024.json` under the external engineering
+store. Host037 has not yet been installed or accepted through actual window,
+reconnect, resize, control-placement or live four-rotation input checks.
