@@ -1974,3 +1974,37 @@ The original reports remain intact, with a separate parent adjudication; no
 TalkBack or arbitrary-service acceptance is claimed. A separate reachability
 campaign is checking compact scroll gestures inside the actual container and
 using the real portrait PNG/WMS geometry before any further Home source change.
+
+The corrected reachability campaign is complete. At landscape 640 DPI the
+actual scroll viewport was `[0,320][1600,660]`; two swipes inside that viewport
+brought the last SystemUIProbe tile fully into view at both font scales 1.0
+and 2.0 (70.75dp and 82dp respectively). Repeated terminal captures were stable
+and reverse swipes returned to the initial position. Portrait captures were
+verified as 900x1600 against PNG dimensions and WMS. The six-app font-1 grid
+already fitted; the font-2 last tile was also fully visible. An additional
+portrait swipe opened the launcher drawer and is recorded as that interaction,
+not as a scrolling pass. Original density, font and rotation settings, boot
+identity and engine PID were restored. Post-restoration UIAutomator dumps
+failed to become idle twice, so this is bounded reachability evidence, not an
+unqualified accessibility pass. The report is
+`home0918-reachability-QA/home0918-reachability-QA-report.json`, SHA-256
+`357ef5964240fcec5bedff5196b98a1efff6177982e3bfb8735ca99ce5fdd11f`.
+
+After the user exposed Host036, native Metal metrics recorded 153 nonzero
+presentation timestamps and 87 unique contents, with zero recorded GPU errors,
+CPU pixel copies or display upload bytes. Window visibility changed during the
+observation, so these counts do not establish sustained FPS or resize
+smoothness. An actual Mac capture subsequently showed the Android app drawer
+and native host chrome, rather than a black canvas. The capture is retained as
+`host-captures/parent-before-orientation-integration.jpeg` in the external QA
+store. It is a baseline of Host036, not acceptance of the in-progress host.
+
+The first real Swift `GuestDisplayWatcherSession` run at commit `9d3921f`
+failed its initial-state deadline while ADB was UID 0. UID 2000 was not
+attempted. Exact process/session/boot identity and UID 0 restoration passed;
+the owned helper process and remote JAR were absent after cleanup. The failed
+report remains intact under
+`swift-display-watcher-QA/live-20261024T124239Z/qa-report.json`. The earlier
+successful Java helper run and seven passing lifecycle unit tests do not
+establish that this production Swift launch path works. Diagnosis and a fresh
+runtime run are required before host promotion.
