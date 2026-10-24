@@ -98,6 +98,10 @@ final class MacroController: ObservableObject {
     private var playbackTask: Task<Void, Never>?
     private var playbackSink: MacroExecutionSinkAdapter?
     private let playbackRunLease = MacroPlaybackRunLease()
+    /// An unresolved local input release blocks another macro in the same
+    /// runtime epoch.  A new Android session gets a fresh input state and
+    /// clears this gate through `handleRuntimeChange`.
+    private var cleanupBlockedEpoch: UUID?
 
     private weak var recordingBridge: DisplayBridge?
     private var recordingPresentationObserverToken: UUID?
@@ -152,6 +156,10 @@ final class MacroController: ObservableObject {
         let phase = phases[deviceID] ?? .stopped
         let bridge = bridges[deviceID]
 
+        if let blockedEpoch = cleanupBlockedEpoch, session?.epoch != blockedEpoch {
+            cleanupBlockedEpoch = nil
+        }
+
         if isRecording {
             let recordingStillTargetsCurrentSession =
                 session?.epoch == recordingEpoch
@@ -167,8 +175,10 @@ final class MacroController: ObservableObject {
 
         if isPlaying, let sink = playbackSink, !sink.isSessionStillValid() {
             stop()
-            error = "Macro playback stopped because the Android session changed."
-            status = ""
+            if cleanupBlockedEpoch != sink.expectedEpoch {
+                error = "Macro playback stopped because the Android session changed."
+                status = ""
+            }
         }
     }
 
@@ -263,6 +273,12 @@ final class MacroController: ObservableObject {
             status = ""
             return
         }
+        if cleanupBlockedEpoch == session.epoch {
+            error = "Previous macro input cleanup is unresolved. Restart Android before running another macro."
+            status = ""
+            return
+        }
+        cleanupBlockedEpoch = nil
         guard intervalSeconds.isFinite, intervalSeconds >= 0, intervalSeconds <= MacroLimits.default.maximumDuration else {
             error = "Interval must be between 0 and \(MacroLimits.default.maximumDuration) seconds."
             status = ""
@@ -319,7 +335,7 @@ final class MacroController: ObservableObject {
                     self.status = "Running · \(iteration + 2) of \(iterations)…"
                 }
                 sink.invalidateBeforeRelease()
-                sink.releaseActiveInputsIfSessionValid()
+                let cleanup = sink.releaseActiveInputsIfSessionValid()
                 sink.removePresentationChangeObserver()
                 // Finish the sink's cleanup even if the controller has been
                 // deallocated.  If another run replaced this sink, its state
@@ -332,10 +348,17 @@ final class MacroController: ObservableObject {
                 self.playback = nil
                 self.playbackSink = nil
                 self.playbackTask = nil
+                if cleanup.requiresRecovery {
+                    self.cleanupBlockedEpoch = sink.expectedEpoch
+                    self.error = cleanup.userMessage
+                    self.status = "Stopped · input cleanup uncertain."
+                    return
+                }
+                self.error = nil
                 self.status = "Completed."
             } catch {
                 sink.invalidateBeforeRelease()
-                sink.releaseActiveInputsIfSessionValid()
+                let cleanup = sink.releaseActiveInputsIfSessionValid()
                 sink.removePresentationChangeObserver()
                 // See the completion path above: cleanup is owned by this
                 // sink, while controller bookkeeping is conditional on this
@@ -348,8 +371,14 @@ final class MacroController: ObservableObject {
                 self.playback = nil
                 self.playbackSink = nil
                 self.playbackTask = nil
-                self.error = self.localized(error)
-                self.status = ""
+                if cleanup.requiresRecovery {
+                    self.cleanupBlockedEpoch = sink.expectedEpoch
+                    self.error = "\(self.localized(error)) \(cleanup.userMessage)"
+                    self.status = "Stopped · input cleanup uncertain."
+                } else {
+                    self.error = self.localized(error)
+                    self.status = ""
+                }
             }
         }
     }
@@ -367,9 +396,15 @@ final class MacroController: ObservableObject {
         playbackTask = nil
         isPlaying = false
         playback = nil
-        status = "Stopped."
-        sink?.releaseActiveInputsIfSessionValid()
+        let cleanup = sink?.releaseActiveInputsIfSessionValid()
         sink?.removePresentationChangeObserver()
+        if let sink, let cleanup, cleanup.requiresRecovery {
+            cleanupBlockedEpoch = sink.expectedEpoch
+            error = cleanup.userMessage
+            status = "Stopped · input cleanup uncertain."
+        } else {
+            status = "Stopped."
+        }
         playbackSink = nil
         Task { await currentPlayback?.cancel() }
     }
@@ -813,6 +848,106 @@ internal struct MacroTouchFrameDelivery {
     }
 }
 
+/// The bounded result of releasing macro-owned input.  The bridge reports
+/// local enqueue acceptance only, so an exhausted result is deliberately
+/// distinct from a successful release and never implies guest delivery.
+internal enum MacroCleanupOutcome: Equatable, Sendable {
+    case released(touches: Int, keys: Int)
+    case exhausted(unresolvedTouches: Int, unresolvedKeys: Int, attempts: Int)
+    case sessionUnavailable(unresolvedTouches: Int, unresolvedKeys: Int)
+
+    var requiresRecovery: Bool {
+        switch self {
+        case .released:
+            return false
+        case let .exhausted(unresolvedTouches, unresolvedKeys, _),
+             let .sessionUnavailable(unresolvedTouches, unresolvedKeys):
+            return unresolvedTouches > 0 || unresolvedKeys > 0
+        }
+    }
+
+    var unresolvedTouchCount: Int {
+        switch self {
+        case .released:
+            return 0
+        case let .exhausted(unresolvedTouches, _, _),
+             let .sessionUnavailable(unresolvedTouches, _):
+            return unresolvedTouches
+        }
+    }
+
+    var unresolvedKeyCount: Int {
+        switch self {
+        case .released:
+            return 0
+        case let .exhausted(_, unresolvedKeys, _),
+             let .sessionUnavailable(_, unresolvedKeys):
+            return unresolvedKeys
+        }
+    }
+
+    var userMessage: String {
+        switch self {
+        case .released:
+            return ""
+        case let .exhausted(unresolvedTouches, unresolvedKeys, attempts):
+            return "Macro input cleanup is uncertain: \(unresolvedTouches) touch contact(s) and \(unresolvedKeys) key(s) were not accepted after \(attempts) local enqueue attempts. Restart Android before running another macro."
+        case let .sessionUnavailable(unresolvedTouches, unresolvedKeys):
+            return "Macro input cleanup could not run because the Android session ended: \(unresolvedTouches) touch contact(s) and \(unresolvedKeys) key(s) remain unresolved. Restart Android before running another macro."
+        }
+    }
+}
+
+/// Runs the same bounded release policy used by the production macro sink.
+/// Each callback reports only local transport enqueue acceptance; this helper
+/// intentionally makes no guest-acknowledgement claim.
+internal enum MacroCleanupRecovery {
+    static let maximumAttempts = 3
+
+    static func run(
+        touchReleases: [TouchPoint],
+        keyCodes: [Int],
+        sendTouch: ([TouchPoint]) -> Bool,
+        sendKey: (Int) -> Bool
+    ) -> MacroCleanupOutcome {
+        let touchIDs = Set(touchReleases.map(\.identifier))
+        var touchAccepted = true
+        if !touchReleases.isEmpty {
+            touchAccepted = false
+            for _ in 0..<maximumAttempts {
+                if sendTouch(touchReleases) {
+                    touchAccepted = true
+                    break
+                }
+            }
+        }
+
+        var unresolvedKeys = 0
+        for code in Set(keyCodes) {
+            var accepted = false
+            for _ in 0..<maximumAttempts {
+                if sendKey(code) {
+                    accepted = true
+                    break
+                }
+            }
+            if !accepted {
+                unresolvedKeys += 1
+            }
+        }
+
+        let unresolvedTouches = touchAccepted ? 0 : touchIDs.count
+        guard unresolvedTouches > 0 || unresolvedKeys > 0 else {
+            return .released(touches: touchIDs.count, keys: Set(keyCodes).count)
+        }
+        return .exhausted(
+            unresolvedTouches: unresolvedTouches,
+            unresolvedKeys: unresolvedKeys,
+            attempts: maximumAttempts
+        )
+    }
+}
+
 @MainActor
 private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     weak var model: AppModel?
@@ -832,8 +967,6 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     private var touchDelivery = MacroTouchFrameDelivery()
     private var activeKeys: Set<String> = []
     private var nextEphemeralLogicalID = ControlContactID.macroLogicalRange.upperBound
-    private static let maximumTouchCleanupAttempts = 3
-    private static let maximumKeyCleanupAttempts = 3
 
     init(
         model: AppModel,
@@ -1063,15 +1196,26 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
     }
 
-    func releaseActiveInputsIfSessionValid(using transformOverride: GuestDisplayPresentationTransform? = nil) {
+    @discardableResult
+    func releaseActiveInputsIfSessionValid(using transformOverride: GuestDisplayPresentationTransform? = nil) -> MacroCleanupOutcome {
         guard runtimeSessionIsValidNow(), let bridge else {
+            let unresolvedTouchIDs = Set(touchDelivery.recoveryTouches.values.map(\.physicalID))
+                .union(touchDelivery.recoveryTouchPoints.keys)
+                .union(activeTouches.values.map(\.physicalID))
             for id in Set(activeTouches.keys).union(touchDelivery.recoveryTouches.keys) {
                 contactCoordinator.releaseMacro(logicalID: id)
             }
             activeTouches.removeAll()
             touchDelivery = MacroTouchFrameDelivery()
+            let unresolvedKeys = activeKeys.count
             activeKeys.removeAll()
-            return
+            guard !unresolvedTouchIDs.isEmpty || unresolvedKeys > 0 else {
+                return .released(touches: 0, keys: 0)
+            }
+            return .sessionUnavailable(
+                unresolvedTouches: unresolvedTouchIDs.count,
+                unresolvedKeys: unresolvedKeys
+            )
         }
         var touchLedger = touchDelivery.recoveryTouches
         for (logicalID, active) in activeTouches {
@@ -1092,36 +1236,32 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
         let releases = releasesByPhysicalID.values.sorted { $0.identifier < $1.identifier }
 
-        // A failed enqueue can follow an accepted prefix. Retry the complete
-        // release transition a bounded number of times while retaining the
-        // ledger. There is no delivery acknowledgement at this layer, so the
-        // RuntimeBridge remains responsible for fail-closed unary recovery.
-        if !releases.isEmpty {
-            for _ in 0..<Self.maximumTouchCleanupAttempts {
-                if sendMacroTouchFrames(active: [:], released: releases) {
-                    break
-                }
+        let cleanup = MacroCleanupRecovery.run(
+            touchReleases: releases,
+            keyCodes: activeKeys.compactMap { try? Self.physicalKeyCode($0) },
+            sendTouch: { [weak self] releasePoints in
+                self?.sendMacroTouchFrames(active: [:], released: releasePoints) ?? false
+            },
+            sendKey: { code in
+                bridge.key(code: code, type: .keyup, codeType: .mac)
             }
-        }
-        // Once the bounded cleanup attempts return, release host-side
-        // ownership so a later run cannot be starved. The retained ledger was
-        // available for every retry above, but enqueue failure gives us no
-        // stronger delivery guarantee to act on here.
-        for logicalID in touchLedger.keys {
-            contactCoordinator.releaseMacro(logicalID: logicalID)
-        }
-        activeTouches.removeAll()
-        touchDelivery = MacroTouchFrameDelivery()
-        // Key-up has the same local-enqueue-only guarantee as touch release.
-        // Retry a bounded number of times, then clear host ownership so a
-        // later macro cannot be starved by an unrecoverable stale transport.
-        for key in activeKeys {
-            guard let code = try? Self.physicalKeyCode(key) else { continue }
-            for _ in 0..<Self.maximumKeyCleanupAttempts {
-                if bridge.key(code: code, type: .keyup, codeType: .mac) { break }
+        )
+
+        // A release that was accepted locally is safe to remove from the
+        // host-side ledger.  If a bounded retry is exhausted, retain the
+        // unresolved domain so a later cleanup can retry it and block a new
+        // macro in this same runtime epoch instead of creating a ghost input.
+        if cleanup.unresolvedTouchCount == 0 {
+            for logicalID in touchLedger.keys {
+                contactCoordinator.releaseMacro(logicalID: logicalID)
             }
+            activeTouches.removeAll()
+            touchDelivery = MacroTouchFrameDelivery()
         }
-        activeKeys.removeAll()
+        if cleanup.unresolvedKeyCount == 0 {
+            activeKeys.removeAll()
+        }
+        return cleanup
     }
 
     /// Sends a complete macro-owned active set, optionally followed by

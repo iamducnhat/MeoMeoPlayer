@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import OrbitApp
+import EmulatorPlatform
 
 @MainActor
 final class MacroControllerPersistenceTests: XCTestCase {
@@ -29,6 +30,79 @@ final class MacroControllerPersistenceTests: XCTestCase {
         XCTAssertTrue(lease.isCurrent(replacementRun))
         XCTAssertTrue(lease.finishIfCurrent(replacementRun))
         XCTAssertNil(lease.currentID)
+    }
+
+    func testCleanupExhaustionReportsTouchAndKeyUncertaintyAfterThreeAttempts() {
+        let release = TouchPoint(identifier: 7, x: 240, y: 480, pressure: 0)
+        var touchAttempts = 0
+        var keyAttempts = 0
+
+        let outcome = MacroCleanupRecovery.run(
+            touchReleases: [release],
+            keyCodes: [42],
+            sendTouch: { _ in
+                touchAttempts += 1
+                return false
+            },
+            sendKey: { _ in
+                keyAttempts += 1
+                return false
+            }
+        )
+
+        XCTAssertEqual(touchAttempts, MacroCleanupRecovery.maximumAttempts)
+        XCTAssertEqual(keyAttempts, MacroCleanupRecovery.maximumAttempts)
+        XCTAssertEqual(
+            outcome,
+            .exhausted(unresolvedTouches: 1, unresolvedKeys: 1, attempts: 3)
+        )
+        XCTAssertTrue(outcome.requiresRecovery)
+        XCTAssertTrue(outcome.userMessage.contains("uncertain"))
+    }
+
+    func testCleanupRecoveryReturnsReleasedOnlyAfterLocalEnqueueSucceeds() {
+        let release = TouchPoint(identifier: 3, x: 100, y: 200, pressure: 0)
+        var touchAttempts = 0
+        var keyAttempts = 0
+
+        let outcome = MacroCleanupRecovery.run(
+            touchReleases: [release],
+            keyCodes: [11],
+            sendTouch: { _ in
+                touchAttempts += 1
+                return touchAttempts == 3
+            },
+            sendKey: { _ in
+                keyAttempts += 1
+                return keyAttempts == 2
+            }
+        )
+
+        XCTAssertEqual(touchAttempts, 3)
+        XCTAssertEqual(keyAttempts, 2)
+        XCTAssertEqual(outcome, .released(touches: 1, keys: 1))
+        XCTAssertFalse(outcome.requiresRecovery)
+    }
+
+    func testExhaustedCleanupCannotLetLateRunFinishReplacementLease() {
+        let outcome = MacroCleanupRecovery.run(
+            touchReleases: [TouchPoint(identifier: 5, x: 1, y: 1, pressure: 0)],
+            keyCodes: [12],
+            sendTouch: { _ in false },
+            sendKey: { _ in false }
+        )
+        XCTAssertTrue(outcome.requiresRecovery)
+
+        let lease = MacroPlaybackRunLease()
+        let oldRun = lease.begin()
+        lease.invalidate()
+        let newRun = lease.begin()
+
+        // The old run's cleanup result is diagnostic only. Its completion
+        // guard must not publish over the replacement run's lease/state.
+        XCTAssertFalse(lease.finishIfCurrent(oldRun))
+        XCTAssertTrue(lease.isCurrent(newRun))
+        XCTAssertTrue(lease.finishIfCurrent(newRun))
     }
 
     func testSaveFailureKeepsDraftAndLibraryState() throws {
