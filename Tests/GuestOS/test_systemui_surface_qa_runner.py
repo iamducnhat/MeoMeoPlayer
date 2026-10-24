@@ -62,6 +62,34 @@ def volume_window_dump(*, focus: str = "dev.meomeoplayer.home/.MainActivity",
 
 
 class SystemUISurfaceQARunnerTests(unittest.TestCase):
+    def test_probe_install_allowlist_binds_exact_artifact_without_replacement(self) -> None:
+        path = "/private/qa/MeoMeoSystemUIProbe-source-recovery.apk"
+        allowed = MODULE.GuestQA._mutation_is_allowlisted
+        self.assertTrue(allowed(["install", "--no-streaming", path],
+                                "install-probe", "/owned", install_path=path))
+        self.assertFalse(allowed(["install", "--no-streaming", path],
+                                 "install-probe", "/owned"))
+        self.assertFalse(allowed(["install", "-r", path],
+                                 "install-probe", "/owned", install_path=path))
+        self.assertFalse(allowed(["install", "--no-streaming", "/other.apk"],
+                                 "install-probe", "/owned", install_path=path))
+
+    def test_permission_parser_uses_only_selected_user_explicit_grants(self) -> None:
+        dump = (
+            f"Package [{MODULE.PACKAGE}] (ab):\n"
+            "  requested permissions:\n    android.permission.CAMERA\n"
+            "  User 0: installed=true\n    runtime permissions:\n"
+            "      android.permission.CAMERA: granted=false, flags=[]\n"
+            "  User 10: installed=true\n    runtime permissions:\n"
+            "      android.permission.CAMERA: granted=true, flags=[]\n"
+        )
+        self.assertEqual(MODULE.parse_probe_permission(dump, "android.permission.CAMERA", 0), "denied")
+        self.assertEqual(MODULE.parse_probe_permission(dump, "android.permission.CAMERA", 10), "granted")
+        self.assertEqual(MODULE.parse_probe_permission(dump, "android.permission.POST_NOTIFICATIONS", 0), "unknown")
+        self.assertEqual(MODULE.parse_probe_permission(dump, "android.permission.CAMERA", 11), "unknown")
+        self.assertEqual(MODULE.parse_probe_permission("Unable to find package: probe", "android.permission.CAMERA", 0), "not_installed")
+        self.assertEqual(MODULE.parse_probe_permission("Unknown command: check-permission", "android.permission.CAMERA", 0), "unknown")
+
     def test_density_parser_distinguishes_override_and_physical_values(self) -> None:
         self.assertEqual(
             MODULE.parse_density("Physical density: 420\nOverride density: 640\n"),

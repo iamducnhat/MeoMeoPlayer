@@ -541,6 +541,29 @@ def normal_setting(value: str) -> str | None:
     return None if value in {"", "null", "none", "NULL"} else value
 
 
+def parse_probe_permission(output: str, permission: str, user_id: int) -> str:
+    """Read an explicit per-user grant; requested permissions are not grants."""
+    if "Unable to find package" in output:
+        return "not_installed"
+    if f"Package [{PACKAGE}]" not in output:
+        return "unknown"
+    users = list(re.finditer(r"(?m)^\s*User (\d+):[^\n]*", output))
+    blocks = []
+    for index, match in enumerate(users):
+        if int(match.group(1)) == user_id:
+            end = users[index + 1].start() if index + 1 < len(users) else len(output)
+            blocks.append(output[match.end():end])
+    if len(blocks) != 1:
+        return "unknown"
+    values = re.findall(
+        r"(?m)^\s*" + re.escape(permission) + r": granted=(true|false)(?:[, \t]|$)",
+        blocks[0],
+    )
+    if not values or len(set(values)) != 1:
+        return "unknown"
+    return "granted" if values[0] == "true" else "denied"
+
+
 def effective_float(value: str | None) -> float | None:
     if value is None:
         return None
@@ -1266,7 +1289,8 @@ class GuestQA:
         self._write_report()
 
     @staticmethod
-    def _mutation_is_allowlisted(args: Sequence[str], label: str, remote_prefix: str) -> bool:
+    def _mutation_is_allowlisted(args: Sequence[str], label: str, remote_prefix: str,
+                                install_path: str | None = None) -> bool:
         if (
             label not in MUTATION_LABELS
             and not label.startswith("tap-permission:")
@@ -1275,7 +1299,8 @@ class GuestQA:
         ):
             return False
         if args[:1] == ["install"]:
-            return label == "install-probe" and PACKAGE in " ".join(args)
+            return (label == "install-probe" and install_path is not None
+                    and list(args) == ["install", "--no-streaming", install_path])
         if args[:1] == ["uninstall"]:
             return label == "uninstall-probe" and list(args[1:]) == [PACKAGE]
         if args[:2] == ["shell", "wm"] and args[2:3] == ["density"]:
@@ -1329,7 +1354,10 @@ class GuestQA:
 
     def adb(self, args: Sequence[str], *, label: str, mutate: bool = False,
             check: bool = True, timeout: float | None = None) -> ADBResult:
-        if mutate and not self._mutation_is_allowlisted(args, label, self.remote_prefix):
+        if mutate and not self._mutation_is_allowlisted(
+            args, label, self.remote_prefix,
+            install_path=str(self.artifact["artifact"]["path"]) if args[:1] == ["install"] else None,
+        ):
             raise QAError(f"mutation is not allowlisted: {label} {list(args)}")
         self.fence()
         if mutate:
@@ -1432,9 +1460,16 @@ class GuestQA:
         self._write_report()
 
     def permission_state(self, permission: str) -> str:
-        result = self.adb(["shell", "pm", "check-permission", permission, PACKAGE],
-                           label="read-permission", check=False)
-        return (result.stdout or result.stderr).strip().lower() or "unknown"
+        if permission not in {"android.permission.CAMERA", "android.permission.POST_NOTIFICATIONS"}:
+            raise QAError("permission inspection is restricted to the owned probe's requests")
+        user = self.shell("am", "get-current-user", label="read-current-user").strip()
+        if not user.isdecimal():
+            raise QAError("current Android user is unavailable for permission inspection")
+        result = self.adb(["shell", "dumpsys", "package", PACKAGE],
+                          label="read-permission", check=False)
+        if result.returncode != 0:
+            return "unknown"
+        return parse_probe_permission(result.stdout, permission, int(user))
 
     def package_state(self) -> dict[str, Any]:
         result = self.adb(["shell", "pm", "list", "packages", "-U", PACKAGE],
