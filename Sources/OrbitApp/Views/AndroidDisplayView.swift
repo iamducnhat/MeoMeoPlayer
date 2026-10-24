@@ -370,6 +370,161 @@ internal struct AndroidTouchFrameDelivery {
     }
 }
 
+/// Keeps host-side physical key ownership truthful when RuntimeBridge rejects
+/// an enqueue. A false result does not prove that Android did not see the
+/// command, so the command remains uncertain and the input surface becomes
+/// fail-closed until a bounded key-up/system retry succeeds or the session is
+/// replaced. The caller consumes the event that performs recovery; the next
+/// physical key-down is therefore always a fresh admission.
+internal struct AndroidKeyDeliveryLedger: Sendable {
+    internal enum Command: Hashable, Sendable {
+        case physical(code: Int, codeType: String)
+        case system(name: String)
+    }
+
+    internal enum Phase: Equatable, Sendable {
+        case down
+        case up
+        case system
+    }
+
+    internal enum RecoveryResult: Equatable, Sendable {
+        case idle
+        case recovered
+        case pending(attempt: Int, unresolved: Int)
+        case exhausted(unresolved: Int)
+    }
+
+    internal static let maximumRecoveryAttempts = 3
+
+    private(set) internal var held: Set<Command> = []
+    private(set) internal var uncertain: Set<Command> = []
+    private(set) internal var recoveryAttempts = 0
+    private(set) internal var blocked = false
+
+    internal var hasPendingRecovery: Bool { !uncertain.isEmpty }
+
+    @discardableResult
+    internal mutating func keyDown(
+        _ command: Command,
+        send: (Command, Phase) -> Bool
+    ) -> Bool {
+        guard !blocked else { return false }
+        guard send(command, .down) else {
+            markUncertain(command)
+            return false
+        }
+        held.insert(command)
+        return true
+    }
+
+    @discardableResult
+    internal mutating func keyUp(
+        _ command: Command,
+        send: (Command, Phase) -> Bool
+    ) -> Bool {
+        guard !blocked else { return false }
+        // An unknown key-up has no host-owned key to release. The caller may
+        // still send its compatibility event, but it must not create a
+        // recovery obligation for a key this ledger never admitted.
+        guard held.contains(command) else { return true }
+        guard send(command, .up) else {
+            markUncertain(command)
+            return false
+        }
+        held.remove(command)
+        return true
+    }
+
+    @discardableResult
+    internal mutating func systemKey(
+        _ command: Command,
+        send: (Command, Phase) -> Bool
+    ) -> Bool {
+        guard !blocked else { return false }
+        guard case .system = command else { return false }
+        guard send(command, .system) else {
+            markUncertain(command)
+            return false
+        }
+        return true
+    }
+
+    /// Marks every admitted key for terminal release and performs one bounded
+    /// retry pass. Unresolved commands remain in `uncertain`; callers must not
+    /// clear their physical ledgers merely because this pass was attempted.
+    @discardableResult
+    internal mutating func cancel(
+        send: (Command, Phase) -> Bool
+    ) -> RecoveryResult {
+        uncertain.formUnion(held)
+        held.removeAll(keepingCapacity: true)
+        if !uncertain.isEmpty { blocked = true }
+        return retry(send: send)
+    }
+
+    /// Performs one terminal retry pass. The retry budget is shared by the
+    /// uncertain set so a failed bridge cannot be driven indefinitely by a
+    /// stream of AppKit key events.
+    @discardableResult
+    internal mutating func retry(
+        send: (Command, Phase) -> Bool
+    ) -> RecoveryResult {
+        guard !uncertain.isEmpty else {
+            return blocked ? .exhausted(unresolved: 0) : .idle
+        }
+        guard recoveryAttempts < Self.maximumRecoveryAttempts else {
+            blocked = true
+            return .exhausted(unresolved: uncertain.count)
+        }
+
+        recoveryAttempts += 1
+        for command in Array(uncertain) {
+            let phase: Phase = {
+                if case .system = command { return .system }
+                return .up
+            }()
+            guard send(command, phase) else { continue }
+            uncertain.remove(command)
+            held.remove(command)
+        }
+
+        guard uncertain.isEmpty else {
+            blocked = true
+            if recoveryAttempts >= Self.maximumRecoveryAttempts {
+                return .exhausted(unresolved: uncertain.count)
+            }
+            return .pending(attempt: recoveryAttempts, unresolved: uncertain.count)
+        }
+
+        blocked = false
+        recoveryAttempts = 0
+        return .recovered
+    }
+
+    /// Returns a result only when this event is the recovery terminal. The
+    /// view uses that distinction to consume the event even if the retry
+    /// succeeds; callers must wait for a subsequent fresh key-down.
+    internal mutating func consumeRecovery(
+        send: (Command, Phase) -> Bool
+    ) -> RecoveryResult? {
+        guard hasPendingRecovery || blocked else { return nil }
+        return retry(send: send)
+    }
+
+    internal mutating func reset() {
+        held.removeAll(keepingCapacity: true)
+        uncertain.removeAll(keepingCapacity: true)
+        recoveryAttempts = 0
+        blocked = false
+    }
+
+    private mutating func markUncertain(_ command: Command) {
+        uncertain.insert(command)
+        blocked = true
+    }
+}
+
 @MainActor
 private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient {
     private var bridge: DisplayBridge
@@ -396,6 +551,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var profileKeyDowns: [UInt16: String] = [:]
     private var modifierKeys = Set<UInt16>()
     private var rawKeys = Set<UInt16>()
+    private var keyDeliveryLedger = AndroidKeyDeliveryLedger()
+    private var didReportKeyDeliveryFailure = false
     private var scrollDeltaAccumulator = NativeScrollDeltaAccumulator()
     private var touchDelivery = AndroidTouchFrameDelivery()
     private var activeTouches: [Int: TouchPoint] = [:]
@@ -528,6 +685,16 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             || self.mappingEnabled != mappingEnabled
         let scrollSettingsChanged = self.scrollSensitivity != nextScrollSensitivity
             || self.invertScroll != invertScroll
+        let sessionChanged = self.bridge !== bridge
+            || self.bridge.sessionGeneration != bridge.sessionGeneration
+        if sessionChanged {
+            // A replacement RuntimeBridge owns a new guest session. Any
+            // uncertain key from the old pipe cannot be released through the
+            // new one, so the session boundary is the only place that may
+            // discard the fail-closed ledger.
+            keyDeliveryLedger.reset()
+            didReportKeyDeliveryFailure = false
+        }
         if presentationTransformChanged {
             // Release every live contact through the old logical-to-physical
             // mapping before accepting the newly published transform. This
@@ -601,6 +768,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     override func mouseDown(with event: NSEvent) {
         if keyboardCapture { window?.makeFirstResponder(self) }
+        guard !consumePendingKeyRecovery() else { return }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let point = normalizedGuestPoint(for: event.locationInWindow) {
             lastGuestPoints[.left] = point
@@ -619,6 +787,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !consumePendingKeyRecovery() else { return }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let previous = lastGuestPoints[.left],
            let current = normalizedGuestPoint(for: event.locationInWindow) {
@@ -639,8 +808,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func mouseUp(with event: NSEvent) {
+        let recoveryConsumed = consumePendingKeyRecovery()
         let normalized = normalizedGuestPoint(for: event.locationInWindow)
-        if let planned = stepPlanner(.pointerUp(button: .left, at: normalized)) {
+        if !recoveryConsumed, let planned = stepPlanner(.pointerUp(button: .left, at: normalized)) {
             let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -655,6 +825,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     override func rightMouseDown(with event: NSEvent) {
         if keyboardCapture { window?.makeFirstResponder(self) }
+        guard !consumePendingKeyRecovery() else { return }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let point = normalizedGuestPoint(for: event.locationInWindow) {
             lastGuestPoints[.right] = point
@@ -673,6 +844,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func rightMouseDragged(with event: NSEvent) {
+        guard !consumePendingKeyRecovery() else { return }
         guard let point = guestPoint(for: event.locationInWindow) else { return }
         if let previous = lastGuestPoints[.right],
            let current = normalizedGuestPoint(for: event.locationInWindow) {
@@ -693,8 +865,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func rightMouseUp(with event: NSEvent) {
+        let recoveryConsumed = consumePendingKeyRecovery()
         let normalized = normalizedGuestPoint(for: event.locationInWindow)
-        if let planned = stepPlanner(.pointerUp(button: .right, at: normalized)) {
+        if !recoveryConsumed, let planned = stepPlanner(.pointerUp(button: .right, at: normalized)) {
             let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -708,6 +881,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard !consumePendingKeyRecovery() else { return }
         guard activeTouches.isEmpty, let point = guestPoint(for: event.locationInWindow) else { return }
         let deviceScale = event.hasPreciseScrollingDeltas ? 2.0 : 120.0
         let delta = scrollDeltaAccumulator.consume(
@@ -736,6 +910,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func magnify(with event: NSEvent) {
+        guard !consumePendingKeyRecovery() else { return }
         let guestCenter = guestPoint(for: event.locationInWindow)
         let center = guestCenter ?? (
             x: max(0, Int(bridge.frameSize.width.rounded(.down)) / 2),
@@ -956,18 +1131,31 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
+        guard !consumePendingKeyRecovery() else { return }
         let eventKey = profileKey(for: event)
         if let profile = controlProfile,
            profileAcceptsKey(profile, key: eventKey),
            let planned = stepPlanner(.keyDown(eventKey)) {
-            if !event.isARepeat {
-                profileKeyDowns[event.keyCode] = eventKey
-            }
-            execute(
+            let accepted = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            if accepted {
+                if !event.isARepeat {
+                    profileKeyDowns[event.keyCode] = eventKey
+                }
+            } else {
+                reportKeyDeliveryFailureIfNeeded()
+                if !event.isARepeat {
+                    // A failed guest-key enqueue must not leave the planner
+                    // claiming an active binding. The physical command
+                    // remains in keyDeliveryLedger for bounded terminal
+                    // recovery.
+                    planner = planned.previousPlanner
+                    schedulePlannerDeadline(planned.previousDeadline)
+                }
+            }
             return
         }
         if mappingEnabled, let mapping = mapping(for: event) {
@@ -992,8 +1180,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         if event.keyCode == 53 {
             if hasMarkedText() { marked = NSAttributedString(string: ""); textKeys.insert(event.keyCode); return }
-            bridge.systemKey("GoBack")
-            textKeys.insert(event.keyCode)
+            let command = AndroidKeyDeliveryLedger.Command.system(name: "GoBack")
+            if keyDeliveryLedger.systemKey(command, send: deliverKey) {
+                textKeys.insert(event.keyCode)
+            } else {
+                reportKeyDeliveryFailureIfNeeded()
+            }
             return
         }
         let printable = event.characters?.unicodeScalars.contains { $0.value >= 0x20 && $0.value < 0xf700 && $0.value != 0x7f } ?? false
@@ -1002,8 +1194,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             interpretKeyEvents([event])
             return
         }
-        bridge.key(code: Int(event.keyCode), type: .keydown, codeType: .mac)
-        rawKeys.insert(event.keyCode)
+        let command = AndroidKeyDeliveryLedger.Command.physical(
+            code: Int(event.keyCode),
+            codeType: KeyCodeType.mac.rawValue
+        )
+        if keyDeliveryLedger.keyDown(command, send: deliverKey) {
+            rawKeys.insert(event.keyCode)
+        } else {
+            reportKeyDeliveryFailureIfNeeded()
+        }
     }
 
     override func keyUp(with event: NSEvent) {
@@ -1011,20 +1210,27 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             super.keyUp(with: event)
             return
         }
-        let heldProfileKey = profileKeyDowns.removeValue(forKey: event.keyCode)
+        guard !consumePendingKeyRecovery() else { return }
+        let heldProfileKey = profileKeyDowns[event.keyCode]
         if heldProfileKey == nil,
            textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
         let eventKey = heldProfileKey ?? profileKey(for: event)
         if let profile = controlProfile,
            profileAcceptsKey(profile, key: eventKey),
            let planned = stepPlanner(.keyUp(eventKey)) {
-            execute(
+            let accepted = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            if accepted {
+                profileKeyDowns.removeValue(forKey: event.keyCode)
+            } else {
+                reportKeyDeliveryFailureIfNeeded()
+            }
             return
         }
+        profileKeyDowns.removeValue(forKey: event.keyCode)
         if let mapped = mappedKeys.removeValue(forKey: event.keyCode) {
             let delivered = sendTouch(
                 TouchPoint(
@@ -1041,11 +1247,22 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             }
             return
         }
-        if rawKeys.remove(event.keyCode) != nil {
-            bridge.key(code: Int(event.keyCode), type: .keyup, codeType: .mac)
+        let command = AndroidKeyDeliveryLedger.Command.physical(
+            code: Int(event.keyCode),
+            codeType: KeyCodeType.mac.rawValue
+        )
+        if rawKeys.contains(event.keyCode) {
+            if keyDeliveryLedger.keyUp(command, send: deliverKey) {
+                rawKeys.remove(event.keyCode)
+            } else {
+                reportKeyDeliveryFailureIfNeeded()
+            }
             return
         }
-        bridge.key(code: Int(event.keyCode), type: .keyup, codeType: .mac)
+        // Preserve the compatibility release for a key-down that happened
+        // before this view began tracking it, without manufacturing ledger
+        // ownership for an unknown key-up.
+        _ = bridge.key(code: Int(event.keyCode), type: .keyup, codeType: .mac)
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -1055,8 +1272,22 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         guard [56, 60, 59, 62, 58, 61].contains(event.keyCode) else { return }
         let down = !modifierKeys.contains(event.keyCode)
-        if down { modifierKeys.insert(event.keyCode) } else { modifierKeys.remove(event.keyCode) }
-        bridge.key(code: Int(event.keyCode), type: down ? .keydown : .keyup, codeType: .mac)
+        guard !consumePendingKeyRecovery() else { return }
+        let command = AndroidKeyDeliveryLedger.Command.physical(
+            code: Int(event.keyCode),
+            codeType: KeyCodeType.mac.rawValue
+        )
+        if down {
+            if keyDeliveryLedger.keyDown(command, send: deliverKey) {
+                modifierKeys.insert(event.keyCode)
+            } else {
+                reportKeyDeliveryFailureIfNeeded()
+            }
+        } else if keyDeliveryLedger.keyUp(command, send: deliverKey) {
+            modifierKeys.remove(event.keyCode)
+        } else {
+            reportKeyDeliveryFailureIfNeeded()
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1080,21 +1311,19 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     @objc func copy(_ sender: Any?) {
         guard keyboardCapture else { nextResponder?.tryToPerform(#selector(copy(_:)), with: sender); return }
         guard clipboardEnabled else { NSSound.beep(); return }
-        bridge.key(code: 59, type: .keydown)
-        bridge.key(code: 8, type: .keypress)
-        bridge.key(code: 59, type: .keyup)
+        guard !consumePendingKeyRecovery(), sendGuestChord(modifier: 59, key: 8) else { return }
         bridge.requestClipboard()
     }
 
     @objc func cut(_ sender: Any?) {
         guard keyboardCapture else { nextResponder?.tryToPerform(#selector(cut(_:)), with: sender); return }
         guard clipboardEnabled else { NSSound.beep(); return }
-        bridge.key(code: 59, type: .keydown); bridge.key(code: 7, type: .keypress); bridge.key(code: 59, type: .keyup)
+        guard !consumePendingKeyRecovery(), sendGuestChord(modifier: 59, key: 7) else { return }
         bridge.requestClipboard()
     }
     @objc override func selectAll(_ sender: Any?) {
         guard keyboardCapture else { super.selectAll(sender); return }
-        bridge.key(code: 59, type: .keydown); bridge.key(code: 0, type: .keypress); bridge.key(code: 59, type: .keyup)
+        guard !consumePendingKeyRecovery(), sendGuestChord(modifier: 59, key: 0) else { return }
     }
 
     func insertText(_ string: Any, replacementRange: NSRange) {
@@ -1140,7 +1369,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         case "moveDown:": code = 125
         default: code = nil
         }
-        if let code { bridge.key(code: code) }
+        if let code {
+            guard !consumePendingKeyRecovery() else { return }
+            if !sendGuestKey(String(code), type: .keypress) {
+                reportKeyDeliveryFailureIfNeeded()
+            }
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -1234,6 +1468,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private func advancePlanner() {
+        guard !keyDeliveryLedger.blocked else { return }
         guard var planner else { return }
         let previousPlanner = planner
         let previousDeadline = plannerDeadline
@@ -1397,7 +1632,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     } else {
                         schedulePlannerDeadline(nil)
                     }
-                    reportTouchDeliveryFailure()
+                    reportKeyDeliveryFailureIfNeeded()
                     return false
                 }
             case .direct(.keyUp(let key)):
@@ -1408,18 +1643,19 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     } else {
                         schedulePlannerDeadline(nil)
                     }
-                    reportTouchDeliveryFailure()
+                    reportKeyDeliveryFailureIfNeeded()
                     return false
                 }
             case .direct(.systemKey(let key)):
-                guard bridge.systemKey(key.rawValue) else {
+                let command = AndroidKeyDeliveryLedger.Command.system(name: key.rawValue)
+                guard keyDeliveryLedger.systemKey(command, send: deliverKey) else {
                     if let restoringPlanner {
                         self.planner = restoringPlanner
                         schedulePlannerDeadline(restoringDeadline)
                     } else {
                         schedulePlannerDeadline(nil)
                     }
-                    reportTouchDeliveryFailure()
+                    reportKeyDeliveryFailureIfNeeded()
                     return false
                 }
             case .direct(.scroll(let point, let deltaX, let deltaY)):
@@ -1499,10 +1735,32 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private func sendGuestKey(_ key: String, type: KeyEventType) -> Bool {
         let normalized = MeoControlKeyCodec.normalized(key)
         if let code = Int(normalized), (0...255).contains(code) {
-            return bridge.key(code: code, type: type, codeType: .evdev)
+            let command = AndroidKeyDeliveryLedger.Command.physical(
+                code: code,
+                codeType: KeyCodeType.evdev.rawValue
+            )
+            switch type {
+            case .keydown:
+                return keyDeliveryLedger.keyDown(command, send: deliverKey)
+            case .keyup:
+                return keyDeliveryLedger.keyUp(command, send: deliverKey)
+            case .keypress:
+                return bridge.key(code: code, type: type, codeType: .evdev)
+            }
         }
         if let code = Self.guestKeyCodes[normalized] {
-            return bridge.key(code: code, type: type, codeType: .mac)
+            let command = AndroidKeyDeliveryLedger.Command.physical(
+                code: code,
+                codeType: KeyCodeType.mac.rawValue
+            )
+            switch type {
+            case .keydown:
+                return keyDeliveryLedger.keyDown(command, send: deliverKey)
+            case .keyup:
+                return keyDeliveryLedger.keyUp(command, send: deliverKey)
+            case .keypress:
+                return bridge.key(code: code, type: type, codeType: .mac)
+            }
         }
         if type == .keydown, normalized.count == 1 {
             // RuntimeBridge's text path predates the Bool-returning key API;
@@ -1514,6 +1772,59 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         // text path is stateless. Preserve that established no-op while
         // rejecting malformed/unsupported command values.
         return type == .keyup && normalized.count == 1
+    }
+
+    @discardableResult
+    private func sendGuestChord(modifier: Int, key: Int) -> Bool {
+        guard sendGuestKey(String(modifier), type: .keydown) else {
+            reportKeyDeliveryFailureIfNeeded()
+            return false
+        }
+        let keyAccepted = sendGuestKey(String(key), type: .keypress)
+        let modifierReleased = sendGuestKey(String(modifier), type: .keyup)
+        guard keyAccepted, modifierReleased else {
+            reportKeyDeliveryFailureIfNeeded()
+            return false
+        }
+        return true
+    }
+
+    private func deliverKey(
+        _ command: AndroidKeyDeliveryLedger.Command,
+        _ phase: AndroidKeyDeliveryLedger.Phase
+    ) -> Bool {
+        switch command {
+        case .physical(let code, let codeType):
+            guard let codeType = KeyCodeType(rawValue: codeType) else { return false }
+            let eventType: KeyEventType = phase == .up ? .keyup : .keydown
+            return bridge.key(code: code, type: eventType, codeType: codeType)
+        case .system(let name):
+            return bridge.systemKey(name)
+        }
+    }
+
+    /// A recovery attempt is itself a terminal event. Returning true tells
+    /// every AppKit input path to consume that event; if recovery succeeds,
+    /// the following key-down is the first fresh admission after the pipe
+    /// uncertainty. An exhausted ledger remains blocked until session reset.
+    private func consumePendingKeyRecovery() -> Bool {
+        guard let result = keyDeliveryLedger.consumeRecovery(send: deliverKey) else { return false }
+        switch result {
+        case .idle:
+            return false
+        case .recovered:
+            didReportKeyDeliveryFailure = false
+        case .pending, .exhausted:
+            reportKeyDeliveryFailureIfNeeded()
+        }
+        return true
+    }
+
+    private func reportKeyDeliveryFailureIfNeeded() {
+        guard !didReportKeyDeliveryFailure else { return }
+        didReportKeyDeliveryFailure = true
+        NSLog("MeoMeoPlayer input is fail-closed after an uncertain key enqueue; bounded key recovery is still pending or exhausted")
+        NSSound.beep()
     }
 
     private static let guestKeyCodes: [String: Int] = [
@@ -1785,9 +2096,21 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 contactCoordinator?.updatePlannerActiveContacts([])
             }
         }
-        for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
-        for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }
-        modifierKeys.removeAll(); rawKeys.removeAll(); textKeys.removeAll(); profileKeyDowns.removeAll(); marked = NSAttributedString(string: "")
+        let keyRecovery = keyDeliveryLedger.cancel(send: deliverKey)
+        switch keyRecovery {
+        case .pending, .exhausted:
+            reportKeyDeliveryFailureIfNeeded()
+        case .idle, .recovered:
+            // Physical ownership is clear only after the bridge accepted all
+            // terminal releases. Do not clear the AppKit ledgers on a failed
+            // attempt; the unresolved commands remain retryable in the
+            // bounded key ledger.
+            modifierKeys.removeAll()
+            rawKeys.removeAll()
+            profileKeyDowns.removeAll()
+            didReportKeyDeliveryFailure = false
+        }
+        textKeys.removeAll(); marked = NSAttributedString(string: "")
         pinchOwner = nil
         _ = pinchRadiusAccumulator.finish()
         let active = activeTouches.values.sorted { $0.identifier < $1.identifier }

@@ -448,4 +448,81 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertTrue(delivery.finishTerminal(sendFrame: { _ in true }))
         XCTAssertFalse(delivery.hasPendingRecovery)
     }
+
+    func testFailedKeyDownRetainsUncertainCommandAndRequiresFreshDownAfterRecovery() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let command = AndroidKeyDeliveryLedger.Command.physical(code: 12, codeType: KeyCodeType.mac.rawValue)
+        var delivered: [(AndroidKeyDeliveryLedger.Command, AndroidKeyDeliveryLedger.Phase)] = []
+
+        XCTAssertFalse(ledger.keyDown(command) { command, phase in
+            delivered.append((command, phase))
+            return false
+        })
+        XCTAssertTrue(ledger.blocked)
+        XCTAssertEqual(ledger.uncertain, [command])
+
+        // The event that performs terminal recovery is consumed by the view;
+        // a later key-down is the first fresh admission.
+        XCTAssertEqual(
+            ledger.consumeRecovery { command, phase in
+                delivered.append((command, phase))
+                return true
+            },
+            .recovered
+        )
+        XCTAssertTrue(ledger.keyDown(command) { command, phase in
+            delivered.append((command, phase))
+            return true
+        })
+        XCTAssertEqual(delivered.count, 3)
+        XCTAssertEqual(ledger.held, [command])
+    }
+
+    func testFailedKeyUpRetainsOwnershipAndExhaustsAtThreeRetries() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let command = AndroidKeyDeliveryLedger.Command.physical(code: 12, codeType: KeyCodeType.mac.rawValue)
+        XCTAssertTrue(ledger.keyDown(command) { _, _ in true })
+        XCTAssertFalse(ledger.keyUp(command) { _, _ in false })
+        XCTAssertEqual(ledger.held, [command], "a rejected release must keep the key logically held")
+        XCTAssertEqual(ledger.uncertain, [command])
+
+        XCTAssertEqual(ledger.retry { _, _ in false }, .pending(attempt: 1, unresolved: 1))
+        XCTAssertEqual(ledger.retry { _, _ in false }, .pending(attempt: 2, unresolved: 1))
+        XCTAssertEqual(ledger.retry { _, _ in false }, .exhausted(unresolved: 1))
+        XCTAssertEqual(ledger.retry { _, _ in true }, .exhausted(unresolved: 1))
+        XCTAssertTrue(ledger.blocked, "an exhausted release remains fail-closed until session reset")
+        XCTAssertFalse(ledger.keyDown(.physical(code: 13, codeType: KeyCodeType.mac.rawValue)) { _, _ in true })
+
+        ledger.reset()
+        XCTAssertTrue(ledger.keyDown(command) { _, _ in true })
+    }
+
+    func testModifierAndSystemEscapeFailuresShareBoundedRecoveryLedger() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let modifier = AndroidKeyDeliveryLedger.Command.physical(code: 59, codeType: KeyCodeType.mac.rawValue)
+        let escape = AndroidKeyDeliveryLedger.Command.system(name: "GoBack")
+
+        XCTAssertTrue(ledger.keyDown(modifier) { _, _ in true })
+        XCTAssertFalse(ledger.keyUp(modifier) { _, _ in false })
+        XCTAssertEqual(ledger.retry { _, _ in true }, .recovered)
+        XCTAssertTrue(ledger.held.isEmpty)
+
+        XCTAssertFalse(ledger.systemKey(escape) { _, _ in false })
+        XCTAssertTrue(ledger.blocked)
+        XCTAssertEqual(ledger.retry { _, _ in true }, .recovered)
+        XCTAssertFalse(ledger.hasPendingRecovery)
+    }
+
+    func testCancellationRetainsUncertainKeyUntilTerminalRetrySucceeds() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let command = AndroidKeyDeliveryLedger.Command.physical(code: 48, codeType: KeyCodeType.mac.rawValue)
+        XCTAssertTrue(ledger.keyDown(command) { _, _ in true })
+
+        XCTAssertEqual(ledger.cancel { _, _ in false }, .pending(attempt: 1, unresolved: 1))
+        XCTAssertTrue(ledger.blocked)
+        XCTAssertEqual(ledger.uncertain, [command])
+        XCTAssertEqual(ledger.cancel { _, _ in true }, .recovered)
+        XCTAssertTrue(ledger.held.isEmpty)
+        XCTAssertTrue(ledger.uncertain.isEmpty)
+    }
 }
