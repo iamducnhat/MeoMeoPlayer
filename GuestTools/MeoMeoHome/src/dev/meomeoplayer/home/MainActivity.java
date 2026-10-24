@@ -183,6 +183,12 @@ public final class MainActivity extends Activity {
     // the Home focus contract while the drawer owns the interaction surface.
     private View homeFocusBeforeDrawer;
     private boolean drawerAccessibilityModalActive;
+    // Keep the Home grid measured while the app drawer owns the interaction
+    // surface, but remove its descendants from the rendered/accessibility
+    // tree. INVISIBLE preserves the compact ScrollView's measured geometry
+    // and scroll position; GONE would change that layout contract.
+    private int homeGridVisibilityBeforeDrawer = View.VISIBLE;
+    private boolean homeGridVisibilityCaptured;
     private FocusBoundaryState homeGridFocusBoundary;
     private FocusBoundaryState compactHomeFocusBoundary;
     private AlertDialog homeSettingsDialog;
@@ -1884,6 +1890,9 @@ public final class MainActivity extends Activity {
                 withAlpha(accentColor, 110), dp(25)));
         pill.setElevation(dp(4));
         pill.setFocusable(true);
+        // The close path restores Search focus after the IME has dismissed;
+        // touch-mode focus is required for that request to succeed reliably.
+        pill.setFocusableInTouchMode(true);
         pill.setClickable(true);
         pill.setContentDescription("Search apps");
 
@@ -2324,6 +2333,17 @@ public final class MainActivity extends Activity {
             }
             drawerAccessibilityModalActive = true;
 
+            if (appsGrid != null) {
+                homeGridVisibilityBeforeDrawer = appsGrid.getVisibility();
+                homeGridVisibilityCaptured = true;
+                // Blocking focus/accessibility on the parent is not enough
+                // for every Android 16 hierarchy provider: recycled tile
+                // children can still be reported behind a sibling overlay.
+                // Removing the grid from visibility makes the modal boundary
+                // real while retaining its measured size and scroll state.
+                appsGrid.setVisibility(View.INVISIBLE);
+            }
+
             View focused = getCurrentFocus();
             if (focused != null && focused != homeRoot
                     && !isDescendantOf(focused, searchOverlay)) {
@@ -2376,6 +2396,10 @@ public final class MainActivity extends Activity {
         favoriteDockFocusBoundary = null;
 
         drawerAccessibilityModalActive = false;
+        if (homeGridVisibilityCaptured && appsGrid != null) {
+            appsGrid.setVisibility(homeGridVisibilityBeforeDrawer);
+        }
+        homeGridVisibilityCaptured = false;
         applyFavoriteDockVisibility();
         View focusCandidate = homeFocusBeforeDrawer;
         homeFocusBeforeDrawer = null;
@@ -2432,10 +2456,13 @@ public final class MainActivity extends Activity {
     }
 
     private void restoreHomeFocus(View candidate) {
-        if (canRestoreHomeFocus(candidate) && candidate.requestFocus()) {
+        // Search is the stable Home entry point after dismissing the drawer;
+        // a recycled tile that happened to be focused before opening must not
+        // steal focus back from it.
+        if (canRestoreHomeFocus(searchPill) && searchPill.requestFocus()) {
             return;
         }
-        if (canRestoreHomeFocus(searchPill) && searchPill.requestFocus()) {
+        if (canRestoreHomeFocus(candidate) && candidate.requestFocus()) {
             return;
         }
         if (canRestoreHomeFocus(appsGrid)) {

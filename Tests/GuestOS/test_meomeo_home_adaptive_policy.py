@@ -168,8 +168,16 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.18"', self.manifest)
-        self.assertIn('android:versionCode="2026102405"', self.manifest)
+        self.assertIn('android:versionName="0.9.19"', self.manifest)
+        self.assertIn('android:versionCode="2026102406"', self.manifest)
+
+    def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
+        self.assertIn("homeGridVisibilityBeforeDrawer", self.source)
+        self.assertIn("homeGridVisibilityCaptured", self.source)
+        self.assertIn("appsGrid.setVisibility(View.INVISIBLE)", self.source)
+        self.assertIn("appsGrid.setVisibility(homeGridVisibilityBeforeDrawer)", self.source)
+        self.assertIn("pill.setFocusableInTouchMode(true)", self.source)
+        self.assertIn("Search is the stable Home entry point", self.source)
 
     def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
         self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)

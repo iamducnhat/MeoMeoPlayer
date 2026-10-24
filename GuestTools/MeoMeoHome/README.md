@@ -47,8 +47,12 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.18, version code
-2026102405. Long-pressing an installed app tile opens the platform PopupMenu
+The current development package is MeoMeoHome 0.9.19, version code
+2026102406. While the app drawer is open, the Home grid is made invisible
+while retaining its measured bounds and outer scroll position; this keeps
+recycled Home tile descendants out of the native accessibility hierarchy.
+Dismissal restores the grid and gives the Search pill first refusal for focus.
+Long-pressing an installed app tile opens the platform PopupMenu
 with `Open` and `App info`; the Settings tile keeps its Home settings shortcut.
 At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
