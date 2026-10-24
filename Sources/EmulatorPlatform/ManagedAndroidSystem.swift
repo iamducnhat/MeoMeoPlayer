@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import EmulatorCore
 import Foundation
 
@@ -48,6 +49,51 @@ public enum ManagedAndroidSystem {
     /// package manager, or any other artifact from the distribution.
     public static func load(from root: URL) throws -> VerifiedManagedAndroidSystem {
         try ManagedAndroidSystemLoader.load(from: root)
+    }
+
+    /// Return the external promotion receipt belonging to an installed
+    /// package, when one exists.
+    ///
+    /// The receipt is deliberately discovered beside the package rather than
+    /// from package contents.  A missing receipt preserves the legacy,
+    /// unpromoted loading behavior.  Any present path must be a regular file:
+    /// symlinks (including dangling symlinks), directories, and special files
+    /// are rejected before a caller can pass the path to the receipt loader.
+    public static func promotionReceiptIfPresent(for packageURL: URL) throws -> URL? {
+        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: packageURL)
+        var info = stat()
+        guard lstat(receipt.path, &info) == 0 else {
+            let errorCode = errno
+            guard errorCode == ENOENT else {
+                throw ManagedAndroidSystemError.unreadable(
+                    path: receipt.path,
+                    message: "could not inspect the promotion receipt (errno \(errorCode))"
+                )
+            }
+            return nil
+        }
+
+        guard (info.st_mode & S_IFMT) == S_IFREG else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: receipt.path,
+                reason: "the installed promotion receipt must be a regular file"
+            )
+        }
+        return receipt
+    }
+
+    /// Load an installed package and its sibling acceptance receipt using the
+    /// same boundary for Settings refresh, startup, and host-only migration.
+    ///
+    /// This is intentionally separate from `load(from:)`: staged packages and
+    /// guest-upgrade candidates must keep their explicit receipt contracts.
+    /// Native transport is exposed only when the explicit receipt path is
+    /// fully revalidated by the normal managed-system loader.
+    public static func loadInstalled(from root: URL) throws -> VerifiedManagedAndroidSystem {
+        if let receipt = try promotionReceiptIfPresent(for: root) {
+            return try load(from: root, acceptedPromotionReceipt: receipt)
+        }
+        return try load(from: root)
     }
 
     /// Load a managed package with an explicit external promotion receipt.

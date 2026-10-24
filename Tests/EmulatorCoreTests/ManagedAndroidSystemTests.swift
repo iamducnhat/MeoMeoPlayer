@@ -34,6 +34,90 @@ final class ManagedAndroidSystemTests: XCTestCase {
         )
     }
 
+    func testLoadInstalledWithoutPromotionReceiptPreservesLegacyCapability() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        XCTAssertNil(try ManagedAndroidSystem.promotionReceiptIfPresent(for: fixture.root))
+        let verified = try ManagedAndroidSystem.loadInstalled(from: fixture.root)
+
+        XCTAssertFalse(
+            verified.nativeIOSurfaceTransportVerified,
+            "An installed package without a sibling receipt must retain the legacy transport capability."
+        )
+    }
+
+    func testLoadInstalledRejectsDanglingPromotionReceiptBeforeLoadingPackage() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: fixture.root)
+        let missingTarget = fixture.parent.appendingPathComponent("missing-receipt.json")
+        try FileManager.default.createSymbolicLink(at: receipt, withDestinationURL: missingTarget)
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.loadInstalled(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(let path, let reason) = error else {
+                return XCTFail("Expected a dangling receipt rejection, got \(error)")
+            }
+            XCTAssertEqual(path, receipt.path)
+            XCTAssertTrue(reason.contains("regular file"))
+        }
+    }
+
+    func testLoadInstalledRejectsSpecialPromotionReceiptBeforeLoadingPackage() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: fixture.root)
+        try FileManager.default.createDirectory(at: receipt, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.loadInstalled(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(let path, let reason) = error else {
+                return XCTFail("Expected a non-regular receipt rejection, got \(error)")
+            }
+            XCTAssertEqual(path, receipt.path)
+            XCTAssertTrue(reason.contains("regular file"))
+        }
+    }
+
+    func testLoadInstalledRejectsTamperedPromotionReceiptInsteadOfFallingBack() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: fixture.root)
+        try Data(#"{"schema":"meomeoplayer.managed-host-current-promotion.v2","eligible":true}"#.utf8)
+            .write(to: receipt, options: [.atomic])
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.loadInstalled(from: fixture.root)) { error in
+            guard case ManagedHostPromotion.Error.runtimeProof = error else {
+                return XCTFail("Expected the present but invalid receipt to fail closed, got \(error)")
+            }
+        }
+    }
+
+    func testLoadInstalledUsesAcceptedReceiptForAvailableCurrentPackage() throws {
+        let package = URL(
+            fileURLWithPath: "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/host036-normal-v2-20261024/Systems/MeoMeoAndroid.meomeosystem",
+            isDirectory: true
+        )
+        try XCTSkipUnless(
+            FileManager.default.fileExists(atPath: package.path),
+            "The disposable host QA package is not available on this machine."
+        )
+        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: package)
+        try XCTSkipUnless(
+            FileManager.default.fileExists(atPath: receipt.path),
+            "The disposable host QA promotion receipt is not available on this machine."
+        )
+
+        let verified = try ManagedAndroidSystem.loadInstalled(from: package)
+
+        XCTAssertTrue(
+            verified.nativeIOSurfaceTransportVerified,
+            "The installed loader must preserve native transport only after revalidating the sibling acceptance receipt."
+        )
+    }
+
     func testLoadsAcceptedIOSurfaceTransportFromSyntheticFixture() throws {
         let fixture = try ManagedSystemFixture()
         defer { fixture.remove() }

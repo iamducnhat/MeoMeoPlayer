@@ -3609,7 +3609,7 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("The previous managed Android package was not preserved, so this userdata cannot be migrated safely. Reset the device or restore its previous package backup.")
         }
         let verification = try await Task.detached(priority: .utility) {
-            let candidate = try ManagedAndroidSystem.load(from: canonicalCandidateRoot)
+            let candidate = try ManagedAndroidSystem.loadInstalled(from: canonicalCandidateRoot)
             let candidateIdentity = candidate.runtimeDistributionIdentity
             guard candidateIdentity == requested else {
                 throw OrbitError.message("The requested managed Android package changed while it was being verified.")
@@ -3617,7 +3617,7 @@ public final class AndroidRuntime: ObservableObject {
 
             var matches: [(URL, VerifiedManagedAndroidSystem, AndroidHostUpdateCompatibility.Review)] = []
             for root in previousRoots {
-                guard let base = try? ManagedAndroidSystem.load(from: root) else { continue }
+                guard let base = try? ManagedAndroidSystem.loadInstalled(from: root) else { continue }
                 let baseIdentity = base.runtimeDistributionIdentity
                 guard AndroidRuntime.distributionPayloadMatches(baseIdentity, previousIdentity) else { continue }
                 let relocatedExisting = AndroidRuntimeDistributionIdentity(

@@ -1642,38 +1642,6 @@ final class AppModel: ObservableObject {
         store.baseURL.appendingPathComponent("Systems/MeoMeoAndroid.meomeosystem", isDirectory: true)
     }
 
-    /// The managed package's promotion receipt is an external sibling owned
-    /// by the installer.  Keep the discovery rule in one place so refresh,
-    /// install, and the pre-boot revalidation all bind to the same exact
-    /// package.  An absent sibling preserves the existing unpromoted
-    /// development behavior; a present sibling is always verified and any
-    /// malformed or stale receipt fails the caller's operation closed.
-    nonisolated private static func managedSystemPromotionReceipt(for packageURL: URL) throws -> URL? {
-        let receipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: packageURL)
-        do {
-            _ = try FileManager.default.attributesOfItem(atPath: receipt.path)
-        } catch {
-            let nsError = error as NSError
-            guard nsError.domain == NSCocoaErrorDomain,
-                  (nsError.code == NSFileNoSuchFileError ||
-                   nsError.code == NSFileReadNoSuchFileError) else {
-                throw error
-            }
-            return nil
-        }
-        return receipt
-    }
-
-    nonisolated private static func loadManagedSystem(from packageURL: URL) throws -> VerifiedManagedAndroidSystem {
-        if let receipt = try managedSystemPromotionReceipt(for: packageURL) {
-            return try ManagedAndroidSystem.load(
-                from: packageURL,
-                acceptedPromotionReceipt: receipt
-            )
-        }
-        return try ManagedAndroidSystem.load(from: packageURL)
-    }
-
     func refreshManagedSystem() {
         guard !managedSystemBusy else { return }
         managedSystemBusy = true
@@ -1683,7 +1651,7 @@ final class AppModel: ObservableObject {
         Task { [weak self] in
             do {
                 let system = try await Task.detached(priority: .utility) {
-                    try Self.loadManagedSystem(from: root)
+                    try ManagedAndroidSystem.loadInstalled(from: root)
                 }.value
                 guard let self else { return }
                 self.verifiedManagedSystem = system
@@ -1752,7 +1720,7 @@ final class AppModel: ObservableObject {
 
         let sourceReceipt: URL?
         do {
-            sourceReceipt = try Self.managedSystemPromotionReceipt(for: source)
+            sourceReceipt = try ManagedAndroidSystem.promotionReceiptIfPresent(for: source)
         } catch {
             self.error = error.localizedDescription
             self.managedSystemStatus = "MeoMeo Android installation failed"
@@ -1948,7 +1916,7 @@ final class AppModel: ObservableObject {
                 // Revalidate the managed package off the UI thread before every
                 // new boot; cached Settings status never authorizes changed files.
                 let checkedSystem = try await Task.detached(priority: .utility) {
-                    try Self.loadManagedSystem(from: system.root)
+                    try ManagedAndroidSystem.loadInstalled(from: system.root)
                 }.value
                 guard checkedSystem.manifestSHA256 == system.manifestSHA256 else {
                     throw OrbitError.message("MeoMeo Android changed. Refresh it in Runtime settings, then start again.")
