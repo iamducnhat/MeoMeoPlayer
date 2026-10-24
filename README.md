@@ -4,7 +4,15 @@ Requested work is tracked in the [work queue](Documentation/WorkQueue.md).
 
 Source được lưu tại repository **private**
 [`iamducnhat/MeoMeoPlayer`](https://github.com/iamducnhat/MeoMeoPlayer), nhánh
-`codex/android16-expressive`. App yêu cầu macOS 27 trở lên trên Apple Silicon.
+được xác định bởi checkout hiện tại; dùng `git branch --show-current` khi cần
+kiểm tra tên nhánh. App yêu cầu macOS 27 trở lên trên Apple Silicon.
+
+Các đường dẫn tuyệt đối xuất hiện trong những mốc lịch sử bên dưới là evidence
+riêng của máy build và không phải đường dẫn portable để sao chép. Các bản ghi
+trong `Documentation/PrivateRecovery/` cũng là tài liệu recovery private; chúng
+có thể được giữ trong repository private nhưng phải được loại hoặc sanitize
+trước bất kỳ public staging nào. Hướng dẫn build portable nằm trong
+[`Documentation/Build.md`](Documentation/Build.md).
 
 **Trạng thái ngày 21/10/2026:** Android 16 vẫn đang được hoàn thiện theo một
 ngôn ngữ khách thống nhất, lấy Pixel Android 16 làm nền tảng và kết hợp nghiên

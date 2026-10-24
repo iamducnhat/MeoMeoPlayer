@@ -42,16 +42,18 @@ device setup route and are not required for the managed product.
 
 ## Build the development app
 
-From any working directory, run the script by its repository path:
-
-```sh
-/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/Scripts/build-app.sh
-```
-
-The usual repository-relative form is:
+From the repository root, run the repository-relative script:
 
 ```sh
 Scripts/build-app.sh
+```
+
+When running from another working directory, substitute the path to your own
+checkout. Do not copy a machine-specific checkout path from this document:
+
+```sh
+MEOMEOPLAYER_REPO=/path/to/MeoMeoPlayer
+"$MEOMEOPLAYER_REPO/Scripts/build-app.sh"
 ```
 
 Use `--debug` for an unoptimised development build. Use `--clean` when a
@@ -126,6 +128,14 @@ The output is:
 
 The executable remains at the SwiftPM `.build` bin path as well. The app
 bundle is a local development artifact; it is not a distribution package.
+
+Build and QA receipts under the private checkout, including records in
+`Documentation/PrivateRecovery/`, are operational evidence rather than build
+inputs. They can contain local package membership, image, SDK, and machine
+paths, so they are intentionally retained only for the private engineering
+record. They are not a portable public-release artifact; a future public
+staging review must exclude or sanitize them without treating their historical
+runtime claims as a reproducibility guarantee.
 
 ## Managed Android runtime boundary
 

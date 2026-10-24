@@ -25,6 +25,14 @@ staging review; the scanner does not silently classify them as safe. The
 absolute-path warnings are private operational evidence and must be removed or
 rewritten before any public release.
 
+The tracked `Documentation/PrivateRecovery/` records and dated QA evidence are
+intentionally private operational material. They preserve exact local package
+membership and engineering acceptance history and may contain machine paths,
+image or SDK locations, and other recovery context. The private repository may
+retain those records, but a future public staging allowlist must exclude or
+sanitize them. They are not portable build inputs and do not establish public
+reproducibility.
+
 The tracked source contains the notices listed below, but still has no root
 license: the Phosphor license files, Arcticons `LICENSE` and `ATTRIBUTION.md`,
 and explicit Apache-2.0 SPDX headers in selected guest and probe sources. The
@@ -76,6 +84,13 @@ copyright and have no implied permission to redistribute. Do not treat the
 private repository as a blanket license, and do not add MIT, Apache-2.0, GPL,
 or another license to unlicensed MeoMeoPlayer files by assumption.
 
+Public release is therefore blocked until the owner explicitly chooses a
+license for the original MeoMeoPlayer files, makes an explicit redistribution
+decision for user-authored and other owner-controlled assets, and obtains the
+exact upstream notices required by the source revisions used in a distributable
+build. This document records those gates without choosing a license or
+changing the private repository's visibility.
+
 If the project later becomes public, the owner must choose a license for the
 currently unlicensed original files, add its complete text at the repository
 root, and review source headers, generated bindings, patches, artwork,
@@ -98,6 +113,7 @@ GitHub repository, subject to the notices and review gates below:
 | `Scripts/` | Include reproducible source scripts | Review scripts that accept operator paths, SSH identities, or external Google bundles; never commit those inputs. |
 | `Tests/` | Include tests and small fixtures | Keep intentional secret-like test strings clearly synthetic; the scanner does not print their values. |
 | `Documentation/` | Include design, build, and research notes | Remove machine-specific evidence paths from any public release; treat private operational docs as private. |
+| `Documentation/PrivateRecovery/` and dated machine evidence | Private only | Preserve in the private engineering record; exclude or sanitize it in any future public staging set. |
 | `architecture/` | Include contracts and generators | Rebuild generated reports locally when needed. |
 | `Packaging/` | Include manifests, entitlements, icon sources, and notices | Keep user-authored icon sources under the owner's control; do not include signed guest payloads or private keys. |
 | `.github/workflows/` | Include only reviewed workflows | The AOSP workflow requires a private self-hosted runner and external Google inputs. |
@@ -153,6 +169,11 @@ need a human decision; those reviews are not silently treated as safe. A
 clean result does not prove that every upstream asset is redistributable; it
 only establishes that the filesystem is free of the classes the script can
 detect.
+
+The audit also excludes known local-build metadata such as `*.log` and
+`*-build-receipt.json`. A passing audit therefore does not make tracked private
+recovery or historical receipt files suitable for public staging; inspect the
+explicit staged allowlist separately.
 
 Review the result together with:
 
