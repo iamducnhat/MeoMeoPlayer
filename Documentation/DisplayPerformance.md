@@ -429,3 +429,73 @@ and renderer. Home was the explicit host-provisioned 0.9.19 APK on the full
 Home0919 system image; this does not certify the different APK bytes embedded
 in the AOSP image. Home 0.9.20 first-touch repair is a subsequent candidate
 and was not part of these measurements.
+
+## Host046 memory ledger snapshot, 25 October 2026
+
+A later point sample of the same disposable Host046 session used macOS
+`footprint` for player PID 74083 and engine PID 74108. This session had already
+run the five performance workloads and the density/font-scale UI checks; it
+was not a clean-boot memory baseline.
+
+| Kernel-ledger field | First snapshot | Category snapshot |
+| --- | ---: | ---: |
+| Engine `auxiliary.phys_footprint` | 9,351,274,848 bytes | 9,524,617,616 bytes |
+| Player `auxiliary.phys_footprint` | 317,900,120 bytes | 432,440,664 bytes |
+| Engine lifetime peak | 9,682,575,832 bytes | 9,682,575,832 bytes |
+| Player lifetime peak | 4,824,699,224 bytes | 4,824,699,224 bytes |
+
+These fields describe kernel memory accounting, including graphics and
+compressed/swapped allocations. They are separate from RSS, resident malloc,
+and the report's `footprint` field. Do not add those views together or sum
+process values into a claim about total machine RAM. In the category report,
+`swapped` is a subset of `dirty`, so it must not be added to the dirty column.
+The lifetime peaks do not identify which earlier operation caused them.
+
+The shared IOSurface category was 17,301,504 bytes, consistent with three
+1600 × 900 RGBA producer slots (17,280,000 pixel bytes plus allocation
+rounding). The engine also had substantial guest backing and graphics
+accounting. The snapshot does not isolate a leak, establish a RAM reduction,
+or distinguish a stable graphics working set from resources retained after
+workload changes. A controlled clean-boot/idle/workload/restart comparison
+with Host GPU unchanged remains necessary.
+
+The reports are under
+`QA/host036-normal-v2-20261024/Metrics-home0920-host046/`:
+`host046-current-physical-footprint-20261025.json` has SHA-256
+`23fd68e01350441564a4773f1dc2dffd287a57c5af6898550693d6d7d764eff9`;
+`host046-current-memory-categories-20261025.json` has SHA-256
+`06b73962e7ee3bdf2abef29a735e403063efadbdf903fb736542298ad48f92cc`.
+
+## Native cadence source checkpoint, 25 October 2026
+
+Commit `e64e01bbdb5d10b6ea791039935123846861c03f` separates the configured
+Android target, the current player window's advertised screen maximum,
+native IOSurface request target and compatibility-capture ceiling. The
+periodic native worker reads a locked per-window snapshot between requests;
+screen changes do not restart the transport or complete an in-flight lease.
+This is a source integration with focused tests and independent review,
+awaiting Host048 runtime measurement.
+
+When `MEOMEOPLAYER_SURFACE_METRICS_PATH` is enabled, the existing asynchronous
+surface report includes `nativeRequestTelemetry`: actual periodic request
+count, empty/frame responses, first/latest monotonic request starts and
+`nativeRequestHz`. One-shot current-frame requests are excluded. State is
+bounded and reports are coalesced at most once per second. No pixels are
+included. A generation fence prevents a transport retained by an old frame
+lease from overwriting the newer transport's report for the same path.
+
+`nativeRequestHz` spans the whole transport lifetime, while the target fields
+show the latest cadence. Keep the window on one screen for a measurement
+interval; a cumulative rate immediately after a screen change combines both
+segments. Request rate, accepted-frame rate, drawable presentation and panel
+scanout remain separate measurements. The compatibility helper's
+`requested_fps` is not native request telemetry.
+
+Apple defines
+[`NSScreen.maximumFramesPerSecond`](https://developer.apple.com/documentation/appkit/nsscreen/maximumframespersecond)
+as a screen capability. Its value does not prove the current refresh rate.
+Apple's
+[Metal render-loop reference](https://github.com/apple/game-porting-toolkit/blob/main/game-porting-skills/skills/presenting-metal-drawables/references/render-loop-detail.md)
+refreshes pacing when the window's screen changes. This implementation keeps
+its existing event-driven Metal view and measures the periodic IOSurface
+request path before considering a different presentation loop.
