@@ -178,6 +178,26 @@ PROFILES = (
     Profile("baseline-320-font1", 320, "1.0"),
     Profile("high-640-font2", 640, "2.0"),
 )
+PROFILE_BY_NAME = {profile.name: profile for profile in PROFILES}
+
+
+def select_profiles(requested: Sequence[str] | None) -> tuple[Profile, ...]:
+    """Resolve repeatable CLI profile names without silently duplicating work."""
+    if not requested:
+        return PROFILES
+    selected: list[Profile] = []
+    seen: set[str] = set()
+    for name in requested:
+        profile = PROFILE_BY_NAME.get(name)
+        if profile is None:
+            # argparse rejects this for the CLI; keeping the check here also
+            # protects callers that use the runner as a Python module.
+            raise QAError(f"unknown profile: {name}")
+        if name in seen:
+            raise QAError(f"duplicate profile selector: {name}")
+        seen.add(name)
+        selected.append(profile)
+    return tuple(selected)
 
 
 @dataclasses.dataclass
@@ -1913,10 +1933,14 @@ def restore_state_json(state: RestoreState) -> dict[str, Any]:
 
 class GuestQA:
     def __init__(self, binding: SessionBinding, artifact: Mapping[str, Any],
-                 output: Path, *, timeout: float, grant_notifications_for_media: bool) -> None:
+                 output: Path, *, timeout: float, grant_notifications_for_media: bool,
+                 profiles: Sequence[Profile] | None = None) -> None:
         self.binding, self.artifact = binding, artifact
         self.output, self.timeout = output.expanduser().resolve(), timeout
         self.grant_notifications_for_media = grant_notifications_for_media
+        self.profiles = tuple(profiles) if profiles is not None else PROFILES
+        if not self.profiles:
+            raise QAError("at least one profile must be selected")
         self.remote_prefix = f"{REMOTE_ROOT}/{uuid.uuid4().hex}"
         self.restore_state: RestoreState | None = None
         self.baseline_notification_inventory: dict[str, Any] = {
@@ -1932,7 +1956,9 @@ class GuestQA:
             "artifact_receipt": artifact.get("_receipt_path"),
             "artifact_sha256": artifact["artifact"]["sha256"],
             "owned_remote_prefix": self.remote_prefix,
-            "profiles": [dataclasses.asdict(profile) for profile in PROFILES],
+            "profiles": [dataclasses.asdict(profile) for profile in self.profiles],
+            "available_profiles": [dataclasses.asdict(profile) for profile in PROFILES],
+            "selected_profiles": [profile.name for profile in self.profiles],
             "surfaces": [], "mutation_log": self.mutation_log,
             "restore": {"status": "not_started", "errors": []},
             "limits": [
@@ -3773,7 +3799,7 @@ class GuestQA:
             self.ensure_package()
             self.report["package"] = restore_state_json(self.restore_state) if self.restore_state else {}
             self._write_report()
-            for profile in PROFILES:
+            for profile in self.profiles:
                 self.report["active_profile"] = profile.name
                 self._write_report()
                 self.run_profile(profile)
@@ -3829,21 +3855,35 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--timeout", type=float, default=25.0)
         if name == "run":
+            command.add_argument(
+                "--profile", dest="profile_names", action="append",
+                choices=tuple(PROFILE_BY_NAME), metavar="PROFILE",
+                help=(
+                    "run only this named density/font profile; repeat to select "
+                    "multiple profiles (default: all profiles)"
+                ),
+            )
             command.add_argument("--grant-notifications-for-media", action="store_true",
                                  help="allow notification permission for the optional media surface")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.command == "preflight":
         preflight(args.session, args.artifact_receipt, args.output)
         return 0
+    try:
+        profiles = select_profiles(args.profile_names)
+    except QAError as exc:
+        parser.error(str(exc))
     output = prepare_output_directory(args.output)
     binding = load_session(args.session)
     receipt = load_artifact_receipt(args.artifact_receipt)
     runner = GuestQA(binding, receipt, output, timeout=args.timeout,
-                     grant_notifications_for_media=args.grant_notifications_for_media)
+                     grant_notifications_for_media=args.grant_notifications_for_media,
+                     profiles=profiles)
     runner.run()
     return int(runner.report.get("exit_code", 1))
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import contextlib
 import io
+import json
 import pathlib
 import sys
 import tempfile
@@ -1315,6 +1316,68 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 parser.parse_args(["run", "--session", "/tmp/session.json", "--output", "/tmp/out"])
+
+    def test_profile_selector_defaults_to_all_profiles(self) -> None:
+        self.assertEqual(MODULE.select_profiles(None), MODULE.PROFILES)
+
+    def test_profile_selector_accepts_repeatable_known_profiles(self) -> None:
+        selected = MODULE.select_profiles(["high-640-font2", "baseline-320-font1"])
+        self.assertEqual(
+            tuple(profile.name for profile in selected),
+            ("high-640-font2", "baseline-320-font1"),
+        )
+        parser = MODULE.build_parser()
+        args = parser.parse_args([
+            "run", "--session", "/tmp/session.json",
+            "--artifact-receipt", "/tmp/receipt.json", "--output", "/tmp/out",
+            "--profile", "high-640-font2", "--profile", "baseline-320-font1",
+        ])
+        self.assertEqual(
+            args.profile_names,
+            ["high-640-font2", "baseline-320-font1"],
+        )
+
+    def test_profile_selector_rejects_unknown_and_duplicate_profiles(self) -> None:
+        with self.assertRaisesRegex(MODULE.QAError, "unknown profile"):
+            MODULE.select_profiles(["high-640-font3"])
+        with self.assertRaisesRegex(MODULE.QAError, "duplicate profile selector"):
+            MODULE.select_profiles(["high-640-font2", "high-640-font2"])
+        parser = MODULE.build_parser()
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                parser.parse_args([
+                    "run", "--session", "/tmp/session.json",
+                    "--artifact-receipt", "/tmp/receipt.json", "--output", "/tmp/out",
+                    "--profile", "high-640-font3",
+                ])
+
+    def test_selected_profiles_are_recorded_before_guest_mutation(self) -> None:
+        binding = MODULE.SessionBinding(
+            session_path=pathlib.Path("/tmp/session.json"),
+            qa_root=pathlib.Path("/tmp/qa"), adb_path=pathlib.Path("/tmp/adb"),
+            sdk_root=pathlib.Path("/tmp/sdk"), adb_server_port=5038,
+            adb_serial="emulator-5554", device_id="11111111-1111-4111-8111-111111111111",
+            session_id="session-1", epoch="22222222-2222-4222-8222-222222222222",
+            process_id=10, avd_name="meomeo", grpc_port=8554,
+            process_executable_path=pathlib.Path("/tmp/qemu"),
+            process_start_signature="Mon Jan 1 00:00:00 2026",
+            discovery_path=pathlib.Path("/tmp/grpc.ini"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            output = pathlib.Path(temporary) / "run"
+            runner = MODULE.GuestQA(
+                binding,
+                {"_receipt_path": "/tmp/receipt.json", "artifact": {"sha256": "a" * 64}},
+                output, timeout=1.0, grant_notifications_for_media=False,
+                profiles=MODULE.select_profiles(["high-640-font2"]),
+            )
+            report = json.loads((output / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["selected_profiles"], ["high-640-font2"])
+            self.assertEqual([item["name"] for item in report["profiles"]], ["high-640-font2"])
+            self.assertEqual(
+                [item["name"] for item in report["available_profiles"]],
+                [item.name for item in MODULE.PROFILES],
+            )
 
     def test_output_directory_must_be_empty(self) -> None:
         import tempfile
