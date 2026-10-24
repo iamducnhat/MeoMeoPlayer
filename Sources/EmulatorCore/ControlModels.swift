@@ -365,6 +365,36 @@ public enum ControlTrigger: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Canonical Android system actions. These are deliberately typed so a
+/// profile cannot route an arbitrary guest key through the named-key bridge
+/// command. The aliases keep older editor values readable while every
+/// runtime command uses the canonical Android spelling.
+public enum ControlSystemKey: String, Codable, CaseIterable, Hashable, Sendable {
+    case goBack = "GoBack"
+    case goHome = "GoHome"
+    case appSwitch = "AppSwitch"
+    case power = "Power"
+
+    public init?(named value: String) {
+        let normalized = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+        switch normalized {
+        case "back", "goback":
+            self = .goBack
+        case "home", "gohome":
+            self = .goHome
+        case "recent", "recentapps", "appswitch":
+            self = .appSwitch
+        case "power":
+            self = .power
+        default:
+            return nil
+        }
+    }
+}
+
 /// Actions are semantic guest operations. Host Command shortcuts are not a
 /// valid trigger: those shortcuts remain commands for macOS and never become
 /// accidental in-game controls.
@@ -388,13 +418,14 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
     case pinch(center: ControlPoint, radius: Double, scale: Double)
     case guestKey(String)
+    case systemKey(ControlSystemKey)
 
     public var requiresMappingContact: Bool {
         switch self {
         case .tap, .hold, .repeatTap, .swipe, .dpad, .joystick,
              .directionalDpad, .directionalJoystick, .aim, .skill, .aimedSkill:
             return true
-        case .scroll, .pinch, .guestKey:
+        case .scroll, .pinch, .guestKey, .systemKey:
             return false
         }
     }
@@ -455,6 +486,8 @@ public enum ControlAction: Codable, Equatable, Hashable, Sendable {
             }
         case .guestKey(let key):
             try Self.validateKey(key, field: "guest key")
+        case .systemKey:
+            break
         }
     }
 

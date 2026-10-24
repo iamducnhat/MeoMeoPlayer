@@ -232,6 +232,47 @@ final class ControlProfilesStoreTests: XCTestCase {
         XCTAssertLessThan(abs(decoded.updatedAt.timeIntervalSince(profile.updatedAt)), 1.0)
     }
 
+    func testSystemKeyAliasesProjectToCanonicalNamedActionsAndRejectGuestKeys() {
+        let aliases: [(String, ControlSystemKey)] = [
+            ("back", .goBack),
+            ("GoBack", .goBack),
+            ("home", .goHome),
+            ("GoHome", .goHome),
+            ("recent", .appSwitch),
+            ("recent apps", .appSwitch),
+            ("AppSwitch", .appSwitch),
+            ("Power", .power)
+        ]
+
+        for (alias, expected) in aliases {
+            let binding = HostControlBinding(
+                label: "System \(alias)",
+                trigger: .keyboard,
+                triggerValue: "f",
+                action: .systemKey,
+                targetKey: alias
+            )
+            let profile = HostControlProfile(name: "System keys", bindings: [binding])
+            XCTAssertTrue(binding.isValid, "system alias should be accepted: \(alias)")
+            XCTAssertNil(profile.coreValidationMessage, "system alias should validate: \(alias)")
+            guard let action = profile.coreProfile.bindings.first?.action,
+                  case .systemKey(let key) = action else {
+                return XCTFail("system alias did not project as a typed system key: \(alias)")
+            }
+            XCTAssertEqual(key, expected)
+        }
+
+        let unsupported = HostControlBinding(
+            label: "Not a system action",
+            trigger: .keyboard,
+            triggerValue: "f",
+            action: .systemKey,
+            targetKey: "dpad_up"
+        )
+        XCTAssertFalse(unsupported.isValid)
+        XCTAssertTrue(unsupported.validationMessage?.contains("GoBack") == true)
+    }
+
     func testLegacyKeyProfileUsesTriggerAsAndroidOutputWhenFieldIsAbsent() throws {
         let id = UUID()
         let legacy = """

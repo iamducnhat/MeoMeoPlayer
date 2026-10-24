@@ -44,6 +44,34 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertTrue(planner.isIdle)
     }
 
+    func testSystemKeyUsesOneNamedCommandAndDoesNotEmitReleaseOrCancelEvents() throws {
+        let systemProfile = try profile([
+            binding(
+                id: "10000000-0000-0000-0000-000000000004",
+                label: "Go back",
+                trigger: .key("escape"),
+                action: .systemKey(.goBack)
+            )
+        ])
+        var planner = try ControlPlanner(profile: systemProfile)
+
+        let down = planner.step(.keyDown("escape"), at: 0)
+        XCTAssertEqual(down.commands, [.systemKey(.goBack)])
+        XCTAssertTrue(planner.activeGuestKeys.isEmpty)
+
+        let repeatDown = planner.step(.keyDown("escape"), at: 0.1)
+        XCTAssertTrue(repeatDown.commands.isEmpty)
+
+        let up = planner.step(.keyUp("escape"), at: 0.2)
+        XCTAssertTrue(up.commands.isEmpty)
+        XCTAssertTrue(planner.isIdle)
+
+        _ = planner.step(.keyDown("escape"), at: 0.3)
+        let cancelled = planner.step(.cancel, at: 0.4)
+        XCTAssertTrue(cancelled.commands.isEmpty)
+        XCTAssertTrue(planner.isIdle)
+    }
+
     private func point(_ x: Double, _ y: Double) -> ControlPoint {
         try! ControlPoint(x: x, y: y)
     }

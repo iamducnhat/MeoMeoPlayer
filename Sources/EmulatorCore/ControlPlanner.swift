@@ -40,6 +40,10 @@ public enum ControlCommand: Equatable, Sendable {
     case touchFrame(active: [ControlContact], released: [ControlContact])
     case keyDown(String)
     case keyUp(String)
+    /// A one-shot Android named-key command. A key-up event must not emit a
+    /// second named command, so system keys are intentionally absent from the
+    /// planner's held-key set.
+    case systemKey(ControlSystemKey)
     case scroll(at: ControlPoint, deltaX: Double, deltaY: Double)
 }
 
@@ -674,6 +678,17 @@ public struct ControlPlanner: Sendable {
                 repeatCount: 0
             )
             return [.keyDown(key)]
+        case .systemKey(let key):
+            activeBindings[binding.id] = ActiveBinding(
+                bindingID: binding.id,
+                action: binding.action,
+                contactID: nil,
+                trigger: binding.trigger,
+                currentPoint: nil,
+                nextDeadline: nil,
+                repeatCount: 0
+            )
+            return [.systemKey(key)]
         }
     }
 
@@ -705,6 +720,8 @@ public struct ControlPlanner: Sendable {
         case .guestKey(let key):
             activeKeys.remove(key)
             return [.keyUp(key)]
+        case .systemKey:
+            return []
         case .pinch:
             let releases = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap { id -> ControlContact? in
                 guard let point = activeContacts.removeValue(forKey: id) else { return nil }

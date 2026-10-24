@@ -949,7 +949,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let needsCoordinateInput = plan.commands.contains { command in
             switch command {
             case .touchFrame, .scroll: return true
-            case .keyDown, .keyUp: return false
+            case .keyDown, .keyUp, .systemKey: return false
             }
         }
         guard !needsCoordinateInput || inputTransform != nil || presentationTransform != nil else {
@@ -1025,6 +1025,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 sendGuestKey(key, type: .keydown)
             case .direct(.keyUp(let key)):
                 sendGuestKey(key, type: .keyup)
+            case .direct(.systemKey(let key)):
+                bridge.systemKey(key.rawValue)
             case .direct(.scroll(let point, let deltaX, let deltaY)):
                 let pixel = guestPixel(for: point, using: inputTransform)
                 _ = bridge.sendLogicalScroll(

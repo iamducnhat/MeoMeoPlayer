@@ -281,7 +281,10 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         default:
             break
         }
-        if [.key, .systemKey].contains(action), !MeoControlKeyCodec.isValid(targetKey) {
+        if action == .key, !MeoControlKeyCodec.isValid(targetKey) {
+            return false
+        }
+        if action == .systemKey, ControlSystemKey(named: targetKey) == nil {
             return false
         }
         if [.analogStick, .dpad].contains(action), let directionalKeys {
@@ -326,10 +329,13 @@ struct HostControlBinding: Identifiable, Codable, Equatable, Sendable {
         if !(1...32).contains(repeatCount) {
             return "Repeat count must be between 1 and 32."
         }
-        if [.key, .systemKey].contains(action) {
+        if action == .key {
             if !MeoControlKeyCodec.isValid(targetKey) {
                 return "Choose the Android key to send. Command shortcuts stay with macOS."
             }
+        }
+        if action == .systemKey, ControlSystemKey(named: targetKey) == nil {
+            return "Choose GoBack, GoHome, AppSwitch, or Power for a system key."
         }
         if action == .pinch && !(0.1...4).contains(value) {
             return "Pinch scale must be between 0.1× and 4×."
@@ -470,9 +476,12 @@ private extension HostControlBinding {
                 radius: min(0.25, max(0.01, radius)),
                 sensitivity: min(8, max(0.01, value))
             )
-        case .key, .systemKey:
+        case .key:
             let key = MeoControlKeyCodec.normalized(targetKey)
             return key.isEmpty ? nil : .guestKey(key)
+        case .systemKey:
+            guard let key = ControlSystemKey(named: targetKey) else { return nil }
+            return .systemKey(key)
         }
     }
 }
