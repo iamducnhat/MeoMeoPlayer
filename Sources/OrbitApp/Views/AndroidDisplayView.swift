@@ -1553,15 +1553,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private func cancelAllInput(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         plannerDeadlineTask?.cancel()
         plannerDeadlineTask = nil
+        var plannerCancellationDelivered = true
         if var planner {
             let previousPlanner = planner
             let plan = planner.cancelAll()
             self.planner = planner
-            if execute(
+            plannerCancellationDelivered = execute(
                 plan,
                 restoringPlanner: previousPlanner,
                 inputTransform: transformOverride
-            ) {
+            )
+            if plannerCancellationDelivered {
                 plannerContacts.removeAll()
                 contactCoordinator?.updatePlannerActiveContacts([])
             }
@@ -1575,7 +1577,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let mapped = mappedKeys.values.map(\.point).sorted { $0.identifier < $1.identifier }
         lastGuestPoints.removeAll(keepingCapacity: true)
         var released = Set<Int>()
-        var allDelivered = true
+        var allDelivered = plannerCancellationDelivered
         for point in active + mapped where released.insert(point.identifier).inserted {
             let delivered = sendTouch(
                 id: point.identifier,
