@@ -2228,3 +2228,60 @@ private. This audit does not establish asset licensing or readiness for a
 public release. No 240 FPS gameplay, Play Integrity verdict, Store account
 login/download, complete accessibility acceptance or completion of the
 entire queue is claimed.
+
+### 24 October follow-up: accepted native workload and installed QA image
+
+A new, independent r3 run passed the unchanged outer wrapper with exit 0.
+It used the physical-dimension reporting repair at `f564aa4`, the signed
+Host041 RuntimeBridge, and the same corrected candidate. The workload lasted
+900.064857 seconds, accepted 93 system-surface contexts, progressed native
+frame sequence 65→4639, and captured three nonzero physical IOSurface probes
+at `1600×900`. Hardware ANGLE/Metal, root UID 0, unchanged package bytes,
+normal Android exit 0 and unforced netsim cleanup all passed. No software
+renderer marker was observed. The final proof SHA-256 is
+`3eceb3866df797efd5abd5e20fb459332c12337aec0fcaeb5987ff3b88118d7c`.
+The earlier zero-dimension report and short QS failure remain negative
+artifacts. The retry did not change or weaken the QS visibility parser.
+This system-surface stability result does not measure gameplay at 240 FPS.
+
+The current-host v2 promotion review accepted that r3 proof. The native
+manager's Runtime importer then installed the full image in the B36 QA
+library. The installed manifest and promotion metadata match the candidate;
+all 309 installed inventory entries and the previous backup were verified.
+The four protected configuration/profile/macro files remained byte-identical
+at publication. The previous system and receipt are retained. The canonical
+user library was not replaced.
+
+The existing B36 userdata belongs to the earlier guest image. A start first
+required the documented Runtime refresh; a subsequent start exposed an
+installed-loader inconsistency: AppModel loads a sibling v2 receipt, while
+host-only migration currently reloads the same package without that receipt.
+The resulting native-transport capability mismatch produces a misleading
+package-changed error. A shared installed-package loader is being repaired.
+The full guest image change must still fail host-only migration; the repair
+must not silently reuse that old userdata with a different Android image.
+
+A separate device was created through “Create Device from These Settings”,
+preserving the earlier instance and assigning fresh userdata and identity.
+“MeoMeo Android 16 Home0918 Final QA” uses UUID
+`E5ED1C30-EAA3-4FA5-876A-E8DC256826C4`, 4 cores, 4 GB memory, a 6 GB disk and
+Host GPU. It booted the installed full image and rendered actual Home in the
+native player. Root/Store consent and the high-density matrix on this fresh
+device are being checked separately; the prior device's observations do not
+substitute for them.
+
+The footer-only Macro layout candidate in Host042 failed the same native
+keyboard reproduction and was not accepted. Host043 adds native fitted
+presentation sizing with min/ideal bounds. Actual captures now retain both
+the Library and editor headers in normal, validation-error and invalid-save
+states. Normal keyboard input, error-to-valid recovery and Command-S saving
+were exercised. An invalid Command-S left the saved JSON byte-identical, and
+selecting the library item restored its valid source. VoiceOver and Full
+Keyboard Access remain unverified. The binding UI guide records this native
+presentation contract and its observed limits.
+
+The fresh source audit at `1722232` passes with the same conservative review
+findings, and that revision is pushed to the private repository. One manager
+process timed out during native UI inspection; its sample was preserved and
+the owned QA manager was restarted before installation. No root cause or
+general stability fix is claimed for that isolated host-process incident.
