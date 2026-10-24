@@ -2607,3 +2607,29 @@ This closes the bounded same-UID companion, native-consent and cleanup checks
 for this disposable guest. It does not establish cross-UID access, arbitrary
 third-party process memory access, game-process access, Play authentication,
 device attestation, SELinux policy acceptance, or primary-instance rollout.
+
+### 25 October: controls source repairs awaiting packaged runtime acceptance
+
+Commit `f728769` routes named system controls through `key_named`, using the
+typed values `GoBack`, `GoHome`, `AppSwitch` and `Power`. Existing aliases
+are normalized; unsupported system names are rejected. Ordinary Android key
+bindings retain their separate generic-key path. A named action emits once
+on activation, with no duplicate action on repeated down, key-up or cancel.
+The focused model and profile suites passed 21 and 9 tests respectively.
+This code is newer than the running Host048 fixture and has not yet passed
+the actual device/editor keyboard campaign.
+
+The foreground watcher lifecycle repair and its follow-up (`4b9ce13`,
+`eb519e3`) distinguish an unrelated events-buffer line from a malformed
+foreground transition. Unrelated log events retain the current package;
+an invalid authoritative foreground observation clears it. Stop and session
+replacement invalidate old callbacks. Seven focused tests pass; a live
+profile-switching campaign is still required on a packaged build.
+
+The macro contact-frame repair in `44364e9` passed its pure helper and
+coordinator tests. Independent review subsequently found cancellation/run
+replacement and transport-error cleanup gaps. It is not accepted for
+runtime promotion on those helper tests alone. Those lifecycle cases and
+physical scroll/pinch trigger projection remain active implementation work.
+Actual device input, cancellation, cross-window control placement and
+gesture checks remain separate acceptance gates.
