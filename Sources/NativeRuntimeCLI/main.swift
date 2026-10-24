@@ -11,6 +11,16 @@ private struct RuntimeFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// The `system-install` command is deliberately the only CLI operation with
+/// an alternate data root.  Keeping this parser next to the command makes it
+/// impossible for a process environment variable or another command to
+/// silently redirect the canonical store.
+struct SystemInstallArguments: Equatable, Sendable {
+    let packagePath: String
+    let promotionReceiptPath: String?
+    let dataDirectoryPath: String?
+}
+
 /// Developer bring-up CLI. Artifact checks do not attach to running VMs;
 /// selftests create only their own disposable bare-metal guest.
 @main
@@ -19,7 +29,7 @@ struct MeoMeoRuntimeCLI {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "current-host-promotion-review", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
-                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE [--promotion-receipt RECEIPT] | current-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
+                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE [--promotion-receipt RECEIPT] [--data-directory ABSOLUTE_DIRECTORY] | current-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
             }
             if args[0] == "surface-snapshot" {
                 guard args.count == 4 else {
@@ -115,13 +125,11 @@ struct MeoMeoRuntimeCLI {
                 return
             }
             if args[0] == "system-install" {
-                guard args.count == 2 || args.count == 4,
-                      args.count != 4 || args[2] == "--promotion-receipt" else {
-                    throw RuntimeFailure(message: "system-install requires an absolute local .meomeosystem package, optionally followed by --promotion-receipt RECEIPT")
-                }
+                let installArguments = try parseSystemInstallArguments(Array(args.dropFirst()))
                 try await installSystemPackage(
-                    from: args[1],
-                    promotionReceipt: args.count == 4 ? args[3] : nil
+                    from: installArguments.packagePath,
+                    promotionReceipt: installArguments.promotionReceiptPath,
+                    dataDirectory: installArguments.dataDirectoryPath
                 )
                 return
             }
@@ -544,18 +552,59 @@ struct MeoMeoRuntimeCLI {
     /// Install one complete, locally verified managed system without opening
     /// the GUI or starting an Android process.  The installer owns all
     /// validation, staging, replacement and rollback behavior; this command
-    /// only supplies the canonical destination and lifecycle guards.
-    private static func installSystemPackage(from argument: String, promotionReceipt receiptArgument: String?) async throws {
-        guard argument.hasPrefix("/") else {
-            throw RuntimeFailure(message: "system-install requires an absolute local .meomeosystem package path")
+    /// only supplies the canonical destination (or one explicitly validated
+    /// QA store destination) and lifecycle guards.
+    private static func parseSystemInstallArguments(_ arguments: [String]) throws -> SystemInstallArguments {
+        guard let packagePath = arguments.first else {
+            throw RuntimeFailure(message: "system-install requires an absolute local .meomeosystem package")
         }
-        let source = URL(fileURLWithPath: argument).standardizedFileURL
-        guard source.isFileURL else {
-            throw RuntimeFailure(message: "system-install accepts only a local filesystem package")
+        _ = try absoluteLocalPath(packagePath, label: "system-install package")
+
+        var promotionReceiptPath: String?
+        var dataDirectoryPath: String?
+        var index = 1
+        while index < arguments.count {
+            let option = arguments[index]
+            guard option == "--promotion-receipt" || option == "--data-directory" else {
+                throw RuntimeFailure(message: "system-install does not recognize option \(option)")
+            }
+            guard index + 1 < arguments.count,
+                  !arguments[index + 1].hasPrefix("--") else {
+                throw RuntimeFailure(message: "system-install option \(option) requires an absolute local filesystem path")
+            }
+            let value = arguments[index + 1]
+            _ = try absoluteLocalPath(value, label: "system-install \(option)")
+            switch option {
+            case "--promotion-receipt":
+                guard promotionReceiptPath == nil else {
+                    throw RuntimeFailure(message: "system-install option --promotion-receipt may appear only once")
+                }
+                promotionReceiptPath = value
+            case "--data-directory":
+                guard dataDirectoryPath == nil else {
+                    throw RuntimeFailure(message: "system-install option --data-directory may appear only once")
+                }
+                dataDirectoryPath = value
+            default:
+                // The guard above makes this unreachable, but retaining a
+                // default keeps the switch total if an option is added later.
+                throw RuntimeFailure(message: "system-install does not recognize option \(option)")
+            }
+            index += 2
         }
-        if let host = source.host, !host.isEmpty, host.caseInsensitiveCompare("localhost") != .orderedSame {
-            throw RuntimeFailure(message: "system-install accepts only a local filesystem package")
-        }
+        return SystemInstallArguments(
+            packagePath: packagePath,
+            promotionReceiptPath: promotionReceiptPath,
+            dataDirectoryPath: dataDirectoryPath
+        )
+    }
+
+    private static func installSystemPackage(
+        from argument: String,
+        promotionReceipt receiptArgument: String?,
+        dataDirectory dataDirectoryArgument: String?
+    ) async throws {
+        let source = try absoluteLocalPath(argument, label: "system-install package")
         guard source.pathExtension.caseInsensitiveCompare("meomeosystem") == .orderedSame else {
             throw RuntimeFailure(message: "system-install requires a .meomeosystem package directory")
         }
@@ -571,7 +620,15 @@ struct MeoMeoRuntimeCLI {
             promotionReceipt = nil
         }
 
-        let base = canonicalApplicationSupportBase()
+        let base: URL
+        let dataDirectoryScope: String
+        if let dataDirectoryArgument {
+            base = try validatedSystemInstallDataDirectory(dataDirectoryArgument)
+            dataDirectoryScope = "explicit data directory selected for this system-install invocation"
+        } else {
+            base = canonicalApplicationSupportBase()
+            dataDirectoryScope = "canonical MeoMeoPlayer data directory"
+        }
         let systemsDirectory = base.appendingPathComponent("Systems", isDirectory: true)
         let destination = systemsDirectory.appendingPathComponent("MeoMeoAndroid.meomeosystem", isDirectory: true)
         let runtimeBase = base.appendingPathComponent("Runtime", isDirectory: true)
@@ -616,12 +673,69 @@ struct MeoMeoRuntimeCLI {
             "previous_release_preserved": previousReleasePreserved,
             "previous_release_paths": createdPrevious,
             "device_userdata": "untouched",
-            "scope": "Managed package integrity and installation only; no guest boot, root, Google Play, Play Integrity, sign-in or service acceptance claim."
+            "resolved_data_directory": base.path,
+            "scope": "Managed package integrity and installation only; \(dataDirectoryScope); no guest boot, root, Google Play, Play Integrity, sign-in or service acceptance claim."
         ]
         if let promotionReceipt {
             result["promotion_receipt"] = promotionReceipt.path
         }
         try emit(result)
+    }
+
+    /// Resolve and validate an explicitly supplied store root before the
+    /// installer can create `Systems`.  Requiring the two files/directories
+    /// owned by an existing MeoMeoPlayer store prevents a typo from creating a
+    /// new, unrelated store and makes QA installation destination isolation
+    /// observable.  Every accepted path is a real local path; a symlink at
+    /// the root or at an existing store boundary is rejected rather than
+    /// followed into an unknown location.
+    private static func validatedSystemInstallDataDirectory(_ argument: String) throws -> URL {
+        let root = try absoluteLocalPath(argument, label: "system-install data directory")
+        let manager = FileManager.default
+        var rootIsDirectory = ObjCBool(false)
+        guard manager.fileExists(atPath: root.path, isDirectory: &rootIsDirectory), rootIsDirectory.boolValue else {
+            throw RuntimeFailure(message: "system-install data directory must be an existing directory: \(root.path)")
+        }
+        guard !isSymbolicLink(root),
+              root.resolvingSymlinksInPath().standardizedFileURL.path == root.standardizedFileURL.path else {
+            throw RuntimeFailure(message: "system-install data directory must not be redirected by a symbolic link: \(root.path)")
+        }
+
+        let storeFile = root.appendingPathComponent(DeviceStore.storeFileName, isDirectory: false)
+        guard !isSymbolicLink(storeFile),
+              isRegularFile(storeFile) else {
+            throw RuntimeFailure(message: "system-install data directory is not a valid MeoMeoPlayer store; expected a regular \(DeviceStore.storeFileName)")
+        }
+
+        let runtime = root.appendingPathComponent("Runtime", isDirectory: true)
+        guard !isSymbolicLink(runtime), isDirectory(runtime) else {
+            throw RuntimeFailure(message: "system-install data directory is not a valid MeoMeoPlayer store; expected a real Runtime directory")
+        }
+
+        let systems = root.appendingPathComponent("Systems", isDirectory: true)
+        guard !isSymbolicLink(systems) else {
+            throw RuntimeFailure(message: "system-install data directory contains an invalid Systems boundary: \(systems.path)")
+        }
+        if manager.fileExists(atPath: systems.path), !isDirectory(systems) {
+            throw RuntimeFailure(message: "system-install data directory contains an invalid Systems boundary: \(systems.path)")
+        }
+        return root
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let type = attributes[.type] as? FileAttributeType else {
+            return false
+        }
+        return type == .typeRegular
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let type = attributes[.type] as? FileAttributeType else {
+            return false
+        }
+        return type == .typeDirectory
     }
 
     private static func canonicalApplicationSupportBase() -> URL {
