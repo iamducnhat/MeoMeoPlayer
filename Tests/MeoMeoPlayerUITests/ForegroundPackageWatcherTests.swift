@@ -22,6 +22,18 @@ final class ForegroundPackageWatcherTests: XCTestCase {
         XCTAssertEqual(identity?.component, "com.example.game/com.example.game.PlayActivity")
     }
 
+    func testAndroid16SetResumedActivityEventAcceptsPackageComponent() {
+        let identity = ForegroundPackageWatcher.parse(
+            "I/wm_set_resumed_activity( 710): [0,dev.meomeoplayer.touchreceiptprobe/.MainActivity,realStartActivityLocked - onActivityStateChanged]"
+        )
+
+        XCTAssertEqual(identity?.package, "dev.meomeoplayer.touchreceiptprobe")
+        XCTAssertEqual(
+            identity?.component,
+            "dev.meomeoplayer.touchreceiptprobe/dev.meomeoplayer.touchreceiptprobe.MainActivity"
+        )
+    }
+
     func testUnrelatedOutputDoesNotInventForegroundPackage() {
         XCTAssertNil(ForegroundPackageWatcher.parse("display ready; no activity identity"))
     }
@@ -108,6 +120,36 @@ final class ForegroundPackageWatcherTests: XCTestCase {
             expectedEpoch: epoch
         )
 
+        XCTAssertNil(watcher.packageIdentifier)
+        XCTAssertNil(watcher.componentIdentifier)
+    }
+
+    func testAndroid16SetResumedActivityStreamUpdatesAndUnrelatedLinesRetainIdentity() {
+        let watcher = ForegroundPackageWatcher()
+        let epoch = UUID()
+        let token = watcher.beginTracking(for: epoch)
+
+        watcher.consume(
+            Data(
+                "I/wm_set_resumed_activity( 710): [0,dev.meomeoplayer.home/.MainActivity,realStartActivityLocked - onActivityStateChanged]\n".utf8
+            ),
+            token: token,
+            expectedEpoch: epoch
+        )
+        XCTAssertEqual(watcher.packageIdentifier, "dev.meomeoplayer.home")
+
+        watcher.consume(
+            Data("I/boot_progress_start( 710): 0\n".utf8),
+            token: token,
+            expectedEpoch: epoch
+        )
+        XCTAssertEqual(watcher.packageIdentifier, "dev.meomeoplayer.home")
+
+        watcher.consume(
+            Data("I/wm_set_resumed_activity( 710): [0,not-a-component,reason]\n".utf8),
+            token: token,
+            expectedEpoch: epoch
+        )
         XCTAssertNil(watcher.packageIdentifier)
         XCTAssertNil(watcher.componentIdentifier)
     }

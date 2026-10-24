@@ -243,7 +243,8 @@ final class ForegroundPackageWatcher: ObservableObject {
 
     static func classifyStreamLine(_ text: String) -> StreamObservation {
         let lowercased = text.lowercased()
-        let isForegroundEvent = lowercased.contains("wm_resume_activity") ||
+        let isForegroundEvent = lowercased.contains("wm_set_resumed_activity") ||
+            lowercased.contains("wm_resume_activity") ||
             lowercased.contains("am_resume_activity")
         guard isForegroundEvent else { return .unrelated }
         guard let identity = parse(text) else { return .malformedForeground }
@@ -269,6 +270,7 @@ final class ForegroundPackageWatcher: ObservableObject {
             let line = $0.lowercased()
             return line.contains("mresumedactivity") ||
                 line.contains("resumedactivity") ||
+                line.contains("wm_set_resumed_activity") ||
                 line.contains("wm_resume_activity") ||
                 line.contains("am_resume_activity")
         }
