@@ -14,4 +14,5 @@ javac -source 8 -target 8 -Xlint:-options -d "$work_dir" \
     "$script_dir/CrossUidCanaryCommandTest.java"
 java -cp "$work_dir" dev.meomeoplayer.rootprobecrossuid.CrossUidBindingTest
 java -cp "$work_dir" dev.meomeoplayer.rootprobecrossuid.CrossUidCanaryCommandTest
+python3 "$script_dir/test_runner.py"
 echo "RootProbeCrossUid host tests passed"

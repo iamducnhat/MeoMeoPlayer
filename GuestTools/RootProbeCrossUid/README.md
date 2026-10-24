@@ -101,5 +101,48 @@ GuestTools/RootProbeCrossUid/tests/run-tests.sh
 ```
 
 Those tests cover the exact command shape, token/PID validation, binary output
-length and header binding, distinct UID/PID enforcement, and Binder peer PID
-rejection. They do not replace an actual guest run.
+length and header binding, distinct UID/PID enforcement, Binder peer PID
+rejection, and the runner's package/result/mutation contracts. They do not
+replace an actual guest run.
+
+## Bounded live acceptance runner
+
+The source tree also contains a session-fenced runner for the fixed QA build
+staged at `/tmp/MeoMeoRootProbeCrossUid-20261025-r2`. It checks the managed
+session and guest boot before every mutation, verifies the exact APK hashes and
+shared signer certificate, requires both package IDs to be absent before
+installation, and records the distinct installed UIDs. It accepts only the
+requester's bounded result marker and never stores the marker bytes or raw
+shell output.
+
+Run the host-only artifact/session preflight first:
+
+```bash
+python3 GuestTools/RootProbeCrossUid/run-qa.py preflight \
+  --session /path/to/managed-session.json \
+  --output /path/to/qa-output
+```
+
+After reviewing `preflight.json`, run the bounded guest gate:
+
+```bash
+python3 GuestTools/RootProbeCrossUid/run-qa.py run \
+  --session /path/to/managed-session.json \
+  --output /path/to/qa-output \
+  --wait-seconds 90
+```
+
+While the run reports `consent_wait.status` as
+`waiting_for_manual_consent`, approve the request in the normal MeoMeoRoot
+GUI. The runner never grants or denies root itself. It accepts only a
+cross-UID result for these two owned packages, with distinct positive UIDs and
+PIDs, `su_uid:0`, `su_exit:0`, matching marker digest, complete output drain,
+and confirmed target-marker release.
+
+Cleanup is deliberately conservative. In reverse install order, the runner
+re-checks the exact APK hash, signer certificate, and UID before force-stopping
+and uninstalling each package. It uninstalls only a package that was absent at
+preflight and was installed by this run with exact identity; an ambiguous or
+changed package is left installed and reported as blocked. The runner does not
+accept arbitrary ADB commands, package names, PIDs, addresses, paths, or shell
+fragments from its CLI.
