@@ -525,6 +525,24 @@ internal struct AndroidKeyDeliveryLedger: Sendable {
     }
 }
 
+/// Clears AppKit-side key ownership only after the ledger has completed a
+/// terminal recovery. Keeping this operation shared prevents cancellation
+/// cleanup and a later event-driven recovery from leaving different host
+/// ledgers behind.
+internal enum AndroidKeyDeliveryState {
+    static func clearAfterSuccessfulRecovery(
+        modifierKeys: inout Set<UInt16>,
+        rawKeys: inout Set<UInt16>,
+        profileKeyDowns: inout [UInt16: String],
+        didReportKeyDeliveryFailure: inout Bool
+    ) {
+        modifierKeys.removeAll()
+        rawKeys.removeAll()
+        profileKeyDowns.removeAll()
+        didReportKeyDeliveryFailure = false
+    }
+}
+
 @MainActor
 private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient {
     private var bridge: DisplayBridge
@@ -1813,11 +1831,20 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         case .idle:
             return false
         case .recovered:
-            didReportKeyDeliveryFailure = false
+            clearRecoveredKeyState()
         case .pending, .exhausted:
             reportKeyDeliveryFailureIfNeeded()
         }
         return true
+    }
+
+    private func clearRecoveredKeyState() {
+        AndroidKeyDeliveryState.clearAfterSuccessfulRecovery(
+            modifierKeys: &modifierKeys,
+            rawKeys: &rawKeys,
+            profileKeyDowns: &profileKeyDowns,
+            didReportKeyDeliveryFailure: &didReportKeyDeliveryFailure
+        )
     }
 
     private func reportKeyDeliveryFailureIfNeeded() {
@@ -2105,10 +2132,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             // terminal releases. Do not clear the AppKit ledgers on a failed
             // attempt; the unresolved commands remain retryable in the
             // bounded key ledger.
-            modifierKeys.removeAll()
-            rawKeys.removeAll()
-            profileKeyDowns.removeAll()
-            didReportKeyDeliveryFailure = false
+            clearRecoveredKeyState()
         }
         textKeys.removeAll(); marked = NSAttributedString(string: "")
         pinchOwner = nil

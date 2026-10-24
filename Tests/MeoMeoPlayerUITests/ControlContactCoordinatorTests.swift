@@ -525,4 +525,35 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertTrue(ledger.held.isEmpty)
         XCTAssertTrue(ledger.uncertain.isEmpty)
     }
+
+    func testDelayedRecoveryAfterCancellationClearsHostKeyLedgers() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let command = AndroidKeyDeliveryLedger.Command.physical(code: 12, codeType: KeyCodeType.mac.rawValue)
+        var modifierKeys: Set<UInt16> = [59]
+        var rawKeys: Set<UInt16> = [12]
+        var profileKeyDowns: [UInt16: String] = [12: "space"]
+        var didReportKeyDeliveryFailure = true
+
+        XCTAssertTrue(ledger.keyDown(command) { _, _ in true })
+        XCTAssertEqual(ledger.cancel { _, _ in false }, .pending(attempt: 1, unresolved: 1))
+        XCTAssertTrue(ledger.blocked)
+        XCTAssertFalse(modifierKeys.isEmpty)
+        XCTAssertFalse(rawKeys.isEmpty)
+        XCTAssertFalse(profileKeyDowns.isEmpty)
+
+        // The later AppKit event completes the bounded terminal retry. The
+        // production view invokes this same shared cleanup immediately after
+        // observing `.recovered`, rather than waiting for another key event.
+        XCTAssertEqual(ledger.consumeRecovery { _, _ in true }, .recovered)
+        AndroidKeyDeliveryState.clearAfterSuccessfulRecovery(
+            modifierKeys: &modifierKeys,
+            rawKeys: &rawKeys,
+            profileKeyDowns: &profileKeyDowns,
+            didReportKeyDeliveryFailure: &didReportKeyDeliveryFailure
+        )
+        XCTAssertTrue(modifierKeys.isEmpty)
+        XCTAssertTrue(rawKeys.isEmpty)
+        XCTAssertTrue(profileKeyDowns.isEmpty)
+        XCTAssertFalse(didReportKeyDeliveryFailure)
+    }
 }
