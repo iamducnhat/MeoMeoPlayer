@@ -1962,3 +1962,15 @@ there is room and adapt to three or four on narrow displays to preserve usable
 touch targets. The existing adaptive column policy is retained; a five-column
 layout is not forced into a 225dp-wide portrait workspace. This is an explicit
 product decision, not a new runtime-acceptance claim.
+
+Home0918 runtime checks observed native Open/App info long-press actions without
+a release-triggered launch, Settings long-press behavior, Tab/Shift+Tab/DPAD
+containment and Escape focus restoration. A verbose `uiautomator dump` returned
+two Open Files nodes, while `dump --compressed` returned one at both 320/font1
+and 640/font2. Android documents that INCLUDE_NOT_IMPORTANT_VIEWS explicitly
+includes NO_HIDE_DESCENDANTS views. The raw full-dump duplicate count alone is
+therefore not a product-failure criterion for this native exclusion mechanism.
+The original reports remain intact, with a separate parent adjudication; no
+TalkBack or arbitrary-service acceptance is claimed. A separate reachability
+campaign is checking compact scroll gestures inside the actual container and
+using the real portrait PNG/WMS geometry before any further Home source change.
