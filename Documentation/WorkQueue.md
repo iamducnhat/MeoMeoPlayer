@@ -1897,13 +1897,12 @@ restores Home focus on closing and guards delayed restoration after reopening.
 Home 0.9.16/code 2026102403 compiled and was platform-signed successfully;
 its APK SHA-256 is
 `bd199ad553f13c2b99af4a7926c31fe0177a0a70a97075859db824892ec356d8`.
-The actual modal hierarchy and keyboard checks are still in progress.
+Actual modal QA passed the one-result hierarchy and native Tab/Shift+Tab/DPAD containment checks at 320 DPI/font 1.0. A configuration change while the drawer remained open exposed regenerated Home dock buttons at 640 DPI/font 2.0, allowing DPAD focus behind the drawer. Escape closing also left focus on the root container. These failures are preserved in the Home0916 modal QA report; a follow-up repair is required before acceptance.
 
 A valid 2.5-second long press on the Root tile in 0.9.15 launched Root instead
 of opening app actions. Source review confirmed that only the Settings tile
 had a long-click handler; recycled non-Settings tiles could still advertise
-long-clickability. A native app context-menu repair is being prepared for
-0.9.17. No full 0.9.15 or 0.9.16 system image has been built. The complete
+long-clickability. Commit `edff348` adds a native PopupMenu with Open and package-scoped App info for non-Settings tiles and dock buttons; Settings retains its Home settings shortcut. Long presses are consumed and recycled long-click state is rebound explicitly. Home 0.9.17/code 2026102404 compiles locally and is awaiting platform-signed runtime QA. The modal reconfiguration and Escape findings are being addressed separately for 0.9.18. No full 0.9.15, 0.9.16 or 0.9.17 system image has been built. The complete
 1a2d Home 0.9.14/Root 0.5.10 image remains the verified delta basis.
 
 Four-state current GPU0041 rotation QA established logical WMS rotations
