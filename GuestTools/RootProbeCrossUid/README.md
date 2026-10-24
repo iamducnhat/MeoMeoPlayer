@@ -148,9 +148,14 @@ PIDs, `su_uid:0`, `su_exit:0`, matching marker digest, complete output drain,
 and confirmed target-marker release.
 
 Cleanup is deliberately conservative. In reverse install order, the runner
-re-checks the exact APK hash, signer certificate, and UID before force-stopping
-and uninstalling each package. It uninstalls only a package that was absent at
-preflight and was installed by this run with exact identity; an ambiguous or
-changed package is left installed and reported as blocked. The runner does not
+re-checks the exact APK hash and UID before force-stopping and uninstalling
+each package. The host `apksigner` certificate is cryptographically bound to
+that exact APK hash. If the guest explicitly exposes a signer SHA-256, it must
+match; if `dumpsys package` omits the digest, the host hash/signer binding is
+used instead. An explicit guest signer mismatch is rejected. The runner
+uninstalls only a package that was absent at preflight and was installed by
+this run with exact identity; an ambiguous or changed package is left
+installed and reported as blocked, and cleanup cannot be reported as clean
+while such a package remains. The runner does not
 accept arbitrary ADB commands, package names, PIDs, addresses, paths, or shell
 fragments from its CLI.

@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
+import tempfile
+import types
 import unittest
 
 
@@ -104,6 +106,46 @@ class RootProbeCrossUidRunnerTests(unittest.TestCase):
         self.assertEqual(MODULE.validate_installed_identity(wrong_signer, artifact)[0], False)
         wrong_hash = dict(exact, sha256="c" * 64)
         self.assertEqual(MODULE.validate_installed_identity(wrong_hash, artifact)[0], False)
+        missing_guest_signer = MODULE.parse_package_state(
+            f"package:{MODULE.REQUESTER_PACKAGE} uid:10234\n",
+            f"package:/data/app/{MODULE.REQUESTER_PACKAGE}/base.apk\n",
+            "a" * 64 + "  /data/app/base.apk\n",
+            "",
+            MODULE.REQUESTER_PACKAGE,
+        )
+        missing_guest_signer.update({"sha256": "a" * 64, "uid": 10234})
+        self.assertEqual(
+            MODULE.validate_installed_identity(missing_guest_signer, artifact),
+            (True, "exact-host-hash-signer-bound"),
+        )
+
+    def test_cleanup_blocks_an_installed_package_without_exact_run_identity(self) -> None:
+        artifact = MODULE.Artifact(
+            MODULE.TARGET_PACKAGE,
+            pathlib.Path("/tmp/target.apk"),
+            "a" * 64,
+            "b" * 64,
+            MODULE.TARGET_PACKAGE,
+            None,
+        )
+        tools = MODULE.VerificationTools(
+            pathlib.Path("/sdk"), pathlib.Path("/sdk/aapt2"), pathlib.Path("/sdk/apksigner"),
+        )
+        binding = types.SimpleNamespace(identity=lambda: {"session_id": "test"})
+        with tempfile.TemporaryDirectory() as temporary:
+            runner = MODULE.CrossUidQA(
+                binding, {MODULE.TARGET_PACKAGE: artifact}, pathlib.Path(temporary), tools,
+            )
+            state = runner.install_states[MODULE.TARGET_PACKAGE]
+            state.preflight_absent = True
+            state.install_attempted = True
+            state.installed_by_run = False
+            state.exact_identity = False
+            state.ambiguous = True
+            runner.package_state = lambda package: {"installed": True}
+            with self.assertRaises(MODULE.RunnerError):
+                runner.cleanup_package(MODULE.TARGET_PACKAGE)
+            self.assertEqual(state.cleanup_status, "blocked-installed-identity-ambiguous")
 
     def test_result_requires_distinct_owned_uids_pids_and_release(self) -> None:
         result = {

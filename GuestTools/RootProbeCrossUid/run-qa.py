@@ -328,10 +328,16 @@ def validate_installed_identity(
     if state.get("sha256") != artifact.sha256:
         return False, "sha256-mismatch"
     observed = set(state.get("signer_digests_observed") or [])
-    if not observed or observed != {artifact.certificate_sha256}:
-        return False, "certificate-mismatch-or-unavailable"
+    if observed and observed != {artifact.certificate_sha256}:
+        return False, "certificate-mismatch"
     if state.get("uid") is None or int(state["uid"]) <= 0:
         return False, "uid-unavailable"
+    if not observed:
+        # The host apksigner result is bound to the exact APK bytes above. A
+        # guest `dumpsys package` implementation may omit SHA-256 signer
+        # digests; missing guest metadata is acceptable, an explicit mismatch
+        # is not.
+        return True, "exact-host-hash-signer-bound"
     return True, "exact"
 
 
@@ -665,7 +671,17 @@ class CrossUidQA:
     def cleanup_package(self, package: str) -> None:
         state = self.install_states[package]
         if not state.installed_by_run or state.ambiguous or not state.exact_identity:
-            state.cleanup_status = "skipped-not-exact-run-owned"
+            if state.install_attempted:
+                observed = self.package_state(package)
+                if observed.get("installed"):
+                    state.cleanup_status = "blocked-installed-identity-ambiguous"
+                    self._write_report()
+                    raise RunnerError(
+                        f"refusing to leave installed package without exact run identity: {package}"
+                    )
+                state.cleanup_status = "skipped-absent-after-failed-install"
+            else:
+                state.cleanup_status = "skipped-not-exact-run-owned"
             self._write_report()
             return
         observed = self.package_state(package)
