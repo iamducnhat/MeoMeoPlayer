@@ -2571,3 +2571,39 @@ with no missing, extra, mismatched or symlink files. The installed promotion
 receipt remained `eligible=true`, and the previous Home0918 and 1a2d rollback
 packages remained present. This was an isolated QA-store import; it did not
 change the primary user catalog or claim a guest boot after import.
+
+### 25 October: Host046 RootProbe v4 companion canary acceptance
+
+The fresh Host046 Home0919 guest ran RootProbe v4 from
+`QA/rootprobe-companion-20261025-v4/MeoMeoRootProbe-companion-canary.apk`
+(SHA-256
+`50171090552c61fc11ae33760a4e39db44cfecf2799ea03224a5249a46698906`).
+The bounded acceptance scope is a same-UID, cross-process companion canary:
+the target was the probe's `:root_target` process, the target PID was distinct
+from the caller, the fixed 32-byte marker was private and SecureRandom-backed,
+and no game process, arbitrary address, arbitrary PID or cross-UID read was
+tested.
+
+Three native-consent cases passed. Allow once returned UID 0 and read the
+target's intact 32-byte marker with matching marker and returned SHA-256
+digests. Deny returned exit 125, did not attempt the canary read and returned
+no digest. An untouched consent prompt expired with the exact daemon-expiry
+reason, local command timeout false, no returned digest and no grant. The
+initial Allow-once attempt also expired before the parent made a decision; it
+is retained as failed/inconclusive evidence, while the explicitly approved
+retry is the accepted Allow-once case. The per-case receipts are under
+`QA/host036-normal-v2-20261024/Metrics-host046/rootprobe-v4-companion-acceptance-prep/`.
+
+In the same boot, Play Store launched to its real sign-in surface. The
+capture shows the Google Play logo and a **Sign in** button; no account login
+or credential action was performed, so Store authentication is recorded as
+`sign_in_required`, not as a signed-in result. The RootProbe package was then
+uninstalled, RootManager reported no granted UIDs, Store remained installed,
+and Home returned on the unchanged boot. The aggregate receipt is
+`rootprobe-v4-companion-acceptance-final.json`, SHA-256
+`f6c46bc84298faf5d8c7d16f26393d93b0f706902c13a761ba090d071821b844`.
+
+This closes the bounded same-UID companion, native-consent and cleanup checks
+for this disposable guest. It does not establish cross-UID access, arbitrary
+third-party process memory access, game-process access, Play authentication,
+device attestation, SELinux policy acceptance, or primary-instance rollout.
