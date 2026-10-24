@@ -1875,3 +1875,55 @@ Phosphor house glyph. These changes do not yet have rendered runtime
 acceptance. The accepted final image and its proof remain unchanged. The
 authorized Azure builder has been resumed and its persistent AOSP cache was
 checked; no full-image build is underway at this checkpoint.
+
+### Home APK iteration and current rotation findings
+
+Home 0.9.15 was built from a 27-file frozen inventory on the authorized Azure
+builder, platform-signed, downloaded and verified against all 22 exported
+artifact hashes. Its APK SHA-256 is
+`c57f1bba894e7766702ac6c10bf55cb52af8c86a089c470d7b70824be64de79b`.
+The disposable Host036 instance was updated with `install -r`; its system
+image, boot ID and engine session remained unchanged. Actual drawer captures
+no longer showed the Home label bleeding through the result surface. Files
+search and opening DocumentsUI worked. The six-app compact grid reached its
+last row after bounded swipes, including on the older 0.9.14 baseline; the
+evidence does not support calling that baseline permanently unscrollable.
+Large labels still ellipsize at 640 DPI/font 2.0.
+
+The 0.9.15 hierarchy exposed a separate modal-focus defect: both the drawer
+result and the underlying Home tile remained accessible as `Open Files`.
+Commit `69eaded` adds native accessibility and keyboard focus boundaries,
+restores Home focus on closing and guards delayed restoration after reopening.
+Home 0.9.16/code 2026102403 compiled and was platform-signed successfully;
+its APK SHA-256 is
+`bd199ad553f13c2b99af4a7926c31fe0177a0a70a97075859db824892ec356d8`.
+The actual modal hierarchy and keyboard checks are still in progress.
+
+A valid 2.5-second long press on the Root tile in 0.9.15 launched Root instead
+of opening app actions. Source review confirmed that only the Settings tile
+had a long-click handler; recycled non-Settings tiles could still advertise
+long-clickability. A native app context-menu repair is being prepared for
+0.9.17. No full 0.9.15 or 0.9.16 system image has been built. The complete
+1a2d Home 0.9.14/Root 0.5.10 image remains the verified delta basis.
+
+Four-state current GPU0041 rotation QA established logical WMS rotations
+0/1/2/3 and captured a direct IOSurface for each. Logical portrait captures
+were 900x1600 through Android's compositor, while the direct IOSurface stayed
+1600x900 with sideways content. Rotation 2 produced upside-down direct content.
+The earlier probe incorrectly parsed physical DisplayInfo rotation and its
+rejection remains intact; the corrected probe used the logical WMS rotation
+fields and verified restoration of every changed rotation policy. This is a
+confirmed native orientation gap, not a fixed result. The producer does not
+currently carry logical rotation metadata. An event-driven guest display
+watcher and a typed orientation codec are being developed separately before
+production transform/input integration. No software-rendering fallback or
+per-frame CPU screenshot path has been added.
+
+Commit `23482dd` rejects native initial frame pools whose tight three-slot
+RGBA allocation already exceeds 128 MiB. It runs only when native transport
+is selected and does not change generic resolution/DPI ranges. Ten focused
+tests pass, including 4K, impossible 8K, checked overflow and the largest
+whole-pixel arithmetic boundary. Passing this lower-bound check is not an
+allocation guarantee; the native IOSurface allocation-size check still owns
+stride and platform alignment. The host with this change has not yet been
+built or installed.
