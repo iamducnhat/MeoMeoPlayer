@@ -1784,3 +1784,17 @@ stopping running sessions. Its executable SHA-256 is
 `96bd74df812c8dfc062fe2d85c6901038a2a7a7d63d3df6d6c62d105bb49ba95`.
 Normal launch through the new accepted-receipt path remains unverified.
 The primary Android image and userdata have not been migrated.
+
+
+The system-surfaces retry completed 900.039 seconds of actual workload
+(953.753 seconds including setup/cleanup), visiting the five contexts 94
+times in total. All native claims were true, all three bounded pixel probes
+observed content, the engine exited with code 0, netsim cleanup was not forced,
+and no new engine or runtime crash artifacts were found. Its package stayed
+unchanged. However, the external wrapper rejected its report because the
+progress record still held the last periodic sample at 870.058 seconds. The
+runner had not emitted an actual final progress sample after the loop. The
+immutable report and rejection receipt remain in the private run root. This
+run is **not accepted for promotion**. The next source change fixes terminal
+progress emission and requires a new full-length run; neither the proof nor
+the minimum-duration validators are rewritten to admit the old report.
