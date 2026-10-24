@@ -274,22 +274,33 @@ final class MacroController: ObservableObject {
                     guard await sink.isSessionValid(fence) else { throw MacroScriptError.staleSession }
                     if interval > 0 { try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000)) }
                     guard await sink.isSessionValid(fence) else { throw MacroScriptError.staleSession }
-                    self?.status = "Running · \(iteration + 2) of \(iterations)…"
+                    // A stop followed immediately by a new run can leave the
+                    // old task alive until its next suspension point.  Never
+                    // let that stale task publish status into the replacement
+                    // run.
+                    guard let self, self.playbackSink === sink else { return }
+                    self.status = "Running · \(iteration + 2) of \(iterations)…"
                 }
-                guard let self else { return }
                 sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
                 sink.removePresentationChangeObserver()
+                // Finish the sink's cleanup even if the controller has been
+                // deallocated.  If another run replaced this sink, its state
+                // belongs to that run and must remain untouched.
+                guard let self, self.playbackSink === sink else { return }
                 self.isPlaying = false
                 self.playback = nil
                 self.playbackSink = nil
                 self.playbackTask = nil
                 self.status = "Completed."
             } catch {
-                guard let self else { return }
                 sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
                 sink.removePresentationChangeObserver()
+                // See the completion path above: cleanup is owned by this
+                // sink, while controller bookkeeping is conditional on this
+                // still being the current run.
+                guard let self, self.playbackSink === sink else { return }
                 self.isPlaying = false
                 self.playback = nil
                 self.playbackSink = nil
@@ -697,8 +708,18 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     private let playbackGeneration: UInt64
     private var presentationChangeObserverToken: UUID?
     private var activeTouches: [Int: (physicalID: Int, point: MacroPoint)] = [:]
+    /// Contacts that were part of a transition whose frame delivery stopped
+    /// after an accepted prefix.  `sendLogicalTouch` only acknowledges local
+    /// enqueueing, so keep the union of the committed and candidate sets until
+    /// the bounded release path has had a chance to clear them.
+    private var recoveryTouches: [Int: (physicalID: Int, point: MacroPoint)] = [:]
+    /// A release can be reported without a matching logical entry when a
+    /// transition is interrupted between its release and active batches. Keep
+    /// the wire point as a conservative fallback for that physical ID.
+    private var recoveryTouchPoints: [Int: TouchPoint] = [:]
     private var activeKeys: Set<String> = []
     private var nextEphemeralLogicalID = ControlContactID.macroLogicalRange.upperBound
+    private static let maximumTouchCleanupAttempts = 3
 
     init(
         model: AppModel,
@@ -761,7 +782,6 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         var pressed = activeTouches
         pressed[logicalID] = (physicalID, point)
         guard sendMacroTouchFrames(active: pressed) else {
-            releaseTouch(logicalID: logicalID)
             throw MacroScriptError.staleSession
         }
 
@@ -785,7 +805,6 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         var pressed = activeTouches
         pressed[logicalID] = (physicalID, from)
         guard sendMacroTouchFrames(active: pressed) else {
-            contactCoordinator.releaseMacro(logicalID: logicalID)
             throw MacroScriptError.staleSession
         }
         activeTouches = pressed
@@ -835,7 +854,6 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             var updated = activeTouches
             updated[id] = (physicalID, point)
             guard sendMacroTouchFrames(active: updated) else {
-                if existing == nil { contactCoordinator.releaseMacro(logicalID: id) }
                 throw MacroScriptError.staleSession
             }
             activeTouches = updated
@@ -920,28 +938,60 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
 
     func releaseActiveInputsIfSessionValid(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         guard runtimeSessionIsValidNow(), let bridge else {
-            for id in activeTouches.keys { contactCoordinator.releaseMacro(logicalID: id) }
+            for id in Set(activeTouches.keys).union(recoveryTouches.keys) {
+                contactCoordinator.releaseMacro(logicalID: id)
+            }
             activeTouches.removeAll()
+            recoveryTouches.removeAll()
+            recoveryTouchPoints.removeAll()
             activeKeys.removeAll()
             return
         }
-        let releases = activeTouches.values.map { active in
-            let pixel = pixelPoint(active.point, using: transformOverride)
-            return TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)
+        var touchLedger = recoveryTouches
+        for (logicalID, active) in activeTouches {
+            touchLedger[logicalID] = active
         }
-        // Send all macro-owned releases as one bounded transition.  The
-        // coordinator is cleared even when the bridge rejects the frame;
-        // there is no valid guest session left to retry against in that case.
-        _ = sendMacroTouchFrames(active: [:], released: releases)
-        for logicalID in activeTouches.keys {
+        var releasesByPhysicalID: [Int: TouchPoint] = [:]
+        for active in touchLedger.values {
+            let pixel = pixelPoint(active.point, using: transformOverride)
+            releasesByPhysicalID[active.physicalID] = TouchPoint(
+                identifier: active.physicalID,
+                x: pixel.x,
+                y: pixel.y,
+                pressure: 0
+            )
+        }
+        for point in recoveryTouchPoints.values where releasesByPhysicalID[point.identifier] == nil {
+            releasesByPhysicalID[point.identifier] = point
+        }
+        let releases = releasesByPhysicalID.values.sorted { $0.identifier < $1.identifier }
+
+        // A failed enqueue can follow an accepted prefix. Retry the complete
+        // release transition a bounded number of times while retaining the
+        // ledger. There is no delivery acknowledgement at this layer, so the
+        // RuntimeBridge remains responsible for fail-closed unary recovery.
+        if !releases.isEmpty {
+            for _ in 0..<Self.maximumTouchCleanupAttempts {
+                if sendMacroTouchFrames(active: [:], released: releases) {
+                    break
+                }
+            }
+        }
+        // Once the bounded cleanup attempts return, release host-side
+        // ownership so a later run cannot be starved. The retained ledger was
+        // available for every retry above, but enqueue failure gives us no
+        // stronger delivery guarantee to act on here.
+        for logicalID in touchLedger.keys {
             contactCoordinator.releaseMacro(logicalID: logicalID)
         }
+        activeTouches.removeAll()
+        recoveryTouches.removeAll()
+        recoveryTouchPoints.removeAll()
         for key in activeKeys {
             if let code = try? Self.physicalKeyCode(key) {
                 bridge.key(code: code, type: .keyup, codeType: .mac)
             }
         }
-        activeTouches.removeAll()
         activeKeys.removeAll()
     }
 
@@ -954,15 +1004,60 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         active source: [Int: (physicalID: Int, point: MacroPoint)],
         released: [TouchPoint] = []
     ) -> Bool {
-        guard let bridge else { return false }
+        guard let bridge else {
+            retainRecoveryTouches(source: source, released: released)
+            return false
+        }
         let activePoints = source.values.map { active in
             let pixel = pixelPoint(active.point)
             return TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 1)
         }
         guard let frames = MacroTouchFrameAdmission.batches(active: activePoints, released: released) else {
+            retainRecoveryTouches(source: source, released: released)
             return false
         }
-        return frames.allSatisfy { bridge.sendLogicalTouch($0) }
+        for frame in frames {
+            guard bridge.sendLogicalTouch(frame) else {
+                // Do not discard the candidate set when a later frame fails:
+                // an earlier frame in this same transition may already have
+                // been accepted by DisplayBridge.
+                retainRecoveryTouches(source: source, released: released)
+                return false
+            }
+        }
+        clearRecoveredTouches(afterSending: source, released: released)
+        return true
+    }
+
+    private func retainRecoveryTouches(
+        source: [Int: (physicalID: Int, point: MacroPoint)],
+        released: [TouchPoint]
+    ) {
+        var ledger = recoveryTouches
+        for (logicalID, active) in activeTouches {
+            ledger[logicalID] = active
+        }
+        for (logicalID, active) in source {
+            ledger[logicalID] = active
+        }
+        recoveryTouches = ledger
+        let knownPhysicalIDs = Set(ledger.values.map { $0.physicalID })
+        for point in released where !knownPhysicalIDs.contains(point.identifier) {
+            recoveryTouchPoints[point.identifier] = point
+        }
+    }
+
+    private func clearRecoveredTouches(
+        afterSending source: [Int: (physicalID: Int, point: MacroPoint)],
+        released: [TouchPoint]
+    ) {
+        let releasedIDs = Set(released.map(\.identifier))
+        recoveryTouches = recoveryTouches.filter { logicalID, active in
+            !releasedIDs.contains(active.physicalID) && source[logicalID] == nil
+        }
+        for identifier in releasedIDs {
+            recoveryTouchPoints.removeValue(forKey: identifier)
+        }
     }
 
     private func acquireTouch(logicalID: Int, point: MacroPoint) throws -> Int {
@@ -1005,11 +1100,6 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             field: "touch",
             message: "no physical Android contact slot is available"
         )
-    }
-
-    private func releaseTouch(logicalID: Int) {
-        activeTouches.removeValue(forKey: logicalID)
-        contactCoordinator.releaseMacro(logicalID: logicalID)
     }
 
     func isSessionStillValid() -> Bool {

@@ -51,6 +51,10 @@ DEFAULT_MMAP_STARTUP_RETRY_DELAY = 0.10
 MAX_MMAP_STARTUP_RETRY_DELAY = 1.0
 MAX_MMAP_FPS = 240.0
 MAX_TOUCHES = 10
+# A unary sendTouch failure gives no delivery acknowledgement: the request may
+# have reached the service before the RPC reported an error.  Keep recovery
+# finite and idempotent rather than allowing the input worker to spin forever.
+MAX_TOUCH_RECOVERY_ATTEMPTS = 3
 MAX_INPUT_QUEUE = 384
 MAX_CAPTURE_METRIC_SAMPLES = 600
 METRICS_FLUSH_INTERVAL = 1.0
@@ -1967,11 +1971,85 @@ class RuntimeBridge:
         )
         return recovery
 
+    @staticmethod
+    def _is_touch_release(command: Mapping[str, Any]) -> bool:
+        points = command.get("touches", [])
+        if not isinstance(points, list) or not points:
+            return False
+        for point in points:
+            if not isinstance(point, Mapping):
+                return False
+            try:
+                if int(point.get("pressure", 1)) != 0:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
+    def _send_touch_release_with_retries(
+        self,
+        command: Mapping[str, Any],
+        *,
+        first_error: BaseException | None = None,
+    ) -> bool:
+        """Attempt one idempotent touch release a bounded number of times.
+
+        ``sendTouch`` is unary and has no guest-state acknowledgement.  A
+        failed call therefore leaves delivery uncertain; retrying a pressure-0
+        frame is safe, while replaying the original positive frame is not.
+        ``first_error`` records an attempt that already happened so the total
+        number of calls remains bounded.
+        """
+
+        attempts = 1 if first_error is not None else 0
+        last_error = first_error
+        while attempts < MAX_TOUCH_RECOVERY_ATTEMPTS:
+            attempts += 1
+            try:
+                self.send_input(command)
+                return True
+            except self.grpc.RpcError as error:
+                last_error = error
+        if last_error is not None:
+            self.error(
+                "touch release recovery exhausted after "
+                f"{attempts} attempt(s): {_rpc_message(last_error)}"
+            )
+        return False
+
+    def _recover_touch_after_rpc_failure(
+        self,
+        command: Mapping[str, Any],
+        *,
+        first_error: BaseException | None = None,
+    ) -> None:
+        """Fail closed after an uncertain unary touch transition.
+
+        The failed command is the only delivery evidence available at this
+        layer.  Release every identifier mentioned by it, split by the
+        protocol's point limit, and never replay its positive transition.
+        """
+
+        for index, release in enumerate(self._uncertain_release_commands([command])):
+            # If the failed command was itself a release, count that failed
+            # RPC toward the first release chunk's bounded retry budget. A
+            # positive command has no safe replay attempt to count here.
+            prior_error = first_error if index == 0 and self._is_touch_release(command) else None
+            self._send_touch_release_with_retries(release, first_error=prior_error)
+
     def _send_known_safe_commands(self, commands: Sequence[Mapping[str, Any]]) -> None:
-        """Send a short fallback batch before later queued commands."""
+        """Send a short fallback batch before later queued commands.
+
+        Touch commands in this path are release-only recovery frames.  Keep a
+        failed release from aborting the rest of the bounded fail-closed
+        cleanup; non-touch failures preserve the existing exception contract.
+        """
 
         for command in commands:
-            self.send_input(command)
+            if str(command.get("type", "")) == "touch" and self._is_touch_release(command):
+                self._send_touch_release_with_retries(command)
+            else:
+                self.send_input(command)
 
     def _send_input_with_transport(self, first: dict[str, Any]) -> None:
         """Use streamInputEvent when available, then fall back to unary RPCs."""
@@ -2121,6 +2199,11 @@ class RuntimeBridge:
             try:
                 self._send_input_with_transport(command)
             except self.grpc.RpcError as error:
+                if str(command.get("type", "")) == "touch":
+                    self._recover_touch_after_rpc_failure(
+                        command,
+                        first_error=error,
+                    )
                 if not self.stop_event.is_set():
                     self.error(f"input RPC failed: {_rpc_message(error)}")
             except BridgeProtocolError as error:
