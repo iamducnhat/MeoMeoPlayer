@@ -564,7 +564,18 @@ final class ControlProfilesStore: ObservableObject {
            let match = profiles.first(where: { $0.packageIdentifier == packageIdentifier }) {
             return match
         }
-        return selected
+        // The selected profile may be scoped to the last game the user edited.
+        // It must never become a global profile just because Android is on a
+        // different package, or because the foreground watcher is between
+        // observations. An explicitly unscoped selection is the intentional
+        // global/manual profile; otherwise use the persisted default profile
+        // by name and leave the surface unconfigured when neither exists.
+        if let selected, selected.packageIdentifier == nil {
+            return selected
+        }
+        return profiles.first {
+            $0.packageIdentifier == nil && $0.name == "Default controls"
+        }
     }
 
     func load() {

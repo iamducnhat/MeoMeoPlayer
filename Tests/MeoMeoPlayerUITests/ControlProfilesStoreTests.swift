@@ -48,6 +48,93 @@ final class ControlProfilesStoreTests: XCTestCase {
         XCTAssertNotEqual(importedStore.selected?.id, exported.id, "imports get a new local identity")
     }
 
+    func testUnmatchedPackageDoesNotInheritSelectedAppScopedProfile() throws {
+        let root = try makeTemporaryStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ControlProfilesStore(deviceID: UUID(), baseURL: root)
+        let defaultID = try XCTUnwrap(store.selected?.id)
+        let appProfile = store.create(
+            name: "TouchReceiptProbe QA",
+            packageIdentifier: "dev.meomeoplayer.touchreceiptprobe"
+        )
+        store.updateSelected { profile in
+            profile.bindings = [
+                HostControlBinding(
+                    label: "Pinch",
+                    trigger: .keyboard,
+                    triggerValue: "q",
+                    action: .pinch
+                )
+            ]
+        }
+
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: "dev.meomeoplayer.touchreceiptprobe")?.id,
+            appProfile.id,
+            "the exact package must still select its app-scoped profile"
+        )
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: "com.android.systemui")?.id,
+            defaultID,
+            "SystemUI must fall back to the unscoped default, never the selected game profile"
+        )
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: nil)?.id,
+            defaultID,
+            "an unknown foreground package must not inherit an app-scoped profile"
+        )
+    }
+
+    func testSelectedUnscopedProfileRemainsExplicitGlobalFallback() throws {
+        let root = try makeTemporaryStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ControlProfilesStore(deviceID: UUID(), baseURL: root)
+        let global = try XCTUnwrap(store.selected)
+        store.updateSelected { profile in
+            profile.name = "Manual controls"
+        }
+        let appProfile = store.create(
+            name: "Game controls",
+            packageIdentifier: "com.example.game"
+        )
+        store.select(global.id)
+
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: "com.example.other")?.id,
+            global.id
+        )
+        XCTAssertEqual(store.profile(forPackageIdentifier: nil)?.id, global.id)
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: "com.example.game")?.id,
+            appProfile.id,
+            "an exact app match must take precedence over the global profile"
+        )
+    }
+
+    func testUnmatchedPackageReturnsNilWhenNoUnscopedProfileExists() throws {
+        let root = try makeTemporaryStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ControlProfilesStore(deviceID: UUID(), baseURL: root)
+        let defaultID = try XCTUnwrap(store.selected?.id)
+        let appProfile = store.create(
+            name: "Game controls",
+            packageIdentifier: "com.example.game"
+        )
+        store.select(defaultID)
+        store.deleteSelected()
+
+        XCTAssertEqual(store.selected?.id, appProfile.id)
+        XCTAssertNil(store.profile(forPackageIdentifier: "com.android.systemui"))
+        XCTAssertNil(store.profile(forPackageIdentifier: nil))
+        XCTAssertEqual(
+            store.profile(forPackageIdentifier: "com.example.game")?.id,
+            appProfile.id
+        )
+    }
+
     func testInvalidImportedProfileIsRejectedWithoutChangingLibrary() throws {
         let root = try makeTemporaryStore()
         defer { try? FileManager.default.removeItem(at: root) }
