@@ -933,6 +933,35 @@ extension ManagedAndroidGuestLifecycleTests {
         XCTAssertNil(volumeIgnoresHierarchy.semanticEvidence)
         XCTAssertTrue(volumeIgnoresHierarchy.accepted)
     }
+
+    func testTerminalProgressKeepsMeasuredEndpointWhenPeriodicSamplePrecedesIt() {
+        let frameArrival: [String: Any] = [
+            "published_frame_count": 3,
+            "sequence_start": 42,
+            "sequence_end": 44,
+            "sequence_delta": 2,
+        ]
+        let progress = Self.terminalWorkloadProgress(
+            mode: .systemSurfaces,
+            elapsed: 900.039,
+            requestedDuration: 900,
+            frameArrival: frameArrival,
+            pollSamples: 3_600,
+            lastSequence: 44,
+            maximumPollGap: 0.25,
+            contexts: [["name": "home"]],
+            transport: .iosurface
+        )
+
+        XCTAssertEqual(progress["status"] as? String, "completed")
+        XCTAssertEqual(progress["terminal"] as? Bool, true)
+        XCTAssertEqual(progress["elapsed_seconds"] as? Double, 900.039)
+        XCTAssertEqual(progress["requested_duration_seconds"] as? Double, 900)
+        XCTAssertEqual(progress["stage"] as? String, "system_surfaces_workload")
+        let retainedFrames = progress["frame_arrival"] as? [String: Any]
+        XCTAssertEqual(retainedFrames?["sequence_end"] as? Int, 44)
+        XCTAssertEqual(retainedFrames?["published_frame_count"] as? Int, 3)
+    }
 }
 
 private extension ManagedAndroidGuestLifecycleTests {
@@ -981,6 +1010,51 @@ private extension ManagedAndroidGuestLifecycleTests {
             case .iosurface: return "native DisplayBridge IOSurface"
             }
         }
+    }
+
+    /// Build the terminal progress sample from measurements taken after the
+    /// workload's end guards. Sharing this projection between both workload
+    /// modes keeps the 30-second periodic schedule from becoming the final
+    /// progress receipt. Callers provide the measured elapsed value and
+    /// recorder dictionary; this helper never rounds, clamps, or synthesizes
+    /// either one.
+    static func terminalWorkloadProgress(
+        mode: LifecycleWorkloadMode,
+        elapsed: TimeInterval,
+        requestedDuration: TimeInterval,
+        frameArrival: [String: Any],
+        pollSamples: Int,
+        lastSequence: UInt64,
+        maximumPollGap: TimeInterval,
+        contexts: [[String: Any]],
+        transport: LifecycleTransport,
+        transitions: [[String: Any]]? = nil,
+        pixelProbe: [String: Any]? = nil
+    ) -> [String: Any] {
+        var progress: [String: Any] = [
+            "status": "completed",
+            "stage": mode.startStage,
+            "mode": mode.rawValue,
+            "terminal": true,
+            "elapsed_seconds": elapsed,
+            "requested_duration_seconds": requestedDuration,
+            "frame_arrival": frameArrival,
+            "poll_observation": [
+                "sample_count": pollSamples,
+                "last_sequence": Int(lastSequence),
+                "maximum_poll_gap_seconds": maximumPollGap,
+            ],
+            "contexts": contexts,
+            "online_games": false,
+            "transport": transport.workloadName,
+        ]
+        if let transitions {
+            progress["transitions"] = transitions
+        }
+        if let pixelProbe {
+            progress["pixel_probe"] = pixelProbe
+        }
+        return progress
     }
 
     enum LifecycleError: Error, LocalizedError {
@@ -1893,9 +1967,9 @@ private extension ManagedAndroidGuestLifecycleTests {
             try await Task.sleep(for: .milliseconds(250))
         }
 
-        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-        guard elapsed >= duration - 1 else {
-            throw LifecycleError.message("The system-surfaces workload ended early after \(String(format: "%.2f", elapsed)) seconds.")
+        let loopElapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        guard loopElapsed >= duration - 1 else {
+            throw LifecycleError.message("The system-surfaces workload ended early after \(String(format: "%.2f", loopElapsed)) seconds.")
         }
         guard recorder.publishedFrameCount > 0, bridge.frameSequence > frameSequenceStart else {
             throw LifecycleError.message("The display frame sequence did not progress during the system-surfaces workload.")
@@ -1919,6 +1993,35 @@ private extension ManagedAndroidGuestLifecycleTests {
         guard !transitions.isEmpty else {
             throw LifecycleError.message("The system-surfaces workload recorded no collapse transitions.")
         }
+
+        // Capture the terminal receipt after every end guard. The loop's
+        // 30-second cadence may have emitted its last sample at 870 s for a
+        // 900 s run; the final callback must carry the actual measured end
+        // time and the recorder's current frame state instead of that stale
+        // periodic sample.
+        let terminalSequence = bridge.frameSequence
+        recorder.record(
+            sequence: terminalSequence,
+            arrivalUptime: bridge.lastFrameArrivalUptime
+        )
+        lastObservedSequence = max(lastObservedSequence, terminalSequence)
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        let terminalPixelProbe = transport == .iosurface
+            ? Self.pixelProbeDictionary(samples: pixelProbeSamples)
+            : nil
+        onProgress(Self.terminalWorkloadProgress(
+            mode: .systemSurfaces,
+            elapsed: elapsed,
+            requestedDuration: duration,
+            frameArrival: recorder.dictionary,
+            pollSamples: pollSamples,
+            lastSequence: lastObservedSequence,
+            maximumPollGap: maximumPollGap,
+            contexts: contexts,
+            transport: transport,
+            transitions: transitions,
+            pixelProbe: terminalPixelProbe
+        ))
 
         var result: [String: Any] = [
             "mode": LifecycleWorkloadMode.systemSurfaces.rawValue,
@@ -2569,9 +2672,9 @@ private extension ManagedAndroidGuestLifecycleTests {
             try await Task.sleep(for: .milliseconds(250))
         }
 
-        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-        guard elapsed >= duration - 1 else {
-            throw LifecycleError.message("The native workload ended early after \(String(format: "%.2f", elapsed)) seconds.")
+        let loopElapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        guard loopElapsed >= duration - 1 else {
+            throw LifecycleError.message("The native workload ended early after \(String(format: "%.2f", loopElapsed)) seconds.")
         }
         guard recorder.publishedFrameCount > 0, bridge.frameSequence > frameSequenceStart else {
             throw LifecycleError.message("The display frame sequence did not progress during the workload.")
@@ -2590,6 +2693,33 @@ private extension ManagedAndroidGuestLifecycleTests {
               contexts.contains(where: { $0["name"] as? String == "settings" }) else {
             throw LifecycleError.message("The Home/Settings context workload did not visit both surfaces.")
         }
+
+        // Emit a terminal receipt after the end guards. A 30-second periodic
+        // callback can legitimately precede the requested endpoint; this
+        // callback records the real measured elapsed time and current frame
+        // recorder state without changing either value.
+        let terminalSequence = bridge.frameSequence
+        recorder.record(
+            sequence: terminalSequence,
+            arrivalUptime: bridge.lastFrameArrivalUptime
+        )
+        lastObservedSequence = max(lastObservedSequence, terminalSequence)
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        let terminalPixelProbe = transport == .iosurface
+            ? Self.pixelProbeDictionary(samples: pixelProbeSamples)
+            : nil
+        onProgress(Self.terminalWorkloadProgress(
+            mode: .homeSettings,
+            elapsed: elapsed,
+            requestedDuration: duration,
+            frameArrival: recorder.dictionary,
+            pollSamples: pollSamples,
+            lastSequence: lastObservedSequence,
+            maximumPollGap: maximumPollGap,
+            contexts: contexts,
+            transport: transport,
+            pixelProbe: terminalPixelProbe
+        ))
 
         var result: [String: Any] = [
             "duration_seconds": elapsed,
