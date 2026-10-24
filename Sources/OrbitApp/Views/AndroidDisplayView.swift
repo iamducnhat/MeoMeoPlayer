@@ -564,7 +564,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if let previous = lastGuestPoints[.left],
            let current = normalizedGuestPoint(for: event.locationInWindow) {
             if let planned = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))),
-               !planned.plan.commands.isEmpty {
+               planned.plan.consumed || planned.plan.failure != nil || !planned.plan.commands.isEmpty {
                 execute(
                     planned.plan,
                     restoringPlanner: planned.previousPlanner,
@@ -616,7 +616,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if let previous = lastGuestPoints[.right],
            let current = normalizedGuestPoint(for: event.locationInWindow) {
             if let planned = stepPlanner(.pointerMove(delta: vector(from: previous, to: current))),
-               !planned.plan.commands.isEmpty {
+               planned.plan.consumed || planned.plan.failure != nil || !planned.plan.commands.isEmpty {
                 execute(
                     planned.plan,
                     restoringPlanner: planned.previousPlanner,
