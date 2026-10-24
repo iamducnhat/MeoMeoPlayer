@@ -415,4 +415,64 @@ final class PlayerWindowGeometryTests: XCTestCase {
 
         XCTAssertEqual(canvas, PlayerWindowSize(width: 1920, height: 1080))
     }
+
+    func testOrientationMemoryRoundTripAndLatestUserResizeWin() throws {
+        var memory = PlayerWindowOrientationSizeMemory()
+        let portrait = PlayerWindowSize(width: 900, height: 1600)
+        let sameAspectLandscape = PlayerWindowSize(width: 1920, height: 1080)
+
+        memory.remember(guestSize: guest, canvasWidth: 1440)
+        memory.remember(guestSize: portrait, canvasWidth: 500)
+
+        // Returning to landscape restores the width from before the rotation,
+        // while a same-aspect density change resolves to the same entry.
+        XCTAssertEqual(try XCTUnwrap(memory.rememberedCanvasWidth(for: guest)), 1440, accuracy: 0.0001)
+        XCTAssertEqual(
+            try XCTUnwrap(memory.rememberedCanvasWidth(for: sameAspectLandscape)),
+            1440,
+            accuracy: 0.0001
+        )
+
+        // A completed user resize replaces the previous width for that aspect.
+        memory.remember(guestSize: sameAspectLandscape, canvasWidth: 1200)
+        XCTAssertEqual(try XCTUnwrap(memory.rememberedCanvasWidth(for: guest)), 1200, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(memory.rememberedCanvasWidth(for: portrait)), 500, accuracy: 0.0001)
+    }
+
+    func testOrientationMemoryClampsToAChangedSmallerScreen() throws {
+        var memory = PlayerWindowOrientationSizeMemory()
+        memory.remember(guestSize: guest, canvasWidth: 1600)
+
+        let smallerScreenPolicy = PlayerWindowGeometryPolicy(
+            guestSize: guest,
+            chrome: chrome,
+            maximumCanvasSize: PlayerWindowSize(width: 1000, height: 600)
+        )
+        let restored = try XCTUnwrap(
+            memory.rememberedCanvasSize(for: guest, constrainedBy: smallerScreenPolicy)
+        )
+
+        XCTAssertEqual(restored.width, 1000, accuracy: 0.0001)
+        XCTAssertEqual(restored.height, 562.5, accuracy: 0.0001)
+        XCTAssertEqual(restored.width / restored.height, guest.width / guest.height, accuracy: 0.0001)
+    }
+
+    func testOrientationMemoryIsBoundedAndResetOnDetach() {
+        var memory = PlayerWindowOrientationSizeMemory(capacity: 2)
+        let portrait = PlayerWindowSize(width: 900, height: 1600)
+        let square = PlayerWindowSize(width: 1000, height: 1000)
+
+        memory.remember(guestSize: guest, canvasWidth: 1440)
+        memory.remember(guestSize: portrait, canvasWidth: 500)
+        memory.remember(guestSize: square, canvasWidth: 700)
+
+        XCTAssertNil(memory.rememberedCanvasWidth(for: guest))
+        XCTAssertEqual(memory.rememberedCanvasWidth(for: portrait) ?? -1, 500, accuracy: 0.0001)
+        XCTAssertEqual(memory.rememberedCanvasWidth(for: square) ?? -1, 700, accuracy: 0.0001)
+
+        // Detaching a player clears its instance-owned orientation state.
+        memory.reset()
+        XCTAssertNil(memory.rememberedCanvasWidth(for: portrait))
+        XCTAssertNil(memory.rememberedCanvasWidth(for: square))
+    }
 }

@@ -178,6 +178,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var proxy: PlayerWindowDelegateProxy?
         private var originalContentMinSize: NSSize?
         private var guestSize = PlayerWindowSize(width: 0, height: 0)
+        private var orientationSizeMemory = PlayerWindowOrientationSizeMemory()
         private var chrome = PlayerWindowChrome()
         private var isApplyingFrame = false
         private var liveResizeAxis: PlayerWindowGeometryPolicy.ResizeAxis?
@@ -210,6 +211,12 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             let chromeChanged = self.chrome != chrome
 
             self.view = view
+            // Capture the completed presentation before replacing the logical
+            // guest size. The next orientation must not overwrite the cached
+            // width for the orientation that is about to disappear.
+            if guestSizeChanged {
+                rememberCurrentCanvasWidth(on: window)
+            }
             self.guestSize = guestSize
             self.chrome = chrome
 
@@ -294,6 +301,7 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 self.window = nil
                 self.proxy = nil
                 self.originalContentMinSize = nil
+                orientationSizeMemory.reset()
                 liveResizeAxis = nil
                 geometryReconciliationPending = false
                 launchFrameWindow = nil
@@ -544,9 +552,39 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                   notificationWindow === window
             else { return }
             liveResizeAxis = nil
+            // A live resize is the unambiguous native signal that the user
+            // chose a new scale. Store it only after the drag has ended; the
+            // intermediate proposals are transient and must not become the
+            // remembered orientation size.
+            rememberCurrentCanvasWidth(on: window)
             geometryReconciliationPending = true
             scheduleGeometryRefresh(for: window)
             scheduleLaunchFrameVerification(for: window)
+        }
+
+        private func rememberCurrentCanvasWidth(on window: NSWindow?) {
+            guard let window,
+                  !window.inLiveResize,
+                  !window.styleMask.contains(.fullScreen),
+                  guestSize.isFinite,
+                  guestSize.isPositive
+            else { return }
+
+            let policy = makePolicy(for: window, recordDiagnostic: false)
+            let contentRect = window.contentRect(forFrameRect: window.frame)
+            guard contentRect.width > 0, contentRect.height > 0 else { return }
+
+            let canvas = policy.canvasSize(
+                forWindowFrameSize: PlayerWindowSize(
+                    width: contentRect.width,
+                    height: contentRect.height
+                )
+            )
+            guard canvas.width.isFinite, canvas.width > 0 else { return }
+            orientationSizeMemory.remember(
+                guestSize: guestSize,
+                canvasWidth: canvas.width
+            )
         }
 
         private func scheduleGeometryRefresh(for window: NSWindow) {
@@ -767,9 +805,14 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             // canvas. Fit both axes before rebuilding the content rectangle;
             // preserving the raw width here leaves the SwiftUI display view
             // to center a narrower canvas and produces black side gutters.
-            let desiredContent = policy.frameSizeFittingCanvas(
-                PlayerWindowSize(width: currentContentRect.width, height: currentContentRect.height)
+            let currentContentSize = PlayerWindowSize(
+                width: currentContentRect.width,
+                height: currentContentRect.height
             )
+            let desiredContent = orientationSizeMemory
+                .rememberedCanvasSize(for: guestSize, constrainedBy: policy)
+                .map { policy.windowFrameSize(forCanvasSize: $0) }
+                ?? policy.frameSizeFittingCanvas(currentContentSize)
             let desiredFrameSize = window.frameRect(
                 forContentRect: NSRect(
                     origin: .zero,

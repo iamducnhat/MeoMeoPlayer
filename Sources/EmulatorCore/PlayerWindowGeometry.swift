@@ -18,6 +18,84 @@ public struct PlayerWindowSize: Equatable, Sendable {
     public var isPositive: Bool { width > 0 && height > 0 }
 }
 
+/// Remembers a small number of user-selected Android canvas widths by aspect.
+///
+/// The host window can change between landscape and portrait when Android
+/// publishes a new logical display size. Keeping only the canvas width lets
+/// the current geometry policy recompute the height, chrome, and screen bound
+/// for the new presentation. Aspect keys are quantized so a density change
+/// that keeps the same display shape does not discard the user's scale.
+///
+/// This is deliberately an instance-owned value type. It is not shared
+/// between windows or persisted as frame pixels, so detaching a player can
+/// clear it without affecting another instance.
+public struct PlayerWindowOrientationSizeMemory: Equatable, Sendable {
+    public static let defaultCapacity = 4
+
+    private struct Entry: Equatable, Sendable {
+        let aspectKey: Int64
+        let canvasWidth: Double
+    }
+
+    private static let aspectScale = 1_000_000.0
+    private let capacity: Int
+    private var entries: [Entry] = []
+
+    public init(capacity: Int = Self.defaultCapacity) {
+        precondition(capacity > 0, "Orientation memory capacity must be positive.")
+        self.capacity = capacity
+    }
+
+    /// Stores the width of the guest canvas for this aspect. Replacing an
+    /// existing key is intentional: the latest completed user resize wins.
+    public mutating func remember(guestSize: PlayerWindowSize, canvasWidth: Double) {
+        guard let aspectKey = Self.aspectKey(for: guestSize),
+              canvasWidth.isFinite,
+              canvasWidth > 0
+        else { return }
+
+        entries.removeAll { $0.aspectKey == aspectKey }
+        entries.insert(Entry(aspectKey: aspectKey, canvasWidth: canvasWidth), at: 0)
+        if entries.count > capacity {
+            entries.removeLast(entries.count - capacity)
+        }
+    }
+
+    public func rememberedCanvasWidth(for guestSize: PlayerWindowSize) -> Double? {
+        guard let aspectKey = Self.aspectKey(for: guestSize) else { return nil }
+        return entries.first(where: { $0.aspectKey == aspectKey })?.canvasWidth
+    }
+
+    /// Rebuilds the remembered canvas through the current policy. This keeps
+    /// the guest aspect, minimum, and visible-screen maximum authoritative when
+    /// the display changes or the window moves to a smaller screen.
+    public func rememberedCanvasSize(
+        for guestSize: PlayerWindowSize,
+        constrainedBy policy: PlayerWindowGeometryPolicy
+    ) -> PlayerWindowSize? {
+        guard let width = rememberedCanvasWidth(for: guestSize) else { return nil }
+        return policy.fittedCanvasSize(
+            PlayerWindowSize(width: width, height: width / policy.guestAspectRatio)
+        )
+    }
+
+    public mutating func reset() {
+        entries.removeAll(keepingCapacity: true)
+    }
+
+    private static func aspectKey(for guestSize: PlayerWindowSize) -> Int64? {
+        guard guestSize.isFinite, guestSize.isPositive else { return nil }
+        let ratio = guestSize.width / guestSize.height
+        let scaled = ratio * aspectScale
+        guard ratio.isFinite,
+              scaled.isFinite,
+              scaled < Double(Int64.max),
+              scaled > Double(Int64.min)
+        else { return nil }
+        return Int64(scaled.rounded())
+    }
+}
+
 /// A platform-neutral rectangle used when the host adapts AppKit geometry.
 ///
 /// The rectangle's origin is meaningful: callers must put both rectangles in
