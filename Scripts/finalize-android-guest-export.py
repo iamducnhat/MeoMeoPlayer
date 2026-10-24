@@ -369,10 +369,18 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
     wallpaper_source = overlay.get("source")
     if not isinstance(wallpaper_source, str):
         fail("wallpaper proof has no source bound to the fresh source clone")
-    regular_file(
-        source_root / "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/drawable-nodpi/meomeo_default_wallpaper.jpg",
+    relative_wallpaper = PurePosixPath(wallpaper_source)
+    if relative_wallpaper.is_absolute() or ".." in relative_wallpaper.parts:
+        fail("wallpaper proof contains an unsafe source path")
+    wallpaper_path = regular_file(
+        source_root / "GuestOS/device/meomeo/meomeo_arm64" / Path(*relative_wallpaper.parts),
         "wallpaper source",
     )
+    wallpaper_sha = overlay.get("source_sha256")
+    if not isinstance(wallpaper_sha, str) or len(wallpaper_sha) != 64 or any(c not in "0123456789abcdef" for c in wallpaper_sha):
+        fail("wallpaper proof has no valid source hash")
+    if sha256_file(wallpaper_path) != wallpaper_sha:
+        fail("wallpaper source hash does not match the fresh source clone")
     return {
         "provenance_sha256": sha256_file(provenance_path),
         "app_resources_sha256": sha256_file(Path(provenance["app_resources"])),
