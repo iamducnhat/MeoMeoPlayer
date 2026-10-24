@@ -15,7 +15,7 @@ managed package boundary:
 - `implemented` means the current MeoMeoPlayer runtime has a real application path for the value and can report failure. It is not a promise that a third-party game accepts the resulting device.
 - `configOnly` means the value is a valid configuration input or profile field, but the catalog does not claim that this descriptor is wired through to the Android guest. The managed runtime consumes only the settings with an explicit per-instance integration path after the verified package is loaded; other catalog values still need their guest, framework, HAL or provider integration.
 - `providerObservation` means the value is read-only evidence from Android, ADB, a guest service, Google Play services, or another provider. It may be `unknown` or unavailable at runtime.
-- `unavailable` means the current product deliberately has no application path. Examples include process writes/injection, automation macros, FPS unlock controls, and editable trust or attestation verdicts.
+- `unavailable` means the current product has no application path. Examples include process writes/injection, autonomous gameplay decisions, FPS unlock controls, and editable trust or attestation verdicts. User-authored input playback is described separately as an implemented read-only capability.
 
 The repository now contains the main managed runtime paths:
 `ManagedAndroidSystem` verifies one immutable `.meomeosystem` package;
@@ -50,7 +50,9 @@ The `default` field is decoded as `JSONValue`, so booleans, numbers, strings, `n
 | Per-device Android font scale | `implemented` for `0.85...2.0` saved profile values | Native Display settings picker, private session-bound ADB `settings` write, and startup readback; a mismatch fails startup instead of silently clamping |
 | Model and identity profiles | `configOnly` for `IdentityBundleSpec` inputs | ProfileCompiler and Android framework/HAL integration; no stock property-spoof claim |
 | GAID, App Set ID, GSF ID, SSAID and Play verdicts | `providerObservation` | Actual provider/caller context; absent providers report unavailable/unknown |
-| Memory writes, injection, combo automation and FPS unlock | `unavailable` | No application path is exposed by this catalog |
+| User-authored input macro playback | `implemented` (read-only) | Record or write sequences in Macros and run them in a running device |
+| Autonomous gameplay decision automation | `unavailable` | Gameplay decisions are not implemented |
+| Memory writes, injection and FPS unlock | `unavailable` | No application path is exposed by this catalog |
 
 `mutability` is independent from application capability. A setting may be
 editable in the catalog while remaining `configOnly`; a `readOnly` descriptor

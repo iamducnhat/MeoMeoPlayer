@@ -570,7 +570,7 @@ struct AdvancedSettingsView: View {
 
     private func filteredSettings(in group: CatalogGroup) -> [SettingDescriptor] {
         group.settings.filter { setting in
-            (showUnavailable || setting.editorEnabled) &&
+            (showUnavailable || setting.applicationCapability != .unavailable) &&
                 (search.isEmpty || "\(setting.title) \(setting.key) \(setting.description)".localizedCaseInsensitiveContains(search))
         }
     }
@@ -587,7 +587,8 @@ struct AdvancedSettingsView: View {
         if setting.id == "font_scale" {
             return DeviceConfiguration.fontScaleLabel(fontScale)
         }
-        return (values[setting.key] ?? setting.defaultValue).displayValue
+        let value = values[setting.key] ?? setting.defaultValue
+        return setting.options?.first(where: { $0.value == value })?.title ?? value.displayValue
     }
 
     private func capabilityLabel(_ capability: SettingApplicationCapability) -> String {

@@ -17,8 +17,8 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(catalog.groups.count, 20)
         XCTAssertNil(catalog.setting(id: "android_api_level"))
         XCTAssertNil(catalog.setting(id: "system_image_source"))
-        XCTAssertEqual(catalog.settings.count, 158)
-        XCTAssertEqual(Set(catalog.settings.map(\.id)).count, 158)
+        XCTAssertEqual(catalog.settings.count, 159)
+        XCTAssertEqual(Set(catalog.settings.map(\.id)).count, 159)
 
         for group in catalog.groups {
             XCTAssertEqual(group.key, group.id)
@@ -55,14 +55,29 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(appSet.mutability, .readOnly)
     }
 
-    func testCapabilityClassificationDoesNotExposeBlockedControls() throws {
+    func testCapabilityClassificationSeparatesAutonomousAutomationFromInputPlayback() throws {
         let catalog = try SettingsCatalog.load(from: catalogURL())
-        let blockedIDs = ["memory_write_or_injection", "automation_macro_engine", "force_fps_unlock"]
+        let blockedIDs = ["memory_write_or_injection", "force_fps_unlock"]
         for id in blockedIDs {
             let setting = try XCTUnwrap(catalog.setting(id: id))
             XCTAssertEqual(setting.applicationCapability, .unavailable, id)
             XCTAssertFalse(setting.editorEnabled, id)
         }
+
+        let autonomous = try XCTUnwrap(catalog.setting(id: "automation_macro_engine"))
+        XCTAssertEqual(autonomous.mutability, .readOnly)
+        XCTAssertEqual(autonomous.valueType, .enumeration)
+        XCTAssertEqual(autonomous.defaultValue, .string("blocked"))
+        XCTAssertEqual(autonomous.options?.first?.value, .string("blocked"))
+        XCTAssertEqual(autonomous.applicationCapability, .unavailable)
+        XCTAssertFalse(autonomous.editorEnabled)
+
+        let inputPlayback = try XCTUnwrap(catalog.setting(id: "input_macro_playback"))
+        XCTAssertEqual(inputPlayback.mutability, .readOnly)
+        XCTAssertEqual(inputPlayback.valueType, .enumeration)
+        XCTAssertEqual(inputPlayback.applicationCapability, .implemented)
+        XCTAssertEqual(inputPlayback.defaultValue, .string("available"))
+        XCTAssertFalse(inputPlayback.editorEnabled)
 
         for setting in catalog.settings where setting.applicationCapability == .providerObservation {
             XCTAssertEqual(setting.mutability, .readOnly, setting.id)
@@ -94,6 +109,6 @@ final class SettingsCatalogTests: XCTestCase {
     func testLoadDataIsIndependentOfBundleLocation() throws {
         let data = try Data(contentsOf: catalogURL())
         let catalog = try SettingsCatalog.load(data: data)
-        XCTAssertEqual(catalog.settings.count, 158)
+        XCTAssertEqual(catalog.settings.count, 159)
     }
 }

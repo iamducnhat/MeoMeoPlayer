@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-10-15",
+  "catalogVersion": "2026-10-24",
   "title": "MeoMeoPlayer Android emulator settings",
   "groups": [
     {
@@ -2543,13 +2543,13 @@
           "id": "automation_macro_engine",
           "key": "controls_mapping.automation_macro_engine",
           "group": "controls_mapping",
-          "title": "Automation macro engine",
-          "description": "Blocked by design. Human MOBA input mapping remains available; automated combo and aim scripts are unavailable.",
+          "title": "Autonomous gameplay",
+          "description": "Gameplay decisions are not implemented. Record or write input sequences in Macros.",
           "default": "blocked",
           "options": [
             {
               "value": "blocked",
-              "title": "Blocked"
+              "title": "Not implemented"
             }
           ],
           "range": null,
@@ -2557,9 +2557,31 @@
           "valueType": "enum",
           "applicationCapability": "unavailable",
           "applyPhase": "runtime",
-          "implementationBasis": "blocked_by_product_policy",
+          "implementationBasis": "autonomous_decision_logic_not_implemented",
           "editorEnabled": false,
-          "notes": "Unavailable by design. Writes, injection, automation, and trust spoofing are not exposed."
+          "notes": "The editor accepts AppleScript-like syntax for the Android input DSL."
+        },
+        {
+          "id": "input_macro_playback",
+          "key": "controls_mapping.input_macro_playback",
+          "group": "controls_mapping",
+          "title": "Input macros",
+          "description": "Record or write input sequences, then run them from Macros in a running device.",
+          "default": "available",
+          "options": [
+            {
+              "value": "available",
+              "title": "Available"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "implemented",
+          "applyPhase": "runtime",
+          "implementationBasis": "macro_manager_authenticated_input_playback",
+          "editorEnabled": false,
+          "notes": "The editor accepts AppleScript-like syntax for the Android input DSL."
         }
       ]
     },
