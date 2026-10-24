@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -399,12 +400,112 @@ class ComposeManagedGuestSystemTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
         self.assertNotEqual(destination.read_bytes(), original)
 
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile(2) is Darwin-only")
+    def test_required_clone_is_actual_clonefile_and_write_isolated(self) -> None:
+        source = self.root / "required-clone-source.img"
+        original = b"required-clone-input\x00" * 100_000
+        self.assertGreaterEqual(len(original), self.composer.CLONE_THRESHOLD_BYTES)
+        source.write_bytes(original)
+        source.chmod(0o640)
+        destination = self.root / "required-clone" / "userdata.img"
+        report = self.composer._packager.new_copy_strategy_report(
+            self.composer.COPY_MODE_REQUIRED_CLONE
+        )
+
+        self.composer._copy_entry(
+            source,
+            destination,
+            self.root,
+            self.composer.COPY_MODE_REQUIRED_CLONE,
+            report,
+        )
+
+        self.assertEqual(destination.read_bytes(), original)
+        self.assertNotEqual(destination.stat().st_ino, source.stat().st_ino)
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o640)
+        with destination.open("r+b") as stream:
+            stream.seek(4096)
+            stream.write(b"changed-only-in-composed-clone")
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(report["regular_files"]["clonefile"], 1)
+        self.assertEqual(report["regular_files"]["byte_copy"], 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile(2) is Darwin-only")
+    def test_required_clone_refuses_unsupported_clone_without_byte_copy_fallback(self) -> None:
+        source = self.root / "required-clone-source.img"
+        source.write_bytes(b"required-clone-input\x00" * 100_000)
+        destination = self.root / "required-clone" / "userdata.img"
+        report = self.composer._packager.new_copy_strategy_report(
+            self.composer.COPY_MODE_REQUIRED_CLONE
+        )
+
+        with mock.patch.object(
+            self.composer._packager,
+            "invoke_clonefile",
+            side_effect=self.composer._packager.PackagingError(
+                "synthetic clonefile(2) failed: errno=95 (Operation not supported); "
+                "required-clone does not fall back to byte-copy"
+            ),
+        ):
+            with self.assertRaisesRegex(
+                self.composer.CompositionError,
+                "does not fall back to byte-copy",
+            ):
+                self.composer._copy_entry(
+                    source,
+                    destination,
+                    self.root,
+                    self.composer.COPY_MODE_REQUIRED_CLONE,
+                    report,
+                )
+
+        self.assertFalse(destination.exists())
+        self.assertEqual(report["regular_files"]["clonefile"], 0)
+        self.assertEqual(report["regular_files"]["byte_copy"], 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile(2) is Darwin-only")
+    def test_required_clone_composition_records_strict_strategy(self) -> None:
+        large = b"large-composition-input\x00" * 100_000
+        host_engine = self.host / "emulator/emulator"
+        host_engine.write_bytes(large)
+        self.refresh_manifest(self.host)
+        guest_system = self.guest / self.composer._validator.IMAGE_REL["system"]
+        guest_system.write_bytes(large)
+        guest_provenance = self.guest / self.composer.GUEST_PROVENANCE_REL
+        guest_value = json.loads(guest_provenance.read_text(encoding="utf-8"))
+        guest_value["images"]["system"]["sha256"] = self.composer._validator.sha256(guest_system)
+        guest_provenance.write_text(json.dumps(guest_value, sort_keys=True) + "\n", encoding="utf-8")
+        self.refresh_manifest(self.guest)
+
+        result = self.composer.compose(
+            self.host,
+            self.guest,
+            self.root / "required-clone-composition",
+            "required-clone-release",
+            self.composer.COPY_MODE_REQUIRED_CLONE,
+        )
+        output = Path(result["package"])
+        strategy = result["copy_strategy"]
+        self.assertEqual(result["host_clone_method"], "clonefile(2)")
+        self.assertEqual(strategy["requested"], "required-clone")
+        self.assertEqual(strategy["actual"]["large_regular_files"], "clonefile(2)")
+        self.assertGreaterEqual(strategy["regular_files"]["clonefile"], 2)
+        composition = json.loads(
+            (output / self.composer.COMPOSITION_REL).read_text(encoding="utf-8")
+        )
+        self.assertEqual(composition["copy_strategy"], strategy)
+        self.assertNotEqual((output / "emulator/emulator").stat().st_ino, host_engine.stat().st_ino)
+        with (output / "emulator/emulator").open("r+b") as stream:
+            stream.seek(4096)
+            stream.write(b"output-only-change")
+        self.assertEqual(host_engine.read_bytes(), large)
+
     def test_source_change_during_copy_is_rejected_and_not_published(self) -> None:
         output = self.root / "source-change-output"
         original = self.composer._replace_guest_prefixes
 
-        def mutate_after_copy(staging: Path, guest: Path) -> None:
-            original(staging, guest)
+        def mutate_after_copy(staging: Path, guest: Path, *copy_args) -> None:
+            original(staging, guest, *copy_args)
             with (guest / self.composer._validator.IMAGE_REL["vendor"]).open("ab") as stream:
                 stream.write(b"changed while composing")
 

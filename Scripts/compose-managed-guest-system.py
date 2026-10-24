@@ -24,7 +24,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import uuid
 from typing import Any, Mapping
@@ -32,6 +31,7 @@ from typing import Any, Mapping
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR_PATH = ROOT / "Scripts" / "validate-managed-guest-upgrade-clone.py"
+PACKAGER_PATH = ROOT / "Scripts" / "package-meomeo-system.py"
 MANAGED_SYSTEM_SCHEMA = "meomeoplayer.managed-android-system.v1"
 GUEST_PREFIXES = ("system-images/", "provenance/guest/")
 GUEST_PROVENANCE_REL = "provenance/guest/managed-guest-provenance.json"
@@ -51,6 +51,24 @@ def _load_validator() -> Any:
 
 
 _validator = _load_validator()
+
+
+def _load_packager() -> Any:
+    """Load the reviewed package copy primitives without duplicating them."""
+
+    spec = importlib.util.spec_from_file_location("managed_system_packager", PACKAGER_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load managed system packager: {PACKAGER_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_packager = _load_packager()
+COPY_MODE_BYTE_COPY = _packager.COPY_MODE_BYTE_COPY
+COPY_MODE_REQUIRED_CLONE = _packager.COPY_MODE_REQUIRED_CLONE
+COPY_MODES = _packager.COPY_MODES
+CLONE_THRESHOLD_BYTES = _packager.CLONE_THRESHOLD_BYTES
 
 
 class CompositionError(RuntimeError):
@@ -196,9 +214,16 @@ def _require_candidate_host(host: Mapping[str, Any]) -> None:
         fail("host derived IOSurface layer must already have production_rollout_accepted=false")
 
 
-def _copy_entry(source: Path, destination: Path, source_root: Path) -> None:
+def _copy_entry(
+    source: Path,
+    destination: Path,
+    source_root: Path,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
     """Copy one validated tree entry without following external symlinks."""
 
+    copy_mode = _packager.validate_copy_mode(copy_mode)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if source.is_symlink():
         target = os.readlink(source)
@@ -210,30 +235,36 @@ def _copy_entry(source: Path, destination: Path, source_root: Path) -> None:
     if source.is_dir():
         destination.mkdir(mode=source.stat().st_mode & 0o777, exist_ok=False)
         for child in sorted(source.iterdir(), key=lambda path: path.name):
-            _copy_entry(child, destination / child.name, source_root)
+            _copy_entry(child, destination / child.name, source_root, copy_mode, copy_report)
         return
     if source.is_file():
-        # Large Android images are immutable package inputs. Request an APFS
-        # copy-on-write copy on macOS so composing a second guest does not
-        # require another full allocation of every disk image. cp may fall
-        # back to a regular copy on a filesystem without clone support; byte
-        # inventories and the source-before/after checks still apply.
-        if sys.platform == "darwin" and source.stat().st_size >= 1024 * 1024:
-            result = subprocess.run(
-                ["/bin/cp", "-c", "-p", str(source), str(destination)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            if result.returncode != 0:
-                fail(f"guest image copy failed: {result.stderr.strip()[-2000:]}")
-            return
-        shutil.copy2(source, destination, follow_symlinks=False)
+        source_stat = source.stat()
+        if copy_mode == COPY_MODE_REQUIRED_CLONE and source_stat.st_size >= CLONE_THRESHOLD_BYTES:
+            try:
+                # This is the same reviewed clonefile(2) primitive used by
+                # the package builder.  It fails closed; there is no cp or
+                # byte-copy fallback in required-clone mode.
+                _packager.clone_regular_file(source, destination, "managed-system composition")
+            except _packager.PackagingError as error:
+                fail(str(error))
+            _packager.record_regular_copy(copy_report, "clonefile")
+        else:
+            shutil.copyfile(source, destination)
+            _packager.record_regular_copy(copy_report, "byte_copy")
+        os.chmod(destination, source_stat.st_mode & 0o777 or 0o644)
+        os.utime(destination, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
         return
     fail(f"unsupported source entry: {source}")
 
 
-def _copy_tree_contents(source: Path, destination: Path, source_root: Path) -> None:
+def _copy_tree_contents(
+    source: Path,
+    destination: Path,
+    source_root: Path,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
+    copy_mode = _packager.validate_copy_mode(copy_mode)
     if source.is_symlink() or not source.is_dir():
         fail(f"guest replacement prefix is not a real directory: {source}")
     destination.mkdir(parents=True, exist_ok=True)
@@ -241,7 +272,7 @@ def _copy_tree_contents(source: Path, destination: Path, source_root: Path) -> N
         target = destination / child.name
         if os.path.lexists(target):
             _remove_entry(target)
-        _copy_entry(child, target, source_root)
+        _copy_entry(child, target, source_root, copy_mode, copy_report)
 
 
 def _remove_entry(path: Path) -> None:
@@ -253,33 +284,34 @@ def _remove_entry(path: Path) -> None:
         fail(f"unsupported staging entry: {path}")
 
 
-def _clone_host_tree(source: Path, destination: Path) -> str:
-    """Clone the host tree, using APFS CoW on macOS where available."""
+def _clone_host_tree(
+    source: Path,
+    destination: Path,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> str:
+    """Copy the host tree under the selected, recorded copy policy."""
 
+    copy_mode = _packager.validate_copy_mode(copy_mode)
     destination.mkdir(mode=0o700)
-    cp = Path("/bin/cp")
-    if sys.platform == "darwin" and cp.is_file():
-        result = subprocess.run(
-            [str(cp), "-cR", f"{source}/.", str(destination)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        if result.returncode != 0:
-            fail(f"APFS host clone failed: {result.stderr.strip()[-2000:]}")
-        return "apfs-copy-on-write"
     for child in sorted(source.iterdir(), key=lambda path: path.name):
-        _copy_entry(child, destination / child.name, source)
-    return "portable-tree-copy"
+        _copy_entry(child, destination / child.name, source, copy_mode, copy_report)
+    return "clonefile(2)" if copy_mode == COPY_MODE_REQUIRED_CLONE else "byte-copy"
 
 
-def _replace_guest_prefixes(staging: Path, guest: Path) -> None:
+def _replace_guest_prefixes(
+    staging: Path,
+    guest: Path,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
+    copy_mode = _packager.validate_copy_mode(copy_mode)
     for relative in GUEST_PREFIXES:
         relative_path = Path(relative.rstrip("/"))
         existing = staging / relative_path
         if os.path.lexists(existing):
             _remove_entry(existing)
-        _copy_tree_contents(guest / relative_path, staging / relative_path, guest)
+        _copy_tree_contents(guest / relative_path, staging / relative_path, guest, copy_mode, copy_report)
 
 
 def _guest_entries(info: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -346,6 +378,7 @@ def _composition_record(
     staging_inventory_count: int,
     copied_guest_paths: list[str],
     removed_guest_paths: list[str],
+    copy_strategy: Mapping[str, Any],
 ) -> dict[str, Any]:
     userdata_rel = _validator.IMAGE_REL["userdata"]
     return {
@@ -398,6 +431,7 @@ def _composition_record(
             "entry_count": staging_inventory_count,
             "bound_by_output_system_json": True,
         },
+        "copy_strategy": copy.deepcopy(dict(copy_strategy)),
         "policy": {
             "fresh_guest_composition": True,
             "guest_userdata_source": "new_guest_seed",
@@ -410,9 +444,17 @@ def _composition_record(
     }
 
 
-def compose(host_input: Path, guest_input: Path, output_input: Path, release_id: str) -> dict[str, Any]:
+def compose(
+    host_input: Path,
+    guest_input: Path,
+    output_input: Path,
+    release_id: str,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+) -> dict[str, Any]:
     if not RELEASE_ID_RE.fullmatch(release_id):
         fail(f"invalid release id: {release_id!r}")
+    copy_mode = _packager.validate_copy_mode(copy_mode)
+    copy_report = _packager.new_copy_strategy_report(copy_mode)
     host_path = _real_directory(host_input, "host system")
     guest_path = _real_directory(guest_input, "guest system")
     output = _absolute_output(
@@ -448,8 +490,8 @@ def compose(host_input: Path, guest_input: Path, output_input: Path, release_id:
         fail(f"composition staging path already exists: {staging}")
     published = False
     try:
-        clone_method = _clone_host_tree(host_path, staging)
-        _replace_guest_prefixes(staging, guest_path)
+        clone_method = _clone_host_tree(host_path, staging, copy_mode, copy_report)
+        _replace_guest_prefixes(staging, guest_path, copy_mode, copy_report)
         source_receipt = _verify_sources_unchanged(host_path, guest_path, host, guest)
         host_preservation = _assert_host_bytes_preserved(staging, host)
 
@@ -468,6 +510,7 @@ def compose(host_input: Path, guest_input: Path, output_input: Path, release_id:
             staging_inventory_count=len(provisional_inventory) + (0 if COMPOSITION_REL in provisional_paths else 1),
             copied_guest_paths=copied_guest_paths,
             removed_guest_paths=removed_guest_paths,
+            copy_strategy=copy_report,
         )
         _validator.write_json_atomic(composition_path, composition)
 
@@ -509,6 +552,7 @@ def compose(host_input: Path, guest_input: Path, output_input: Path, release_id:
             "host_input_manifest_sha256": host["manifest_sha256"],
             "guest_input_manifest_sha256": guest["manifest_sha256"],
             "host_clone_method": clone_method,
+            "copy_strategy": copy_report,
             "guest_prefixes_replaced": list(GUEST_PREFIXES),
             "guest_userdata_sha256": guest["image_hashes"]["userdata"],
             "host_bytes_preserved": True,
@@ -528,13 +572,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--guest-system", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--release-id", required=True)
+    parser.add_argument(
+        "--copy-mode",
+        choices=COPY_MODES,
+        default=COPY_MODE_BYTE_COPY,
+        help=(
+            "regular-file copy policy: byte-copy copies every regular file; "
+            "required-clone uses Darwin clonefile(2) for files of at least "
+            f"{CLONE_THRESHOLD_BYTES} bytes and fails without a COW clone"
+        ),
+    )
     return parser.parse_args(sys.argv[1:] if argv is None else argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
-        print(json.dumps(compose(args.host_system, args.guest_system, args.output, args.release_id), indent=2, sort_keys=True))
+        print(json.dumps(compose(args.host_system, args.guest_system, args.output, args.release_id, args.copy_mode), indent=2, sort_keys=True))
         return 0
     except CompositionError as error:
         print(f"compose-managed-guest-system.py: error: {error}", file=sys.stderr)
