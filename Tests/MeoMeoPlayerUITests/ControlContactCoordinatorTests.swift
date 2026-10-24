@@ -367,4 +367,85 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertEqual(delivery.recoveryActive, [:])
         XCTAssertEqual(delivery.recoveryReleased, [:])
     }
+
+    func testFailedDownTerminalRecoveryBlocksNextGestureUntilFreshAdmission() {
+        // This drives the same sendAfterRecovery seam used by
+        // AndroidInputView.sendTouchTransition: a failed down has no committed
+        // host contact, so the later terminal event must still flush its
+        // bounded recovery ledger.
+        var delivery = AndroidTouchFrameDelivery()
+        let failedDown = TouchPoint(identifier: 0, x: 40, y: 50, pressure: 1)
+        let nextDown = TouchPoint(identifier: 1, x: 80, y: 90, pressure: 1)
+        var sent: [[TouchPoint]] = []
+
+        XCTAssertFalse(delivery.sendAfterRecovery(
+            frames: [[failedDown]],
+            committedActive: [:],
+            candidateActive: [failedDown.identifier: failedDown],
+            released: [],
+            sendFrame: { frame in
+                sent.append(frame)
+                return false
+            }
+        ))
+        XCTAssertTrue(delivery.hasPendingRecovery)
+        XCTAssertEqual(delivery.recoveryReleasePoints.map(\.identifier), [0])
+
+        // A mouse-up/native-end recovery is terminal. It consumes that event
+        // and must not append a new down to the same transport transaction.
+        XCTAssertFalse(delivery.sendAfterRecovery(
+            frames: [[nextDown]],
+            committedActive: [:],
+            candidateActive: [nextDown.identifier: nextDown],
+            released: [],
+            sendFrame: { frame in
+                sent.append(frame)
+                return true
+            }
+        ))
+        XCTAssertFalse(delivery.hasPendingRecovery)
+        XCTAssertEqual(sent.map { $0.map(\.identifier) }, [[0], [0]])
+
+        // Only a subsequent began/down is admitted after cleanup succeeded.
+        XCTAssertTrue(delivery.sendAfterRecovery(
+            frames: [[nextDown]],
+            committedActive: [:],
+            candidateActive: [nextDown.identifier: nextDown],
+            released: [],
+            sendFrame: { frame in
+                sent.append(frame)
+                return true
+            }
+        ))
+        XCTAssertEqual(sent.map { $0.map(\.identifier) }, [[0], [0], [1]])
+    }
+
+    func testNativeEndRecoveryRemainsFailClosedWhenReleaseRetryFails() {
+        var delivery = AndroidTouchFrameDelivery()
+        let plannerContact = TouchPoint(identifier: 7, x: 100, y: 120, pressure: 1)
+        XCTAssertFalse(delivery.sendAfterRecovery(
+            frames: [[plannerContact]],
+            committedActive: [:],
+            candidateActive: [plannerContact.identifier: plannerContact],
+            released: [],
+            sendFrame: { _ in false }
+        ))
+        XCTAssertTrue(delivery.hasPendingRecovery)
+
+        // The native ended/cancelled path cannot claim cleanup when the
+        // release itself is rejected; the ledger remains for a bounded retry.
+        XCTAssertFalse(delivery.finishTerminal(sendFrame: { _ in false }))
+        XCTAssertTrue(delivery.hasPendingRecovery)
+        XCTAssertFalse(delivery.sendAfterRecovery(
+            frames: [[TouchPoint(identifier: 8, x: 2, y: 3, pressure: 1)]],
+            committedActive: [:],
+            candidateActive: [8: TouchPoint(identifier: 8, x: 2, y: 3, pressure: 1)],
+            released: [],
+            sendFrame: { _ in false }
+        ))
+        XCTAssertTrue(delivery.hasPendingRecovery)
+
+        XCTAssertTrue(delivery.finishTerminal(sendFrame: { _ in true }))
+        XCTAssertFalse(delivery.hasPendingRecovery)
+    }
 }

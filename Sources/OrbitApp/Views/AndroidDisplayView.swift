@@ -234,6 +234,13 @@ internal struct AndroidTouchFrameDelivery {
     private(set) var recoveryActive: [Int: TouchPoint] = [:]
     private(set) var recoveryReleased: [Int: TouchPoint] = [:]
 
+    /// A failed frame enqueue leaves a bounded release ledger.  Callers must
+    /// drain it before admitting another gesture; otherwise a later down can
+    /// be accepted while Android still owns the failed contact.
+    var hasPendingRecovery: Bool {
+        !recoveryActive.isEmpty || !recoveryReleased.isEmpty
+    }
+
     @discardableResult
     mutating func send(
         frames: [[TouchPoint]],
@@ -254,6 +261,57 @@ internal struct AndroidTouchFrameDelivery {
         }
         clearRecovery(afterCandidate: candidateActive, released: released)
         return true
+    }
+
+    /// Drain a prior failed transition before accepting a new candidate.
+    /// Recovery is bounded to the same ten-contact wire limit as normal input
+    /// and remains pending when any frame is rejected.
+    @discardableResult
+    mutating func sendAfterRecovery(
+        frames: [[TouchPoint]],
+        committedActive: [Int: TouchPoint],
+        candidateActive: [Int: TouchPoint],
+        released: [TouchPoint],
+        sendFrame: ([TouchPoint]) -> Bool
+    ) -> Bool {
+        let hadPendingRecovery = hasPendingRecovery
+        guard finishTerminal(sendFrame: sendFrame) else { return false }
+        // A terminal recovery consumes the event that discovered it.  Do not
+        // append a new gesture to the same frame; the caller must receive a
+        // fresh began/down event after the bounded release has succeeded.
+        guard !hadPendingRecovery else { return false }
+        return send(
+            frames: frames,
+            committedActive: committedActive,
+            candidateActive: candidateActive,
+            released: released,
+            sendFrame: sendFrame
+        )
+    }
+
+    /// Finish a pointer or native gesture synchronously.  This deliberately
+    /// does not defer cleanup to a later event: a failed terminal event must
+    /// keep its release ledger so the next admission remains fail-closed.
+    @discardableResult
+    mutating func finishTerminal(sendFrame: ([TouchPoint]) -> Bool) -> Bool {
+        guard hasPendingRecovery else { return true }
+        let releases = recoveryReleasePoints
+        guard !releases.isEmpty else {
+            clear()
+            return true
+        }
+        guard let frames = AndroidTouchFrameAdmission.batches(
+            manual: [],
+            planner: [],
+            released: releases
+        ) else {
+            return false
+        }
+        for frame in frames {
+            guard sendFrame(frame) else { return false }
+        }
+        clearRecovery(afterCandidate: [:], released: releases)
+        return !hasPendingRecovery
     }
 
     var recoveryReleasePoints: [TouchPoint] {
@@ -346,6 +404,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private enum PinchOwner {
         case planner
         case manual
+        case recovery
     }
     private var pinchOwner: PinchOwner?
     private var pinchRadiusAccumulator = NativePinchRadiusAccumulator(radius: nil)
@@ -582,13 +641,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func mouseUp(with event: NSEvent) {
         let normalized = normalizedGuestPoint(for: event.locationInWindow)
         if let planned = stepPlanner(.pointerUp(button: .left, at: normalized)) {
-            execute(
+            let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            if !delivered { cancelAllInput() }
         }
         _ = releaseManualTouch(id: 0)
+        _ = finishTouchDelivery()
         lastGuestPoints[.left] = nil
     }
 
@@ -634,13 +695,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     override func rightMouseUp(with event: NSEvent) {
         let normalized = normalizedGuestPoint(for: event.locationInWindow)
         if let planned = stepPlanner(.pointerUp(button: .right, at: normalized)) {
-            execute(
+            let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            if !delivered { cancelAllInput() }
         }
         _ = releaseManualTouch(id: 1)
+        _ = finishTouchDelivery()
         lastGuestPoints[.right] = nil
     }
 
@@ -691,6 +754,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             )
         }
 
+        // A failed terminal enqueue owns the stream until its bounded
+        // release ledger is drained. A fresh began may retry only after that
+        // synchronous cleanup succeeds.
+        if phase == .began, pinchOwner == .recovery {
+            guard finishTouchDelivery() else { return }
+            pinchOwner = nil
+        }
+
         if phase == .began, pinchOwner == nil,
            let nativeEvent,
            let planned = stepPlanner(nativeEvent), planned.plan.consumed {
@@ -699,7 +770,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
-            if delivered { pinchOwner = .planner }
+            if delivered {
+                pinchOwner = .planner
+            } else {
+                pinchOwner = .recovery
+                cancelAllInput()
+                if !touchDelivery.hasPendingRecovery { pinchOwner = nil }
+            }
             return
         }
 
@@ -710,13 +787,32 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 phase: phase
             )
             if let planned = stepPlanner(plannerEvent) {
-                execute(
+                let delivered = execute(
                     planned.plan,
                     restoringPlanner: planned.previousPlanner,
                     restoringDeadline: planned.previousDeadline
                 )
+                if !delivered {
+                    pinchOwner = .recovery
+                    cancelAllInput()
+                    if touchDelivery.hasPendingRecovery { pinchOwner = .recovery }
+                }
             }
-            if phase == .ended || phase == .cancelled { pinchOwner = nil }
+            if phase == .ended || phase == .cancelled {
+                if finishTouchDelivery() {
+                    pinchOwner = nil
+                } else {
+                    pinchOwner = .recovery
+                }
+            }
+            return
+        }
+
+        if pinchOwner == .recovery {
+            if phase == .ended || phase == .cancelled,
+               finishTouchDelivery() {
+                pinchOwner = nil
+            }
             return
         }
 
@@ -734,7 +830,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 ) ?? true
                 guard releasedFromCoordinator else {
                     reportManualContactAdmissionFailure(requestedAdditional: 1)
-                    pinchOwner = nil
+                    pinchOwner = .recovery
+                    _ = finishTouchDelivery()
                     _ = pinchRadiusAccumulator.finish()
                     return
                 }
@@ -749,9 +846,18 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                         active: true
                     )
                 }
-                // A terminal AppKit event always ends the ownership decision,
-                // even if one contact was already missing or enqueue failed.
-                pinchOwner = nil
+                if finishTouchDelivery() {
+                    _ = contactCoordinator?.setManualContacts(
+                        [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                        active: false
+                    )
+                    pinchOwner = nil
+                } else {
+                    // Keep the recovery owner while the release ledger is
+                    // outstanding; later native samples cannot start another
+                    // pair on top of contacts Android may still own.
+                    pinchOwner = .recovery
+                }
                 _ = pinchRadiusAccumulator.finish()
                 return
             }
@@ -759,7 +865,18 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 first: contacts.first,
                 second: contacts.second,
                 ending: false
-            ) else { return }
+            ) else {
+                pinchOwner = .recovery
+                let recovered = finishTouchDelivery()
+                if recovered {
+                    _ = contactCoordinator?.setManualContacts(
+                        [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                        active: false
+                    )
+                    pinchOwner = nil
+                }
+                return
+            }
             pinchRadiusAccumulator = candidateAccumulator
             pinchRadius = candidateRadius
             return
@@ -771,11 +888,23 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if phase != .began {
             if let nativeEvent,
                let planned = stepPlanner(nativeEvent), planned.plan.consumed {
-                execute(
+                let delivered = execute(
                     planned.plan,
                     restoringPlanner: planned.previousPlanner,
                     restoringDeadline: planned.previousDeadline
                 )
+                if !delivered {
+                    pinchOwner = .recovery
+                    cancelAllInput()
+                    if touchDelivery.hasPendingRecovery { pinchOwner = .recovery }
+                }
+            }
+            if phase == .ended || phase == .cancelled {
+                if finishTouchDelivery() {
+                    pinchOwner = nil
+                } else {
+                    pinchOwner = .recovery
+                }
             }
             return
         }
@@ -807,6 +936,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
                     active: false
                 )
+                pinchOwner = .recovery
+                if finishTouchDelivery() { pinchOwner = nil }
                 _ = candidateAccumulator.finish()
                 return
             }
@@ -1235,7 +1366,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         for command in prepared {
             switch command {
             case .touchFrames(let frames, let released):
-                guard touchDelivery.send(
+                let hadPendingRecovery = touchDelivery.hasPendingRecovery
+                guard touchDelivery.sendAfterRecovery(
                     frames: frames,
                     committedActive: committedActive,
                     candidateActive: candidateActive,
@@ -1251,15 +1383,45 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     } else {
                         schedulePlannerDeadline(nil)
                     }
+                    if hadPendingRecovery, !touchDelivery.hasPendingRecovery {
+                        clearRecoveredInputState()
+                    }
                     reportTouchDeliveryFailure()
                     return false
                 }
             case .direct(.keyDown(let key)):
-                sendGuestKey(key, type: .keydown)
+                guard sendGuestKey(key, type: .keydown) else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    } else {
+                        schedulePlannerDeadline(nil)
+                    }
+                    reportTouchDeliveryFailure()
+                    return false
+                }
             case .direct(.keyUp(let key)):
-                sendGuestKey(key, type: .keyup)
+                guard sendGuestKey(key, type: .keyup) else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    } else {
+                        schedulePlannerDeadline(nil)
+                    }
+                    reportTouchDeliveryFailure()
+                    return false
+                }
             case .direct(.systemKey(let key)):
-                bridge.systemKey(key.rawValue)
+                guard bridge.systemKey(key.rawValue) else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    } else {
+                        schedulePlannerDeadline(nil)
+                    }
+                    reportTouchDeliveryFailure()
+                    return false
+                }
             case .direct(.scroll(let point, let deltaX, let deltaY)):
                 let pixel = guestPixel(for: point, using: inputTransform)
                 guard bridge.sendLogicalScroll(
@@ -1333,19 +1495,25 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         )
     }
 
-    private func sendGuestKey(_ key: String, type: KeyEventType) {
+    @discardableResult
+    private func sendGuestKey(_ key: String, type: KeyEventType) -> Bool {
         let normalized = MeoControlKeyCodec.normalized(key)
         if let code = Int(normalized), (0...255).contains(code) {
-            bridge.key(code: code, type: type, codeType: .evdev)
-            return
+            return bridge.key(code: code, type: type, codeType: .evdev)
         }
         if let code = Self.guestKeyCodes[normalized] {
-            bridge.key(code: code, type: type, codeType: .mac)
-            return
+            return bridge.key(code: code, type: type, codeType: .mac)
         }
         if type == .keydown, normalized.count == 1 {
+            // RuntimeBridge's text path predates the Bool-returning key API;
+            // this is a local enqueue attempt with no guest acknowledgement.
             bridge.text(normalized)
+            return true
         }
+        // Printable key-up has no matching RuntimeBridge command because the
+        // text path is stateless. Preserve that established no-op while
+        // rejecting malformed/unsupported command values.
+        return type == .keyup && normalized.count == 1
     }
 
     private static let guestKeyCodes: [String: Int] = [
@@ -1505,7 +1673,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             planner: plannerContacts,
             using: transformOverride
         )
-        guard touchDelivery.send(
+        let hadPendingRecovery = touchDelivery.hasPendingRecovery
+        guard touchDelivery.sendAfterRecovery(
             frames: frames,
             committedActive: committedActive,
             candidateActive: candidateActive,
@@ -1515,6 +1684,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 return self.bridge.sendLogicalTouch(frame, using: transformOverride)
             }
         ) else {
+            if hadPendingRecovery, !touchDelivery.hasPendingRecovery {
+                clearRecoveredInputState()
+            }
             return false
         }
         activeTouches = candidateManual
@@ -1544,6 +1716,50 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         NSLog("MeoMeoPlayer touch frame enqueue rejected; bounded recovery retained")
     }
 
+    @discardableResult
+    private func finishTouchDelivery(
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        let hadPendingRecovery = touchDelivery.hasPendingRecovery
+        let delivered = touchDelivery.finishTerminal { [weak self] frame in
+            guard let self else { return false }
+            return self.bridge.sendLogicalTouch(frame, using: transformOverride)
+        }
+        if delivered, hadPendingRecovery {
+            clearRecoveredInputState()
+        }
+        if !delivered {
+            reportTouchDeliveryFailure()
+        }
+        return delivered
+    }
+
+    /// The release ledger represents every contact that may still be live in
+    /// Android, including committed planner contacts. Once that ledger is
+    /// drained, reset the host-side owners too; otherwise a failed pointer-up
+    /// can leave a restored planner consuming all later gesture samples.
+    private func clearRecoveredInputState() {
+        plannerDeadlineTask?.cancel()
+        plannerDeadlineTask = nil
+        plannerDeadline = nil
+        if let controlProfile {
+            self.planner = Self.makePlanner(
+                profile: controlProfile,
+                frameSize: bridge.frameSize,
+                assignedContactIDs: plannerContactAssignments ?? [:]
+            )
+        } else {
+            planner = nil
+        }
+        plannerContacts.removeAll()
+        contactCoordinator?.updatePlannerActiveContacts([])
+        for mappedKey in mappedKeys.values {
+            releaseMappingContact(owner: mappedKey.owner)
+        }
+        mappedKeys.removeAll()
+        activeTouches.removeAll()
+    }
+
     private func resetGestureAccumulators() {
         scrollDeltaAccumulator.reset()
         _ = pinchRadiusAccumulator.finish()
@@ -1553,6 +1769,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private func cancelAllInput(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         plannerDeadlineTask?.cancel()
         plannerDeadlineTask = nil
+        let hadRecoveryBeforeCancellation = touchDelivery.hasPendingRecovery
         var plannerCancellationDelivered = true
         if var planner {
             let previousPlanner = planner
@@ -1595,24 +1812,22 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if allDelivered {
             mappedKeys.removeAll()
             activeTouches.removeAll()
-            let recovery = touchDelivery.recoveryReleasePoints
-            if !recovery.isEmpty {
-                let frames = AndroidTouchFrameAdmission.batches(
-                    manual: [],
-                    planner: [],
-                    released: recovery
-                ) ?? []
-                _ = touchDelivery.send(
-                    frames: frames,
-                    committedActive: [:],
-                    candidateActive: [:],
-                    released: recovery,
-                    sendFrame: { [weak self] frame in
-                        guard let self else { return false }
-                        return self.bridge.sendLogicalTouch(frame, using: transformOverride)
-                    }
-                )
+        }
+        // A failed down/up can leave no `activeTouches` entry while the
+        // delivery helper still owns a bounded release ledger. Always make a
+        // terminal recovery attempt, including when an earlier release failed.
+        let hadRecoveryBeforeTerminalDrain = touchDelivery.hasPendingRecovery
+        let recovered = finishTouchDelivery(using: transformOverride)
+        if recovered {
+            if !plannerCancellationDelivered,
+               hadRecoveryBeforeCancellation || hadRecoveryBeforeTerminalDrain {
+                clearRecoveredInputState()
             }
+            for mappedKey in mappedKeys.values {
+                releaseMappingContact(owner: mappedKey.owner)
+            }
+            mappedKeys.removeAll()
+            activeTouches.removeAll()
         }
         resetGestureAccumulators()
     }

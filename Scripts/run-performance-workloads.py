@@ -16,9 +16,11 @@ threshold. An optional --target-fps 30..240 request is passed only to GPU
 workloads when supplied. Its additive Display mode and GLSurfaceView
 onDrawFrame-entry telemetry is validated as callback/draw throughput, never as
 SurfaceFlinger presentation, game FPS, or physical scanout. The optional
---target-fps-strategy selects the unchanged initial request or one bounded
-reapply after the second GLSurfaceView draw callback (the first Java callback's
-swap boundary); it is only sent when explicitly requested.
+--target-fps-strategy selects the unchanged initial request or the bounded
+reapply policy after the second GLSurfaceView draw callback and later
+display-change events. Display-change reapply is coalesced and lifecycle
+fenced; it is only sent when explicitly requested. These are request-lifecycle
+diagnostics, not evidence of engine/game performance or physical scanout.
 """
 from __future__ import annotations
 
@@ -50,6 +52,7 @@ PRIVATE_READER_ROOT = "root-exec-out"
 PRIVATE_READER_RUN_AS = "run-as"
 PRIVATE_READER_PROVIDER = "content-provider"
 TARGET_FPS_STRATEGIES = ("initial", "reapply-after-first-swap")
+DISPLAY_CHANGE_REAPPLY_BUDGET = 4
 DEFAULT_SESSION = Path(os.path.expanduser(
     "~/Library/Application Support/MeoMeoPlayer/Runtime/instances/"
     "D53B5E9D-2953-4C9F-AAB0-2B74824B9E73/runtime/session.json"
@@ -1200,12 +1203,8 @@ def validate_worker_result(
             if diagnostic.get("strategy_requested") is not True:
                 raise RunnerError("worker did not record explicit target-fps strategy")
             attempt_count = diagnostic.get("setFrameRate_attempt_count")
-            expected_attempts = 2 if target_fps_strategy == "reapply-after-first-swap" else 1
-            if attempt_count != expected_attempts:
-                raise RunnerError(
-                    f"worker setFrameRate attempt count {attempt_count} differs from "
-                    f"expected {expected_attempts}"
-                )
+            if not isinstance(attempt_count, int) or attempt_count < 1:
+                raise RunnerError("worker setFrameRate attempt count is invalid")
             event_count = diagnostic.get("event_count")
             event_dropped = diagnostic.get("event_dropped")
             events = diagnostic.get("events")
@@ -1215,9 +1214,14 @@ def validate_worker_result(
                 or not isinstance(events, list) or len(events) != event_count
             ):
                 raise RunnerError("worker target-fps diagnostic event bounds are invalid")
+            if target_fps_strategy == "reapply-after-first-swap" and event_dropped != 0:
+                raise RunnerError("worker display-change diagnostic trace was truncated")
             allowed_event_kinds = {
                 "surface_changed", "draw_entry", "display_changed",
                 "set_frame_rate_attempt", "reapply_post",
+            }
+            allowed_event_triggers = {
+                "surface", "draw-entry", "display-change", "initial", "first-swap",
             }
             for event in events:
                 if not isinstance(event, dict):
@@ -1228,6 +1232,11 @@ def validate_worker_result(
                     raise RunnerError("worker target-fps diagnostic event kind is invalid")
                 if event.get("strategy") != target_fps_strategy:
                     raise RunnerError("worker target-fps diagnostic event strategy is invalid")
+                trigger = event.get("trigger")
+                if target_fps_strategy == "reapply-after-first-swap" and trigger not in allowed_event_triggers:
+                    raise RunnerError("worker target-fps diagnostic event trigger is missing or unknown")
+                if trigger is not None and trigger not in allowed_event_triggers:
+                    raise RunnerError("worker target-fps diagnostic event trigger is unknown")
                 if not positive(event.get("mode_hz")) or not positive(event.get("display_api_hz")):
                     raise RunnerError("worker target-fps diagnostic display rates are invalid")
                 if event.get("kind") == "set_frame_rate_attempt" and event.get("requested_fps") != target_fps:
@@ -1235,7 +1244,7 @@ def validate_worker_result(
             kinds = [event.get("kind") for event in events]
             if kinds.count("surface_changed") < 1:
                 raise RunnerError("worker target-fps diagnostic has no surface_changed event")
-            if kinds.count("set_frame_rate_attempt") != expected_attempts:
+            if kinds.count("set_frame_rate_attempt") != attempt_count:
                 raise RunnerError("worker target-fps diagnostic attempt events are incomplete")
             draw_ordinals = {
                 event.get("ordinal") for event in events if event.get("kind") == "draw_entry"
@@ -1244,11 +1253,66 @@ def validate_worker_result(
                 raise RunnerError("worker target-fps diagnostic lacks first two draw entries")
             reapply_posts = diagnostic.get("reapply_post_count")
             if target_fps_strategy == "reapply-after-first-swap":
-                if reapply_posts != 1 or kinds.count("reapply_post") != 1:
+                enabled = diagnostic.get("display_change_reapply_enabled")
+                budget = diagnostic.get("display_change_reapply_budget")
+                display_posts = diagnostic.get("display_change_reapply_post_count")
+                display_coalesced = diagnostic.get("display_change_reapply_coalesced_count")
+                display_budget_exhausted = diagnostic.get(
+                    "display_change_reapply_budget_exhausted_count"
+                )
+                display_stale = diagnostic.get("display_change_reapply_stale_callback_count")
+                if enabled is not True or budget != DISPLAY_CHANGE_REAPPLY_BUDGET:
+                    raise RunnerError("worker display-change reapply policy telemetry is missing or drifted")
+                for name, value in (
+                    ("display-change posts", display_posts),
+                    ("display-change coalesced", display_coalesced),
+                    ("display-change budget exhausted", display_budget_exhausted),
+                    ("display-change stale callbacks", display_stale),
+                ):
+                    if not isinstance(value, int) or value < 0:
+                        raise RunnerError(f"worker {name} telemetry is invalid")
+                if reapply_posts != 1:
                     raise RunnerError("worker did not post exactly one first-swap reapply")
+                first_swap_posts = [
+                    event for event in events
+                    if event.get("kind") == "reapply_post"
+                    and event.get("trigger") == "first-swap"
+                ]
+                display_reapply_events = [
+                    event for event in events
+                    if event.get("kind") == "reapply_post"
+                    and event.get("trigger") == "display-change"
+                ]
+                if len(first_swap_posts) != 1 or kinds.count("reapply_post") != (
+                    1 + len(display_reapply_events)
+                ):
+                    raise RunnerError("worker did not post exactly one first-swap reapply")
+                if first_swap_posts[0].get("outcome") not in {"scheduled", "rejected"}:
+                    raise RunnerError("worker first-swap reapply outcome is invalid")
+                display_outcomes = {
+                    "scheduled", "rejected", "coalesced", "budget_exhausted",
+                }
+                if any(event.get("outcome") not in display_outcomes
+                       for event in display_reapply_events):
+                    raise RunnerError("worker display-change reapply outcome is unknown")
+                if sum(event.get("outcome") == "scheduled" for event in display_reapply_events) != display_posts:
+                    raise RunnerError("worker display-change post count does not match trace")
+                if sum(event.get("outcome") == "coalesced" for event in display_reapply_events) != display_coalesced:
+                    raise RunnerError("worker display-change coalescing count does not match trace")
+                if sum(event.get("outcome") == "budget_exhausted" for event in display_reapply_events) != display_budget_exhausted:
+                    raise RunnerError("worker display-change budget count does not match trace")
+                display_attempts = [
+                    event for event in events
+                    if event.get("kind") == "set_frame_rate_attempt"
+                    and event.get("trigger") == "display-change"
+                ]
+                if len(display_attempts) > display_posts:
+                    raise RunnerError("worker has more display-change requests than posted callbacks")
+                if attempt_count > 2 + budget:
+                    raise RunnerError("worker setFrameRate request count exceeds bounded display policy")
                 if not any(
                     event.get("kind") == "set_frame_rate_attempt"
-                    and event.get("strategy") == "reapply-after-first-swap"
+                    and event.get("trigger") == "first-swap"
                     for event in events
                 ):
                     raise RunnerError("worker first-swap reapply attempt is missing")
