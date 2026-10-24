@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.meomeoplayer.touchreceiptprobe"
+    android:versionCode="2026102401"
+    android:versionName="1.0.0-qa">
+
+    <!-- QA-only diagnostic. It requests no runtime or special permission. -->
+    <application
+        android:allowBackup="false"
+        android:debuggable="true"
+        android:label="MeoMeo Touch Receipt Probe"
+        android:resizeableActivity="true"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- No screenOrientation and no orientation configChanges: Android may
+             recreate this Activity for every real display rotation. -->
+        <activity
+            android:name=".MainActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
