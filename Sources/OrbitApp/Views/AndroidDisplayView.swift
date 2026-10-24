@@ -226,6 +226,92 @@ internal enum AndroidTouchFrameAdmission {
     }
 }
 
+/// Sends a bounded touch transition without committing the host ledger before
+/// RuntimeBridge accepts every frame. A transition can contain a release-only
+/// prefix followed by the active set; if only the prefix is accepted, retain a
+/// capped union of the committed and candidate contacts for cleanup/retry.
+internal struct AndroidTouchFrameDelivery {
+    private(set) var recoveryActive: [Int: TouchPoint] = [:]
+    private(set) var recoveryReleased: [Int: TouchPoint] = [:]
+
+    @discardableResult
+    mutating func send(
+        frames: [[TouchPoint]],
+        committedActive: [Int: TouchPoint],
+        candidateActive: [Int: TouchPoint],
+        released: [TouchPoint],
+        sendFrame: ([TouchPoint]) -> Bool
+    ) -> Bool {
+        for frame in frames {
+            guard sendFrame(frame) else {
+                retainRecovery(
+                    committedActive: committedActive,
+                    candidateActive: candidateActive,
+                    released: released
+                )
+                return false
+            }
+        }
+        clearRecovery(afterCandidate: candidateActive, released: released)
+        return true
+    }
+
+    var recoveryReleasePoints: [TouchPoint] {
+        let activeReleases = recoveryActive.values.map {
+            TouchPoint(identifier: $0.identifier, x: $0.x, y: $0.y, pressure: 0)
+        }
+        var points: [Int: TouchPoint] = [:]
+        for point in activeReleases + Array(recoveryReleased.values) {
+            points[point.identifier] = point
+        }
+        return points.values.sorted { $0.identifier < $1.identifier }
+    }
+
+    mutating func clear() {
+        recoveryActive.removeAll(keepingCapacity: true)
+        recoveryReleased.removeAll(keepingCapacity: true)
+    }
+
+    private mutating func retainRecovery(
+        committedActive: [Int: TouchPoint],
+        candidateActive: [Int: TouchPoint],
+        released: [TouchPoint]
+    ) {
+        var active = recoveryActive
+        for (identifier, point) in committedActive { active[identifier] = point }
+        for (identifier, point) in candidateActive { active[identifier] = point }
+        let boundedActive = active.values
+            .sorted { $0.identifier < $1.identifier }
+            .prefix(ControlContactAllocator.defaultMaximumActiveContacts)
+        recoveryActive = Dictionary(uniqueKeysWithValues: boundedActive.map { ($0.identifier, $0) })
+
+        let knownActiveIDs = Set(recoveryActive.keys)
+        var releaseLedger = recoveryReleased.filter { !knownActiveIDs.contains($0.key) }
+        for point in released where !knownActiveIDs.contains(point.identifier) {
+            releaseLedger[point.identifier] = point
+        }
+        recoveryReleased = Dictionary(
+            uniqueKeysWithValues: releaseLedger.values
+                .sorted { $0.identifier < $1.identifier }
+                .prefix(ControlContactAllocator.defaultMaximumActiveContacts)
+                .map { ($0.identifier, $0) }
+        )
+    }
+
+    private mutating func clearRecovery(
+        afterCandidate candidateActive: [Int: TouchPoint],
+        released: [TouchPoint]
+    ) {
+        let releasedIDs = Set(released.map(\.identifier))
+        recoveryActive = recoveryActive.filter { identifier, _ in
+            candidateActive[identifier] == nil && !releasedIDs.contains(identifier)
+        }
+        for identifier in releasedIDs {
+            recoveryReleased.removeValue(forKey: identifier)
+        }
+    }
+}
+
 @MainActor
 private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient {
     private var bridge: DisplayBridge
@@ -253,6 +339,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var modifierKeys = Set<UInt16>()
     private var rawKeys = Set<UInt16>()
     private var scrollDeltaAccumulator = NativeScrollDeltaAccumulator()
+    private var touchDelivery = AndroidTouchFrameDelivery()
     private var activeTouches: [Int: TouchPoint] = [:]
     private var mappedKeys: [UInt16: (slot: Int, point: TouchPoint, owner: ControlContactOwner)] = [:]
     private var legacyContactAllocator = ControlContactAllocator()
@@ -356,6 +443,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     ) {
         let effectiveProfile = mappingEnabled ? controlProfile : nil
         let profileChanged = self.controlProfile != effectiveProfile
+        let nextScrollSensitivity = max(0.1, min(8, scrollSensitivity))
         var assignments = plannerContactAssignments
         if profileChanged || plannerContactAssignments == nil {
             if let contactCoordinator {
@@ -373,6 +461,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
         let frameSizeChanged = boundLogicalFrameSize != bridge.frameSize
         let presentationTransformChanged = self.presentationTransform != presentationTransform
+        let bridgeChanged = self.bridge !== bridge
+        let inputRouteChanged = bridgeChanged
+            || profileChanged
+            || frameSizeChanged
+            || presentationTransformChanged
+            || self.mappingEnabled != mappingEnabled
+        let scrollSettingsChanged = self.scrollSensitivity != nextScrollSensitivity
+            || self.invertScroll != invertScroll
         if presentationTransformChanged {
             // Release every live contact through the old logical-to-physical
             // mapping before accepting the newly published transform. This
@@ -391,11 +487,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if profileChanged {
             cancelAllInput()
         }
-        if self.invertScroll != invertScroll {
-            scrollDeltaAccumulator.reset()
-        }
+        if inputRouteChanged || scrollSettingsChanged { resetGestureAccumulators() }
         let wasKeyboardCapture = self.keyboardCapture
-        if self.bridge !== bridge {
+        if bridgeChanged {
             if let token = presentationChangeObserverToken {
                 self.bridge.removeGuestDisplayPresentationChangeObserver(token)
             }
@@ -422,7 +516,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             }
         }
         self.clipboardEnabled = clipboardEnabled
-        self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
+        self.scrollSensitivity = nextScrollSensitivity
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
         self.onPlanFailure = onPlanFailure
@@ -453,7 +547,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             lastGuestPoints[.left] = point
         }
         if let normalized = normalizedGuestPoint(for: event.locationInWindow),
-           let planned = stepPlanner(.pointerDown(button: .left, at: normalized)), !planned.plan.commands.isEmpty {
+           let planned = stepPlanner(.pointerDown(button: .left, at: normalized)),
+           planned.plan.consumed || planned.plan.failure != nil || !planned.plan.commands.isEmpty {
             execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -504,7 +599,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             lastGuestPoints[.right] = point
         }
         if let normalized = normalizedGuestPoint(for: event.locationInWindow),
-           let planned = stepPlanner(.pointerDown(button: .right, at: normalized)), !planned.plan.commands.isEmpty {
+           let planned = stepPlanner(.pointerDown(button: .right, at: normalized)),
+           planned.plan.consumed || planned.plan.failure != nil || !planned.plan.commands.isEmpty {
             execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
@@ -570,11 +666,18 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             )
             return
         }
-        _ = bridge.sendLogicalScroll(x: point.x, y: point.y, dx: dx, dy: dy)
+        guard bridge.sendLogicalScroll(x: point.x, y: point.y, dx: dx, dy: dy) else {
+            reportTouchDeliveryFailure()
+            return
+        }
     }
 
     override func magnify(with event: NSEvent) {
-        guard let center = guestPoint(for: event.locationInWindow) else { return }
+        let guestCenter = guestPoint(for: event.locationInWindow)
+        let center = guestCenter ?? (
+            x: max(0, Int(bridge.frameSize.width.rounded(.down)) / 2),
+            y: max(0, Int(bridge.frameSize.height.rounded(.down)) / 2)
+        )
         if keyboardCapture { window?.makeFirstResponder(self) }
         let phase: ControlGesturePhase = event.phase == .began
             ? .began
@@ -591,12 +694,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if phase == .began, pinchOwner == nil,
            let nativeEvent,
            let planned = stepPlanner(nativeEvent), planned.plan.consumed {
-            pinchOwner = .planner
-            execute(
+            let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            if delivered { pinchOwner = .planner }
             return
         }
 
@@ -617,6 +720,51 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
 
+        if pinchOwner == .manual {
+            var candidateAccumulator = pinchRadiusAccumulator
+            let candidateRadius = candidateAccumulator.update(
+                signedMagnification: Double(event.magnification)
+            ).map { max(32, min(320, CGFloat($0) * max(bounds.width, 1))) } ?? pinchRadius
+            let contacts = manualPinchContacts(center: center, radius: candidateRadius)
+            let ending = phase == .ended || phase == .cancelled
+            if ending {
+                let releasedFromCoordinator = contactCoordinator?.setManualContacts(
+                    [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                    active: false
+                ) ?? true
+                guard releasedFromCoordinator else {
+                    reportManualContactAdmissionFailure(requestedAdditional: 1)
+                    pinchOwner = nil
+                    _ = pinchRadiusAccumulator.finish()
+                    return
+                }
+                let delivered = sendManualPinch(
+                    first: contacts.first,
+                    second: contacts.second,
+                    ending: true
+                )
+                if !delivered {
+                    _ = contactCoordinator?.setManualContacts(
+                        [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                        active: true
+                    )
+                }
+                // A terminal AppKit event always ends the ownership decision,
+                // even if one contact was already missing or enqueue failed.
+                pinchOwner = nil
+                _ = pinchRadiusAccumulator.finish()
+                return
+            }
+            guard sendManualPinch(
+                first: contacts.first,
+                second: contacts.second,
+                ending: false
+            ) else { return }
+            pinchRadiusAccumulator = candidateAccumulator
+            pinchRadius = candidateRadius
+            return
+        }
+
         // A gesture owner is selected only by its began event. If AppKit
         // delivers a late changed/ended sample without that began, do not
         // invent a manual stream that could overlap a planner-owned stream.
@@ -633,6 +781,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
 
         if pinchOwner == nil {
+            guard guestCenter != nil else { return }
             guard contactCoordinator?.setManualContacts(
                 [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
                 active: true
@@ -640,38 +789,33 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 reportManualContactAdmissionFailure(requestedAdditional: 2)
                 return
             }
-            pinchOwner = .manual
-            pinchRadius = max(48, min(240, min(bounds.width, bounds.height) * 0.08))
-            _ = pinchRadiusAccumulator.begin(
-                configuredRadius: Double(pinchRadius / max(bounds.width, 1))
+            var candidateAccumulator = NativePinchRadiusAccumulator(radius: nil)
+            let initialRadius = max(48, min(240, min(bounds.width, bounds.height) * 0.08))
+            _ = candidateAccumulator.begin(
+                configuredRadius: Double(initialRadius / max(bounds.width, 1))
             )
-        }
-        // Two contacts keep Android's native gesture recognizers in the loop;
-        // this is preferable to translating a trackpad pinch into a private
-        // command that apps cannot observe.
-        if let nextRadius = pinchRadiusAccumulator.update(signedMagnification: Double(event.magnification)) {
-            pinchRadius = max(32, min(320, CGFloat(nextRadius) * max(bounds.width, 1)))
-        }
-        let scale = bridge.frameSize.width > 0 ? bounds.width / bridge.frameSize.width : 1
-        let guestRadius = max(12, Int((pinchRadius / max(scale, 0.01)).rounded()))
-        let left = TouchPoint(identifier: ControlContactID.pinchFirst, x: max(0, center.x - guestRadius), y: center.y, pressure: 1)
-        let right = TouchPoint(identifier: ControlContactID.pinchSecond, x: min(Int(bridge.frameSize.width) - 1, center.x + guestRadius), y: center.y, pressure: 1)
-        sendTouch(left)
-        sendTouch(right)
-        if phase == .ended || phase == .cancelled {
-            let firstReleased = sendTouch(
-                TouchPoint(identifier: ControlContactID.pinchFirst, x: left.x, y: left.y, pressure: 0)
-            )
-            let secondReleased = sendTouch(
-                TouchPoint(identifier: ControlContactID.pinchSecond, x: right.x, y: right.y, pressure: 0)
-            )
-            // A failed release remains represented in activeTouches and in
-            // the coordinator, so keep the gesture active until both physical
-            // IDs have actually reached Android.
-            if firstReleased && secondReleased {
-                _ = pinchRadiusAccumulator.finish()
-                pinchOwner = nil
+            let candidateRadius = candidateAccumulator.update(
+                signedMagnification: Double(event.magnification)
+            ).map { max(32, min(320, CGFloat($0) * max(bounds.width, 1))) } ?? initialRadius
+            let contacts = manualPinchContacts(center: center, radius: candidateRadius)
+            guard sendManualPinch(
+                first: contacts.first,
+                second: contacts.second,
+                ending: false
+            ) else {
+                _ = contactCoordinator?.setManualContacts(
+                    [ControlContactID.pinchFirst, ControlContactID.pinchSecond],
+                    active: false
+                )
+                _ = candidateAccumulator.finish()
+                return
             }
+            // Two contacts keep Android's native gesture recognizers in the
+            // loop; commit the owner and accumulator only after the complete
+            // pair was accepted by the bridge.
+            pinchOwner = .manual
+            pinchRadiusAccumulator = candidateAccumulator
+            pinchRadius = candidateRadius
         }
     }
 
@@ -708,8 +852,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 return
             }
             let touch = TouchPoint(identifier: slot, x: point.x, y: point.y, pressure: 1)
+            guard sendTouch(touch) else {
+                releaseMappingContact(owner: owner)
+                return
+            }
             mappedKeys[event.keyCode] = (slot: slot, point: touch, owner: owner)
-            sendTouch(touch)
             return
         }
         if event.keyCode == 53 {
@@ -748,8 +895,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             return
         }
         if let mapped = mappedKeys.removeValue(forKey: event.keyCode) {
-            releaseMappingContact(owner: mapped.owner)
-            sendTouch(
+            let delivered = sendTouch(
                 TouchPoint(
                     identifier: mapped.slot,
                     x: mapped.point.x,
@@ -757,6 +903,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     pressure: 0
                 )
             )
+            if delivered {
+                releaseMappingContact(owner: mapped.owner)
+            } else {
+                mappedKeys[event.keyCode] = mapped
+            }
             return
         }
         if rawKeys.remove(event.keyCode) != nil {
@@ -934,8 +1085,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     @discardableResult
     private func releaseManualTouch(id: Int) -> Bool {
         guard let point = activeTouches[id] else { return false }
-        sendTouch(TouchPoint(identifier: id, x: point.x, y: point.y, pressure: 0))
-        return true
+        return sendTouch(TouchPoint(identifier: id, x: point.x, y: point.y, pressure: 0))
     }
 
     private func stepPlanner(_ event: ControlInputEvent) -> PlannedExecution? {
@@ -976,16 +1126,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     private enum PreparedCommand {
-        case touchFrames([[TouchPoint]])
+        case touchFrames(frames: [[TouchPoint]], released: [TouchPoint])
         case direct(ControlCommand)
     }
 
+    @discardableResult
     private func execute(
         _ plan: ControlPlan,
         restoringPlanner: ControlPlanner? = nil,
         restoringDeadline: TimeInterval? = nil,
         inputTransform: GuestDisplayPresentationTransform? = nil
-    ) {
+    ) -> Bool {
         if let failure = plan.failure {
             onPlanFailure(failure)
             let now = ProcessInfo.processInfo.systemUptime
@@ -1000,7 +1151,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             } else {
                 schedulePlannerDeadline(nil)
             }
-            return
+            return false
         }
 
         let needsCoordinateInput = plan.commands.contains { command in
@@ -1014,7 +1165,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 self.planner = restoringPlanner
                 schedulePlannerDeadline(restoringDeadline)
             }
-            return
+            return false
         }
 
         // Validate the entire plan before mutating the coordinator or writing
@@ -1045,14 +1196,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                         schedulePlannerDeadline(nil)
                     }
                     reportManualContactAdmissionFailure(requestedAdditional: 1)
-                    return
+                    return false
+                }
+                let releasedPoints = released.map {
+                    touchPoint(for: $0, using: inputTransform)
                 }
                 guard let frames = AndroidTouchFrameAdmission.batches(
                     manual: manual,
                     planner: plannerPoints,
-                    released: released.map {
-                        touchPoint(for: $0, using: inputTransform)
-                    }
+                    released: releasedPoints
                 ) else {
                     if let restoringPlanner {
                         self.planner = restoringPlanner
@@ -1061,23 +1213,47 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                         schedulePlannerDeadline(nil)
                     }
                     reportManualContactAdmissionFailure(requestedAdditional: 1)
-                    return
+                    return false
                 }
-                prepared.append(.touchFrames(frames))
+                prepared.append(.touchFrames(frames: frames, released: releasedPoints))
             default:
                 prepared.append(.direct(command))
             }
         }
 
-        if candidatePlannerContacts != plannerContacts {
-            plannerContacts = candidatePlannerContacts
-            contactCoordinator?.updatePlannerActiveContacts(Set(plannerContacts.keys))
-        }
+        let committedActive = mergedTouchPoints(
+            manual: activeTouches,
+            planner: plannerContacts,
+            using: inputTransform
+        )
+        let candidateActive = mergedTouchPoints(
+            manual: activeTouches,
+            planner: candidatePlannerContacts,
+            using: inputTransform
+        )
 
         for command in prepared {
             switch command {
-            case .touchFrames(let frames):
-                for frame in frames { _ = bridge.sendLogicalTouch(frame, using: inputTransform) }
+            case .touchFrames(let frames, let released):
+                guard touchDelivery.send(
+                    frames: frames,
+                    committedActive: committedActive,
+                    candidateActive: candidateActive,
+                    released: released,
+                    sendFrame: { [weak self] frame in
+                        guard let self else { return false }
+                        return self.bridge.sendLogicalTouch(frame, using: inputTransform)
+                    }
+                ) else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    } else {
+                        schedulePlannerDeadline(nil)
+                    }
+                    reportTouchDeliveryFailure()
+                    return false
+                }
             case .direct(.keyDown(let key)):
                 sendGuestKey(key, type: .keydown)
             case .direct(.keyUp(let key)):
@@ -1086,19 +1262,44 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 bridge.systemKey(key.rawValue)
             case .direct(.scroll(let point, let deltaX, let deltaY)):
                 let pixel = guestPixel(for: point, using: inputTransform)
-                _ = bridge.sendLogicalScroll(
+                guard bridge.sendLogicalScroll(
                     x: pixel.x,
                     y: pixel.y,
                     dx: Int(deltaX.rounded()),
                     dy: Int(deltaY.rounded()),
                     using: inputTransform
-                )
+                ) else {
+                    if let restoringPlanner {
+                        self.planner = restoringPlanner
+                        schedulePlannerDeadline(restoringDeadline)
+                    }
+                    reportTouchDeliveryFailure()
+                    return false
+                }
             case .direct(.touchFrame):
                 // Touch frames are converted to bounded batches above.
                 assertionFailure("unprepared touch frame")
             }
         }
+
+        if candidatePlannerContacts != plannerContacts {
+            plannerContacts = candidatePlannerContacts
+            contactCoordinator?.updatePlannerActiveContacts(Set(plannerContacts.keys))
+        }
         schedulePlannerDeadline(plan.nextDeadline)
+        return true
+    }
+
+    private func mergedTouchPoints(
+        manual: [Int: TouchPoint],
+        planner: [Int: ControlContact],
+        using transformOverride: GuestDisplayPresentationTransform?
+    ) -> [Int: TouchPoint] {
+        var result = manual
+        for (identifier, contact) in planner {
+            result[identifier] = touchPoint(for: contact, using: transformOverride)
+        }
+        return result
     }
 
     private func touchPoint(
@@ -1185,6 +1386,29 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
     }
 
+    private func manualPinchContacts(
+        center: (x: Int, y: Int),
+        radius: CGFloat
+    ) -> (first: TouchPoint, second: TouchPoint) {
+        let scale = bridge.frameSize.width > 0 ? bounds.width / bridge.frameSize.width : 1
+        let guestRadius = max(12, Int((radius / max(scale, 0.01)).rounded()))
+        let maximumX = max(0, Int(bridge.frameSize.width.rounded(.down)) - 1)
+        return (
+            TouchPoint(
+                identifier: ControlContactID.pinchFirst,
+                x: max(0, center.x - guestRadius),
+                y: center.y,
+                pressure: 1
+            ),
+            TouchPoint(
+                identifier: ControlContactID.pinchSecond,
+                x: min(maximumX, center.x + guestRadius),
+                y: center.y,
+                pressure: 1
+            )
+        )
+    }
+
     @discardableResult
     private func sendTouch(
         id: Int,
@@ -1197,54 +1421,104 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
         let isManualContact = (ControlContactID.manualPrimary...ControlContactID.pinchSecond).contains(id)
         let previousPoint = activeTouches[id]
+        var candidate = activeTouches
+        if pressure > 0 {
+            candidate[id] = point
+        } else {
+            candidate.removeValue(forKey: id)
+        }
+        var coordinatorChanged = false
         if isManualContact {
-            let admitted = contactCoordinator?.setManualContact(id, active: pressure > 0) ?? true
+            let needsAdmission = pressure > 0 ? previousPoint == nil : previousPoint != nil
+            let admitted = !needsAdmission || (contactCoordinator?.setManualContact(id, active: pressure > 0) ?? true)
             guard admitted else {
                 if pressure > 0 { reportManualContactAdmissionFailure(requestedAdditional: 1) }
                 return false
             }
+            coordinatorChanged = needsAdmission
         }
-        if pressure > 0 {
-            activeTouches[id] = point
-        } else {
-            activeTouches.removeValue(forKey: id)
-        }
-
-        // Include every live contact so a drag and a skill press can coexist,
-        // while retaining the just-released contact long enough for Android to
-        // close its slot. Release-only batches are split by the same helper as
-        // planner frames, so a ten-contact active set can still release one
-        // identifier without sending an eleven-point wire payload.
-        let frames = AndroidTouchFrameAdmission.batches(
-            manual: Array(activeTouches.values),
-            planner: plannerContacts.values.map {
-                touchPoint(for: $0, using: transformOverride)
-            },
-            released: pressure == 0 ? [point] : []
+        let delivered = sendTouchTransition(
+            candidateManual: candidate,
+            released: pressure == 0 ? [point] : [],
+            using: transformOverride
         )
-        guard let frames else {
-            if pressure > 0 {
-                if let previousPoint {
-                    activeTouches[id] = previousPoint
-                } else {
-                    activeTouches.removeValue(forKey: id)
-                    if isManualContact {
-                        _ = contactCoordinator?.setManualContact(id, active: false)
-                    }
-                }
-            } else if let previousPoint {
-                // Keep a failed release retryable. The local point and the
-                // coordinator reservation must describe the same still-held
-                // contact until a bounded release frame is accepted.
-                activeTouches[id] = previousPoint
-                if isManualContact {
-                    _ = contactCoordinator?.setManualContact(id, active: true)
-                }
-            }
-            reportManualContactAdmissionFailure(requestedAdditional: 1)
+        if !delivered, isManualContact, coordinatorChanged {
+            _ = contactCoordinator?.setManualContact(id, active: pressure == 0)
+        }
+        return delivered
+    }
+
+    @discardableResult
+    private func sendManualPinch(
+        first: TouchPoint,
+        second: TouchPoint,
+        ending: Bool,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        guard transformOverride != nil || presentationTransform != nil else { return false }
+        var candidate = activeTouches
+        let released: [TouchPoint]
+        if ending {
+            candidate.removeValue(forKey: ControlContactID.pinchFirst)
+            candidate.removeValue(forKey: ControlContactID.pinchSecond)
+            released = [
+                TouchPoint(identifier: first.identifier, x: first.x, y: first.y, pressure: 0),
+                TouchPoint(identifier: second.identifier, x: second.x, y: second.y, pressure: 0)
+            ]
+        } else {
+            candidate[first.identifier] = first
+            candidate[second.identifier] = second
+            released = []
+        }
+        return sendTouchTransition(
+            candidateManual: candidate,
+            released: released,
+            using: transformOverride
+        )
+    }
+
+    @discardableResult
+    private func sendTouchTransition(
+        candidateManual: [Int: TouchPoint],
+        released: [TouchPoint],
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        guard transformOverride != nil || presentationTransform != nil else { return false }
+        let plannerPoints = plannerContacts.values.map {
+            touchPoint(for: $0, using: transformOverride)
+        }
+        guard let frames = AndroidTouchFrameAdmission.batches(
+            manual: Array(candidateManual.values),
+            planner: plannerPoints,
+            released: released
+        ) else {
+            reportManualContactAdmissionFailure(requestedAdditional: max(1, candidateManual.count - activeTouches.count))
             return false
         }
-        return frames.allSatisfy { bridge.sendLogicalTouch($0, using: transformOverride) }
+        let committedActive = mergedTouchPoints(
+            manual: activeTouches,
+            planner: plannerContacts,
+            using: transformOverride
+        )
+        let candidateActive = mergedTouchPoints(
+            manual: candidateManual,
+            planner: plannerContacts,
+            using: transformOverride
+        )
+        guard touchDelivery.send(
+            frames: frames,
+            committedActive: committedActive,
+            candidateActive: candidateActive,
+            released: released,
+            sendFrame: { [weak self] frame in
+                guard let self else { return false }
+                return self.bridge.sendLogicalTouch(frame, using: transformOverride)
+            }
+        ) else {
+            return false
+        }
+        activeTouches = candidateManual
+        return true
     }
 
     private func reportManualContactAdmissionFailure(requestedAdditional: Int) {
@@ -1260,15 +1534,37 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
     }
 
+    private func reportTouchDeliveryFailure() {
+        onPlanFailure(.inputDeliveryFailed)
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastPlanFailureAt > 0.25 {
+            lastPlanFailureAt = now
+            NSSound.beep()
+        }
+        NSLog("MeoMeoPlayer touch frame enqueue rejected; bounded recovery retained")
+    }
+
+    private func resetGestureAccumulators() {
+        scrollDeltaAccumulator.reset()
+        _ = pinchRadiusAccumulator.finish()
+        pinchRadius = 80
+    }
+
     private func cancelAllInput(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         plannerDeadlineTask?.cancel()
         plannerDeadlineTask = nil
         if var planner {
+            let previousPlanner = planner
             let plan = planner.cancelAll()
             self.planner = planner
-            execute(plan, inputTransform: transformOverride)
-            plannerContacts.removeAll()
-            contactCoordinator?.updatePlannerActiveContacts([])
+            if execute(
+                plan,
+                restoringPlanner: previousPlanner,
+                inputTransform: transformOverride
+            ) {
+                plannerContacts.removeAll()
+                contactCoordinator?.updatePlannerActiveContacts([])
+            }
         }
         for key in modifierKeys { bridge.key(code: Int(key), type: .keyup) }
         for key in rawKeys { bridge.key(code: Int(key), type: .keyup, codeType: .mac) }
@@ -1277,20 +1573,46 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         _ = pinchRadiusAccumulator.finish()
         let active = activeTouches.values.sorted { $0.identifier < $1.identifier }
         let mapped = mappedKeys.values.map(\.point).sorted { $0.identifier < $1.identifier }
-        for mappedKey in mappedKeys.values { releaseMappingContact(owner: mappedKey.owner) }
-        activeTouches.removeAll()
-        mappedKeys.removeAll()
         lastGuestPoints.removeAll(keepingCapacity: true)
         var released = Set<Int>()
+        var allDelivered = true
         for point in active + mapped where released.insert(point.identifier).inserted {
-            _ = sendTouch(
+            let delivered = sendTouch(
                 id: point.identifier,
                 x: point.x,
                 y: point.y,
                 pressure: 0,
                 using: transformOverride
             )
+            allDelivered = delivered && allDelivered
+            if delivered, let mappedKey = mappedKeys.values.first(where: { $0.point.identifier == point.identifier }) {
+                releaseMappingContact(owner: mappedKey.owner)
+                mappedKeys = mappedKeys.filter { $0.value.point.identifier != point.identifier }
+            }
         }
+        if allDelivered {
+            mappedKeys.removeAll()
+            activeTouches.removeAll()
+            let recovery = touchDelivery.recoveryReleasePoints
+            if !recovery.isEmpty {
+                let frames = AndroidTouchFrameAdmission.batches(
+                    manual: [],
+                    planner: [],
+                    released: recovery
+                ) ?? []
+                _ = touchDelivery.send(
+                    frames: frames,
+                    committedActive: [:],
+                    candidateActive: [:],
+                    released: recovery,
+                    sendFrame: { [weak self] frame in
+                        guard let self else { return false }
+                        return self.bridge.sendLogicalTouch(frame, using: transformOverride)
+                    }
+                )
+            }
+        }
+        resetGestureAccumulators()
     }
 
     private func mapping(for event: NSEvent) -> (index: Int, mapping: KeyMapping)? {

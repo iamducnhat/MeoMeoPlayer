@@ -53,6 +53,7 @@ public enum ControlCommand: Equatable, Sendable {
 public enum ControlPlanFailure: Equatable, Sendable {
     case contactCapacityExceeded(requested: Int, maximum: Int)
     case contactSlotUnavailable(ControlContactOwner)
+    case inputDeliveryFailed
 
     /// Short, user-facing text for the native host controls surface. Keep
     /// this here with the typed failure so every UI can present the same
@@ -63,6 +64,8 @@ public enum ControlPlanFailure: Equatable, Sendable {
             return "This control needs \(requested) simultaneous contacts, but Android accepts at most \(maximum). Release another control or simplify the profile."
         case .contactSlotUnavailable(let owner):
             return "MeoMeoPlayer could not reserve a touch slot for \(owner.displayName). Release another control and try again."
+        case .inputDeliveryFailed:
+            return "Android did not accept this touch update. The gesture was stopped and retained for bounded recovery."
         }
     }
 }
@@ -95,6 +98,12 @@ public struct ControlPlan: Equatable, Sendable {
 /// to bounded guest touch/key commands and is intentionally independent of
 /// SwiftUI, AppKit, ADB, and wall-clock scheduling.
 public struct ControlPlanner: Sendable {
+    private enum PinchOwner: Equatable, Sendable {
+        case native(UUID)
+        case binding(UUID)
+        case synthetic
+    }
+
     private struct ActiveBinding: Sendable {
         let bindingID: UUID
         let action: ControlAction
@@ -136,7 +145,7 @@ public struct ControlPlanner: Sendable {
     private var activeContacts: [Int: ControlContact] = [:]
     private var activeKeys: Set<String> = []
     private var pointerBindings: [ControlMouseButton: UUID] = [:]
-    private var nativePinchBindingID: UUID?
+    private var pinchOwner: PinchOwner?
     private var nativePinchRadius: Double?
     private var lastTime: TimeInterval = 0
     private var pendingFailure: ControlPlanFailure?
@@ -174,13 +183,13 @@ public struct ControlPlanner: Sendable {
         }
         self.contactAllocator = allocator
         self.displayMetrics = guestDisplaySize
-        self.nativePinchBindingID = nil
+        self.pinchOwner = nil
         self.nativePinchRadius = nil
     }
 
     public var activeContactIDs: [Int] { activeContacts.keys.sorted() }
     public var activeGuestKeys: [String] { activeKeys.sorted() }
-    public var isIdle: Bool { activeBindings.isEmpty && activeContacts.isEmpty && activeKeys.isEmpty }
+    public var isIdle: Bool { activeBindings.isEmpty && activeContacts.isEmpty && activeKeys.isEmpty && pinchOwner == nil }
 
     /// Returns the active physical slot for a binding. A slot is stable from
     /// activation until release; inactive mappings do not reserve all ten
@@ -204,7 +213,7 @@ public struct ControlPlanner: Sendable {
         let activeKeys: Set<String>
         let pointerBindings: [ControlMouseButton: UUID]
         let contactAllocator: ControlContactAllocator
-        let nativePinchBindingID: UUID?
+        let pinchOwner: PinchOwner?
         let nativePinchRadius: Double?
     }
 
@@ -216,7 +225,7 @@ public struct ControlPlanner: Sendable {
             activeKeys: activeKeys,
             pointerBindings: pointerBindings,
             contactAllocator: contactAllocator,
-            nativePinchBindingID: nativePinchBindingID,
+            pinchOwner: pinchOwner,
             nativePinchRadius: nativePinchRadius
         )
     }
@@ -228,7 +237,7 @@ public struct ControlPlanner: Sendable {
         activeKeys = snapshot.activeKeys
         pointerBindings = snapshot.pointerBindings
         contactAllocator = snapshot.contactAllocator
-        nativePinchBindingID = snapshot.nativePinchBindingID
+        pinchOwner = snapshot.pinchOwner
         nativePinchRadius = snapshot.nativePinchRadius
         pendingFailure = nil
     }
@@ -331,7 +340,12 @@ public struct ControlPlanner: Sendable {
         case .cancel:
             plan = cancelAll()
         }
-        let result = pendingFailure.map { ControlPlan(failure: $0, consumed: plan.consumed) } ?? plan
+        // A failed profile-owned event is still consumed.  In particular, a
+        // mouse-bound pinch that collides with a native pair must not fall
+        // through to Android's raw pointer path and replace IDs 2/3.  The
+        // host can present the typed failure while keeping the input route
+        // exclusive for this event.
+        let result = pendingFailure.map { ControlPlan(failure: $0, consumed: true) } ?? plan
         pendingFailure = nil
         return validated(result, restoring: state)
     }
@@ -393,7 +407,7 @@ public struct ControlPlanner: Sendable {
         activeBindings.removeAll()
         activeKeys.removeAll()
         pointerBindings.removeAll()
-        nativePinchBindingID = nil
+        pinchOwner = nil
         nativePinchRadius = nil
         contactIDs.removeAll()
         contactAllocator.reset()
@@ -599,21 +613,73 @@ public struct ControlPlanner: Sendable {
         )
     }
 
+    /// The two reserved pinch IDs are a single admission unit. A native,
+    /// profile-bound, or synthetic pinch may own them, but no second path may
+    /// replace either contact while the first gesture is live.
+    private mutating func reservePinchContacts(for owner: PinchOwner) -> Bool {
+        guard pinchOwner == nil,
+              activeContacts[ControlContactID.pinchFirst] == nil,
+              activeContacts[ControlContactID.pinchSecond] == nil else {
+            setFailure(.contactSlotUnavailable(.pinchFirst))
+            return false
+        }
+        let requested = activeContacts.count + 2
+        guard requested <= maximumActiveContacts else {
+            setFailure(.contactCapacityExceeded(requested: requested, maximum: maximumActiveContacts))
+            return false
+        }
+        pinchOwner = owner
+        return true
+    }
+
     private mutating func handlePinch(center: ControlPoint, radius: Double, phase: ControlGesturePhase, now: TimeInterval) -> ControlPlan {
         let safeRadius = min(0.2, max(0.02, radius.isFinite ? radius : 0.08))
         let first = pinchPoint(center: center, radius: safeRadius, side: -1)
         let second = pinchPoint(center: center, radius: safeRadius, side: 1)
-        let firstContact = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: phase == .ended || phase == .cancelled ? 0 : 1)
-        let secondContact = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: phase == .ended || phase == .cancelled ? 0 : 1)
+        _ = now
         switch phase {
-        case .began, .changed:
+        case .began:
+            guard reservePinchContacts(for: .synthetic) else {
+                return ControlPlan(consumed: true)
+            }
+            let firstContact = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: 1)
+            let secondContact = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: 1)
             activeContacts[ControlContactID.pinchFirst] = firstContact
             activeContacts[ControlContactID.pinchSecond] = secondContact
-            return ControlPlan(commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])], nextDeadline: nextDeadline())
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])],
+                nextDeadline: nextDeadline(),
+                consumed: true
+            )
+        case .changed:
+            guard pinchOwner == .synthetic,
+                  activeContacts[ControlContactID.pinchFirst] != nil,
+                  activeContacts[ControlContactID.pinchSecond] != nil else {
+                return ControlPlan(consumed: true)
+            }
+            activeContacts[ControlContactID.pinchFirst] = ControlContact(identifier: ControlContactID.pinchFirst, point: first, pressure: 1)
+            activeContacts[ControlContactID.pinchSecond] = ControlContact(identifier: ControlContactID.pinchSecond, point: second, pressure: 1)
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])],
+                nextDeadline: nextDeadline(),
+                consumed: true
+            )
         case .ended, .cancelled:
-            activeContacts.removeValue(forKey: ControlContactID.pinchFirst)
-            activeContacts.removeValue(forKey: ControlContactID.pinchSecond)
-            return ControlPlan(commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [firstContact, secondContact])], nextDeadline: nextDeadline())
+            guard pinchOwner == .synthetic else {
+                return ControlPlan(consumed: true)
+            }
+            let released = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap {
+                activeContacts.removeValue(forKey: $0).map {
+                    ControlContact(identifier: $0.identifier, point: $0.point, pressure: 0)
+                }
+            }
+            pinchOwner = nil
+            guard !released.isEmpty else { return ControlPlan(consumed: true) }
+            return ControlPlan(
+                commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: released)],
+                nextDeadline: nextDeadline(),
+                consumed: true
+            )
         }
     }
 
@@ -633,17 +699,7 @@ public struct ControlPlanner: Sendable {
 
         switch phase {
         case .began:
-            guard nativePinchBindingID == nil else {
-                return ControlPlan(consumed: true)
-            }
-            let reservedIDs = Set([ControlContactID.pinchFirst, ControlContactID.pinchSecond])
-            guard reservedIDs.allSatisfy({ activeContacts[$0] == nil }) else {
-                setFailure(.contactSlotUnavailable(.pinchFirst))
-                return ControlPlan(consumed: true)
-            }
-            let requested = activeContacts.count + reservedIDs.subtracting(activeContacts.keys).count
-            guard requested <= maximumActiveContacts else {
-                setFailure(.contactCapacityExceeded(requested: requested, maximum: maximumActiveContacts))
+            guard reservePinchContacts(for: .native(binding.id)) else {
                 return ControlPlan(consumed: true)
             }
             let safeRadius = min(0.25, max(0.01, configuredRadius))
@@ -660,7 +716,6 @@ public struct ControlPlanner: Sendable {
                 nextDeadline: nil,
                 repeatCount: 0
             )
-            nativePinchBindingID = binding.id
             nativePinchRadius = safeRadius
             return ControlPlan(
                 commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: [])],
@@ -668,7 +723,7 @@ public struct ControlPlanner: Sendable {
             )
 
         case .changed:
-            guard nativePinchBindingID == binding.id,
+            guard pinchOwner == .native(binding.id),
                   let currentRadius = nativePinchRadius else {
                 return ControlPlan(consumed: true)
             }
@@ -685,9 +740,7 @@ public struct ControlPlanner: Sendable {
             )
 
         case .ended, .cancelled:
-            guard nativePinchBindingID == binding.id,
-                  activeContacts[ControlContactID.pinchFirst] != nil,
-                  activeContacts[ControlContactID.pinchSecond] != nil else {
+            guard pinchOwner == .native(binding.id) else {
                 return ControlPlan(consumed: true)
             }
             let released = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap {
@@ -696,8 +749,9 @@ public struct ControlPlanner: Sendable {
                 }
             }
             activeBindings.removeValue(forKey: binding.id)
-            nativePinchBindingID = nil
+            pinchOwner = nil
             nativePinchRadius = nil
+            guard !released.isEmpty else { return ControlPlan(consumed: true) }
             return ControlPlan(
                 commands: [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: released)],
                 consumed: true
@@ -801,6 +855,7 @@ public struct ControlPlanner: Sendable {
         case .scroll(let point, let deltaX, let deltaY):
             return [.scroll(at: point, deltaX: deltaX, deltaY: deltaY)]
         case .pinch(let center, let radius, let scale):
+            guard reservePinchContacts(for: .binding(binding.id)) else { return [] }
             let safeRadius = min(0.2, max(0.02, radius * scale))
             let first = pinchPoint(center: center, radius: safeRadius, side: -1)
             let second = pinchPoint(center: center, radius: safeRadius, side: 1)
@@ -870,6 +925,9 @@ public struct ControlPlanner: Sendable {
             let releases = [ControlContactID.pinchFirst, ControlContactID.pinchSecond].compactMap { id -> ControlContact? in
                 guard let point = activeContacts.removeValue(forKey: id) else { return nil }
                 return ControlContact(identifier: id, point: point.point, pressure: 0)
+            }
+            if case .binding(let ownerID) = pinchOwner, ownerID == binding.id {
+                pinchOwner = nil
             }
             return releases.isEmpty ? [] : [.touchFrame(active: activeContacts.values.sorted { $0.identifier < $1.identifier }, released: releases)]
         case .repeatTap, .scroll:

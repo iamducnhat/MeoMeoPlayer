@@ -13,6 +13,7 @@ final class ControlModelsTests: XCTestCase {
                 .userMessage
                 .contains("macro 1024")
         )
+        XCTAssertTrue(ControlPlanFailure.inputDeliveryFailed.userMessage.contains("did not accept"))
     }
 
     func testGuestKeyReleasesOnKeyUpAndCancel() throws {
@@ -882,6 +883,108 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertEqual(touchFrame(ended)?.active, [])
         XCTAssertEqual(touchFrame(ended)?.released.map(\.identifier), [2, 3])
         XCTAssertTrue(planner.isIdle)
+    }
+
+    func testPinchOwnersPreventNativeAndStaticKeyboardOrMouseOverlap() throws {
+        let native = binding(
+            id: "34000000-0000-0000-0000-000000000001",
+            label: "Native pinch",
+            trigger: .pinch,
+            action: .pinch(center: .center, radius: 0.08, scale: 1)
+        )
+        let keyboard = binding(
+            id: "34000000-0000-0000-0000-000000000002",
+            label: "Keyboard pinch",
+            trigger: .key("p"),
+            action: .pinch(center: .center, radius: 0.08, scale: 1)
+        )
+        let mouse = binding(
+            id: "34000000-0000-0000-0000-000000000003",
+            label: "Mouse pinch",
+            trigger: .mouseButton(.left),
+            action: .pinch(center: .center, radius: 0.08, scale: 1)
+        )
+
+        var planner = try ControlPlanner(profile: try profile([native, keyboard, mouse]))
+        let nativeBegan = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .began),
+            at: 0
+        )
+        XCTAssertTrue(nativeBegan.consumed)
+        XCTAssertEqual(touchFrame(nativeBegan)?.active.map(\.identifier), [2, 3])
+
+        let keyboardOverlap = planner.step(.keyDown("p"), at: 0.1)
+        XCTAssertEqual(keyboardOverlap.failure, .contactSlotUnavailable(.pinchFirst))
+        XCTAssertTrue(keyboardOverlap.commands.isEmpty)
+        XCTAssertEqual(planner.activeContactIDs, [2, 3])
+
+        let mouseOverlap = planner.step(
+            .pointerDown(button: .left, at: .center),
+            at: 0.2
+        )
+        XCTAssertEqual(mouseOverlap.failure, .contactSlotUnavailable(.pinchFirst))
+        XCTAssertTrue(mouseOverlap.consumed)
+        XCTAssertTrue(mouseOverlap.commands.isEmpty)
+        XCTAssertEqual(planner.activeContactIDs, [2, 3])
+
+        let nativeEnded = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .ended),
+            at: 0.3
+        )
+        XCTAssertEqual(touchFrame(nativeEnded)?.released.map(\.identifier), [2, 3])
+
+        let staticBegan = planner.step(.keyDown("p"), at: 0.4)
+        XCTAssertEqual(touchFrame(staticBegan)?.active.map(\.identifier), [2, 3])
+        let nativeOverlap = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .began),
+            at: 0.5
+        )
+        XCTAssertEqual(nativeOverlap.failure, .contactSlotUnavailable(.pinchFirst))
+        XCTAssertEqual(planner.activeContactIDs, [2, 3])
+        _ = planner.step(.keyUp("p"), at: 0.6)
+
+        let mouseBegan = planner.step(
+            .pointerDown(button: .left, at: .center),
+            at: 0.7
+        )
+        XCTAssertEqual(touchFrame(mouseBegan)?.active.map(\.identifier), [2, 3])
+        _ = planner.step(.pointerUp(button: .left, at: nil), at: 0.8)
+        XCTAssertTrue(planner.isIdle)
+    }
+
+    func testSyntheticPinchRequiresBeganAndTerminalMissingPairClearsOwnership() throws {
+        var planner = try ControlPlanner(profile: .empty())
+
+        let changedBeforeBegan = planner.step(
+            .pinch(center: .center, radius: 0.08, phase: .changed),
+            at: 0
+        )
+        XCTAssertTrue(changedBeforeBegan.consumed)
+        XCTAssertTrue(changedBeforeBegan.commands.isEmpty)
+        XCTAssertTrue(planner.activeContactIDs.isEmpty)
+
+        let began = planner.step(
+            .pinch(center: .center, radius: 0.08, phase: .began),
+            at: 0.1
+        )
+        XCTAssertEqual(touchFrame(began)?.active.map(\.identifier), [2, 3])
+
+        // A cancellation may arrive after a partial local teardown. The
+        // planner still clears its owner and releases whichever pair member
+        // remains, so the next gesture can start cleanly.
+        let cancelled = planner.step(
+            .pinch(center: .center, radius: 0.08, phase: .cancelled),
+            at: 0.2
+        )
+        XCTAssertEqual(touchFrame(cancelled)?.released.map(\.identifier), [2, 3])
+        XCTAssertTrue(planner.isIdle)
+
+        let nextBegan = planner.step(
+            .nativePinch(center: .center, magnification: 0, phase: .began),
+            at: 0.3
+        )
+        XCTAssertFalse(nextBegan.consumed)
+        XCTAssertTrue(nextBegan.commands.isEmpty)
     }
 
     func testCapacityFailureIsAtomicAndCancelReleasesAllActiveContacts() throws {

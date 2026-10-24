@@ -321,4 +321,50 @@ final class ControlContactCoordinatorTests: XCTestCase {
         )
         XCTAssertTrue(pinchEnd.allSatisfy { $0.count <= ControlContactAllocator.defaultMaximumActiveContacts })
     }
+
+    func testTouchDeliveryRetainsBoundedUnionAfterPartialEnqueueAndClearsOnRetry() {
+        var delivery = AndroidTouchFrameDelivery()
+        let committed = [
+            0: TouchPoint(identifier: 0, x: 10, y: 10, pressure: 1)
+        ]
+        let candidate = [
+            1: TouchPoint(identifier: 1, x: 20, y: 20, pressure: 1)
+        ]
+        let released = [
+            TouchPoint(identifier: 0, x: 10, y: 10, pressure: 0)
+        ]
+        let frames = [
+            released,
+            Array(candidate.values)
+        ]
+        var attempts = 0
+        let partial = delivery.send(
+            frames: frames,
+            committedActive: committed,
+            candidateActive: candidate,
+            released: released,
+            sendFrame: { _ in
+                attempts += 1
+                return attempts == 1
+            }
+        )
+        XCTAssertFalse(partial)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(Set(delivery.recoveryActive.keys), Set([0, 1]))
+        XCTAssertEqual(delivery.recoveryReleasePoints.map(\.identifier), [0, 1])
+
+        attempts = 0
+        XCTAssertTrue(delivery.send(
+            frames: frames,
+            committedActive: committed,
+            candidateActive: candidate,
+            released: released,
+            sendFrame: { _ in
+                attempts += 1
+                return true
+            }
+        ))
+        XCTAssertEqual(delivery.recoveryActive, [:])
+        XCTAssertEqual(delivery.recoveryReleased, [:])
+    }
 }
