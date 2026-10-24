@@ -264,6 +264,51 @@ internal enum AndroidRuntimeGPUProfilePolicy {
     }
 }
 
+/// Rejects only display sizes that are provably too large for the native
+/// IOSurface producer's initial pool.  This is deliberately a lower-bound
+/// check: the native allocator still remains authoritative because
+/// IOSurfaceGetAllocSize can include row-stride and platform alignment.
+internal enum AndroidRuntimeIOSurfacePreflight {
+    /// Keep these values aligned with
+    /// NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport.md and
+    /// meomeo_iosurface_capture.cpp.  This guard must not become a generic
+    /// Android display-size limit.
+    internal static let producerSlotCount: UInt64 = 3
+    internal static let producerResidentBudgetBytes: UInt64 = 128 * 1024 * 1024
+
+    internal static func validate(
+        width: Int,
+        height: Int,
+        nativeTransportSelected: Bool
+    ) throws {
+        guard nativeTransportSelected else { return }
+        guard width > 0, height > 0 else {
+            throw OrbitError.message(
+                "Native IOSurface display cannot start at \(width)×\(height): the requested dimensions are invalid."
+            )
+        }
+
+        let (pixelCount, pixelOverflow) = UInt64(width).multipliedReportingOverflow(
+            by: UInt64(height)
+        )
+        let (frameBytes, frameOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        let (requestedBytes, poolOverflow) = frameBytes.multipliedReportingOverflow(
+            by: producerSlotCount
+        )
+        guard !pixelOverflow, !frameOverflow, !poolOverflow else {
+            throw OrbitError.message(
+                "Native IOSurface display cannot start at \(width)×\(height): the initial \(producerSlotCount)-slot RGBA allocation exceeds the checked integer range."
+            )
+        }
+
+        guard requestedBytes <= producerResidentBudgetBytes else {
+            throw OrbitError.message(
+                "Native IOSurface display cannot start at \(width)×\(height): the initial \(producerSlotCount)-slot RGBA allocation requests \(requestedBytes) bytes, above the \(producerResidentBudgetBytes)-byte resident budget."
+            )
+        }
+    }
+}
+
 @MainActor
 public final class AndroidRuntime: ObservableObject {
     public let baseDirectory: URL
@@ -985,6 +1030,14 @@ public final class AndroidRuntime: ObservableObject {
             renderer: instance.configuration.graphics,
             gpuProfile: instance.configuration.gpuProfile,
             engineDirectory: sdk.emulator.deletingLastPathComponent()
+        )
+        try AndroidRuntimeIOSurfacePreflight.validate(
+            width: instance.configuration.displayWidth,
+            height: instance.configuration.displayHeight,
+            nativeTransportSelected: Self.nativeIOSurfaceTransportEnabled(
+                explicitOverride: ProcessInfo.processInfo.environment["MEOMEOPLAYER_IOSURFACE"],
+                verifiedCapability: distribution?.nativeIOSurfaceTransportVerified == true
+            )
         )
         guard sessionLifecycleOperations[instance.id] == nil else {
             throw OrbitError.message("The runtime session is still completing a lifecycle operation")
@@ -2179,6 +2232,13 @@ public final class AndroidRuntime: ObservableObject {
             gpuProfile: instance.configuration.gpuProfile,
             engineDirectory: sdk.emulator.deletingLastPathComponent()
         )) { _, graphicsValue in graphicsValue }
+        try AndroidRuntimeIOSurfacePreflight.validate(
+            width: instance.configuration.displayWidth,
+            height: instance.configuration.displayHeight,
+            nativeTransportSelected: launchEnvironment[
+                "MEOMEOPLAYER_IOSURFACE_SERVICE"
+            ]?.isEmpty == false
+        )
         try await startADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
         let process: RunningProcess
         do {
