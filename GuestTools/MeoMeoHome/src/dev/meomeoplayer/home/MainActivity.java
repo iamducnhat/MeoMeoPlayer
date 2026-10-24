@@ -1920,6 +1920,18 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         titleParams.setMarginStart(dp(8));
         pill.addView(title, titleParams);
+        // Take touch-mode focus before View.onTouchEvent runs.  Its native
+        // ACTION_UP state machine then sees an already-focused view and keeps
+        // the first tap eligible for performClick().  Returning false leaves
+        // click, cancellation, and long-press handling entirely native.
+        pill.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
+                    && view.isFocusableInTouchMode()
+                    && !view.hasFocus()) {
+                view.requestFocus();
+            }
+            return false;
+        });
         pill.setOnClickListener(view -> openSearchOverlay());
         return pill;
     }

@@ -168,8 +168,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.19"', self.manifest)
-        self.assertIn('android:versionCode="2026102406"', self.manifest)
+        self.assertIn('android:versionName="0.9.20"', self.manifest)
+        self.assertIn('android:versionCode="2026102501"', self.manifest)
 
     def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
         self.assertIn("homeGridVisibilityBeforeDrawer", self.source)
