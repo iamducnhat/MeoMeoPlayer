@@ -4,6 +4,19 @@ import Foundation
 import XCTest
 
 final class AndroidHostUpdateCompatibilityTests: XCTestCase {
+    func testGuestImageIdentityMismatchUsesRecoveryGuidance() throws {
+        let error = AndroidHostUpdateCompatibility.Error.identityMismatch(
+            field: "image_sha256",
+            expected: String(repeating: "a", count: 64),
+            actual: String(repeating: "b", count: 64)
+        )
+
+        XCTAssertEqual(
+            error.errorDescription,
+            "The Android system image changed, so this device cannot be migrated automatically. Create a new device to use the updated image. Your existing data is preserved. Open Runtime Log for details."
+        )
+    }
+
     func testReviewedAngleMetalHostUpdatePreservesGuestAndReturnsAuditRecord() throws {
         let fixture = try HostUpdateFixture()
         defer { fixture.remove() }

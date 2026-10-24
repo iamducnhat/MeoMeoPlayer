@@ -62,6 +62,9 @@ public enum AndroidHostUpdateCompatibility {
         public var errorDescription: String? {
             switch self {
             case .identityMismatch(let field, let expected, let actual):
+                if field == "image_sha256" || field.hasSuffix(".image_sha256") {
+                    return "The Android system image changed, so this device cannot be migrated automatically. Create a new device to use the updated image. Your existing data is preserved. Open Runtime Log for details."
+                }
                 return "Host-only Android update identity mismatch for \(field) (expected \(expected), got \(actual))."
             case .packageLayoutMismatch(let reason):
                 return "Host-only Android update package layout mismatch: \(reason)."
