@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.14, version code
-2026102315. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.15, version code
+2026102402. At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph starts at 40dp
 inside the tile and shrinks only when the measured compact viewport and the
@@ -88,12 +88,13 @@ within the viewport while larger native text metrics expand the same flow and
 make only the actual overflow scrollable. The fixed dock stays usable while
 the Search and grid content scrolls underneath its reserved bottom area.
 
-The compact Home uses a native GridView subclass that keeps AbsListView's
-parent-interception request local. This lets the enclosing Home ScrollView use
-the platform's normal touch-slop arbitration for vertical swipes while
-GridView retains native app taps and long-press actions. The compact ScrollView
-also reserves the platform status-bar safe area when edge-to-edge reports no
-top inset, so the measured overflow has a real scroll range and can reveal the
+The compact Home uses a native GridView inside a dedicated Home ScrollView.
+The parent stops the GridView child-interception request at the compact flow,
+so the enclosing ScrollView uses the platform's normal touch-slop arbitration
+for vertical swipes while GridView retains native app taps and long-press
+actions. The compact ScrollView also reserves the platform status-bar safe
+area when edge-to-edge reports no top inset, so the measured overflow has a
+real scroll range and can reveal the
 full dock and every measured row. The compact ScrollView clips to its safe
 viewport while scrolling, so the Search surface stays below the status icons.
 The drawer also reserves enough short-window

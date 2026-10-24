@@ -490,8 +490,8 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             ),
         }
         versions = {
-            "home": (2026102315, "0.9.14"),
-            "root": (2026102301, "0.5.9"),
+            "home": (2026102402, "0.9.15"),
+            "root": (2026102401, "0.5.10"),
         }
 
         def promote(value) -> None:
@@ -500,6 +500,27 @@ class ManagedSystemPackagingTests(unittest.TestCase):
                 value["apps"][role]["version_code"] = version_code
                 value["apps"][role]["version_name"] = version_name
                 value["contract"][f"{role}_version_code"] = version_code
+            home = value["apps"]["home"]
+            for resource in (
+                "color/meomeo_home_icon_background",
+                "drawable/ic_home_foreground",
+                "mipmap/ic_launcher",
+            ):
+                if resource not in home["compiled_resources"]:
+                    home["compiled_resources"].append(resource)
+            home["payload_entries"].update(
+                {
+                    "drawable/ic_home_foreground": "res/drawable/ic_home_foreground.xml",
+                    "mipmap/ic_launcher": "res/mipmap-anydpi-v26/ic_launcher.xml",
+                }
+            )
+            for resource in (
+                "color/meomeo_home_icon_background",
+                "drawable/ic_home_foreground",
+                "mipmap/ic_launcher",
+            ):
+                if resource not in value["contract"]["home_resources"]:
+                    value["contract"]["home_resources"].append(resource)
             value["source_contracts"] = {
                 role: {
                     "manifest_path": str(manifest),
@@ -999,6 +1020,51 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertIn("root compiled resource IDs are incomplete", result.stderr)
         self.assertFalse(output.exists())
 
+    def test_rejects_guest_export_with_missing_home_adaptive_resource(self) -> None:
+        self.use_current_app_resource_contract()
+
+        def remove_home_adaptive_icon(value) -> None:
+            value["apps"]["home"]["compiled_resources"].remove(
+                "drawable/ic_home_foreground"
+            )
+
+        self.update_app_resource_proof(remove_home_adaptive_icon)
+        output = self.root / "missing-home-adaptive-resource"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("home compiled resource IDs are incomplete", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_guest_export_with_missing_home_adaptive_payload(self) -> None:
+        self.use_current_app_resource_contract()
+
+        def remove_home_adaptive_payload(value) -> None:
+            del value["apps"]["home"]["payload_entries"][
+                "drawable/ic_home_foreground"
+            ]
+
+        self.update_app_resource_proof(remove_home_adaptive_payload)
+        output = self.root / "missing-home-adaptive-payload"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("home is missing payload for drawable/ic_home_foreground", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_rejects_guest_export_with_missing_home_adaptive_background_resource(self) -> None:
+        self.use_current_app_resource_contract()
+
+        def remove_home_adaptive_background(value) -> None:
+            value["apps"]["home"]["compiled_resources"].remove(
+                "color/meomeo_home_icon_background"
+            )
+
+        self.update_app_resource_proof(remove_home_adaptive_background)
+        output = self.root / "missing-home-adaptive-background-resource"
+        result = self.run_packager(output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("home compiled resource IDs are incomplete", result.stderr)
+        self.assertFalse(output.exists())
+
     def test_rejects_guest_export_with_missing_root_adaptive_payload(self) -> None:
         def remove_root_adaptive_payload(value) -> None:
             del value["apps"]["root"]["payload_entries"]["mipmap/ic_launcher"]
@@ -1053,9 +1119,9 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertIn("package/version/activity does not match the export contract", result.stderr)
         self.assertFalse(output.exists())
 
-    def test_accepts_current_home_0914_source_manifest_profile(self) -> None:
+    def test_accepts_current_home_0915_source_manifest_profile(self) -> None:
         self.use_current_app_resource_contract()
-        output = self.root / "current-home-0914"
+        output = self.root / "current-home-0915"
         result = self.run_packager(output)
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native adaptive icon wrapper; the foreground is the pinned Phosphor
+     house glyph and the background reuses the launcher's existing Settings
+     identity blue rather than introducing a new illustrated logo. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/meomeo_home_icon_background" />
+    <foreground android:drawable="@drawable/ic_home_foreground" />
+    <monochrome android:drawable="@drawable/ic_home_foreground" />
+</adaptive-icon>

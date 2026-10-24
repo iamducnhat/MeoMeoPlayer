@@ -23,12 +23,12 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
-# Keep the launcher upgradeable over the image's Android 16 MeoMeoHome
-# (versionCode 36) while making every host build use the same monotonic value.
+# Keep the launcher upgradeable over the image's Android 16 MeoMeoHome while
+# making every host build use the same monotonic release value.
 # This is passed to aapt2 with --replace-version so a stale manifest cannot
 # silently produce a downgrade APK again.
-home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102315}"
-home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.14}"
+home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102402}"
+home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.15}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

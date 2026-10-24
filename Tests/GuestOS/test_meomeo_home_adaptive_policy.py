@@ -103,14 +103,19 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
     def test_compact_grid_hands_vertical_swipes_to_outer_home_scroll(self) -> None:
         self.assertIn("private final class HomeGridView extends GridView", self.source)
         self.assertIn(
-            "public void requestDisallowInterceptTouchEvent(boolean disallowIntercept)",
+            "private final class HomeScrollView extends ScrollView",
             self.source,
         )
+        self.assertIn("compactHomeScroll = new HomeScrollView(this)", self.source)
         self.assertIn(
             "if (compactHomeScrollable && disallowIntercept)",
             self.source,
         )
-        self.assertIn("documented touch-slop arbitration", self.source)
+        self.assertIn(
+            "public void requestDisallowInterceptTouchEvent(boolean disallowIntercept)",
+            self.source,
+        )
+        self.assertIn("touch-slop arbitration", self.source)
         self.assertIn("compactHomeScroll.setPadding(0, 0, 0, 0)", self.source)
         self.assertIn("compactHomeScroll.setPadding(leftInset, 0, rightInset, 0)", self.source)
 
@@ -162,8 +167,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.14"', self.manifest)
-        self.assertIn('android:versionCode="2026102315"', self.manifest)
+        self.assertIn('android:versionName="0.9.15"', self.manifest)
+        self.assertIn('android:versionCode="2026102402"', self.manifest)
 
     def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
         self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)

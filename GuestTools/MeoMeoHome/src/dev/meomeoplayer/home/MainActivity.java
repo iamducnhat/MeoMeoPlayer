@@ -906,10 +906,10 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * High-contrast text mode gets a stable opaque navigation surface. The
-     * normal Home/drawer surfaces remain lightweight alpha materials over the
-     * wallpaper; this fallback avoids relying on a translucent backdrop to
-     * carry text contrast when the user asks for it.
+     * High-contrast text mode gets stable opaque navigation surfaces. Search
+     * and the dock retain their bounded alpha materials over the wallpaper;
+     * the drawer panel stays opaque so a Home tile can never bleed through a
+     * filtered result or its text.
      */
     private int surfaceAlpha(int normalAlpha) {
         return opaqueSurfaces ? 255 : normalAlpha;
@@ -934,7 +934,7 @@ public final class MainActivity extends Activity {
         }
         if (drawerPanel != null) {
             drawerPanel.setBackground(roundRect(
-                    withAlpha(surfaceColor, surfaceAlpha(246)), dp(28)));
+                    withAlpha(surfaceColor, 255), dp(28)));
         }
         if (drawerSearchRow != null) {
             drawerSearchRow.setBackground(interactiveBackground(
@@ -1339,7 +1339,7 @@ public final class MainActivity extends Activity {
      * more room; Search and the dock remain usable at all times.
      */
     private void buildCompactHomeScroll(FrameLayout root) {
-        compactHomeScroll = new ScrollView(this);
+        compactHomeScroll = new HomeScrollView(this);
         compactHomeScroll.setFillViewport(true);
         // The scroll viewport receives its top and bottom margins from the
         // measured Search/dock slots below. Clipping keeps a grid row from
@@ -1883,7 +1883,10 @@ public final class MainActivity extends Activity {
         searchOverlay.setContentDescription("App drawer");
 
         drawerPanel = new FrameLayout(this);
-        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, surfaceAlpha(246)), dp(28)));
+        // The drawer itself is a readable result surface. Keep the wallpaper
+        // and scrim visible around it, but do not let the Home grid show
+        // through the panel behind a filtered result.
+        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, 255), dp(28)));
         drawerPanel.setElevation(dp(8));
         drawerPanel.setPadding(dp(16), dp(14), dp(16), dp(12));
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
@@ -2940,16 +2943,25 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * The compact Home puts GridView inside one enclosing ScrollView. AbsListView
-     * normally asks its parent not to intercept as soon as a press begins; that
-     * is correct for a standalone grid, but it prevents the outer Home flow from
-     * ever seeing a vertical swipe when the GridView is already at its only row.
-     * Keep the request local to this compact Home instance so the parent can use
-     * its documented touch-slop arbitration while GridView still owns taps and
-     * long-press actions.
+     * The compact Home puts GridView inside one enclosing ScrollView. The
+     * enclosing parent owns vertical touch-slop arbitration while GridView
+     * still owns app taps and long-press actions.
      */
     private final class HomeGridView extends GridView {
         HomeGridView(Context context) {
+            super(context);
+        }
+    }
+
+    /**
+     * Lets the compact Home flow keep the platform ScrollView's normal
+     * touch-slop arbitration. GridView children may ask their immediate
+     * parent to disallow interception while handling a press; that request
+     * must stop here, otherwise the outer Home surface never receives a
+     * vertical swipe at large accessibility sizes.
+     */
+    private final class HomeScrollView extends ScrollView {
+        HomeScrollView(Context context) {
             super(context);
         }
 

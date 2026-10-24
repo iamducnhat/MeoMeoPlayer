@@ -203,13 +203,14 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
         "package": "dev.meomeoplayer.home",
-        "version_code": "2026102214",
-        "version_name": "0.9.10",
+        "version_code": "2026102402",
+        "version_name": "0.9.15",
         "activity": "dev.meomeoplayer.home.MainActivity",
         "resources": (
             "drawable/meomeo_root",
             "drawable/meomeo_settings",
             "drawable/meomeo_folder",
+            "drawable/ic_home_foreground",
             "drawable/phosphor_folder_simple_bold",
             "drawable/phosphor_gear_bold",
             "drawable/phosphor_magnifying_glass_bold",
@@ -217,11 +218,18 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
             "drawable/phosphor_x_bold",
             "anim/meomeo_home_enter",
             "anim/meomeo_home_exit",
+            "mipmap/ic_launcher",
+        ),
+        # Values resources are compiled into resources.arsc and therefore do
+        # not have a standalone res/ ZIP member to validate.
+        "compiled_only": (
+            "color/meomeo_home_icon_background",
         ),
         "payloads": (
             ("drawable", "meomeo_root", ".png"),
             ("drawable", "meomeo_settings", ".png"),
             ("drawable", "meomeo_folder", ".png"),
+            ("drawable", "ic_home_foreground", ".xml"),
             ("drawable", "phosphor_folder_simple_bold", ".xml"),
             ("drawable", "phosphor_gear_bold", ".xml"),
             ("drawable", "phosphor_magnifying_glass_bold", ".xml"),
@@ -229,6 +237,7 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
             ("drawable", "phosphor_x_bold", ".xml"),
             ("anim", "meomeo_home_enter", ".xml"),
             ("anim", "meomeo_home_exit", ".xml"),
+            ("mipmap", "ic_launcher", ".xml"),
         ),
     },
     "root": {
@@ -296,7 +305,10 @@ def inspect_app(
         label,
         allow_empty=not bool(contract["resources"]),
     )
-    missing_resources = sorted(set(contract["resources"]) - compiled_resources)
+    required_compiled_resources = set(contract["resources"]) | set(
+        contract.get("compiled_only", ())
+    )
+    missing_resources = sorted(required_compiled_resources - compiled_resources)
     if missing_resources:
         fail(f"{label} is missing compiled resource IDs: {', '.join(missing_resources)}")
     entries = zip_entries(apk, label)
@@ -336,7 +348,7 @@ def inspect_app(
         "launchable_activity": badging["launchable_activity"],
         "signer_cert_sha256": signing["certificate_sha256"],
         "v3_verified": signing["v3_verified"],
-        "compiled_resources": sorted(set(contract["resources"])),
+        "compiled_resources": sorted(required_compiled_resources),
         "payload_entries": payloads,
     }
 

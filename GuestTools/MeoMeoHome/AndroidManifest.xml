@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.meomeoplayer.home"
-    android:versionCode="2026102315"
-    android:versionName="0.9.14">
+    android:versionCode="2026102402"
+    android:versionName="0.9.15">
 
     <!-- MeoMeoHome is platform-signed in the managed guest. Android 16
          protects WallpaperManager#getDrawable behind this signature-level
@@ -19,7 +19,9 @@
 
     <application
         android:allowBackup="false"
-        android:label="MeoMeoPlayer"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Home"
+        android:roundIcon="@mipmap/ic_launcher"
         android:resizeableActivity="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">

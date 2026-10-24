@@ -506,21 +506,29 @@ def validate_app_resource_proof(
     resource_contracts = {
         "home": {
             "resources": {
+                "anim/meomeo_home_enter",
+                "anim/meomeo_home_exit",
+                "drawable/ic_home_foreground",
+                "drawable/meomeo_folder",
                 "drawable/meomeo_root",
                 "drawable/meomeo_settings",
-                "drawable/meomeo_folder",
                 "drawable/phosphor_folder_simple_bold",
                 "drawable/phosphor_gear_bold",
                 "drawable/phosphor_magnifying_glass_bold",
                 "drawable/phosphor_shield_check_bold",
                 "drawable/phosphor_x_bold",
-                "anim/meomeo_home_enter",
-                "anim/meomeo_home_exit",
+                "mipmap/ic_launcher",
+            },
+            # Values resources are present in resources.arsc and do not have a
+            # standalone ZIP payload entry like drawable/mipmap/anim resources.
+            "compiled_only": {
+                "color/meomeo_home_icon_background",
             },
             "payload_suffixes": {
                 "drawable/meomeo_root": ".png",
                 "drawable/meomeo_settings": ".png",
                 "drawable/meomeo_folder": ".png",
+                "drawable/ic_home_foreground": ".xml",
                 "drawable/phosphor_folder_simple_bold": ".xml",
                 "drawable/phosphor_gear_bold": ".xml",
                 "drawable/phosphor_magnifying_glass_bold": ".xml",
@@ -528,6 +536,7 @@ def validate_app_resource_proof(
                 "drawable/phosphor_x_bold": ".xml",
                 "anim/meomeo_home_enter": ".xml",
                 "anim/meomeo_home_exit": ".xml",
+                "mipmap/ic_launcher": ".xml",
             },
         },
         "root": {
@@ -547,6 +556,39 @@ def validate_app_resource_proof(
             },
         },
     }
+    # The pre-source-manifest proof format is a reviewed legacy export. Keep
+    # its Home resource surface exact so old 0.9.10 proofs remain verifiable;
+    # adaptive Home identity resources are required only by current proofs
+    # that carry source_contracts.
+    legacy_resource_contracts = {
+        "home": {
+            "resources": {
+                "anim/meomeo_home_enter",
+                "anim/meomeo_home_exit",
+                "drawable/meomeo_folder",
+                "drawable/meomeo_root",
+                "drawable/meomeo_settings",
+                "drawable/phosphor_folder_simple_bold",
+                "drawable/phosphor_gear_bold",
+                "drawable/phosphor_magnifying_glass_bold",
+                "drawable/phosphor_shield_check_bold",
+                "drawable/phosphor_x_bold",
+            },
+            "payload_suffixes": {
+                "drawable/meomeo_root": ".png",
+                "drawable/meomeo_settings": ".png",
+                "drawable/meomeo_folder": ".png",
+                "drawable/phosphor_folder_simple_bold": ".xml",
+                "drawable/phosphor_gear_bold": ".xml",
+                "drawable/phosphor_magnifying_glass_bold": ".xml",
+                "drawable/phosphor_shield_check_bold": ".xml",
+                "drawable/phosphor_x_bold": ".xml",
+                "anim/meomeo_home_enter": ".xml",
+                "anim/meomeo_home_exit": ".xml",
+            },
+        },
+        "root": resource_contracts["root"],
+    }
     canonical = canonical_app_contracts()
     contracts = {
         role: {
@@ -560,7 +602,7 @@ def validate_app_resource_proof(
     }
     legacy_contracts = {
         role: {
-            **resource_contracts[role],
+            **legacy_resource_contracts[role],
             "package": canonical[role]["package"],
             "version_code": LEGACY_APP_VERSION_PROFILE[role][0],
             "version_name": LEGACY_APP_VERSION_PROFILE[role][1],
@@ -639,7 +681,10 @@ def validate_app_resource_proof(
         if record.get("v3_verified") is not True:
             fail(f"{label} {role} was not verified with APK Signature Scheme v3")
         compiled = record.get("compiled_resources")
-        if not isinstance(compiled, list) or not contract["resources"].issubset(set(compiled)):
+        required_compiled_resources = set(contract["resources"]) | set(
+            contract.get("compiled_only", ())
+        )
+        if not isinstance(compiled, list) or not required_compiled_resources.issubset(set(compiled)):
             fail(f"{label} {role} compiled resource IDs are incomplete")
         payloads = record.get("payload_entries")
         if not isinstance(payloads, dict):

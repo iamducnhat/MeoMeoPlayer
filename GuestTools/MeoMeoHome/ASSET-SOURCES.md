@@ -6,8 +6,9 @@ through `PackageManager`. Adaptive package icons are passed through to
 Android's own mask and safe zone. Legacy package icons receive one neutral
 dynamic-color container owned by the launcher.
 
-Launcher-owned utility glyphs are the deliberate exception: Settings, Files,
-and MeoMeo Root use the official Phosphor Bold vectors listed below, while
+Launcher-owned utility glyphs are the deliberate exception: the Home package
+identity, Settings, Files, and MeoMeo Root use the official Phosphor Bold
+vectors listed below, while
 Search and Close/Clear use the same family for visual continuity. They remain
 Android-native vector drawables and are tinted at runtime from the resolved
 dynamic palette. Product shortcuts use small stable identity containers
@@ -55,6 +56,7 @@ foreground at runtime.
 
 | Home role | Phosphor Bold asset | Android vector | Source SHA-256 |
 | --- | --- | --- | --- |
+| Home launcher icon | [`house-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/house-bold.svg) | `@mipmap/ic_launcher` (`@drawable/ic_home_foreground`) | `25f4b1504212c7c064054bd1d02ddaaf0a4e16ed49c6b08b23c3dc1f74e1d446` |
 | Settings | [`gear-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg) | `@drawable/phosphor_gear_bold` | `b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2` |
 | Files | [`folder-simple-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/folder-simple-bold.svg) | `@drawable/phosphor_folder_simple_bold` | `afaabcb4adf34642f0208c8d6c38aa9e214c7dbc31988d2ee1eab48298f04396` |
 | MeoMeo Root | [`shield-check-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/shield-check-bold.svg) | `@drawable/phosphor_shield_check_bold` | `da3d313e3cec48b0cf45865d791f4838b5841df2ef564467d02b15ff20f507f3` |

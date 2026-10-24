@@ -47,7 +47,7 @@ if 'badging' in sys.argv:
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
     else:
-        print("package: name='dev.meomeoplayer.home' versionCode='2026102214' versionName='0.9.10'")
+        print("package: name='dev.meomeoplayer.home' versionCode='2026102402' versionName='0.9.15'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
 elif 'resources' in sys.argv:
     if name.startswith('old-root') or name.startswith('root') or name.startswith('missing-root'):
@@ -62,10 +62,13 @@ elif 'resources' in sys.argv:
         if not name.startswith('missing-root-adaptive'):
             print('    resource 0x7f030000 mipmap/ic_launcher')
     else:
+        print('  type color id=00 entryCount=1')
+        if not name.startswith('missing-home-color-id'):
+            print('    resource 0x7f000000 color/meomeo_home_icon_background')
         print('  type anim id=01 entryCount=2')
         print('    resource 0x7f010000 anim/meomeo_home_enter')
         print('    resource 0x7f010001 anim/meomeo_home_exit')
-        print('  type drawable id=02 entryCount=8')
+        print('  type drawable id=02 entryCount=9')
         if name == 'missing-home.apk':
             print('    resource 0x7f020000 drawable/meomeo_folder')
             print('    resource 0x7f020001 drawable/meomeo_root')
@@ -73,12 +76,17 @@ elif 'resources' in sys.argv:
             print('    resource 0x7f020000 drawable/meomeo_folder')
             print('    resource 0x7f020001 drawable/meomeo_root')
             print('    resource 0x7f020002 drawable/meomeo_settings')
+        if not name.startswith('missing-home-adaptive-id'):
+            print('    resource 0x7f020003 drawable/ic_home_foreground')
         if not name.startswith('missing-home-phosphor-id'):
             print('    resource 0x7f020010 drawable/phosphor_folder_simple_bold')
             print('    resource 0x7f020011 drawable/phosphor_gear_bold')
             print('    resource 0x7f020012 drawable/phosphor_magnifying_glass_bold')
             print('    resource 0x7f020013 drawable/phosphor_shield_check_bold')
             print('    resource 0x7f020014 drawable/phosphor_x_bold')
+        print('  type mipmap id=03 entryCount=1')
+        if not name.startswith('missing-home-adaptive-id'):
+            print('    resource 0x7f030000 mipmap/ic_launcher')
 """,
             encoding="utf-8",
         )
@@ -129,17 +137,25 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                         "res/drawable-nodpi-v4/meomeo_folder.png",
                         "res/drawable-nodpi-v4/meomeo_root.png",
                         "res/drawable-nodpi-v4/meomeo_settings.png",
+                        "res/drawable/ic_home_foreground.xml",
                         "res/drawable/phosphor_folder_simple_bold.xml",
                         "res/drawable/phosphor_gear_bold.xml",
                         "res/drawable/phosphor_magnifying_glass_bold.xml",
                         "res/drawable/phosphor_shield_check_bold.xml",
                         "res/drawable/phosphor_x_bold.xml",
+                        "res/mipmap-anydpi-v26/ic_launcher.xml",
                     )
                 if name == "missing-home-phosphor-payload.apk":
                     entries = tuple(
                         entry
                         for entry in entries
                         if entry != "res/drawable/phosphor_shield_check_bold.xml"
+                    )
+                if name == "missing-home-adaptive-payload.apk":
+                    entries = tuple(
+                        entry
+                        for entry in entries
+                        if entry != "res/drawable/ic_home_foreground.xml"
                     )
                 if name == "missing-root-adaptive-payload.apk":
                     entries = tuple(
@@ -183,6 +199,8 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
             [
                 "anim/meomeo_home_enter",
                 "anim/meomeo_home_exit",
+                "color/meomeo_home_icon_background",
+                "drawable/ic_home_foreground",
                 "drawable/meomeo_folder",
                 "drawable/meomeo_root",
                 "drawable/meomeo_settings",
@@ -191,6 +209,7 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 "drawable/phosphor_magnifying_glass_bold",
                 "drawable/phosphor_shield_check_bold",
                 "drawable/phosphor_x_bold",
+                "mipmap/ic_launcher",
             ],
         )
         self.assertEqual(
@@ -223,13 +242,13 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
         manifest.write_text(
             """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
     package=\"dev.meomeoplayer.home\"
-    android:versionCode=\"2026102214\"
-    android:versionName=\"0.9.10\" />\n""",
+    android:versionCode=\"2026102402\"
+    android:versionName=\"0.9.15\" />\n""",
             encoding="utf-8",
         )
         result = self.validate(self.apk("home.apk"), self.apk("root.apk"), home_manifest=manifest)
-        self.assertEqual(result["source_contracts"]["home"]["version_code"], 2026102214)
-        self.assertEqual(result["source_contracts"]["home"]["version_name"], "0.9.10")
+        self.assertEqual(result["source_contracts"]["home"]["version_code"], 2026102402)
+        self.assertEqual(result["source_contracts"]["home"]["version_name"], "0.9.15")
         self.assertEqual(
             result["source_contracts"]["home"]["manifest_sha256"],
             MODULE.sha256(manifest),
@@ -246,10 +265,31 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                 self.apk("root.apk"),
             )
 
+    def test_rejects_home_apk_without_compiled_adaptive_icon_resource_id(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "ic_home_foreground|mipmap/ic_launcher"):
+            self.validate(
+                self.apk("missing-home-adaptive-id.apk"),
+                self.apk("root.apk"),
+            )
+
+    def test_rejects_home_apk_without_compiled_adaptive_icon_color_resource_id(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "meomeo_home_icon_background"):
+            self.validate(
+                self.apk("missing-home-color-id.apk"),
+                self.apk("root.apk"),
+            )
+
     def test_rejects_home_apk_without_phosphor_payload_even_when_id_is_compiled(self) -> None:
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "phosphor_shield_check_bold"):
             self.validate(
                 self.apk("missing-home-phosphor-payload.apk"),
+                self.apk("root.apk"),
+            )
+
+    def test_rejects_home_apk_without_adaptive_icon_payload_even_when_id_is_compiled(self) -> None:
+        with self.assertRaisesRegex(MODULE.ResourceValidationError, "ic_home_foreground"):
+            self.validate(
+                self.apk("missing-home-adaptive-payload.apk"),
                 self.apk("root.apk"),
             )
 
