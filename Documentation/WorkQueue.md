@@ -2156,3 +2156,75 @@ empty, and Controls Editor keyboard-selection states were captured before
 the host replacement. Tab/menu-focus attempts that left focus on the window
 are not counted as successful keyboard traversal. The owned QA VM then
 stopped normally with its session-scoped command, and the child quit.
+
+### 24 October: metadata correction, display recovery and current acceptance
+
+The full Home0918 export carries Android API `36.1`. The initial normalized
+packaging input omitted its `source.properties`, exposing a legacy fallback
+that wrote API `36`. The packager now derives the full API from `build.prop`
+when needed and rejects conflicting or malformed declarations. The 39
+packaging tests pass. The corrected, uninstalled composition has 309 verified
+inventory entries and manifest SHA-256
+`a3551c89c8fca1eaa358555b394b2d2b8c8530960b80e444f718223c715c750f`.
+The original export and rejected package remain preserved.
+
+The first corrected-package workload ran for 900.71 seconds through 95
+system-surface contexts on hardware ANGLE/Metal and IOSurface. Android exited
+with status 0, netsim cleaned up, and package bytes remained unchanged. Its
+outer validator nevertheless rejected the report: the initial display size
+was recorded as `0×0`, although all three physical pixel probes were
+`1600×900`. This is a failed acceptance result. The immutable report SHA-256
+is `4800f1bfa0bd3f777f2dc2a57181dd47570452c4fe3a4e3b822e7936ee6240bd`;
+it must not be used as an accepted promotion proof.
+
+The harness now records dimensions from the physical frame that satisfied
+the display gate, retaining the expected-size checks and strict outer
+validator. A fresh run confirmed `1600×900` reporting, but stopped after
+77 seconds because Quick Settings did not pass the native visible-window
+gate. Its UI hierarchy contained the expected visible QS anchors, while the
+window snapshot reported no surface, not ready and not visible. Android again
+exited cleanly. The mismatch is under investigation; no visibility condition
+has been removed, and this run did not complete the requested 900 seconds.
+The new full image remains unpromoted and uninstalled.
+
+Actual Host038 checks verified a pause longer than the watcher timeout,
+resume in the same Android boot, an owned watcher failure banner and native
+menu recovery. The full reconnect cleared the retained display and waited
+for a new frame at an idle Home. Host041 therefore has a narrowly guarded
+watcher-only reconnect path that preserves the healthy IOSurface transport
+and last valid frame. It retains the fresh-frame input barrier. Compilation
+and focused tests pass; controlled failure recovery on Host041 is still
+pending and is not established by the Host038 observations.
+
+Host041 also propagates only the owning shared-store path when launching
+the manager or a per-instance app. The actual manager-to-instance Settings
+flow opened the stopped B36 fixture with its correct store, UUID and nonce,
+without starting Android. Supplied Player and Device Icon Composer sources
+match the packaged source inventory.
+
+The native Advanced Settings catalog now lists input macros as available
+when unavailable settings are hidden. Normal, no-match, keyboard-caret and
+unavailable-option states were captured. The macro command reference uses a
+bounded native popover; opening it and dismissing it with Escape preserved
+the editor. A three-command Settings/Home macro parsed, saved and matched
+the persisted JSON. Playback and recording were not exercised in that check
+because Android was stopped. Validation errors exposed a sheet-layout defect
+that clips the editor header. A native SwiftUI repair and new actual captures
+are required before accepting that failure state.
+
+The separate Controls Editor showed its supported-tool list and information
+pane. The Down key changed selection from Scroll to Pinch and the actual
+rendered information matched Pinch. One accessibility snapshot retained the
+previous subtitle; this is not counted as VoiceOver acceptance. Live placement
+and all four rotation/input phases remain separate uncompleted checks. The
+latest four-rotation attempt was cancelled after a harness stall before any
+touch was sent; cleanup restored the QA device and removed its probe. It is
+not evidence of a production touch-mapping failure or a successful campaign.
+
+The source audit at `f564aa4` scanned 747 files with zero blocked artifacts
+and zero high-confidence secret matches. Conservative path and credential
+review findings remain. GitHub still reports `iamducnhat/MeoMeoPlayer` as
+private. This audit does not establish asset licensing or readiness for a
+public release. No 240 FPS gameplay, Play Integrity verdict, Store account
+login/download, complete accessibility acceptance or completion of the
+entire queue is claimed.
