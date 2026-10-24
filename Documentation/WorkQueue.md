@@ -4,7 +4,7 @@ This queue records requested work. A queued item is not implemented or verified.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.10 now boots in the complete 1a2d image on fresh disposable userdata. Automatic consent and an app's own-memory read pass before and after an Android-only reboot. Compact consent, denial and untouched timeout were verified on the preceding disposable 4f8 fixture. Primary rollout remains gated by the integrated GPU and visual checks.**
+- Status: **Root 0.5.10 passes automatic Allow once, Deny and untouched consent expiry in the Home0919/Host046 disposable boot. Allow once reads a bounded 32-byte canary in a distinct process under the requesting app's UID. Play Store opens its sign-in screen in the same boot; account authentication is untested. Earlier fixtures cover persistent grants and Android-only reboot activation. Primary rollout remains gated by the remaining visual, GPU and interaction checks.**
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
