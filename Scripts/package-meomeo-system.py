@@ -1072,6 +1072,55 @@ def write_managed_source_properties(
     os.chmod(destination, 0o644)
 
 
+def fallback_android_api_version(build_properties_path: Path | None) -> str:
+    """Return the source metadata API spelling for a legacy export layout.
+
+    Some product exports do not carry ``source.properties`` beside the
+    flattened emulator inputs.  The package writer still has the canonical
+    ``build.prop`` in that layout, so derive the metadata from its SDK
+    properties instead of silently dropping a minor API level.  A missing SDK
+    declaration retains the historical major-only fallback used by small
+    development fixtures; a declared, malformed, or conflicting SDK value is
+    rejected before any package output is written.
+    """
+    if build_properties_path is None or not lexists(build_properties_path):
+        return str(API_LEVEL)
+
+    build = parse_key_value_file(build_properties_path, "guest build properties")
+    base_values = [
+        (key, build[key])
+        for key in ("ro.build.version.sdk", "ro.system.build.version.sdk")
+        if key in build
+    ]
+    parsed_base: list[tuple[str, int]] = []
+    for key, raw in base_values:
+        major, minor = parse_android_api_version(raw, f"guest build property {key}")
+        if minor is not None:
+            fail(f"guest build property {key} must contain the base major API only; got {raw!r}")
+        if major != API_LEVEL:
+            fail(f"guest build property {key} must be {API_LEVEL}; got {raw!r}")
+        parsed_base.append((key, major))
+    if len({major for _key, major in parsed_base}) > 1:
+        fail("guest build properties disagree on the base SDK API")
+
+    full_values = [
+        (key, build[key])
+        for key in ("ro.build.version.sdk_full", "ro.system.build.version.sdk_full")
+        if key in build
+    ]
+    parsed_full: list[tuple[int, int | None, str]] = []
+    for key, raw in full_values:
+        major, minor = parse_android_api_version(raw, f"guest build property {key}")
+        if major != API_LEVEL:
+            fail(f"guest build property {key} must have major API {API_LEVEL}; got {raw!r}")
+        parsed_full.append((major, minor, raw))
+    if len({(major, minor, raw) for major, minor, raw in parsed_full}) > 1:
+        fail("guest build properties disagree on the full SDK API")
+    if parsed_full:
+        return parsed_full[0][2]
+    return str(API_LEVEL)
+
+
 def parse_hash_inventory(path: Path, label: str) -> dict[str, str]:
     regular_file(path, label)
     result: dict[str, str] = {}
@@ -3208,13 +3257,14 @@ def package(args: argparse.Namespace) -> Path:
                 "guest source.properties",
             )
         else:
+            build_properties_path = boot_inputs["build_properties"][0]
             source_properties = (
                 "Pkg.Desc=MeoMeoPlayer Android 16 ARM64\n"
                 "Pkg.Revision=1\n"
                 f"Pkg.Path={IMAGE_PACKAGE}\n"
                 f"SystemImage.Abi={ABI}\n"
                 "SystemImage.TagId=meomeo\n"
-                f"AndroidVersion.ApiLevel={API_LEVEL}\n"
+                f"AndroidVersion.ApiLevel={fallback_android_api_version(build_properties_path)}\n"
                 "SystemImage.Source=meomeoplayer-aosp-product\n"
             )
             (image_root / "source.properties").write_text(source_properties, encoding="utf-8")

@@ -1298,7 +1298,12 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             ("advancedFeatures.ini", b"[features]\n"),
             ("encryptionkey.img", b"exported encryption key"),
             ("kernel_cmdline.txt", b"console=ttyS0"),
-            ("build.prop", b"ro.product.name=meomeo\n"),
+            (
+                "build.prop",
+                b"ro.product.name=meomeo\n"
+                b"ro.build.version.sdk=36\n"
+                b"ro.build.version.sdk_full=36.1\n",
+            ),
             ("NOTICE.txt", b"exported notice"),
         ):
             (format_root / filename).write_bytes(data)
@@ -1345,7 +1350,9 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         output = self.root / "prevalidated-package"
         result = self.run_packager(output, "--emulator-format-root", str(format_root))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((output / "system-images/android-36/meomeo/arm64-v8a/system.img").read_bytes(), b"exported composite system")
+        image_root = output / "system-images/android-36/meomeo/arm64-v8a"
+        self.assertEqual((image_root / "system.img").read_bytes(), b"exported composite system")
+        self.assertIn("AndroidVersion.ApiLevel=36.1", (image_root / "source.properties").read_text(encoding="utf-8"))
 
     def test_cleans_private_staging_after_post_marker_failure(self) -> None:
         """A failure after inventory ownership handoff must not leave images behind."""
