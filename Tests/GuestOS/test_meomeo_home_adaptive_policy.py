@@ -167,8 +167,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.16"', self.manifest)
-        self.assertIn('android:versionCode="2026102403"', self.manifest)
+        self.assertIn('android:versionName="0.9.17"', self.manifest)
+        self.assertIn('android:versionCode="2026102404"', self.manifest)
 
     def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
         self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)

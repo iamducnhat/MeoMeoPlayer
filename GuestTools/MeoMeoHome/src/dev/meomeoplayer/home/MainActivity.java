@@ -47,6 +47,7 @@ import android.text.TextWatcher;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -65,6 +66,7 @@ import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -109,6 +111,8 @@ public final class MainActivity extends Activity {
     private static final int ICON_SETTINGS = 1;
     private static final int ICON_FILES = 2;
     private static final int ICON_ROOT = 3;
+    private static final int APP_MENU_OPEN = 1;
+    private static final int APP_MENU_INFO = 2;
     private static final int HOME_GRID_COLUMNS = 5;
     private static final int LAUNCHER_LABEL_MAX_LINES = 2;
     private static final int ICON_CACHE_LIMIT = 96;
@@ -2254,14 +2258,7 @@ public final class MainActivity extends Activity {
             button.setFocusable(true);
             button.setClickable(true);
             button.setOnClickListener(view -> launch(app.launchIntent, view));
-            if (app.productIconKind == ICON_SETTINGS) {
-                button.setOnLongClickListener(view -> {
-                    openHomeSettingsPopup();
-                    return true;
-                });
-            } else {
-                button.setOnLongClickListener(null);
-            }
+            bindAppLongPress(button, app, button);
             LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
                     dp(dockIconDp()), dp(dockIconDp()));
             buttonParams.leftMargin = dp(3);
@@ -2490,6 +2487,74 @@ public final class MainActivity extends Activity {
         if (manager != null && view != null) {
             manager.hideSoftInputFromWindow(view.getWindowToken(), 0);
         }
+    }
+
+    /**
+     * Show the small, native action menu for one installed application.
+     *
+     * The anchor is the real launcher tile or dock button, so Android owns the
+     * menu placement, focus, dismissal, and accessibility announcement. The
+     * App info intent is scoped to this tile's package; it never guesses from
+     * the current task or from a recycled view.
+     */
+    private void openAppContextMenu(AppEntry app, View anchor, View launchSource) {
+        if (app == null || anchor == null || app.packageName == null
+                || app.packageName.length() == 0 || isFinishing()
+                || isDestroyed()) {
+            return;
+        }
+
+        PopupMenu popup = new PopupMenu(this, anchor);
+        Menu menu = popup.getMenu();
+        menu.add(Menu.NONE, APP_MENU_OPEN, Menu.NONE, "Open");
+        menu.add(Menu.NONE, APP_MENU_INFO, Menu.NONE, "App info");
+        popup.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == APP_MENU_OPEN) {
+                launch(app.launchIntent, launchSource);
+                return true;
+            }
+            if (item.getItemId() == APP_MENU_INFO) {
+                Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                details.setData(Uri.fromParts("package", app.packageName, null));
+                try {
+                    startActivity(details);
+                } catch (ActivityNotFoundException exception) {
+                    Toast.makeText(this, "App info isn't available", Toast.LENGTH_SHORT)
+                            .show();
+                } catch (SecurityException exception) {
+                    Toast.makeText(this, "Android blocked App info", Toast.LENGTH_SHORT)
+                            .show();
+                }
+                return true;
+            }
+            return false;
+        });
+        popup.show();
+    }
+
+    /**
+     * Bind a deterministic long-press action to a recycled app control.
+     *
+     * Clearing the listener alone does not make the old View non-long-clickable
+     * on every platform implementation. Reset the flag before binding the
+     * current app so a tile never carries a previous Settings action into a
+     * different package.
+     */
+    private void bindAppLongPress(View target, AppEntry app, View launchSource) {
+        target.setOnLongClickListener(null);
+        target.setLongClickable(false);
+        if (app != null && app.productIconKind == ICON_SETTINGS) {
+            target.setOnLongClickListener(view -> {
+                openHomeSettingsPopup();
+                return true;
+            });
+        } else if (app != null) {
+            target.setOnLongClickListener(view -> {
+                openAppContextMenu(app, view, launchSource);
+                return true;
+            });
+        }
+        target.setLongClickable(app != null);
     }
 
     private void openHomeSettingsPopup() {
@@ -3307,14 +3372,7 @@ public final class MainActivity extends Activity {
             holder.text.setContentDescription(app.label);
             tile.setContentDescription("Open " + app.label);
             tile.setOnClickListener(view -> launch(app.launchIntent, holder.image));
-            if (app.productIconKind == ICON_SETTINGS) {
-                tile.setOnLongClickListener(view -> {
-                    openHomeSettingsPopup();
-                    return true;
-                });
-            } else {
-                tile.setOnLongClickListener(null);
-            }
+            bindAppLongPress(tile, app, holder.image);
             return tile;
         }
     }

@@ -47,8 +47,10 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.16, version code
-2026102403. At the compact 400 x 225dp workspace used by the high-density
+The current development package is MeoMeoHome 0.9.17, version code
+2026102404. Long-pressing an installed app tile opens the platform PopupMenu
+with `Open` and `App info`; the Settings tile keeps its Home settings shortcut.
+At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps five columns and the 48dp tile target while
 reducing only icon content and control spacing: the app glyph starts at 40dp
 inside the tile and shrinks only when the measured compact viewport and the

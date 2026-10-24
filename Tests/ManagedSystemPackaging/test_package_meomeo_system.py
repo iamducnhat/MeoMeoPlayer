@@ -490,7 +490,7 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             ),
         }
         versions = {
-            "home": (2026102403, "0.9.16"),
+            "home": (2026102404, "0.9.17"),
             "root": (2026102401, "0.5.10"),
         }
 
