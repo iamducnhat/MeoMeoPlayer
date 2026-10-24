@@ -51,6 +51,13 @@ LAUNCHER_PACKAGES = {
     "com.google.android.apps.nexuslauncher",
     "dev.meomeoplayer.home",
 }
+# VolumeDialog is a non-focusable TYPE_VOLUME_OVERLAY.  Its underlying
+# focused window is still useful as a session/foreground fence, but it must
+# be a known guest surface rather than SystemUI itself.
+VOLUME_FOCUS_PACKAGES = frozenset(
+    set(LAUNCHER_PACKAGES) | {PACKAGE, "com.android.settings"}
+)
+VOLUME_OVERLAY_TYPE = 2020
 PERMISSION_PACKAGES = {
     "com.google.android.permissioncontroller",
     "com.android.permissioncontroller",
@@ -174,6 +181,20 @@ class SurfaceSpec:
     labels: tuple[str, ...]
     clickable: bool = False
     node_focus_mappings: frozenset[tuple[str, str]] = frozenset()
+
+
+@dataclasses.dataclass(frozen=True)
+class VolumeOverlayMatch:
+    """Bounded ownership evidence for AOSP's non-focusable VolumeDialog."""
+
+    identity: str
+    focused_package: str
+    has_surface: bool
+    ready_for_display: bool
+    visible: bool
+    type_value: int | None
+    owner_uid: int | None
+    owner_package: str | None
 
 
 HOME_SURFACE_SPEC = SurfaceSpec(
@@ -687,6 +708,119 @@ def focused_package(window_dump: str) -> str | None:
         return None
     component = re.sub(r"^u\d+:", "", match.group("component"))
     return component.split("/", 1)[0] or None
+
+
+def _window_dump_blocks(window_dump: str) -> Iterable[tuple[str, str]]:
+    """Yield exact top-level WindowManager window identities and their blocks."""
+    lines = window_dump.splitlines()
+    starts = [
+        index for index, line in enumerate(lines)
+        if re.match(r"^\s*Window\s+#\d+\s+Window\{", line)
+    ]
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        header = lines[start].strip()
+        match = re.match(r"^Window\s+#\d+\s+(Window\{[^}]+\})", header)
+        if match is None:
+            continue
+        yield match.group(1), "\n".join(lines[start:end])
+
+
+def _window_field_bool(block: str, expression: str) -> bool | None:
+    match = re.search(expression + r"\s*=\s*(true|false)\b", block)
+    return None if match is None else match.group(1) == "true"
+
+
+def _window_field_int(block: str, expression: str) -> int | None:
+    match = re.search(expression + r"\s*[:=]\s*(0x[0-9a-fA-F]+|\d+)\b", block)
+    if match is None:
+        return None
+    try:
+        return int(match.group(1), 0)
+    except ValueError:
+        return None
+
+
+def volume_overlay_acceptance(
+    window_dump: str,
+    *,
+    allowed_focus_packages: Iterable[str] = VOLUME_FOCUS_PACKAGES,
+) -> VolumeOverlayMatch:
+    """Validate the native non-focusable VolumeDialog ownership contract.
+
+    ``mCurrentFocus`` deliberately names the underlying guest window.  The
+    overlay itself is accepted only when the exact ``VolumeDialog`` window is
+    visible, ready, and backed by a surface.  Optional type/owner fields are
+    checked when WindowManager exposes them; absent fields are recorded as
+    unavailable rather than guessed.
+    """
+    current = focused_package(window_dump)
+    allowed = {value.casefold() for value in allowed_focus_packages}
+    if current is None or current.casefold() not in allowed:
+        raise SurfaceError(
+            "volume overlay underlying focus is not an accepted guest package: "
+            f"observed={current!r}"
+        )
+
+    candidates: list[tuple[str, str]] = []
+    for identity, block in _window_dump_blocks(window_dump):
+        # Match the window title as a token.  A generic label in UiAutomator
+        # or an unrelated SystemUI window is not ownership evidence.
+        body = identity[identity.find("{") + 1:-1]
+        if re.search(r"(?:^|\s)VolumeDialog(?:\s|$)", body):
+            candidates.append((identity, block))
+    if not candidates:
+        raise SurfaceError("exact VolumeDialog window is not present")
+    if len(candidates) != 1:
+        raise SurfaceError("multiple VolumeDialog windows make ownership ambiguous")
+
+    identity, block = candidates[0]
+    has_surface = _window_field_bool(block, r"\bmHasSurface\b")
+    ready = _window_field_bool(block, r"\bisReadyForDisplay\(\)")
+    visible = _window_field_bool(block, r"\bisVisible\b")
+    if has_surface is not True:
+        raise SurfaceError(f"VolumeDialog surface is not ready: mHasSurface={has_surface!r}")
+    if ready is not True:
+        raise SurfaceError(f"VolumeDialog is not ready for display: {ready!r}")
+    if visible is not True:
+        raise SurfaceError(f"VolumeDialog is not visible: {visible!r}")
+
+    type_value = _window_field_int(block, r"\b(?:ty|type)\b")
+    if type_value is not None and type_value != VOLUME_OVERLAY_TYPE:
+        raise SurfaceError(
+            f"VolumeDialog has an unexpected window type: observed={type_value} "
+            f"expected={VOLUME_OVERLAY_TYPE}"
+        )
+
+    owner_uid = _window_field_int(block, r"\b(?:mOwnerUid|ownerUid)\b")
+    if owner_uid is not None and owner_uid != 1000:
+        raise SurfaceError(
+            f"VolumeDialog owner UID is not the Android system owner: observed={owner_uid}"
+        )
+
+    owner_match = re.search(
+        r"\b(?:mOwnerPackageName|mOwnerPackage|ownerPackage)\s*[:=]\s*([^\s,}]+)",
+        block,
+    )
+    owner_package = owner_match.group(1) if owner_match else None
+    if owner_package is not None and owner_package.casefold() not in {
+        value.casefold() for value in SYSTEM_UI_PACKAGES
+    }:
+        raise SurfaceError(
+            "VolumeDialog owner package is not SystemUI: "
+            f"observed={owner_package!r}"
+        )
+
+    return VolumeOverlayMatch(
+        identity=identity,
+        focused_package=current,
+        has_surface=has_surface,
+        ready_for_display=ready,
+        visible=visible,
+        type_value=type_value,
+        owner_uid=owner_uid,
+        owner_package=owner_package,
+    )
 
 
 def _current_activity_record(activity_dump: str) -> tuple[str, list[str]] | None:
@@ -1435,8 +1569,9 @@ class GuestQA:
 
     def capture(self, profile: Profile, surface: str, xml: bytes, window: str,
                 *, match: SemanticMatch | None = None, note: str = "",
-                activity: str | None = None) -> Path:
-        png = self.screenshot()
+                activity: str | None = None, screenshot_bytes: bytes | None = None,
+                evidence: Mapping[str, Any] | None = None) -> Path:
+        png = self.screenshot() if screenshot_bytes is None else screenshot_bytes
         validate_png(png)
         destination = self.output / "captures" / profile.name / surface
         destination.mkdir(parents=True, exist_ok=True)
@@ -1448,7 +1583,7 @@ class GuestQA:
         (destination / "window.txt").write_text(window, encoding="utf-8")
         (destination / "activity.txt").write_text(activity, encoding="utf-8")
         (destination / "power.txt").write_text(power, encoding="utf-8")
-        atomic_write_json(destination / "capture.json", {
+        record: dict[str, Any] = {
             "profile": dataclasses.asdict(profile), "surface": surface,
             "captured_at_utc": utc_now(), "note": note,
             "screenshot_sha256": hashlib.sha256(png).hexdigest(),
@@ -1456,7 +1591,10 @@ class GuestQA:
             "focused_package": focused_package(window),
             "semantic_match": dataclasses.asdict(match) if match else None,
             "interactive": parse_interactive(power),
-        })
+        }
+        if evidence is not None:
+            record["evidence"] = dict(evidence)
+        atomic_write_json(destination / "capture.json", record)
         return destination
 
     def wait_for_surface(self, spec: SurfaceSpec, name: str, seconds: float = 10.0) -> tuple[bytes, str, SemanticMatch]:
@@ -1570,6 +1708,96 @@ class GuestQA:
                 return last_xml, last_window
             time.sleep(0.35)
         raise SurfaceError("no focused window package for capture")
+
+    def wait_for_volume_surface(
+        self, name: str, seconds: float = 10.0,
+    ) -> tuple[str, VolumeOverlayMatch]:
+        """Wait for the exact AOSP VolumeDialog native overlay.
+
+        VolumeDialog is intentionally non-focusable, so this path fences the
+        known underlying guest focus separately and does not use the generic
+        SystemUI semantic-node contract.
+        """
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", "windows", label="read-volume-window")
+            try:
+                return window, volume_overlay_acceptance(window)
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"volume overlay did not reach native ownership readiness: {last_reason}"
+        )
+
+    def capture_volume_current(self, profile: Profile, surface: str = "volume-up") -> Path:
+        """Capture VolumeDialog with an exact window identity bracket.
+
+        The screenshot is taken while the overlay is proven visible.  The
+        immediate post-screenshot WindowManager read must still contain the
+        same native window identity.  UiAutomator XML is supplemental and is
+        collected only after that PNG bracket; it is not used to invent focus
+        ownership for this non-focusable surface.
+        """
+        before_window, before = self.wait_for_volume_surface(surface)
+        png = self.screenshot()
+        validate_png(png)
+        after_window = self.shell(
+            "dumpsys", "window", "windows", label="read-volume-window-after-png",
+        )
+        after = volume_overlay_acceptance(after_window)
+        if after.identity != before.identity:
+            raise SurfaceError(
+                "VolumeDialog window identity changed across screenshot: "
+                f"before={before.identity!r} after={after.identity!r}"
+            )
+
+        # XML is evidence about the rendered surface only; the exact native
+        # overlay ownership was already proven by the WindowManager bracket.
+        xml = self.ui_dump(f"volume-supplement-{uuid.uuid4().hex}")
+        path = self.capture(
+            profile, surface, xml, after_window, screenshot_bytes=png,
+            note=(
+                "native VolumeDialog overlay; non-focusable window ownership "
+                "proven by WindowManager before/after PNG"
+            ),
+            evidence={
+                "surface_kind": "volume_overlay",
+                "ownership_source": "dumpsys_window",
+                "focus_role": "underlying_guest_window",
+                "window_identity_before_png": before.identity,
+                "window_identity_after_png": after.identity,
+                "same_window_identity": True,
+                "focused_package_before_png": before.focused_package,
+                "focused_package_after_png": after.focused_package,
+                "type_value": after.type_value,
+                "owner_uid": after.owner_uid,
+                "owner_package": after.owner_package,
+                "uiautomator_xml_role": "supplemental_after_png",
+            },
+        )
+        (path / "window-before-png.txt").write_text(before_window, encoding="utf-8")
+        return path
+
+    def capture_volume_with_bounded_rekey(self, profile: Profile) -> Path:
+        """Send at most one retry volume key only when no overlay appeared."""
+        self.adb(
+            ["shell", "input", "keyevent", "KEYCODE_VOLUME_UP"],
+            label="key-volume", mutate=True,
+        )
+        try:
+            return self.capture_volume_current(profile)
+        except SurfaceError as exc:
+            # A retry is allowed only for the bounded readiness timeout.  A
+            # window identity change or a failed PNG bracket must never be
+            # papered over by another input event.
+            if not str(exc).startswith("volume overlay did not reach native ownership readiness"):
+                raise
+        self.adb(
+            ["shell", "input", "keyevent", "KEYCODE_VOLUME_UP"],
+            label="key-volume", mutate=True,
+        )
+        return self.capture_volume_current(profile)
 
     def home(self) -> tuple[bytes, str, SemanticMatch]:
         self.adb(["shell", "input", "keyevent", "KEYCODE_HOME"], label="key-home", mutate=True)
@@ -1794,13 +2022,7 @@ class GuestQA:
 
         self.home()
         try:
-            self.adb(["shell", "input", "keyevent", "KEYCODE_VOLUME_UP"],
-                     label="key-volume", mutate=True)
-            path = self.capture_current(
-                profile, "volume-up",
-                SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
-                            ("volume", "ring", "media")),
-            )
+            path = self.capture_volume_with_bounded_rekey(profile)
             self.record_success(profile, "volume-up", path)
         except SurfaceError as exc:
             self.record_failure(profile, "volume-up", exc)

@@ -40,6 +40,27 @@ def node(package: str, *, text: str = "", content_desc: str = "",
     )
 
 
+def volume_window_dump(*, focus: str = "dev.meomeoplayer.home/.MainActivity",
+                       identity: str = "Window{def u0 VolumeDialog}",
+                       has_surface: str = "true", ready: str = "true",
+                       visible: str = "true", type_value: str = "2020",
+                       owner_uid: str | None = "1000",
+                       owner_package: str | None = None) -> str:
+    owner = ""
+    if owner_uid is not None:
+        owner += f"\n  mOwnerUid={owner_uid}"
+    if owner_package is not None:
+        owner += f"\n  mOwnerPackageName={owner_package}"
+    return (
+        f"mCurrentFocus=Window{{aa u0 {focus}}}\n"
+        f"Window #3 {identity}:\n"
+        f"  mAttrs={{(0,0)(fillxfill) sim={{adjust=pan}} ty={type_value} fl=0x0}}"
+        f"{owner}\n"
+        f"  mHasSurface={has_surface} isReadyForDisplay()={ready}\n"
+        f"  isVisible={visible}\n"
+    )
+
+
 class SystemUISurfaceQARunnerTests(unittest.TestCase):
     def test_density_parser_distinguishes_override_and_physical_values(self) -> None:
         self.assertEqual(
@@ -62,6 +83,56 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(MODULE.parse_bounds("[10,20][110,80]"), (10, 20, 110, 80))
         self.assertIsNone(MODULE.parse_bounds("[10,20][10,80]"))
         self.assertIsNone(MODULE.parse_bounds("not-bounds"))
+
+    def test_volume_overlay_accepts_non_focusable_native_window(self) -> None:
+        match = MODULE.volume_overlay_acceptance(volume_window_dump())
+        self.assertEqual(match.identity, "Window{def u0 VolumeDialog}")
+        self.assertEqual(match.focused_package, "dev.meomeoplayer.home")
+        self.assertEqual(match.type_value, MODULE.VOLUME_OVERLAY_TYPE)
+        self.assertEqual(match.owner_uid, 1000)
+
+    def test_volume_overlay_rejects_systemui_focus_instead_of_faking_focus(self) -> None:
+        with self.assertRaisesRegex(MODULE.SurfaceError, "underlying focus"):
+            MODULE.volume_overlay_acceptance(
+                volume_window_dump(focus="com.android.systemui/.SystemUI")
+            )
+
+    def test_volume_overlay_requires_exact_visible_ready_surface_window(self) -> None:
+        for field, value in (("has_surface", "false"), ("ready", "false"), ("visible", "false")):
+            with self.subTest(field=field):
+                with self.assertRaises(MODULE.SurfaceError):
+                    MODULE.volume_overlay_acceptance(volume_window_dump(**{field: value}))
+
+        with self.assertRaisesRegex(MODULE.SurfaceError, "exact VolumeDialog"):
+            MODULE.volume_overlay_acceptance(
+                volume_window_dump(identity="Window{def u0 OtherDialog}")
+            )
+
+    def test_volume_overlay_validates_optional_type_and_system_owner_fields(self) -> None:
+        with self.assertRaisesRegex(MODULE.SurfaceError, "window type"):
+            MODULE.volume_overlay_acceptance(volume_window_dump(type_value="2000"))
+        with self.assertRaisesRegex(MODULE.SurfaceError, "owner UID"):
+            MODULE.volume_overlay_acceptance(volume_window_dump(owner_uid="10234"))
+        with self.assertRaisesRegex(MODULE.SurfaceError, "owner package"):
+            MODULE.volume_overlay_acceptance(
+                volume_window_dump(owner_package="com.example.other")
+            )
+
+        # Some WindowManager builds omit optional type/owner fields.  The
+        # exact visible VolumeDialog window remains sufficient ownership
+        # evidence; the omitted fields are recorded as unavailable.
+        match = MODULE.volume_overlay_acceptance(
+            volume_window_dump(type_value="", owner_uid=None)
+        )
+        self.assertIsNone(match.type_value)
+        self.assertIsNone(match.owner_uid)
+
+    def test_volume_overlay_identity_must_survive_png_bracket(self) -> None:
+        before = MODULE.volume_overlay_acceptance(volume_window_dump())
+        after = MODULE.volume_overlay_acceptance(
+            volume_window_dump(identity="Window{ghi u0 VolumeDialog}")
+        )
+        self.assertNotEqual(before.identity, after.identity)
 
     def test_background_probe_text_does_not_pass_systemui_acceptance(self) -> None:
         window = "mCurrentFocus=Window{aa u0 com.android.systemui/.SystemUI}"
