@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private static final String RESULT_MARKER = "ROOT_PROBE_RESULT ";
     private static final String PROTOCOL_RESULT_MARKER = "ROOT_PROBE_PROTOCOL_RESULT ";
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
+    private static final long OUTPUT_DRAIN_TIMEOUT_MS = 500L;
     private static final long DEFAULT_COMMAND_TIMEOUT_MS = 5_000L;
     private static final long MAX_COMMAND_TIMEOUT_MS = 60_000L;
     private static final long MIN_COMMAND_TIMEOUT_MS = 1_000L;
@@ -362,12 +363,17 @@ public final class MainActivity extends Activity {
                 suUID = parseUIDPrefix(su.outputBytes);
                 boolean root = su.exitCode == 0 && suUID != null && suUID == 0;
                 if (!root) {
-                    status = "denied";
-                    String reason = su.exitCode == 124
-                            ? "app-facing su command timed out before approval"
+                    boolean consentTimedOut = isConsentTimeout(su);
+                    boolean commandTimedOut = isLocalCommandTimeout(su);
+                    status = commandTimedOut ? "authorization_state_unknown" : "denied";
+                    String reason = consentTimedOut
+                            ? "app-facing su consent expired without a decision"
+                            : commandTimedOut
+                            ? "app-facing su deadline expired; authorization state is unknown"
                             : "app-facing su did not return UID 0; canary read was not attempted";
                     memory = OwnCanaryResult.notAttempted(
-                            callerPID, address, expected, reason, su.exitCode == 124,
+                            callerPID, address, expected, reason, consentTimedOut,
+                            commandTimedOut,
                             OwnCanary.intact());
                 } else {
                     byte[] returned;
@@ -379,7 +385,8 @@ public final class MainActivity extends Activity {
                     boolean processStillSelf = Process.myPid() == callerPID;
                     boolean nativeIntact = OwnCanary.intact();
                     boolean markerMatch = Arrays.equals(expected, returned);
-                    boolean complete = processStillSelf && nativeIntact && markerMatch;
+                    boolean complete = processStillSelf && nativeIntact && markerMatch
+                            && su.outputDrainComplete;
                     status = "root";
                     // The successful command contains raw canary bytes after
                     // the UID line. Keep the app-facing result log textual;
@@ -415,12 +422,14 @@ public final class MainActivity extends Activity {
             status = "root";
         }
         boolean ownComplete = memory != null && "complete".equals(memory.status);
-        boolean ownTimedOut = su != null && isConsentTimeout(su);
+        boolean ownConsentTimedOut = isConsentTimeout(su);
+        boolean ownCommandTimedOut = isLocalCommandTimeout(su);
         suOutput = MemoryProbeOutput.own(
                 su == null ? "" : su.output,
                 su == null ? 125 : su.exitCode,
                 suUID,
-                ownTimedOut,
+                ownConsentTimedOut,
+                ownCommandTimedOut,
                 ownComplete);
         return new ProbeResult(
                 requestedNonce,
@@ -523,8 +532,9 @@ public final class MainActivity extends Activity {
                 throw new RemoteException("private companion identity changed after read");
             }
             if (!root) {
-                status = "denied";
-                boolean timedOut = isConsentTimeout(su);
+                boolean consentTimedOut = isConsentTimeout(su);
+                boolean commandTimedOut = isLocalCommandTimeout(su);
+                status = commandTimedOut ? "authorization_state_unknown" : "denied";
                 memory = CompanionCanaryResult.notAttempted(
                         targetPID,
                         targetUID,
@@ -534,11 +544,13 @@ public final class MainActivity extends Activity {
                         targetAliveBefore,
                         targetAliveAfter,
                         targetNativeIntact,
-                        timedOut,
-                        timedOut
-                                ? "app-facing su consent request timed out"
+                        consentTimedOut,
+                        commandTimedOut,
+                        consentTimedOut
+                                ? "app-facing su consent expired without a decision"
+                                : commandTimedOut
+                                ? "app-facing su deadline expired; authorization state is unknown"
                                 : "app-facing su did not return UID 0; canary read was not attempted");
-                suOutput = timedOut ? "uid=not-root;consent=timeout" : "uid=not-root";
             } else {
                 byte[] returned;
                 try {
@@ -557,7 +569,8 @@ public final class MainActivity extends Activity {
                         && targetAliveAfter
                         && targetNativeIntact
                         && returned.length == CompanionCanaryCommand.CANARY_BYTES
-                        && markerMatch;
+                        && markerMatch
+                        && su.outputDrainComplete;
                 status = "root";
                 suOutput = complete
                         ? "uid=0;companion-canary=matched"
@@ -575,6 +588,7 @@ public final class MainActivity extends Activity {
                         targetAliveAfter,
                         targetNativeIntact,
                         markerMatch,
+                        false,
                         false,
                         "unavailable");
             }
@@ -630,12 +644,14 @@ public final class MainActivity extends Activity {
                     markerSHA256, "companion-canary result was not created");
         }
         boolean companionComplete = memory != null && "complete".equals(memory.status);
-        boolean companionTimedOut = su != null && isConsentTimeout(su);
+        boolean companionConsentTimedOut = isConsentTimeout(su);
+        boolean companionCommandTimedOut = isLocalCommandTimeout(su);
         suOutput = MemoryProbeOutput.companion(
                 su == null ? "" : su.output,
                 su == null ? 125 : su.exitCode,
                 suUID,
-                companionTimedOut,
+                companionConsentTimedOut,
+                companionCommandTimedOut,
                 companionComplete);
         memory = memory.withCleanupStatus(companionCleanupStatus);
         return new ProbeResult(
@@ -661,8 +677,11 @@ public final class MainActivity extends Activity {
 
     private static boolean isConsentTimeout(CommandResult result) {
         if (result == null) return false;
-        if (result.exitCode == 124) return true;
-        return result.output.contains("root access request timed out without a decision");
+        return CommandTimeoutClassifier.isDaemonConsentExpiry(result.output);
+    }
+
+    private static boolean isLocalCommandTimeout(CommandResult result) {
+        return result != null && result.localTimeout;
     }
 
     private static final class CompanionBinding implements ServiceConnection {
@@ -764,22 +783,21 @@ public final class MainActivity extends Activity {
                 boolean terminated = process.waitFor(500, TimeUnit.MILLISECONDS);
                 String cleanupStatus = cleanupProcess(process, true, terminated);
                 append(output, "command timed out");
-                return new CommandResult(124, output.toByteArray(), cleanupStatus);
+                return new CommandResult(124, output.toByteArray(), cleanupStatus,
+                        true, false);
             }
             exitCode = process.exitValue();
-            InputStream stream = process.getInputStream();
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = stream.read(buffer)) >= 0) {
-                int remaining = MAX_OUTPUT_BYTES - output.size();
-                if (remaining > 0) output.write(buffer, 0, Math.min(count, remaining));
-            }
-            String cleanupStatus = cleanupProcess(process, false, true);
-            return new CommandResult(exitCode, output.toByteArray(), cleanupStatus);
+            BoundedCommandOutput.Result drained = BoundedCommandOutput.drain(
+                    process.getInputStream(), OUTPUT_DRAIN_TIMEOUT_MS, MAX_OUTPUT_BYTES);
+            output.write(drained.bytes, 0, drained.bytes.length);
+            String cleanupStatus = cleanupProcess(process, false, true)
+                    + drainStatus(drained);
+            return new CommandResult(exitCode, output.toByteArray(), cleanupStatus,
+                    false, drained.complete());
         } catch (IOException error) {
             append(output, error.getMessage() == null ? error.toString() : error.getMessage());
             return new CommandResult(exitCode, output.toByteArray(),
-                    cleanupProcess(process, false, false));
+                    cleanupProcess(process, false, false), false, false);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             boolean terminated = false;
@@ -793,8 +811,15 @@ public final class MainActivity extends Activity {
             }
             append(output, "command interrupted");
             return new CommandResult(125, output.toByteArray(),
-                    cleanupProcess(process, true, terminated));
+                    cleanupProcess(process, true, terminated), true, false);
         }
+    }
+
+    private static String drainStatus(BoundedCommandOutput.Result result) {
+        if (result.timedOut) return ";output-drain-timeout";
+        if (result.truncated) return ";output-truncated";
+        if (!result.complete()) return ";output-drain-failed";
+        return ";output-drained";
     }
 
     private static String cleanupProcess(java.lang.Process process, boolean timedOut,
@@ -996,22 +1021,32 @@ public final class MainActivity extends Activity {
         final String output;
         final byte[] outputBytes;
         final String cleanupStatus;
+        final boolean localTimeout;
+        final boolean outputDrainComplete;
 
         CommandResult(int exitCode, String output) {
             this(exitCode, output == null
-                    ? new byte[0] : output.getBytes(StandardCharsets.UTF_8), "not-recorded");
+                    ? new byte[0] : output.getBytes(StandardCharsets.UTF_8), "not-recorded",
+                    false, true);
         }
 
         CommandResult(int exitCode, byte[] outputBytes) {
-            this(exitCode, outputBytes, "not-recorded");
+            this(exitCode, outputBytes, "not-recorded", false, true);
         }
 
         CommandResult(int exitCode, byte[] outputBytes, String cleanupStatus) {
+            this(exitCode, outputBytes, cleanupStatus, false, true);
+        }
+
+        CommandResult(int exitCode, byte[] outputBytes, String cleanupStatus,
+                boolean localTimeout, boolean outputDrainComplete) {
             this.exitCode = exitCode;
             this.outputBytes = outputBytes == null
                     ? new byte[0] : Arrays.copyOf(outputBytes, outputBytes.length);
             this.output = new String(this.outputBytes, StandardCharsets.UTF_8);
             this.cleanupStatus = cleanupStatus == null ? "unavailable" : cleanupStatus;
+            this.localTimeout = localTimeout;
+            this.outputDrainComplete = outputDrainComplete;
         }
     }
 
@@ -1129,17 +1164,18 @@ public final class MainActivity extends Activity {
         final boolean markerMatch;
         final String markerSHA256;
         final boolean timedOut;
+        final boolean commandTimedOut;
 
         OwnCanaryResult(String status, String reason, String via, int targetPID, long address,
                 int bytes, boolean targetSelf, boolean nativeIntact, boolean markerMatch,
                 String markerSHA256) {
             this(status, reason, via, targetPID, address, bytes, targetSelf, nativeIntact,
-                    markerMatch, markerSHA256, false);
+                    markerMatch, markerSHA256, false, false);
         }
 
         OwnCanaryResult(String status, String reason, String via, int targetPID, long address,
                 int bytes, boolean targetSelf, boolean nativeIntact, boolean markerMatch,
-                String markerSHA256, boolean timedOut) {
+                String markerSHA256, boolean timedOut, boolean commandTimedOut) {
             this.status = status;
             this.reason = reason == null ? "" : reason;
             this.via = via;
@@ -1151,6 +1187,7 @@ public final class MainActivity extends Activity {
             this.markerMatch = markerMatch;
             this.markerSHA256 = markerSHA256 == null ? "unavailable" : markerSHA256;
             this.timedOut = timedOut;
+            this.commandTimedOut = commandTimedOut;
         }
 
         static OwnCanaryResult setupFailed(int targetPID, String reason) {
@@ -1160,12 +1197,16 @@ public final class MainActivity extends Activity {
         }
 
         static OwnCanaryResult notAttempted(int targetPID, long address, byte[] expected,
-                String reason, boolean timedOut, boolean nativeIntact) {
+                String reason, boolean consentTimedOut, boolean commandTimedOut,
+                boolean nativeIntact) {
             return new OwnCanaryResult(
-                    timedOut ? "timeout" : "not_attempted", reason, "app-facing-su",
+                    consentTimedOut ? "timeout"
+                            : commandTimedOut ? "authorization_state_unknown" : "not_attempted",
+                    reason, "app-facing-su",
                     targetPID, address, expected == null ? 0 : expected.length,
                     targetPID == Process.myPid(), nativeIntact, false,
-                    expected == null ? "unavailable" : sha256(expected), timedOut);
+                    expected == null ? "unavailable" : sha256(expected), consentTimedOut,
+                    commandTimedOut);
         }
 
         void writeJSON(JSONObject object) throws JSONException {
@@ -1182,6 +1223,7 @@ public final class MainActivity extends Activity {
             object.put("memory_marker_match", markerMatch);
             object.put("memory_marker_sha256", markerSHA256);
             object.put("memory_timed_out", timedOut);
+            object.put("memory_command_timed_out", commandTimedOut);
         }
 
         String summary() {
@@ -1207,13 +1249,15 @@ public final class MainActivity extends Activity {
         final boolean nativeIntact;
         final boolean markerMatch;
         final boolean timedOut;
+        final boolean commandTimedOut;
         final String cleanupStatus;
 
         CompanionCanaryResult(String status, String reason, int targetPID, int targetUID,
                 String targetProcess, int binderCallerUID, String markerSHA256,
                 String returnedSHA256,
                 boolean targetAliveBefore, boolean targetAliveAfter, boolean nativeIntact,
-                boolean markerMatch, boolean timedOut, String cleanupStatus) {
+                boolean markerMatch, boolean timedOut, boolean commandTimedOut,
+                String cleanupStatus) {
             this.status = status;
             this.reason = reason == null ? "" : reason;
             this.targetPID = targetPID;
@@ -1227,6 +1271,7 @@ public final class MainActivity extends Activity {
             this.nativeIntact = nativeIntact;
             this.markerMatch = markerMatch;
             this.timedOut = timedOut;
+            this.commandTimedOut = commandTimedOut;
             this.cleanupStatus = cleanupStatus == null ? "unavailable" : cleanupStatus;
         }
 
@@ -1235,16 +1280,18 @@ public final class MainActivity extends Activity {
             return new CompanionCanaryResult(
                     "setup_failed", reason, targetPID, targetUID, targetProcess,
                     binderCallerUID, markerSHA256, "unavailable", false, false,
-                    false, false, false, "unavailable");
+                    false, false, false, false, "unavailable");
         }
 
         static CompanionCanaryResult notAttempted(int targetPID, int targetUID,
                 String targetProcess, int binderCallerUID, String markerSHA256,
                 boolean targetAliveBefore,
-                boolean targetAliveAfter, boolean nativeIntact, boolean timedOut,
+                boolean targetAliveAfter, boolean nativeIntact, boolean consentTimedOut,
+                boolean commandTimedOut,
                 String reason) {
             return new CompanionCanaryResult(
-                    timedOut ? "timeout" : "not_attempted",
+                    consentTimedOut ? "timeout"
+                            : commandTimedOut ? "authorization_state_unknown" : "not_attempted",
                     reason,
                     targetPID,
                     targetUID,
@@ -1256,7 +1303,8 @@ public final class MainActivity extends Activity {
                     targetAliveAfter,
                     nativeIntact,
                     false,
-                    timedOut,
+                    consentTimedOut,
+                    commandTimedOut,
                     "unavailable");
         }
 
@@ -1275,6 +1323,7 @@ public final class MainActivity extends Activity {
                     nativeIntact,
                     markerMatch,
                     timedOut,
+                    commandTimedOut,
                     value);
         }
 
@@ -1298,6 +1347,7 @@ public final class MainActivity extends Activity {
             object.put("memory_marker_sha256", markerSHA256);
             object.put("memory_returned_sha256", returnedSHA256);
             object.put("memory_timed_out", timedOut);
+            object.put("memory_command_timed_out", commandTimedOut);
             object.put("memory_cleanup_status", cleanupStatus);
         }
 

@@ -125,9 +125,13 @@ returns UID 0, the process PID is still the same, the native page remains
 intact, and all 32 returned bytes match the marker. The JSON result records
 `memory_read_via:"app-facing-su"`, `memory_target_self:true`,
 `memory_status:"complete"`, `memory_marker_match:true`, and the marker hash.
-Denial, timeout, disconnect, root disable, setup failure, or a mismatched read
-are recorded as `not_attempted`, `timeout`, `setup_failed`, or `failed`; none
-is converted into a successful memory result.
+Denial, daemon consent expiry, local command timeout, disconnect, root disable,
+setup failure, or a mismatched read are recorded as `not_attempted`, `timeout`,
+`authorization_state_unknown`, `setup_failed`, or `failed`; none is converted
+into a successful memory result. A daemon consent expiry is identified only by
+the exact `root access request timed out without a decision` response. A local
+`waitFor` deadline means the authorization state is unknown and is never
+reported as a daemon consent timeout.
 
 The proposed launch form is:
 
@@ -182,10 +186,12 @@ service, and checks that name and UID on both sides of the read. A null
 binding, binding death, disconnect, descriptor mismatch, or false transact
 result fails closed. `su_output` is always one of the bounded summaries (even
 when a successful read is followed by a validation exception); the 32-byte
-command output is never serialized. `su_cleanup_status` records stream and
-process cleanup for the bounded command timeout and explicitly leaves
-descendant cleanup unverified. `memory_cleanup_status` separately records
-whether the private target marker release was confirmed.
+command output is never serialized. `su_cleanup_status` records stream,
+process, and bounded output-drain cleanup for the command timeout and
+explicitly leaves descendant cleanup unverified. `memory_command_timed_out`
+distinguishes a local deadline from `memory_timed_out`, which is reserved for
+the daemon's exact consent-expiry signal. `memory_cleanup_status` separately
+records whether the private target marker release was confirmed.
 
 Build the companion-capable APK outside the repository with the stable QA
 debug keystore:
@@ -219,11 +225,14 @@ The **Allow once** case must require the companion-memory fields above; a
 plain `status:"root"` or `su_uid:0` is insufficient. The **Deny** case must
 leave `memory_status:"not_attempted"`, a nonzero `su_exit`, no UID 0, no
 returned digest, and no persistent UID grant while the target remains alive.
-The **timeout** case must leave the target alive, return a bounded
+The **daemon consent-expiry** case must leave the target alive, return a bounded
 `memory_status:"timeout"` with no bytes or grant, and be reported as an
-authorization timeout. Denial and timeout happen before `meomeorootd` executes
-the command, so they are fail-closed authorization gates rather than separate
-SELinux memory-denial evidence.
+authorization timeout. If the local command deadline expires first, the result
+must instead use `memory_status:"authorization_state_unknown"` and
+`memory_command_timed_out:true`; it does not establish whether the daemon
+eventually granted or denied the request. Denial and daemon timeout happen
+before `meomeorootd` executes the command, so they are fail-closed
+authorization gates rather than separate SELinux memory-denial evidence.
 
 The current source transitions approved commands into the AOSP userdebug `su`
 domain for the developer `/proc` and ptrace path, but the complete base AOSP

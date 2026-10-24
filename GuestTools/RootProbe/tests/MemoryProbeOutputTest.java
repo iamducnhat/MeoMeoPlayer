@@ -13,22 +13,25 @@ public final class MemoryProbeOutputTest {
         // native-intact exception. The result must remain the bounded invalid
         // summary and must not fall back to the raw command output.
         String postReadFailure = MemoryProbeOutput.own(
-                rawCanary, 0, 0, false, false);
+                rawCanary, 0, 0, false, false, false);
         require("uid=0;canary=invalid".equals(postReadFailure),
                 "post-read failure was not serialized as invalid");
         require(!postReadFailure.contains("post-read-canary-bytes"),
                 "post-read raw canary escaped into own result");
 
         String companionFailure = MemoryProbeOutput.companion(
-                rawCanary, 0, 0, false, false);
+                rawCanary, 0, 0, false, false, false);
         require("uid=0;companion-canary=invalid".equals(companionFailure),
                 "companion post-read failure was not serialized as invalid");
         require(!companionFailure.contains("post-read-canary-bytes"),
                 "post-read raw canary escaped into companion result");
 
         require("uid=not-root;consent=timeout".equals(
-                        MemoryProbeOutput.companion(rawCanary, 124, null, true, false)),
-                "timeout was not reduced to bounded summary");
+                        MemoryProbeOutput.companion(rawCanary, 125, null, true, false, false)),
+                "daemon consent timeout was not reduced to bounded summary");
+        require("uid=unknown;authorization=state-unknown;command-timeout".equals(
+                        MemoryProbeOutput.companion(rawCanary, 124, null, false, true, false)),
+                "local command timeout was mislabeled as consent timeout");
         System.out.println("MemoryProbeOutputTest passed");
     }
 

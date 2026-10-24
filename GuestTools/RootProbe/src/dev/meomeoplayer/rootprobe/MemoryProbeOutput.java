@@ -13,9 +13,12 @@ final class MemoryProbeOutput {
     private MemoryProbeOutput() {}
 
     static String own(String ignoredRawOutput, int exitCode, Integer suUID,
-            boolean timedOut, boolean complete) {
-        if (timedOut || exitCode == 124) {
+            boolean consentTimedOut, boolean commandTimedOut, boolean complete) {
+        if (consentTimedOut) {
             return "uid=not-root;consent=timeout";
+        }
+        if (commandTimedOut) {
+            return "uid=unknown;authorization=state-unknown;command-timeout";
         }
         if (exitCode == 0 && suUID != null && suUID == 0) {
             return complete ? "uid=0;canary=matched" : "uid=0;canary=invalid";
@@ -24,9 +27,12 @@ final class MemoryProbeOutput {
     }
 
     static String companion(String ignoredRawOutput, int exitCode, Integer suUID,
-            boolean timedOut, boolean complete) {
-        if (timedOut || exitCode == 124) {
+            boolean consentTimedOut, boolean commandTimedOut, boolean complete) {
+        if (consentTimedOut) {
             return "uid=not-root;consent=timeout";
+        }
+        if (commandTimedOut) {
+            return "uid=unknown;authorization=state-unknown;command-timeout";
         }
         if (exitCode == 0 && suUID != null && suUID == 0) {
             return complete
