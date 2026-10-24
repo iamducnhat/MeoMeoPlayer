@@ -1798,3 +1798,52 @@ immutable report and rejection receipt remain in the private run root. This
 run is **not accepted for promotion**. The next source change fixes terminal
 progress emission and requires a new full-length run; neither the proof nor
 the minimum-duration validators are rewritten to admit the old report.
+
+
+### Final native proof accepted; normal Host036 start verified in part
+
+A new run from commit `d599611` completed 900.158 seconds of actual
+system-surfaces workload, with terminal progress recording the same measured
+elapsed value. Total setup/workload/cleanup took 948.419 seconds. It visited
+Home/QS/notifications/volume 19 times each and Settings 18 times, advanced the
+transport sequence by 4,866, and observed nonzero content in all three bounded
+IOSurface probes. Hardware ANGLE/Metal, Root UID 0 and unchanged package
+identity were verified. The engine exited with code 0, netsim disappeared
+without forced cleanup, and no new engine or runtime crash artifacts were
+found. Both XCTest and the unchanged external structural validator passed.
+The report SHA-256 is
+`88b5fc1ab73998b1828b7b7c8cdb93f72552c47b7bc203e115fc93232ca40344`.
+It remains at `qa/native-final-1a2d-terminal-900s-20261024` in the external
+build evidence directory. The earlier rejected reports remain intact.
+
+The CLI reviewed the exact final 309-entry package against this proof,
+created a v2 receipt through the create-only writer, and immediately
+reloaded it successfully. A fresh Host036 QA instance at
+`QA/host036-normal-v2-20261024` then booted with the identical package and
+receipt at the normal sibling location. Its actual app process has no
+`MEOMEOPLAYER_IOSURFACE` override. Its session distribution identity reports
+`native_iosurface_transport_verified=true`; engine logs identify ANGLE Metal
+on Apple M3 Pro. The normal transport received and acknowledged IOSurface
+frames with zero recorded transport/ACK errors. Root ADB returned UID 0,
+Play Store reached its real sign-in surface in the same boot, and HOME
+resolved to `dev.meomeoplayer.home/.MainActivity`. Account sign-in/download
+and online game FPS were not tested in this fixture.
+
+Actual native screenshots captured the separate Controls Editor empty state
+and selected Tap information. Cross-window dragging remains unverified.
+macOS continued to mark the device window occluded; Metal received frames
+but presented zero in this observation. The black device-window captures
+are not visual acceptance and do not establish resize smoothness or
+physical display FPS. A request to expose the new window is pending; the
+Computer Use Dock inspection also timed out. No visibility guard was bypassed
+to force a result. The normal QA instance remains separate from primary data.
+
+Root search hit testing now has additional runtime evidence. At 320 DPI/font
+1.0, independent native Activity launches accepted taps near both parent
+edges, outside the 36dp text child, at points 50dp apart. At 640 DPI/font 2.0,
+the corresponding edge taps also focused the field. This resolves the narrow
+question of whether the parent's expanded region receives these taps; it is
+not a full accessibility acceptance. Density was restored exactly and font
+scale was restored to the same numeric value. Android normalized the stored
+text `1.00` to `1.0`; the original raw mismatch and the supplemental numeric
+restoration review are both retained.
