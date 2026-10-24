@@ -93,7 +93,8 @@ struct PlayerView: View {
                     if !workspace.isEditing, controlHintsVisible, let profile = activeHostControlProfile {
                         PlayerControlHintsOverlay(
                             profile: profile,
-                            guestSize: playerGuestSize,
+                            bridge: bridge,
+                            fallbackGuestSize: playerGuestSize,
                             showLabels: controlHintLabelsVisible,
                             showGuides: controlHintGuidesVisible
                         )
@@ -512,14 +513,16 @@ struct PlayerView: View {
 /// overlay only explains the saved profile while a game is being configured.
 private struct PlayerControlHintsOverlay: View {
     let profile: HostControlProfile
-    let guestSize: PlayerWindowSize
+    @ObservedObject var bridge: DisplayBridge
+    let fallbackGuestSize: PlayerWindowSize
     let showLabels: Bool
     let showGuides: Bool
 
     var body: some View {
         GeometryReader { proxy in
-            let guestWidth = max(1, guestSize.width)
-            let guestHeight = max(1, guestSize.height)
+            let currentGuestSize = validGuestSize
+            let guestWidth = max(1, currentGuestSize.width)
+            let guestHeight = max(1, currentGuestSize.height)
             let scale = min(proxy.size.width / guestWidth, proxy.size.height / guestHeight)
             let contentWidth = guestWidth * scale
             let contentHeight = guestHeight * scale
@@ -547,6 +550,15 @@ private struct PlayerControlHintsOverlay: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private var validGuestSize: CGSize {
+        let frameSize = bridge.frameSize
+        guard frameSize.width.isFinite, frameSize.height.isFinite,
+              frameSize.width > 0, frameSize.height > 0 else {
+            return CGSize(width: fallbackGuestSize.width, height: fallbackGuestSize.height)
+        }
+        return frameSize
     }
 }
 
