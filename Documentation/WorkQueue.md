@@ -2388,8 +2388,8 @@ Host045 built from `a698ae0`. The release receipt is
 `E/qa/host045-request-boundary-build-receipt.json`, SHA-256
 `b6ff99cdc49c5893d3fc11ed3ecb7ec2d4372fd84cb6c9374f3eb0fb5d436d21`.
 The previously running E5 child stopped normally with engine PID `57327`; a
-new child from Host045 then started manager PID `24291` and engine PID `24350`
-in runtime epoch
+new child from Host045 then started manager PID `24058`, per-instance app PID
+`24291`, and engine PID `24350` in runtime epoch
 `EB91ACAB-BF66-45CA-AB89-FCC0C33C1D8C`.
 
 The actual Home surface became visible and the boot-progress state cleared.
@@ -2405,3 +2405,16 @@ Rotation, live resize, and failure-state checks remain pending, including
 runtime acceptance of the orientation size memory repair. The Home0919 full
 AOSP export run `adcdda1b-4c14-4765-8d7e-56dbb39c7871` is still active and has
 not been verified.
+
+### 25 October: Host045 recovery and process-role addendum
+
+The old-device-image check on Host045 rejected the image during host preflight,
+before the old VM started, and preserved the existing userdata. The capture is
+B36 `host-captures/host045-old-device-image-mismatch.jpeg` (under
+`QA/host036-normal-v2-20261024/host-captures/`). It shows the new humanized
+changed-image recovery message. The first verification-state capture briefly
+showed a setup error before settling on the expected mismatch, so that
+transient state remains a limitation of the check.
+
+A Tab capture also exists, but focus stayed on the window. It does not establish
+full keyboard acceptance.
