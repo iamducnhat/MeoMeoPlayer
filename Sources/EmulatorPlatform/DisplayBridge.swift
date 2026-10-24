@@ -1546,6 +1546,25 @@ public final class DisplayBridge: ObservableObject {
     /// optional CGImage snapshot because zero-copy display mode intentionally
     /// does not manufacture one for the player overlay.
     public var hasReceivedFrame: Bool { hasEstablishedFrame }
+    /// True when a managed native display can restart only its orientation
+    /// watcher without tearing down the authenticated RuntimeBridge or the
+    /// last valid IOSurface lease.  This is deliberately narrow: a watcher
+    /// failure may leave the guest compositor idle, so rebuilding the bridge
+    /// would discard the visible frame and wait indefinitely for a new dirty
+    /// frame.  Callers must still fence input through the orientation barrier;
+    /// this predicate only authorizes retaining the display transport.
+    public var canRestartGuestDisplayWatcherWithoutTransportReset: Bool {
+        guard requiresGuestDisplayOrientation,
+              hasEstablishedFrame,
+              process?.isRunning == true,
+              sessionID != nil,
+              surfaceServiceName != nil,
+              surfaceServerPID != nil,
+              surfaceTransport != nil else {
+            return false
+        }
+        return status == "streaming" || status == "waiting for display orientation"
+    }
     /// Monotonic host uptime at which the most recent valid frame was accepted.
     /// Zero means that this bridge run has not received a valid frame yet.
     public private(set) var lastFrameArrivalUptime: TimeInterval = 0

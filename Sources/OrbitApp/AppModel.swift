@@ -2905,6 +2905,7 @@ final class AppModel: ObservableObject {
               phase(id) == .running,
               pauseOperationTokens[id] == nil,
               displayReconnectTasks[id] == nil else { return }
+        let bridgeGenerationAtRequest = bridge.sessionGeneration
         let requestedFPS = activeConfigurations[id]?.maxFPS ?? device(id)?.configuration.maxFPS ?? DisplayFrameRatePolicy.conservativeFallback
         let captureFPS = DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: requestedFPS)
         let token = UUID()
@@ -2920,18 +2921,36 @@ final class AppModel: ObservableObject {
                 guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
                     return
                 }
-                let bridgeResources = try self.displayBridgeResources()
-                try await bridge.start(
-                    grpcPort: session.grpcPort,
-                    tokenFile: nil,
-                    discoveryDirectory: self.runtime.discoveryDirectory(session: session),
-                    maxFPS: captureFPS,
-                    runtimeBridgeScript: bridgeResources.script,
-                    runtimePython: bridgeResources.python,
-                    surfaceServiceName: session.surfaceServiceName,
-                    surfaceServerPID: session.processID,
-                    requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
-                )
+                let restartWatcherOnly = self.displayWatcherNeedsRestart.contains(id)
+                    && bridge.sessionGeneration == bridgeGenerationAtRequest
+                    && bridge.canRestartGuestDisplayWatcherWithoutTransportReset
+                if restartWatcherOnly {
+                    // The watcher owns only orientation metadata. Keep the
+                    // authenticated RuntimeBridge, IOSurface worker, and last
+                    // valid lease alive while the guest compositor is idle.
+                    // `invalidateGuestDisplayOrientation()` has already
+                    // fenced input from the failure callback; repeating it is
+                    // idempotent and makes this branch safe if the failure
+                    // callback raced the user's reconnect action.
+                    bridge.invalidateGuestDisplayOrientation()
+                } else {
+                    // A failed or never-established transport still needs the
+                    // existing full bridge rebuild. The health predicate is
+                    // intentionally conservative so a stale worker cannot be
+                    // mistaken for a reusable authenticated display channel.
+                    let bridgeResources = try self.displayBridgeResources()
+                    try await bridge.start(
+                        grpcPort: session.grpcPort,
+                        tokenFile: nil,
+                        discoveryDirectory: self.runtime.discoveryDirectory(session: session),
+                        maxFPS: captureFPS,
+                        runtimeBridgeScript: bridgeResources.script,
+                        runtimePython: bridgeResources.python,
+                        surfaceServiceName: session.surfaceServiceName,
+                        surfaceServerPID: session.processID,
+                        requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                    )
+                }
                 guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
                     return
                 }
