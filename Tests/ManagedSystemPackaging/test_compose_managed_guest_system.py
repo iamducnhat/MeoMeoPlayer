@@ -187,6 +187,109 @@ class ComposeManagedGuestSystemTests(unittest.TestCase):
         self.assertNotEqual(composition["replacement"]["new_guest_image_roles"]["kernel"], composition["replacement"]["previous_host_image_roles"]["kernel"])
         self.assertNotEqual(composition["replacement"]["new_guest_image_roles"]["ramdisk"], composition["replacement"]["previous_host_image_roles"]["ramdisk"])
 
+    def test_preserves_historical_iosurface_ancestor_and_current_gpu0041_provenance(self) -> None:
+        """Composition must not rewrite host provenance when backend generations differ.
+
+        The historical IOSurface layer describes the 5b330f0b backend, while
+        the current GPU0041 candidate is bound to ec156299.  That relationship
+        is reviewed by the native promotion contract, not by this guest
+        composer.  The composer therefore carries both records byte-for-byte
+        and does not mark the candidate as production accepted.
+        """
+
+        historical_backend_sha = "5b330f0b17bdcc0b1043f3d5ada5ad3975fd13198603be212d7f1927acb8a8bc"
+        current_backend_sha = "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437"
+        current_receipt_sha = "4dbc88cdb0fedee71d5f83b695fada45f05fbdad5238facb534495b324930e3f"
+        current_delta_sha = "bd631ac8e772a6ca0d9c917ad1acf49919ded23f3663ac3bc79f3547d10e17c8"
+
+        host_path = self.host / self.composer.HOST_PROVENANCE_REL
+        host = json.loads(host_path.read_text(encoding="utf-8"))
+        host["derived_iosurface_transport_layer"].update(
+            {
+                "release_id": "historical-iosurface-transport-new0016",
+                "derived_backend_path": "emulator/lib64/libgfxstream_backend.dylib",
+                "derived_backend_sha256": historical_backend_sha,
+                "delta_provenance_path": "provenance/host/iosurface-transport-delta-provenance.json",
+                "production_rollout_accepted": False,
+            }
+        )
+        host["derived_gpu_model_0041_layer"] = {
+            "schema": "meomeoplayer.gpu-model-candidate-reference.v1",
+            "backend_sha256": current_backend_sha,
+            "receipt_path": "provenance/host/new0041-gpu-model-candidate-receipt.json",
+            "receipt_sha256": current_receipt_sha,
+            "delta_path": "provenance/host/new0041-gpu-model-candidate-delta.json",
+            "delta_sha256": current_delta_sha,
+            "runtime_verified": False,
+            "production_rollout_accepted": False,
+        }
+        host["current_backend_revision"] = {
+            "sha256": current_backend_sha,
+            "receipt_path": "provenance/host/new0041-gpu-model-candidate-receipt.json",
+            "status": "guest_unverified",
+        }
+        host_path.write_text(json.dumps(host, sort_keys=True) + "\n", encoding="utf-8")
+
+        provenance_files = {
+            "provenance/host/iosurface-transport-delta-provenance.json": {
+                "schema": "meomeoplayer.iosurface-transport-host-delta-provenance.v1",
+                "release_id": "historical-iosurface-transport-new0016",
+                "backend_delta": {
+                    "path": "emulator/lib64/libgfxstream_backend.dylib",
+                    "derived_sha256": historical_backend_sha,
+                },
+            },
+            "provenance/host/new0041-gpu-model-candidate-receipt.json": {
+                "schema": "meomeoplayer.gpu-model-linked-candidate.v1",
+                "backend_sha256": current_backend_sha,
+                "runtime_verified": False,
+            },
+            "provenance/host/new0041-gpu-model-candidate-delta.json": {
+                "schema": "meomeoplayer.gpu-model-candidate-delta.v1",
+                "source_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+                "backend_sha256": current_backend_sha,
+                "release_qualified": False,
+            },
+        }
+        provenance_bytes: dict[str, bytes] = {}
+        for relative, value in provenance_files.items():
+            path = self.host / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            encoded = (json.dumps(value, sort_keys=True) + "\n").encode()
+            path.write_bytes(encoded)
+            provenance_bytes[relative] = encoded
+        self.refresh_manifest(self.host)
+        host_before = self.composer._validator.validate_package(self.host, "host")
+        host_provenance_before = host_path.read_bytes()
+
+        result = self.compose(self.root / "gpu0041-lineage-output")
+        output = Path(result["package"])
+        output_host_path = output / self.composer.HOST_PROVENANCE_REL
+
+        self.assertTrue(result["host_bytes_preserved"])
+        self.assertFalse(result["production_rollout_accepted"])
+        self.assertEqual(output_host_path.read_bytes(), host_provenance_before)
+        for relative, expected in provenance_bytes.items():
+            self.assertEqual((output / relative).read_bytes(), expected, relative)
+
+        output_host = json.loads(output_host_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            output_host["derived_iosurface_transport_layer"]["derived_backend_sha256"],
+            historical_backend_sha,
+        )
+        self.assertEqual(
+            output_host["derived_gpu_model_0041_layer"]["backend_sha256"],
+            current_backend_sha,
+        )
+        self.assertFalse(output_host["derived_gpu_model_0041_layer"]["production_rollout_accepted"])
+        self.assertEqual(output_host["current_backend_revision"]["sha256"], current_backend_sha)
+
+        output_entries = {row["path"]: row for row in self.composer._validator.inventory(output)}
+        host_entries = {row["path"]: row for row in host_before["inventory"]}
+        for path, row in host_entries.items():
+            if not any(path.startswith(prefix) for prefix in self.composer.GUEST_PREFIXES):
+                self.assertEqual(output_entries[path], row, path)
+
     def test_unchanged_kernel_is_not_listed_as_changed(self) -> None:
         kernel = self.composer._validator.IMAGE_REL["kernel"]
         (self.guest / kernel).write_bytes((self.host / kernel).read_bytes())

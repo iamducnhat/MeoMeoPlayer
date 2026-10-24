@@ -1691,8 +1691,49 @@ chooser capture as desktop evidence.
 
 Native IOSurface is active in this QA fixture through its explicit diagnostic
 override. Its package identity still correctly reports no production
-acceptance. The final package's nested transport provenance retains an older
-release ID, and the normal manager does not yet consume an external accepted
-promotion receipt. A separate corrected package and narrowly scoped receipt
-integration are in progress. No marker is being flipped to substitute for
-runtime proof. The primary instance has not been migrated to this image.
+acceptance. The nested transport record describes the historical 5b330f
+backend; later inventory-bound deltas lead to the current ec1562 GPU0041
+backend. That ancestor must not be rewritten to claim it built the current
+binary. The composer preserves all host bytes. A regression now protects
+both the historical layer and the current backend's receipt/delta.
+
+The installer now publishes a verified external promotion receipt together
+with its package, invalidates an old sidecar when no receipt is supplied,
+and restores both package and receipt if publication fails. The normal
+manager's refresh, install and pre-start paths consume that sibling receipt.
+The legacy promotion review describes the older 0016→0018→0019→0020 chain;
+a separate review for the exact current package and a fresh native lifecycle
+run are in progress. No marker is being flipped to substitute for runtime
+proof. The primary instance has not been migrated to this image.
+
+### Final-image visual audit follow-up
+
+The first two final-image matrix attempts stopped before drawer capture:
+server IME request/window flags disagreed with the IME service's actual input
+view state. A direct screenshot showed the drawer with no keyboard while
+the server still reported visibility. The runner now sends Back only for
+confirmed visibility; an unconfirmed observation sends no navigation and is
+recorded for manual review. Missing or malformed diagnostics still fail
+closed. XML bracketing remains separate from pixel identity and does not
+prove an atomic screenshot.
+
+The two retries captured all five primary surfaces at baseline dark and
+1600 × 900 / 640 DPI / font scale 2.0, with no execution error and successful
+restoration. Restoration now records effective numeric font equality
+separately from raw text equality and restores locale backing state affected
+by IME initialization. The earlier failures are retained. Home and drawer
+captures show the intended five-column/dock structure and working search
+empty/result states. Manual review still leaves large-text truncation,
+full terminal-row reachability, Root list scrolling, the effective native
+search touch region and carrier marquee/clipping unresolved. Translucency
+also exposes an underlying Home label in the drawer; that is a recorded
+polish issue, not proof of broken input routing.
+
+Actual final-image native-window compact captures were attempted, but the
+host reported occlusion and returned old pixels rather than the current
+guest configuration. Those images are excluded from compact acceptance.
+The disposable fixture was restored to 320 DPI/font scale 1.0, stopped
+through the native Stop control, and its engine process exited. Its logs,
+screenshots and reports remain; only its stopped writable QA images were
+retired under the user's existing cleanup authorization. A clean runtime
+exit code and netsim lifecycle remain explicit gates of the next native run.

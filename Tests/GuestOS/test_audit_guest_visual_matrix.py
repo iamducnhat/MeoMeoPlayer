@@ -298,11 +298,16 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
                 self.calls.append(command)
                 if command == ("dumpsys", "input_method"):
                     visible = self.state == "visible"
-                    ime_window_vis = "2" if visible else ("1" if self.state == "active_only" else "0")
+                    mismatch = self.state == "server_visible_client_hidden"
+                    ime_window_vis = (
+                        "3"
+                        if mismatch
+                        else ("2" if visible else ("1" if self.state == "active_only" else "0"))
+                    )
                     output = (
                         f"mImeWindowVis={ime_window_vis} "
-                        f"mInputShown={'true' if visible else 'false'} "
-                        f"mIsInputViewShown={'true' if visible else 'false'}\n"
+                        f"mInputShown={'true' if visible or mismatch else 'false'} "
+                        f"mIsInputViewShown={'false' if mismatch else ('true' if visible else 'false')}\n"
                     )
                     return module.CommandResult(command, 0, output.encode(), b"")
                 if command == ("input", "keyevent", "KEYCODE_BACK"):
@@ -335,6 +340,26 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(active_only_result["ime_before"]["ime_window_vis"], 1)
         self.assertEqual(active_only_result["ime_before"]["status"], "hidden")
 
+        request_pending = module.parse_ime_visibility(
+            "mImeWindowVis=0 mInputShown=true mIsInputViewShown=false\n"
+        )
+        self.assertEqual(request_pending["status"], "hidden")
+        self.assertTrue(request_pending["input_shown"])
+        self.assertFalse(request_pending["input_view_shown"])
+
+        mismatch_adb = FakeADB("server_visible_client_hidden")
+        mismatch_result = module.dismiss_ime_for_drawer(mismatch_adb)
+        self.assertEqual(mismatch_result["action"], "skipped_visibility_unconfirmed")
+        self.assertEqual(
+            mismatch_result["ime_before"]["visibility_consensus"],
+            "server_visible_client_view_hidden",
+        )
+        self.assertEqual(mismatch_result["ime_before"]["ime_window_vis"], 3)
+        self.assertTrue(mismatch_result["ime_before"]["input_shown"])
+        self.assertFalse(mismatch_result["ime_before"]["input_view_shown"])
+        self.assertNotIn(("input", "keyevent", "KEYCODE_BACK"), mismatch_adb.calls)
+        self.assertEqual(mismatch_result["ime_after"]["status"], "visibility_unconfirmed")
+
     def test_dismiss_ime_fails_closed_for_missing_or_conflicting_visibility(self) -> None:
         module = self.module
 
@@ -350,13 +375,14 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
 
         for output in (
             b"mImeWindowVis=0 mInputShown=false\n",
-            b"mImeWindowVis=0 mInputShown=true mIsInputViewShown=false\n",
+            b"mImeWindowVis=3 mImeWindowVis=0 mInputShown=true mIsInputViewShown=false\n",
             b"mImeWindowVis=6 mInputShown=true mIsInputViewShown=true\n",
         ):
             with self.subTest(output=output):
                 adb = FakeADB(output)
-                with self.assertRaises(module.AuditError):
+                with self.assertRaises(module.AuditError) as context:
                     module.dismiss_ime_for_drawer(adb)
+                self.assertIn("parsed_fields", str(context.exception))
                 self.assertNotIn(("input", "keyevent", "KEYCODE_BACK"), adb.calls)
 
     def test_drawer_query_is_rechecked_after_ime_dismissal(self) -> None:
@@ -509,6 +535,117 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertTrue(result["night_mode_restore"]["settled_between_reads"])
         self.assertEqual(result["state_stable"]["ui_night_mode_setting"]["stdout"].strip(), "null")
+
+    def test_restore_normalizes_font_scale_and_reapplies_locale_backing(self) -> None:
+        module = self.module
+
+        class FakeADB:
+            def __init__(self) -> None:
+                self.font_scale = "1.25"
+                self.system_locales = "en-US"
+                self.night_mode = "no"
+                self.night_backing = "1"
+                self.calls: list[tuple[str, ...]] = []
+
+            def shell(self, args, *, check=True):  # type: ignore[no-untyped-def]
+                command = tuple(str(value) for value in args)
+                self.calls.append(command)
+                stdout = ""
+                if command == ("wm", "size"):
+                    stdout = "Physical size: 1600x900\nOverride size: 1600x900\n"
+                elif command == ("wm", "density"):
+                    stdout = "Physical density: 240\nOverride density: 240\n"
+                elif command == ("settings", "get", "system", "font_scale"):
+                    stdout = f"{self.font_scale}\n"
+                elif command == ("settings", "get", "system", "system_locales"):
+                    stdout = f"{self.system_locales}\n"
+                elif command == ("settings", "get", "secure", "ui_night_mode"):
+                    stdout = f"{self.night_backing}\n"
+                elif command == ("cmd", "uimode", "night"):
+                    stdout = f"Night mode: {self.night_mode}\n"
+                elif command[:3] == ("cmd", "uimode", "night"):
+                    self.night_mode = command[3]
+                    self.night_backing = "1"
+                elif command == ("settings", "delete", "secure", "ui_night_mode"):
+                    self.night_backing = "null"
+                elif command[:4] == ("settings", "put", "secure", "ui_night_mode"):
+                    self.night_backing = command[4]
+                elif command == ("settings", "put", "system", "font_scale", "1.00"):
+                    # Android's settings provider canonicalizes the textual
+                    # representation when it is read back.
+                    self.font_scale = "1.0"
+                elif command == ("settings", "delete", "system", "font_scale"):
+                    self.font_scale = "null"
+                elif command == ("settings", "delete", "system", "system_locales"):
+                    self.system_locales = "null"
+                elif command[:4] == ("settings", "put", "system", "system_locales"):
+                    self.system_locales = command[4]
+                elif command == ("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"):
+                    # Starting Home can initialize the locale backing key on a
+                    # fresh guest before the restore write runs.
+                    self.system_locales = "en-US"
+                elif command == ("cmd", "locale", "get", "--user", "0"):
+                    stdout = "en-US\n"
+                elif command == ("settings", "get", "secure", "theme_customization_overlay_packages"):
+                    stdout = "null\n"
+                elif command == ("settings", "get", "secure", "theme_customization_color_source"):
+                    stdout = "0\n"
+                elif command == ("settings", "get", "secure", "theme_customization_color_source_previous"):
+                    stdout = "0\n"
+                elif command == ("settings", "get", "secure", "theme_customization_color_source_preview"):
+                    stdout = "0\n"
+                elif command == ("settings", "get", "global", "debug.force_rtl"):
+                    stdout = "0\n"
+                elif command == ("getprop", "debug.force_rtl"):
+                    stdout = "0\n"
+                return module.CommandResult(command, 0, stdout.encode(), b"")
+
+        baseline_stdout = {
+            "wm_size": "Physical size: 1600x900\nOverride size: 1600x900\n",
+            "wm_density": "Physical density: 240\nOverride density: 240\n",
+            "font_scale": "1.00\n",
+            "ui_night_mode_setting": "null\n",
+            "ui_night_mode_command": "Night mode: no\n",
+            "rtl_setting": "0\n",
+            "rtl_property": "0\n",
+            "system_locales": "null\n",
+            "locale_command": "en-US\n",
+            "dynamic_color_overlay_packages": "null\n",
+            "dynamic_color_source": "0\n",
+            "dynamic_color_previous": "0\n",
+            "dynamic_color_preview": "0\n",
+        }
+        baseline = {
+            key: {"returncode": 0, "stdout": value, "stderr": ""}
+            for key, value in baseline_stdout.items()
+        }
+        adb = FakeADB()
+        with mock.patch.object(module.time, "sleep", return_value=None):
+            result = module.restore_state(adb, baseline)
+
+        locale_delete = ("settings", "delete", "system", "system_locales")
+        home_start = ("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+        self.assertLess(adb.calls.index(home_start), adb.calls.index(locale_delete))
+        self.assertEqual(result["status"], "pass")
+        self.assertTrue(result["font_scale_restore"]["effective_match"])
+        self.assertFalse(result["font_scale_restore"]["raw_exact_match"])
+        self.assertEqual(result["font_scale_restore"]["captured_raw"], "1.00")
+        self.assertEqual(result["font_scale_restore"]["observed_raw"], "1.0")
+        self.assertEqual(result["system_locales_restore"]["backing_command"], list(locale_delete))
+        self.assertEqual(result["state_stable"]["system_locales"]["stdout"].strip(), "null")
+
+    def test_restore_rejects_nonfinite_font_scale(self) -> None:
+        module = self.module
+        baseline = {
+            key: {"returncode": 0, "stdout": "", "stderr": ""}
+            for key, _ in module.STATE_COMMANDS
+        }
+        baseline["wm_size"]["stdout"] = "Physical size: 1600x900\n"
+        baseline["wm_density"]["stdout"] = "Physical density: 240\n"
+        baseline["font_scale"]["stdout"] = "NaN\n"
+        baseline["ui_night_mode_command"]["stdout"] = "Night mode: no\n"
+        with self.assertRaises(module.AuditError):
+            module.restore_state(mock.Mock(), baseline)
 
     def test_home_state_assertion_rejects_drawer_and_requires_search_pill(self) -> None:
         home = b"""<hierarchy>

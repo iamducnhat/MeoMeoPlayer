@@ -66,6 +66,13 @@ Once a case starts changing settings, its cleanup restores the captured state.
 The runner records restoration failures. Do not treat a partial report as a
 successful restore or a completed visual review.
 
+Restore treats a finite positive `font_scale` as a numeric setting: Android may
+canonicalize captured text such as `1.00` to `1.0`, so the report keeps both the
+raw-text comparison and the effective numeric comparison. The captured
+`system_locales` backing value is reapplied after Home has settled; a captured
+`null` deletes the setting rather than writing a guessed locale. A failed or
+non-finite value remains a restore failure.
+
 ## Review the result
 
 Inspect the captured images and hierarchies for clipping, overlap, readable
@@ -119,9 +126,13 @@ reachability evidence when content actually overflows.
 
 Before a drawer capture, the runner parses the guest input-method visibility
 fields, using AOSP's perceptible `IME_VISIBLE` bit rather than treating the
-connected `IME_ACTIVE` bit as visible. It sends Back only when the IME is
-confirmed visible, polls for a confirmed hidden state, and fails closed on
-missing or contradictory fields;
+connected `IME_ACTIVE` bit as visible. The server window bit and the selected
+IME service's `mIsInputViewShown` flag describe different layers, while
+`mInputShown` records the server's last show request. The runner sends Back
+only when the window bit and client view agree that the input view is visible;
+on disagreement it records the bounded field values and skips navigation.
+Missing, contradictory, or unsupported fields fail closed. After an actual
+Back, the runner polls the diagnostic fields to verify the hidden state, and
 the final drawer query is then reacquired and checked again. This prevents an
-already-hidden IME from turning Back into drawer navigation, but it does not
-make the XML and screenshot channels atomic.
+already-hidden or unconfirmed IME from turning Back into drawer navigation,
+but it does not make the XML and screenshot channels atomic.

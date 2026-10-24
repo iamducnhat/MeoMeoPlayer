@@ -345,9 +345,11 @@ def parse_ime_visibility(dumpsys: str) -> dict[str, Any]:
     """Parse only the bounded IME visibility fields needed by drawer setup.
 
     Android's input-method dump is diagnostic text rather than a stable API.
-    Missing fields, contradictory repeated fields, and contradictory visibility
-    indicators are therefore rejected instead of being interpreted as hidden.
-    The raw dump is deliberately not returned or persisted.
+    Missing fields and contradictory repeated fields are rejected instead of
+    being interpreted as hidden.  The server window bit and the client input
+    view flag are separate layers; when they disagree, the observation is
+    retained as unconfirmed and no navigation key is sent.  The raw dump is
+    deliberately not returned or persisted.
     """
 
     def values_for(pattern: str, *, integer: bool = False) -> list[Any]:
@@ -370,11 +372,17 @@ def parse_ime_visibility(dumpsys: str) -> dict[str, Any]:
         "input_shown": values_for(r"\bmInputShown\s*=\s*(true|false)"),
         "input_view_shown": values_for(r"\bmIsInputViewShown\s*=\s*(true|false)"),
     }
+    parsed_fields = {
+        "ime_window_vis": field_values["ime_window_vis"],
+        "input_shown": field_values["input_shown"],
+        "input_view_shown": field_values["input_view_shown"],
+    }
     missing = [name for name, values in field_values.items() if not values]
     if missing:
         return {
             "status": "unknown",
             "reason": "input_method dump is missing: " + ", ".join(missing),
+            "parsed_fields": parsed_fields,
         }
     conflicting_fields = [
         name
@@ -386,31 +394,49 @@ def parse_ime_visibility(dumpsys: str) -> dict[str, Any]:
             "status": "conflict",
             "reason": "input_method dump has conflicting values: "
             + ", ".join(conflicting_fields),
+            "parsed_fields": parsed_fields,
         }
 
     ime_window_vis = field_values["ime_window_vis"][0]
     input_shown = field_values["input_shown"][0]
     input_view_shown = field_values["input_view_shown"][0]
-    # AOSP's IME_ACTIVE bit means only that the service is connected; it may
-    # still be invisible.  IME_VISIBLE (0x2) is the perceptible visibility
-    # bit.  IME_VISIBLE and IME_INVISIBLE (0x4) are mutually exclusive.
-    if (ime_window_vis & 0x2) and (ime_window_vis & 0x4):
+    # Pinned Android 16 r4 defines IME_ACTIVE (0x1) and IME_VISIBLE (0x2).
+    # IME_ACTIVE means only that the service is connected; it may still be
+    # invisible.  Treat any other bit as unsupported rather than assigning a
+    # meaning from a newer platform dump.
+    unsupported_bits = ime_window_vis & ~0x3
+    if unsupported_bits:
         return {
             "status": "conflict",
-            "reason": "input_method dump combines IME_VISIBLE and IME_INVISIBLE",
+            "reason": (
+                "input_method dump contains unsupported visibility bits: "
+                f"0x{unsupported_bits:x}"
+            ),
+            "parsed_fields": parsed_fields,
         }
-    indicators = (bool(ime_window_vis & 0x2), input_shown, input_view_shown)
-    if len(set(indicators)) != 1:
-        return {
-            "status": "conflict",
-            "reason": "input_method visibility indicators disagree",
-        }
-    visible = indicators[0]
+
+    server_window_visible = bool(ime_window_vis & 0x2)
+    # mInputShown is the server's last show request, not a pixel-visibility
+    # flag.  mIsInputViewShown is the selected IME service's client-side view
+    # state.  Only their agreement with the server window bit is actionable;
+    # disagreement is retained as a safe no-action observation.
+    if server_window_visible == input_view_shown:
+        status = "visible" if server_window_visible else "hidden"
+        visibility_consensus = "agree"
+    else:
+        status = "visibility_unconfirmed"
+        visibility_consensus = (
+            "server_visible_client_view_hidden"
+            if server_window_visible
+            else "server_hidden_client_view_visible"
+        )
     return {
-        "status": "visible" if visible else "hidden",
+        "status": status,
         "ime_window_vis": ime_window_vis,
         "input_shown": input_shown,
         "input_view_shown": input_view_shown,
+        "server_window_visible": server_window_visible,
+        "visibility_consensus": visibility_consensus,
     }
 
 
@@ -455,7 +481,7 @@ def wait_for_ime_visibility(
         if observation["status"] in {"unknown", "conflict"}:
             raise AuditError(
                 "IME visibility cannot be trusted: "
-                + str(observation.get("reason", observation["status"]))
+                + json.dumps(observation, sort_keys=True)
             )
         if observation["status"] == desired:
             observation["poll_count"] = attempt
@@ -480,12 +506,24 @@ def dismiss_ime_for_drawer(adb: ADB) -> dict[str, Any]:
     if before["status"] in {"unknown", "conflict"}:
         raise AuditError(
             "IME visibility cannot be trusted before drawer capture: "
-            + str(before.get("reason", before["status"]))
+            + json.dumps(before, sort_keys=True)
         )
     if before["status"] == "hidden":
         after = wait_for_ime_visibility(adb, "hidden")
         return {
             "action": "already_hidden",
+            "ime_before": before,
+            "ime_after": after,
+        }
+    if before["status"] == "visibility_unconfirmed":
+        # The server may still report a visible window while the selected IME
+        # says its input view is hidden.  Back is unsafe in this state because
+        # it can navigate the drawer; preserve the disagreement for review and
+        # perform no navigation.
+        after = read_ime_visibility(adb)
+        return {
+            "action": "skipped_visibility_unconfirmed",
+            "reason": "IME layers disagree; no Back sent",
             "ime_before": before,
             "ime_after": after,
         }
@@ -545,8 +583,35 @@ def night_mode_backing_command(raw: str) -> tuple[str, ...]:
     return ("settings", "put", "secure", "ui_night_mode", raw)
 
 
+def system_locales_backing_command(raw: str) -> tuple[str, ...]:
+    """Restore the captured system locale backing value exactly or delete it."""
+    if raw in {"", "null"}:
+        return ("settings", "delete", "system", "system_locales")
+    if "\n" in raw or "\r" in raw:
+        raise AuditError("captured system_locales setting contains unexpected newlines")
+    return ("settings", "put", "system", "system_locales", raw)
+
+
+def parse_font_scale_value(raw: str) -> float | None:
+    """Parse a captured font scale while rejecting non-finite values."""
+    if raw in {"", "null"}:
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise AuditError(f"captured font_scale is not numeric: {raw!r}") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise AuditError(f"captured font_scale is not finite and positive: {raw!r}")
+    return value
+
+
 def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
     actions: list[dict[str, Any]] = []
+
+    font_scale = state_stdout(baseline, "font_scale")
+    parse_font_scale_value(font_scale)
+    baseline_system_locales = state_stdout(baseline, "system_locales")
+    locale_backing_command = system_locales_backing_command(baseline_system_locales)
 
     size_override = parse_override(state_stdout(baseline, "wm_size"), "size")
     command = ("wm", "size", size_override) if size_override else ("wm", "size", "reset")
@@ -556,7 +621,6 @@ def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
     command = ("wm", "density", density_override) if density_override else ("wm", "density", "reset")
     actions.append(result_record(adb.shell(command, check=False)))
 
-    font_scale = state_stdout(baseline, "font_scale")
     command = (
         ("settings", "delete", "system", "font_scale")
         if font_scale in {"", "null"}
@@ -597,16 +661,43 @@ def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
     actions.append(result_record(adb.shell(("cmd", "statusbar", "collapse"), check=False)))
     actions.append(result_record(adb.shell(("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"), check=False)))
     time.sleep(0.35)
+    locale_backing_restore = adb.shell(locale_backing_command, check=False)
+    actions.append(
+        {
+            "step": "restore_system_locales_backing",
+            "captured_value": baseline_system_locales,
+            "command": list(locale_backing_command),
+            **result_record(locale_backing_restore),
+        }
+    )
+    time.sleep(0.35)
     after = capture_state(adb)
     # A second read catches the delayed secure-setting write observed on the
     # high-density matrix.  Restore is accepted only after this state is stable.
     time.sleep(0.35)
     stable = capture_state(adb)
     immutable_keys = tuple(key for key, _ in STATE_COMMANDS if key not in {"wm_size", "wm_density", "font_scale", "ui_night_mode_setting", "ui_night_mode_command"})
+    baseline_font_scale = state_stdout(baseline, "font_scale")
+    stable_font_scale = state_stdout(stable, "font_scale")
+    baseline_font_scale_value = parse_font_scale_value(baseline_font_scale)
+    stable_font_scale_value = parse_font_scale_value(stable_font_scale)
+    font_scale_effective_match = (
+        baseline_font_scale_value is None and stable_font_scale_value is None
+    ) or (
+        baseline_font_scale_value is not None
+        and stable_font_scale_value is not None
+        and math.isclose(
+            baseline_font_scale_value,
+            stable_font_scale_value,
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        )
+    )
+    font_scale_raw_match = baseline_font_scale == stable_font_scale
     restore_ok = state_equal(baseline, stable, immutable_keys)
     restore_ok = restore_ok and state_stdout(baseline, "wm_size") == state_stdout(stable, "wm_size")
     restore_ok = restore_ok and state_stdout(baseline, "wm_density") == state_stdout(stable, "wm_density")
-    restore_ok = restore_ok and state_stdout(baseline, "font_scale") == state_stdout(stable, "font_scale")
+    restore_ok = restore_ok and font_scale_effective_match
     restore_ok = restore_ok and state_stdout(baseline, "ui_night_mode_setting") == state_stdout(stable, "ui_night_mode_setting")
     restore_ok = restore_ok and parse_night_mode(baseline_night_command) == parse_night_mode(state_stdout(stable, "ui_night_mode_command"))
     restore_ok = restore_ok and after == stable
@@ -620,6 +711,19 @@ def restore_state(adb: ADB, baseline: Mapping[str, Any]) -> dict[str, Any]:
             "captured_backing_value": baseline_night_setting,
             "backing_command": list(backing_command),
             "settled_between_reads": after == stable,
+        },
+        "font_scale_restore": {
+            "captured_raw": baseline_font_scale,
+            "observed_raw": stable_font_scale,
+            "raw_exact_match": font_scale_raw_match,
+            "captured_effective": baseline_font_scale_value,
+            "observed_effective": stable_font_scale_value,
+            "effective_match": font_scale_effective_match,
+        },
+        "system_locales_restore": {
+            "captured_backing_value": baseline_system_locales,
+            "backing_command": list(locale_backing_command),
+            "backing_restore": result_record(locale_backing_restore),
         },
         "exact_match": restore_ok,
     }
