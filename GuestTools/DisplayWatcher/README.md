@@ -26,6 +26,13 @@ The output is a raw JAR containing `classes.dex`, suitable for `app_process`.
 The script refuses to write inside the checkout and never installs or starts
 anything.
 
+`Scripts/build-app.sh` invokes this build on every app build with a fresh
+temporary output outside the checkout. It packages the JAR and its generated
+`MeoMeoDisplayWatcherBuild.json` receipt together under the app's
+`Contents/Resources/OrbitAppResources/` directory. A missing local Android
+SDK, build-tools installation, or JDK causes the app build to fail before an
+unverified or stale helper can be packaged.
+
 ## Bounded runtime QA
 
 The opt-in acceptance harness for a disposable fixture is kept outside this

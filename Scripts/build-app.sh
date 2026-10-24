@@ -125,10 +125,16 @@ APP_RESOURCE_ROOT_MANIFEST="$ROOT/GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/
 APP_RESOURCE_VALIDATION_STATUS="not_run"
 APP_RESOURCE_VALIDATION_RECEIPT=""
 APP_RESOURCE_PREFLIGHT_TMP=""
+DISPLAY_WATCHER_BUILD_TMP=""
+DISPLAY_WATCHER_JAR_BUILD=""
+DISPLAY_WATCHER_RECEIPT_BUILD=""
 
 cleanup_app_resource_preflight() {
     if [[ -n "$APP_RESOURCE_PREFLIGHT_TMP" ]]; then
         /bin/rm -f "$APP_RESOURCE_PREFLIGHT_TMP"
+    fi
+    if [[ -n "$DISPLAY_WATCHER_BUILD_TMP" ]]; then
+        /bin/rm -rf "$DISPLAY_WATCHER_BUILD_TMP"
     fi
 }
 trap cleanup_app_resource_preflight EXIT
@@ -234,6 +240,43 @@ else
     exit 1
 fi
 
+# Build the guest display watcher from the current Java sources on every app
+# build.  The temporary output is outside the checkout so an ignored/stale
+# JAR can never silently become an app resource.  The helper is a required
+# input to the normal app package; a missing SDK or JDK is a hard failure.
+DISPLAY_WATCHER_BUILD_SCRIPT="$ROOT/GuestTools/DisplayWatcher/build.sh"
+DISPLAY_WATCHER_SOURCE_DIR="$ROOT/GuestTools/DisplayWatcher/src"
+if [[ ! -x "$DISPLAY_WATCHER_BUILD_SCRIPT" || ! -d "$DISPLAY_WATCHER_SOURCE_DIR" ]]; then
+    echo "build-app.sh: DisplayWatcher source/build script is missing" >&2
+    exit 1
+fi
+if [[ ! -d "$ANDROID_SDK_DIR" ]]; then
+    echo "build-app.sh: DisplayWatcher requires a local Android SDK 36 at $ANDROID_SDK_DIR" >&2
+    exit 1
+fi
+DISPLAY_WATCHER_JAVAC="$(command -v javac || true)"
+if [[ ! -x "$DISPLAY_WATCHER_JAVAC" ]]; then
+    echo "build-app.sh: DisplayWatcher requires a JDK with executable javac on PATH" >&2
+    exit 1
+fi
+DISPLAY_WATCHER_BUILD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meomeo-display-watcher-app-build.XXXXXX")"
+DISPLAY_WATCHER_JAR_BUILD="$DISPLAY_WATCHER_BUILD_TMP/MeoMeoDisplayWatcher.jar"
+DISPLAY_WATCHER_RECEIPT_BUILD="$DISPLAY_WATCHER_BUILD_TMP/MeoMeoDisplayWatcherBuild.json"
+if ! "$DISPLAY_WATCHER_BUILD_SCRIPT" \
+    --sdk "$ANDROID_SDK_DIR" \
+    --output "$DISPLAY_WATCHER_JAR_BUILD" \
+    --receipt "$DISPLAY_WATCHER_RECEIPT_BUILD" \
+    >/dev/null; then
+    echo "build-app.sh: DisplayWatcher helper build failed; refusing an app without a fresh helper" >&2
+    exit 1
+fi
+for display_watcher_artifact in "$DISPLAY_WATCHER_JAR_BUILD" "$DISPLAY_WATCHER_RECEIPT_BUILD"; do
+    if [[ ! -f "$display_watcher_artifact" || -L "$display_watcher_artifact" ]]; then
+        echo "build-app.sh: DisplayWatcher build did not produce a regular artifact: $display_watcher_artifact" >&2
+        exit 1
+    fi
+done
+
 if (( CLEAN )); then
     echo "[MeoMeoPlayer] cleaning SwiftPM package"
     "$SWIFT_BIN" package clean
@@ -283,6 +326,47 @@ if has_files "$ROOT/Sources/OrbitApp/Resources"; then
     "$DITTO" "$ROOT/Sources/OrbitApp/Resources" "$APP/Contents/Resources/OrbitAppResources"
 fi
 
+# Keep the watcher beside the other shared OrbitApp resources so both the
+# manager and generated instance apps use the same signed resource lookup.
+# Always install the freshly built pair after copying source resources.
+DISPLAY_WATCHER_RESOURCE_DIR="$APP/Contents/Resources/OrbitAppResources"
+mkdir -p "$DISPLAY_WATCHER_RESOURCE_DIR"
+DISPLAY_WATCHER_RESOURCE_JAR="$DISPLAY_WATCHER_RESOURCE_DIR/MeoMeoDisplayWatcher.jar"
+DISPLAY_WATCHER_RESOURCE_RECEIPT="$DISPLAY_WATCHER_RESOURCE_DIR/MeoMeoDisplayWatcherBuild.json"
+"$INSTALL" -m 0644 "$DISPLAY_WATCHER_JAR_BUILD" "$DISPLAY_WATCHER_RESOURCE_JAR"
+"$INSTALL" -m 0644 "$DISPLAY_WATCHER_RECEIPT_BUILD" "$DISPLAY_WATCHER_RESOURCE_RECEIPT"
+DISPLAY_WATCHER_JAR_SHA256="$(python3 - "$DISPLAY_WATCHER_RESOURCE_JAR" "$DISPLAY_WATCHER_RESOURCE_RECEIPT" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+jar = Path(sys.argv[1])
+receipt = Path(sys.argv[2])
+if jar.is_symlink() or not jar.is_file() or receipt.is_symlink() or not receipt.is_file():
+    raise SystemExit("DisplayWatcher app resources must be regular files")
+hasher = hashlib.sha256()
+with jar.open("rb") as stream:
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        hasher.update(chunk)
+actual = hasher.hexdigest()
+metadata = json.loads(receipt.read_text(encoding="utf-8"))
+if metadata.get("schema") != "meomeoplayer.display-watcher-build.v1":
+    raise SystemExit("DisplayWatcher build receipt schema is invalid")
+if metadata.get("jar_sha256") != actual:
+    raise SystemExit("DisplayWatcher build receipt does not match the packaged JAR")
+if metadata.get("jar_bytes") != jar.stat().st_size:
+    raise SystemExit("DisplayWatcher build receipt size does not match the packaged JAR")
+inventory = metadata.get("source_file_inventory_sha256")
+if not isinstance(inventory, str) or len(inventory) != 64:
+    raise SystemExit("DisplayWatcher build receipt has no source inventory digest")
+print(actual)
+PY
+)"
+DISPLAY_WATCHER_BUNDLED=true
+DISPLAY_WATCHER_RESOURCE_PATH="Contents/Resources/OrbitAppResources/MeoMeoDisplayWatcher.jar"
+DISPLAY_WATCHER_BUILD_RECEIPT_PATH="Contents/Resources/OrbitAppResources/MeoMeoDisplayWatcherBuild.json"
+
 APP_RESOURCE_VALIDATION_RECEIPT="Contents/Resources/MeoMeoAppResourceValidation.json"
 "$INSTALL" -m 0644 "$APP_RESOURCE_PREFLIGHT_TMP" \
     "$APP/$APP_RESOURCE_VALIDATION_RECEIPT"
@@ -298,6 +382,10 @@ RUNTIME_PYTHON_MODE="unavailable"
 RUNTIME_PYTHON_HOST_EXECUTABLE=""
 RUNTIME_PYTHON_FRAMEWORK_HOST_PATH=""
 RUNTIME_BRIDGE_LAUNCHER=""
+DISPLAY_WATCHER_BUNDLED="${DISPLAY_WATCHER_BUNDLED:-false}"
+DISPLAY_WATCHER_RESOURCE_PATH="${DISPLAY_WATCHER_RESOURCE_PATH:-}"
+DISPLAY_WATCHER_BUILD_RECEIPT_PATH="${DISPLAY_WATCHER_BUILD_RECEIPT_PATH:-}"
+DISPLAY_WATCHER_JAR_SHA256="${DISPLAY_WATCHER_JAR_SHA256:-}"
 
 # The bridge source, its bootstrap venv, and the standalone runtime have
 # different lifecycle and portability properties. Keep the source small and
@@ -511,6 +599,10 @@ cat > "$APP/Contents/Resources/MeoMeoPlayerBuildInfo.json" <<EOF
   "runtime_bridge_launcher": "$RUNTIME_BRIDGE_LAUNCHER",
   "android_app_resource_validation_status": "$APP_RESOURCE_VALIDATION_STATUS",
   "android_app_resource_validation_receipt": "$APP_RESOURCE_VALIDATION_RECEIPT",
+  "display_watcher_bundled": $DISPLAY_WATCHER_BUNDLED,
+  "display_watcher_resource_path": "$DISPLAY_WATCHER_RESOURCE_PATH",
+  "display_watcher_build_receipt": "$DISPLAY_WATCHER_BUILD_RECEIPT_PATH",
+  "display_watcher_jar_sha256": "$DISPLAY_WATCHER_JAR_SHA256",
   "runtime_python_bundled": $RUNTIME_PYTHON_BUNDLED,
   "runtime_python_bundle_path": "Contents/Resources/RuntimeBridge/python",
   "runtime_python_executable": "Contents/Resources/RuntimeBridge/python/bin/python3.13",
@@ -569,6 +661,9 @@ echo "[MeoMeoPlayer] runtime_python_executable=Contents/Resources/RuntimeBridge/
 echo "[MeoMeoPlayer] runtime_python_mode=$RUNTIME_PYTHON_MODE"
 echo "[MeoMeoPlayer] runtime_python_self_contained=$RUNTIME_PYTHON_SELF_CONTAINED"
 echo "[MeoMeoPlayer] runtime_python_framework_bundled=$RUNTIME_PYTHON_FRAMEWORK_BUNDLED"
+echo "[MeoMeoPlayer] display_watcher_bundled=$DISPLAY_WATCHER_BUNDLED"
+echo "[MeoMeoPlayer] display_watcher_resource=$DISPLAY_WATCHER_RESOURCE_PATH"
+echo "[MeoMeoPlayer] display_watcher_jar_sha256=$DISPLAY_WATCHER_JAR_SHA256"
 echo "[MeoMeoPlayer] android_images_included=false"
 echo "[MeoMeoPlayer] proprietary_mumu_assets_included=false"
 echo "[MeoMeoPlayer] notarization=not claimed"
