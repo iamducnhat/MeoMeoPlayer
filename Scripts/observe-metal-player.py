@@ -567,21 +567,76 @@ def inspect_process(pid: int, expected_path: Path, *, include_hash: bool) -> Pro
     )
 
 
-def canonical_player_paths(session: SessionIdentity) -> tuple[Path, Path]:
-    root = Path.home() / "Library/Application Support/MeoMeoPlayer/Instances" / session.device_id.lower()
+def canonical_player_paths(
+    session: SessionIdentity, player_bundle: Path | None = None,
+) -> tuple[Path, Path]:
+    """Return the selected bundle and its exact player executable.
+
+    The default lookup remains tied to the selected session UUID. An explicit
+    bundle is only an alternate root for a caller-owned fixture; it must still
+    be an absolute ``.app`` directory containing the exact
+    ``Contents/MacOS/MeoMeoPlayer`` role. The executable must resolve inside
+    the selected bundle so the process path, PID, start time, and hash fences
+    remain unchanged.
+    """
+    if player_bundle is None:
+        root = Path.home() / "Library/Application Support/MeoMeoPlayer/Instances" / session.device_id.lower()
+        try:
+            root = root.resolve(strict=True)
+            bundle = (root / PLAYER_BUNDLE_NAME).resolve(strict=True)
+        except OSError as error:
+            raise ObserverError("selected instance display bundle is unavailable") from error
+    else:
+        if not isinstance(player_bundle, Path):
+            raise ObserverError("--player-bundle is not a filesystem path")
+        if not player_bundle.is_absolute():
+            raise ObserverError("--player-bundle must be an absolute path")
+        if player_bundle.suffix != ".app":
+            raise ObserverError("--player-bundle must point to a .app bundle")
+        try:
+            bundle = player_bundle.resolve(strict=True)
+        except OSError as error:
+            raise ObserverError("--player-bundle does not exist") from error
+        if not bundle.is_dir():
+            raise ObserverError("--player-bundle is not a directory bundle")
+        if bundle.suffix != ".app":
+            raise ObserverError("--player-bundle resolves outside a .app bundle")
+
+    executable_candidate = bundle / "Contents" / "MacOS" / PLAYER_EXECUTABLE_NAME
     try:
-        root = root.resolve(strict=True)
-        bundle = (root / PLAYER_BUNDLE_NAME).resolve(strict=True)
-        executable = (bundle / "Contents/MacOS" / PLAYER_EXECUTABLE_NAME).resolve(strict=True)
+        executable = executable_candidate.resolve(strict=True)
     except OSError as error:
-        raise ObserverError("selected instance display bundle is unavailable") from error
+        if player_bundle is None:
+            raise ObserverError("selected instance display executable is unavailable") from error
+        raise ObserverError(
+            "--player-bundle path mismatch: expected "
+            f"Contents/MacOS/{PLAYER_EXECUTABLE_NAME}"
+        ) from error
+    if player_bundle is not None:
+        try:
+            executable.relative_to(bundle)
+        except ValueError as error:
+            raise ObserverError(
+                "--player-bundle path mismatch: executable resolves outside the bundle"
+            ) from error
     if not bundle.is_dir() or not executable.is_file() or not os.access(executable, os.X_OK):
-        raise ObserverError("selected instance display executable is unavailable")
+        if player_bundle is None:
+            raise ObserverError("selected instance display executable is unavailable")
+        raise ObserverError(
+            "--player-bundle path mismatch: expected an executable "
+            f"at Contents/MacOS/{PLAYER_EXECUTABLE_NAME}"
+        )
     return bundle, executable
 
 
-def inspect_player(session: SessionIdentity, pid: int, *, include_hash: bool) -> ProcessIdentity:
-    _bundle, executable = canonical_player_paths(session)
+def inspect_player(
+    session: SessionIdentity,
+    pid: int,
+    *,
+    include_hash: bool,
+    player_bundle: Path | None = None,
+) -> ProcessIdentity:
+    _bundle, executable = canonical_player_paths(session, player_bundle)
     return inspect_process(pid, executable, include_hash=include_hash)
 
 
@@ -1064,6 +1119,13 @@ def parse_interval(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player-pid", type=int, help="exact per-instance player PID")
+    parser.add_argument(
+        "--player-bundle", type=Path, default=None,
+        help=(
+            "explicit absolute .app bundle for a caller-owned disposable "
+            "fixture; it must contain Contents/MacOS/MeoMeoPlayer"
+        ),
+    )
     parser.add_argument("--metrics-path", type=Path, help="player Metal metrics JSON path")
     parser.add_argument("--session", type=Path, default=DEFAULT_SESSION)
     parser.add_argument(
@@ -1083,6 +1145,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.player_bundle is not None:
+        if not args.player_bundle.is_absolute():
+            parser.error("--player-bundle must be an absolute path")
+        if args.player_bundle.suffix != ".app":
+            parser.error("--player-bundle must point to a .app bundle")
     if args.self_test:
         return
     if args.player_pid is None or args.player_pid <= 0:
@@ -1117,6 +1184,7 @@ class MetalPlayerObserver:
         self.args = args
         self.output = args.output.expanduser().resolve()
         self.metrics_path = args.metrics_path.expanduser().resolve()
+        self.player_bundle = args.player_bundle.expanduser() if args.player_bundle else None
         self.activity_report = (
             args.activity_report.expanduser().resolve(strict=False)
             if args.activity_report is not None
@@ -1129,6 +1197,7 @@ class MetalPlayerObserver:
             "finished_at_utc": None,
             "requested": {
                 "player_pid": args.player_pid,
+                "player_bundle": str(args.player_bundle) if args.player_bundle else None,
                 "metrics_path": str(self.metrics_path),
                 "session": str(args.session.expanduser().resolve()),
                 "activity_report": str(self.activity_report) if self.activity_report else None,
@@ -1211,7 +1280,12 @@ class MetalPlayerObserver:
     def setup(self) -> None:
         self.session = load_session(self.args.session)
         self.report["session"] = self.session.public_dict()
-        player = inspect_player(self.session, self.args.player_pid, include_hash=True)
+        player = inspect_player(
+            self.session,
+            self.args.player_pid,
+            include_hash=True,
+            player_bundle=self.player_bundle,
+        )
         qemu = inspect_qemu(self.session, include_hash=True)
         self.expected_player = player
         self.expected_qemu = qemu
@@ -1230,7 +1304,12 @@ class MetalPlayerObserver:
     def check_processes(self, session: SessionIdentity) -> tuple[ProcessIdentity, ProcessIdentity]:
         if self.expected_player is None or self.expected_qemu is None:
             raise ObserverError("observer process fences were not initialized")
-        player = inspect_player(session, self.args.player_pid, include_hash=False)
+        player = inspect_player(
+            session,
+            self.args.player_pid,
+            include_hash=False,
+            player_bundle=self.player_bundle,
+        )
         if not self.expected_player.matches(player):
             raise ObserverError("selected player process was replaced or its start identity changed")
         qemu = inspect_qemu(session, include_hash=False)
@@ -1298,7 +1377,12 @@ class MetalPlayerObserver:
         session = self.check_session()
         if self.expected_player is None or self.expected_qemu is None:
             raise ObserverError("observer process fences were not initialized")
-        player = inspect_player(session, self.args.player_pid, include_hash=True)
+        player = inspect_player(
+            session,
+            self.args.player_pid,
+            include_hash=True,
+            player_bundle=self.player_bundle,
+        )
         qemu = inspect_qemu(session, include_hash=True)
         if not self.expected_player.matches(player):
             raise ObserverError("selected player executable or identity changed at final gate")
