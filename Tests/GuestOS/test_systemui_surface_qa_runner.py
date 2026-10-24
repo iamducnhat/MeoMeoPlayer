@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""Offline contract tests for the native SystemUI surface QA harness."""
+
+from __future__ import annotations
+
+import importlib.util
+import contextlib
+import io
+import pathlib
+import sys
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "Scripts/run-guest-systemui-surface-qa.py"
+SPEC = importlib.util.spec_from_file_location("systemui_surface_qa", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+def xml(*nodes: str) -> bytes:
+    return (
+        '<hierarchy rotation="0">'
+        + "".join(nodes)
+        + "</hierarchy>"
+    ).encode()
+
+
+def node(package: str, *, text: str = "", content_desc: str = "",
+         bounds: str = "[10,10][110,80]", visible: str = "true",
+         enabled: str = "true", clickable: str = "false",
+         include_visibility: bool = True) -> str:
+    visibility = f' visible-to-user="{visible}"' if include_visibility else ""
+    return (
+        f'<node package="{package}" text="{text}" content-desc="{content_desc}" '
+        f'bounds="{bounds}"{visibility} enabled="{enabled}" '
+        f'clickable="{clickable}" />'
+    )
+
+
+class SystemUISurfaceQARunnerTests(unittest.TestCase):
+    def test_density_parser_distinguishes_override_and_physical_values(self) -> None:
+        self.assertEqual(
+            MODULE.parse_density("Physical density: 420\nOverride density: 640\n"),
+            (640, 420),
+        )
+        self.assertEqual(MODULE.parse_density("Physical density: 420\n"), (None, 420))
+
+    def test_density_parser_refuses_incomplete_physical_value(self) -> None:
+        override, physical = MODULE.parse_density("Override density: 640\n")
+        self.assertEqual(override, 640)
+        self.assertIsNone(physical)
+
+    def test_power_state_parser_is_fail_closed(self) -> None:
+        self.assertTrue(MODULE.parse_interactive("mInteractive=true"))
+        self.assertFalse(MODULE.parse_interactive("mInteractive=false"))
+        self.assertIsNone(MODULE.parse_interactive("PowerManager state unavailable"))
+
+    def test_bounds_parser_requires_positive_rectangular_bounds(self) -> None:
+        self.assertEqual(MODULE.parse_bounds("[10,20][110,80]"), (10, 20, 110, 80))
+        self.assertIsNone(MODULE.parse_bounds("[10,20][10,80]"))
+        self.assertIsNone(MODULE.parse_bounds("not-bounds"))
+
+    def test_background_probe_text_does_not_pass_systemui_acceptance(self) -> None:
+        window = "mCurrentFocus=Window{aa u0 com.android.systemui/.SystemUI}"
+        hierarchy = xml(node(
+            MODULE.PACKAGE, text="MeoMeo SystemUI Probe",
+            bounds="[0,0][500,200]",
+        ))
+        spec = MODULE.SurfaceSpec(
+            frozenset(MODULE.SYSTEM_UI_PACKAGES),
+            frozenset(MODULE.SYSTEM_UI_PACKAGES),
+            ("MeoMeo SystemUI Probe",),
+        )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, hierarchy, spec)
+
+    def test_stale_permission_node_is_rejected_when_focus_is_probe(self) -> None:
+        window = f"mCurrentFocus=Window{{aa u0 {MODULE.PACKAGE}/.MainActivity}}"
+        hierarchy = xml(node(
+            "com.android.permissioncontroller", text="Allow", clickable="true",
+        ))
+        spec = MODULE.SurfaceSpec(
+            frozenset(MODULE.PERMISSION_PACKAGES),
+            frozenset(MODULE.PERMISSION_PACKAGES),
+            ("Allow",),
+            clickable=True,
+        )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, hierarchy, spec)
+
+    def test_permission_acceptance_requires_visible_enabled_clickable_node(self) -> None:
+        window = "mCurrentFocus=Window{aa u0 com.android.permissioncontroller/.PermissionActivity}"
+        hidden = xml(node(
+            "com.android.permissioncontroller", text="Allow",
+            visible="false", clickable="true",
+        ))
+        spec = MODULE.SurfaceSpec(
+            frozenset(MODULE.PERMISSION_PACKAGES),
+            frozenset(MODULE.PERMISSION_PACKAGES),
+            ("Allow",),
+            clickable=True,
+        )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, hidden, spec)
+
+        valid = xml(node(
+            "com.android.permissioncontroller", text="Allow", clickable="true",
+        ))
+        match = MODULE.semantic_acceptance(window, valid, spec)
+        self.assertEqual(match.label, "Allow")
+        self.assertTrue(match.clickable)
+        self.assertTrue(match.enabled)
+
+    def test_real_uiautomator_fixture_accepts_absent_visible_to_user(self) -> None:
+        fixture = ROOT / "Tests/GuestOS/fixtures/systemui-home-640-font2.xml"
+        hierarchy = fixture.read_bytes()
+        self.assertNotIn(b"visible-to-user", hierarchy)
+        window = "mCurrentFocus=Window{aa u0 dev.meomeoplayer.home/.MainActivity}"
+        match = MODULE.semantic_acceptance(window, hierarchy, MODULE.HOME_SURFACE_SPEC)
+        self.assertEqual(match.package, "dev.meomeoplayer.home")
+        self.assertIn("Files", match.label)
+
+    def test_absent_visibility_uses_bounds_and_explicit_false_is_rejected(self) -> None:
+        window = "mCurrentFocus=Window{aa u0 dev.meomeoplayer.home/.MainActivity}"
+        absent = xml(node(
+            "dev.meomeoplayer.home", text="Files", include_visibility=False,
+        ))
+        spec = MODULE.SurfaceSpec(
+            frozenset({"dev.meomeoplayer.home"}),
+            frozenset({"dev.meomeoplayer.home"}), ("Files",),
+        )
+        self.assertEqual(MODULE.semantic_acceptance(window, absent, spec).label, "Files")
+        explicit_false = xml(node(
+            "dev.meomeoplayer.home", text="Files", visible="false",
+        ))
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, explicit_false, spec)
+
+    def test_semantic_node_outside_producer_viewport_is_rejected(self) -> None:
+        window = "mCurrentFocus=Window{aa u0 dev.meomeoplayer.home/.MainActivity}"
+        hierarchy = xml(
+            node("dev.meomeoplayer.home", bounds="[0,0][100,100]"),
+            node("dev.meomeoplayer.home", text="Files", bounds="[200,200][300,300]",
+                 include_visibility=False),
+        )
+        spec = MODULE.SurfaceSpec(
+            frozenset({"dev.meomeoplayer.home"}),
+            frozenset({"dev.meomeoplayer.home"}), ("Files",),
+        )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, hierarchy, spec)
+
+    def test_semantic_node_must_be_fully_contained_and_match_focused_package(self) -> None:
+        spec = MODULE.SurfaceSpec(
+            frozenset({"dev.meomeoplayer.home"}),
+            frozenset({"dev.meomeoplayer.home"}), ("Files",),
+        )
+        partial = xml(
+            node("dev.meomeoplayer.home", bounds="[0,0][100,100]"),
+            node("dev.meomeoplayer.home", text="Files", bounds="[99,99][200,200]",
+                 include_visibility=False),
+        )
+        window = "mCurrentFocus=Window{aa u0 dev.meomeoplayer.home/.MainActivity}"
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, partial, spec)
+
+        wrong_focus = "mCurrentFocus=Window{aa u0 com.android.systemui/.StatusBar}"
+        valid_bounds = xml(node("dev.meomeoplayer.home", text="Files"))
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(wrong_focus, valid_bounds, spec)
+
+    def test_home_never_accepts_systemui_as_the_focused_package(self) -> None:
+        hierarchy = xml(node("dev.meomeoplayer.home", text="Files"))
+        window = "mCurrentFocus=Window{aa u0 com.android.systemui/.SystemUI}"
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.semantic_acceptance(window, hierarchy, MODULE.HOME_SURFACE_SPEC)
+
+    def test_permission_surface_requires_owned_caller_context(self) -> None:
+        valid = (
+            "mResumedActivity: ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t12}\n"
+            "  packageName=com.android.permissioncontroller\n"
+            "  launchedFromUid=10234\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+            "  intent={act=android.content.pm.action.REQUEST_PERMISSIONS "
+            "pkg=com.android.permissioncontroller}\n"
+        )
+        stale = (
+            "mResumedActivity: ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t12}\n"
+            "  launchedFromUid=10234\n"
+            "  launchedFromPackage=com.example.other\n"
+        )
+        historical_only = (
+            "mResumedActivity: ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t12}\n"
+            "  launchedFromUid=10234\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+            "Task history:\n"
+            "  ActivityRecord{bb u0 com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity}\n"
+            "    launchedFromUid=10234\n"
+            "    launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+        self.assertTrue(MODULE.permission_dialog_attributed_to_probe(valid, 10234))
+        self.assertFalse(MODULE.permission_dialog_attributed_to_probe(valid, 10235))
+        self.assertFalse(MODULE.permission_dialog_attributed_to_probe(stale, 10234))
+        self.assertFalse(MODULE.permission_dialog_attributed_to_probe(historical_only, 10235))
+
+    def test_permission_dialog_requires_native_probe_label(self) -> None:
+        absent = xml(node(
+            "com.android.permissioncontroller", text="Allow", clickable="true",
+        ))
+        present = xml(
+            node("com.android.permissioncontroller", text=MODULE.PROBE_LABEL),
+            node("com.android.permissioncontroller", text="Allow", clickable="true"),
+        )
+        self.assertFalse(MODULE.permission_dialog_has_probe_label(absent))
+        self.assertTrue(MODULE.permission_dialog_has_probe_label(present))
+
+    def test_notification_empty_evidence_requires_real_empty_stack(self) -> None:
+        hierarchy = xml(
+            node("com.android.systemui", bounds="[0,0][100,100]"),
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" '
+            'text="" content-desc="" bounds="[0,0][100,100]" enabled="true" />',
+        )
+        self.assertTrue(MODULE.notification_empty_evidence(hierarchy))
+        with_row = xml(
+            node("com.android.systemui", bounds="[0,0][100,100]"),
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" '
+            'text="" content-desc="" bounds="[0,0][100,100]" enabled="true">'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" '
+            'text="" content-desc="" bounds="[1,1][50,50]" enabled="true" />'
+            '</node>',
+        )
+        self.assertFalse(MODULE.notification_empty_evidence(with_row))
+
+    def test_notification_surface_evidence_requires_stack_row_and_probe_label(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/notification_stack_scroller" '
+            'bounds="[0,0][320,400]" enabled="true">'
+            '<node package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" '
+            'bounds="[8,40][312,180]" enabled="true">'
+            '<node package="com.android.systemui" text="MeoMeo SystemUI Probe" '
+            'bounds="[24,64][280,112]" enabled="true" />'
+            '</node>'
+            '</node>'
+        )
+        self.assertTrue(MODULE.notification_surface_evidence(
+            hierarchy, (MODULE.PROBE_LABEL,)
+        ))
+        self.assertFalse(MODULE.notification_surface_evidence(
+            hierarchy.replace(b"MeoMeo SystemUI Probe", b"Other app"),
+            (MODULE.PROBE_LABEL,),
+        ))
+        self.assertFalse(MODULE.notification_surface_evidence(
+            hierarchy.replace(b"expandableNotificationRow", b"otherRow"),
+            (MODULE.PROBE_LABEL,),
+        ))
+
+    def test_owned_notification_and_media_cleanup_are_fail_closed(self) -> None:
+        self.assertTrue(MODULE.owned_notification_state_clean("NotificationManager: no active records"))
+        self.assertFalse(MODULE.owned_notification_state_clean(
+            "pkg=dev.meomeoplayer.systemuiprobe channel=systemui_probe id=4101",
+        ))
+        self.assertTrue(MODULE.owned_notification_state_clean(
+            "pkg=dev.meomeoplayer.root channel=root_watcher id=4101",
+        ))
+        self.assertTrue(MODULE.owned_notification_state_clean(
+            "sbn=StatusBarNotification(pkg=dev.meomeoplayer.root id=4102)",
+        ))
+        self.assertTrue(MODULE.owned_media_session_clean("MediaSessionService: no sessions"))
+        self.assertFalse(MODULE.owned_media_session_clean(
+            "package=dev.meomeoplayer.systemuiprobe tag=MeoMeoSystemUIProbe",
+        ))
+
+    def test_owned_notification_surface_requires_exact_probe_identity(self) -> None:
+        active = (
+            "NotificationRecord(0x01: pkg=dev.meomeoplayer.systemuiprobe user=UserHandle{0})\n"
+            "  channelId=systemui_probe\n"
+            "  id=4101\n"
+        )
+        self.assertTrue(MODULE.owned_notification_present(active, notification_id="4101"))
+        self.assertFalse(MODULE.owned_notification_present(active, notification_id="4102"))
+        self.assertFalse(MODULE.owned_notification_present(
+            active.replace("dev.meomeoplayer.systemuiprobe", "dev.meomeoplayer.root"),
+            notification_id="4101",
+        ))
+        self.assertFalse(MODULE.owned_notification_present(
+            active.replace("channelId=systemui_probe", "channelId=other"),
+            notification_id="4101",
+        ))
+
+    def test_owned_media_session_surface_requires_probe_package_and_tag(self) -> None:
+        self.assertTrue(MODULE.owned_media_session_present(
+            "MediaSessionRecord package=dev.meomeoplayer.systemuiprobe tag=MeoMeoSystemUIProbe"
+        ))
+        self.assertFalse(MODULE.owned_media_session_present(
+            "MediaSessionRecord package=dev.meomeoplayer.systemuiprobe tag=Other"
+        ))
+
+    def test_probe_scroll_coordinates_are_derived_from_native_scrollview(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" class="android.widget.ScrollView" '
+            'scrollable="true" bounds="[0,0][320,400]">'
+            '<node package="dev.meomeoplayer.systemuiprobe" class="android.widget.Button" '
+            'text="Request camera access" clickable="true" enabled="true" '
+            'bounds="[20,320][300,392]" />'
+            '</node>'
+        )
+        self.assertEqual(MODULE.find_probe_scroll_container(hierarchy), (0, 0, 320, 400))
+        self.assertEqual(MODULE.probe_scroll_swipe(hierarchy), (160, 350, 160, 50, 250))
+        self.assertTrue(MODULE.probe_scroll_signature(hierarchy))
+        not_scrollable = hierarchy.replace(b'scrollable="true"', b'scrollable="false"')
+        self.assertIsNone(MODULE.find_probe_scroll_container(not_scrollable))
+
+    def test_probe_scroll_signature_requires_real_geometry_progress(self) -> None:
+        before = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" class="android.widget.ScrollView" '
+            'scrollable="true" bounds="[0,0][320,400]">'
+            '<node package="dev.meomeoplayer.systemuiprobe" class="android.widget.Button" '
+            'text="Post a notification" clickable="true" enabled="true" '
+            'bounds="[20,320][300,392]" />'
+            '</node>'
+        )
+        after = before.replace(b"[20,320][300,392]", b"[20,100][300,172]")
+        self.assertNotEqual(
+            MODULE.probe_scroll_signature(before), MODULE.probe_scroll_signature(after)
+        )
+
+    def test_allowlist_accepts_only_bounded_probe_scroll(self) -> None:
+        prefix = "/data/local/tmp/meomeo-systemui-surface-qa/abc"
+        self.assertTrue(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "160", "350", "160", "50", "250"],
+            "scroll-probe:Request camera access", prefix,
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "160", "350", "160", "50", "2500"],
+            "scroll-probe:Request camera access", prefix,
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "160", "350", "160", "50", "250"],
+            "arbitrary-swipe", prefix,
+        ))
+
+    def test_verified_already_granted_permission_is_recorded_as_incomplete(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.report = {"surfaces": []}
+        runner._write_report = lambda: None
+        runner.record_verified_permission_skip(
+            MODULE.Profile("baseline-320-font1", 320, "1.0"),
+            "permission-camera", "android.permission.CAMERA", "granted",
+        )
+        row = runner.report["surfaces"][0]
+        self.assertEqual(row["status"], "incomplete")
+        self.assertIn("verified_already_granted_skip", row["reason"])
+        self.assertTrue(row["verification"]["verified"])
+        self.assertEqual(row["verification"]["state"], "granted")
+
+    def test_package_certificate_parser_only_reads_signing_fields(self) -> None:
+        digest = "a" * 64
+        self.assertEqual(
+            MODULE.parse_package_certificate_digests(
+                f"versionName=1\nsigningCertificateHistory=[{digest}]\n"
+                "randomField=" + "b" * 64,
+            ),
+            frozenset({digest}),
+        )
+
+    def test_process_argument_fence_requires_exact_values(self) -> None:
+        tokens = ["/qa/emulator/qemu", "-avd", "orbit-1", "-grpc", "8554", "-grpc-use-token"]
+        MODULE.require_one_exact_option(tokens, "-avd", "orbit-1", "test")
+        MODULE.require_one_exact_option(tokens, "-grpc", "8554", "test")
+        with self.assertRaises(MODULE.FenceError):
+            MODULE.require_one_exact_option(tokens, "-avd", "orbit-2", "test")
+        with self.assertRaises(MODULE.FenceError):
+            MODULE.require_one_exact_option(tokens + ["-grpc", "9999"], "-grpc", "8554", "test")
+
+    def test_discovery_fence_reports_consistency_without_authentication_claim(self) -> None:
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            session = root / "session.json"
+            session.write_text("{}", encoding="utf-8")
+            executable = root / "emulator" / "qemu" / "darwin-aarch64" / "qemu"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("", encoding="utf-8")
+            executable = executable.resolve()
+            discovery = root / "pid_7.ini"
+            discovery.write_text(
+                "port.serial=5554\n"
+                "avd.dir=/tmp/avd\n"
+                f"cmdline=\"{executable}\" \"-avd\" \"orbit-1\" \"-grpc\" \"8554\" \"-grpc-use-token\"\n"
+                "grpc.port=8554\n"
+                "grpc.token=opaque\n"
+                f"launcher.dir={executable.parents[2]}\n",
+                encoding="utf-8",
+            )
+            os.chmod(discovery, 0o600)
+            binding = MODULE.SessionBinding(
+                session_path=session, qa_root=root, adb_path=root / "adb",
+                sdk_root=root, adb_server_port=5041, adb_serial="emulator-5554",
+                device_id="11111111-1111-4111-8111-111111111111", session_id="s",
+                epoch="22222222-2222-4222-8222-222222222222", process_id=7,
+                avd_name="orbit-1", grpc_port=8554, process_executable_path=executable,
+                process_start_signature="start", discovery_path=discovery,
+                process_uid=os.getuid(),
+            )
+            result = MODULE.verify_discovery(binding)
+            self.assertFalse(result["authenticated"])
+            self.assertEqual(result["authentication_proof"].split(";", 1)[0], "not_proven")
+            discovery.unlink()
+            discovery.symlink_to(session)
+            with self.assertRaises(MODULE.FenceError):
+                MODULE.verify_discovery(binding)
+
+    def test_changed_session_identity_is_a_fence_failure(self) -> None:
+        kwargs = dict(
+            session_path=pathlib.Path("/tmp/session.json"),
+            qa_root=pathlib.Path("/tmp/qa"),
+            adb_path=pathlib.Path("/tmp/adb"),
+            sdk_root=pathlib.Path("/tmp/sdk"),
+            adb_server_port=5038,
+            adb_serial="emulator-5554",
+            device_id="11111111-1111-4111-8111-111111111111",
+            session_id="session-1",
+            epoch="22222222-2222-4222-8222-222222222222",
+            process_id=10,
+            avd_name="meomeo",
+            grpc_port=8554,
+            process_executable_path=pathlib.Path("/tmp/qemu"),
+            process_start_signature="Mon Jan 1 00:00:00 2026",
+            discovery_path=pathlib.Path("/tmp/grpc.ini"),
+        )
+        expected = MODULE.SessionBinding(**kwargs)
+        changed = MODULE.SessionBinding(**{**kwargs, "epoch": "33333333-3333-4333-8333-333333333333"})
+        self.assertFalse(MODULE.same_session_identity(expected, changed))
+
+    def test_preexisting_probe_is_refused_before_install(self) -> None:
+        with self.assertRaisesRegex(MODULE.QAError, "preexisting_probe_refused"):
+            MODULE.require_probe_absent(True)
+        MODULE.require_probe_absent(False)
+
+        runner = object.__new__(MODULE.GuestQA)
+        runner.restore_state = MODULE.RestoreState(
+            density_override=None, physical_density=320, font_scale="1.0",
+            night_mode=None, system_locales=None, interactive=True,
+            camera_permission="unknown", notification_permission="unknown",
+        )
+        runner.package_state = lambda: {"installed": True}
+        install_calls = []
+        runner.adb = lambda *args, **kwargs: install_calls.append((args, kwargs))
+        runner.artifact = {}
+        with self.assertRaisesRegex(MODULE.QAError, "preexisting_probe_refused"):
+            runner.ensure_package()
+        self.assertEqual(install_calls, [])
+
+    def test_restore_failure_has_nonzero_exit(self) -> None:
+        self.assertEqual(MODULE.final_exit_code("completed", "failed"), 1)
+        self.assertEqual(MODULE.final_exit_code("completed", "blocked_session_fence"), 1)
+        self.assertEqual(MODULE.final_exit_code("completed", "restored"), 0)
+
+    def test_replace_existing_option_is_not_supported(self) -> None:
+        parser = MODULE.build_parser()
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                parser.parse_args([
+                    "run", "--session", "/tmp/session.json", "--artifact-receipt", "/tmp/receipt.json",
+                    "--output", "/tmp/out",
+                    "--replace-existing",
+                ])
+
+    def test_artifact_receipt_is_required(self) -> None:
+        parser = MODULE.build_parser()
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                parser.parse_args(["run", "--session", "/tmp/session.json", "--output", "/tmp/out"])
+
+    def test_output_directory_must_be_empty(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as temporary:
+            output = pathlib.Path(temporary) / "qa"
+            MODULE.prepare_output_directory(output)
+            (output / "old.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.QAError, "must be empty"):
+                MODULE.prepare_output_directory(output)
+
+    def test_mutation_timeout_is_recorded_before_dispatch(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.remote_prefix = "/data/local/tmp/meomeo-systemui-surface-qa/test"
+        runner.mutation_started = False
+        runner.mutation_log = []
+        runner.report = {"mutation_log": runner.mutation_log}
+        runner._write_report = lambda: None
+        runner.fence = lambda: None
+        runner._raw_command = lambda *args, **kwargs: (_ for _ in ()).throw(
+            MODULE.ADBTimeout("timeout"))
+        with self.assertRaises(MODULE.ADBTimeout):
+            runner.adb(["shell", "input", "keyevent", "KEYCODE_HOME"],
+                       label="key-home", mutate=True)
+        self.assertTrue(runner.mutation_started)
+        self.assertEqual(runner.mutation_log[0]["outcome"], "timeout")
+
+    def test_install_attempt_is_recorded_before_dispatch_timeout(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.restore_state = MODULE.RestoreState(
+            density_override=None, physical_density=320, font_scale="1.0",
+            night_mode=None, system_locales=None, interactive=True,
+            camera_permission="unknown", notification_permission="unknown",
+        )
+        runner.package_state = lambda: {"installed": False}
+        runner.artifact = {
+            "_artifact_path": "/tmp/probe.apk",
+            "artifact": {
+                "sha256": "a" * 64,
+                "signing": {"certificate_sha256": "b" * 64},
+            },
+        }
+        runner.report = {}
+        writes = []
+        runner._write_report = lambda: writes.append(True)
+        runner.adb = lambda *args, **kwargs: (_ for _ in ()).throw(MODULE.ADBTimeout("timeout"))
+        with self.assertRaises(MODULE.ADBTimeout):
+            runner.ensure_package()
+        self.assertTrue(runner.restore_state.install_attempted)
+        self.assertFalse(runner.restore_state.installed_by_run)
+        self.assertTrue(writes)
+
+    def test_permission_tap_allowlist_is_narrow(self) -> None:
+        prefix = "/data/local/tmp/meomeo-systemui-surface-qa/abc"
+        self.assertTrue(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "tap", "10", "20"], "tap-permission:allow", prefix,
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "tap", "10", "20"], "arbitrary-tap", prefix,
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()

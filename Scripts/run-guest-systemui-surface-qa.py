@@ -1,0 +1,2160 @@
+#!/usr/bin/env python3
+"""Session-fenced native Android SystemUI surface QA.
+
+This harness is intentionally destructive only inside one owner-selected,
+disposable managed guest. It installs a probe only when the package is absent,
+uses a private ADB endpoint, fences every command against the same runtime
+session and guest boot, and restores every changed system value before exit.
+The captured surfaces are the guest's real SystemUI; this script never draws a
+replacement UI.
+
+Preflight is host-only. The owner must review its receipt and invoke run
+against the same live session. A live run has not been performed by the
+offline tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.parse
+import uuid
+import xml.etree.ElementTree as ET
+import zlib
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+
+PACKAGE = "dev.meomeoplayer.systemuiprobe"
+ACTIVITY = f"{PACKAGE}/.MainActivity"
+REMOTE_ROOT = "/data/local/tmp/meomeo-systemui-surface-qa"
+PRIVATE_ADB_PORT_MIN = 5038
+MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_PROBE_SCROLL_ATTEMPTS = 4
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+BOOT_ID_RE = UUID_RE
+WINDOW_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{[^}]*\s(?P<component>[^\s}]+)")
+INTERACTIVE_RE = re.compile(r"\bmInteractive=(true|false)\b")
+NULL_VALUES = {"", "null", "none", "NULL"}
+PERMISSION_ACTIONS = {"allow", "don't allow", "don’t allow", "deny"}
+SYSTEM_UI_PACKAGES = {"com.android.systemui", "com.android.keyguard"}
+LAUNCHER_PACKAGES = {
+    "com.android.launcher3",
+    "com.google.android.apps.nexuslauncher",
+    "dev.meomeoplayer.home",
+}
+PERMISSION_PACKAGES = {
+    "com.google.android.permissioncontroller",
+    "com.android.permissioncontroller",
+}
+NOTIFICATION_IDS = frozenset({"4101", "4102"})
+NOTIFICATION_CHANNEL = "systemui_probe"
+MEDIA_SESSION_TAG = "MeoMeoSystemUIProbe"
+PROBE_LABEL = "MeoMeo SystemUI Probe"
+NOTIFICATION_STACK_RESOURCE_ID = "notification_stack_scroller"
+NOTIFICATION_ROW_RESOURCE_ID = "expandableNotificationRow"
+MUTATION_LABELS = {
+    "install-probe", "wm-density-profile", "font-scale-profile", "night-mode-restore",
+    "font-scale-restore", "density-restore", "locale-restore", "interactive-restore",
+    "start-probe", "force-stop-probe", "uninstall-probe", "expand-notifications",
+    "key-home", "key-back", "key-volume", "key-app-switch", "key-power",
+    "key-power-menu", "mkdir-remote", "rm-remote",
+}
+KEYEVENT_LABELS = {
+    "KEYCODE_HOME": "key-home", "KEYCODE_BACK": "key-back",
+    "KEYCODE_VOLUME_UP": "key-volume", "KEYCODE_VOLUME_DOWN": "key-volume",
+    "KEYCODE_APP_SWITCH": "key-app-switch", "KEYCODE_POWER": "key-power",
+}
+
+
+class QAError(RuntimeError):
+    """A bounded QA error recorded in the run receipt."""
+
+
+class FenceError(QAError):
+    """The selected process/session/guest is no longer owned by this run."""
+
+
+class SurfaceError(QAError):
+    """A real native surface did not expose the required semantic state."""
+
+
+class ADBTimeout(QAError):
+    """An ADB command exceeded its bounded dispatch deadline."""
+
+
+@dataclasses.dataclass(frozen=True)
+class SessionBinding:
+    session_path: Path
+    qa_root: Path
+    adb_path: Path
+    sdk_root: Path
+    adb_server_port: int
+    adb_serial: str
+    device_id: str
+    session_id: str
+    epoch: str
+    process_id: int
+    avd_name: str
+    grpc_port: int
+    process_executable_path: Path
+    process_start_signature: str
+    discovery_path: Path
+    avd_directory: Path | None = None
+    process_uid: int | None = None
+
+    def identity(self) -> dict[str, Any]:
+        return {
+            "session_path": str(self.session_path), "qa_root": str(self.qa_root),
+            "adb_path": str(self.adb_path), "sdk_root": str(self.sdk_root),
+            "adb_server_port": self.adb_server_port, "adb_serial": self.adb_serial,
+            "device_id": self.device_id, "session_id": self.session_id,
+            "epoch": self.epoch, "process_id": self.process_id, "avd_name": self.avd_name,
+            "grpc_port": self.grpc_port,
+            "process_executable_path": str(self.process_executable_path),
+            "process_start_signature": self.process_start_signature,
+            "discovery_path": str(self.discovery_path),
+            "avd_directory": str(self.avd_directory) if self.avd_directory else None,
+            "process_uid": self.process_uid,
+        }
+
+
+@dataclasses.dataclass(frozen=True)
+class Profile:
+    name: str
+    density: int
+    font_scale: str
+
+
+PROFILES = (
+    Profile("baseline-320-font1", 320, "1.0"),
+    Profile("high-640-font2", 640, "2.0"),
+)
+
+
+@dataclasses.dataclass
+class RestoreState:
+    density_override: int | None
+    physical_density: int
+    font_scale: str | None
+    night_mode: str | None
+    system_locales: str | None
+    interactive: bool
+    camera_permission: str
+    notification_permission: str
+    package_preexisting: bool = False
+    package_matches_artifact: bool = False
+    installed_by_run: bool = False
+    install_attempted: bool = False
+    install_reconciliation: dict[str, Any] | None = None
+    restore_errors: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass(frozen=True)
+class SemanticMatch:
+    package: str
+    label: str
+    bounds: tuple[int, int, int, int]
+    clickable: bool
+    enabled: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class SurfaceSpec:
+    focus_packages: frozenset[str]
+    node_packages: frozenset[str]
+    labels: tuple[str, ...]
+    clickable: bool = False
+    node_focus_mappings: frozenset[tuple[str, str]] = frozenset()
+
+
+HOME_SURFACE_SPEC = SurfaceSpec(
+    frozenset(LAUNCHER_PACKAGES), frozenset(LAUNCHER_PACKAGES),
+    ("Files", "Play Store", "Settings"),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class ADBResult:
+    argv: tuple[str, ...]
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def atomic_write_json(path: Path, value: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def prepare_output_directory(path: Path) -> Path:
+    """Create an output directory only when it is absent or genuinely empty.
+
+    A reused directory could mix captures from two guests or two sessions.  It
+    is therefore a safety error, even when the old files appear harmless.
+    """
+    resolved = path.expanduser().resolve()
+    if resolved.exists():
+        if not resolved.is_dir():
+            raise QAError(f"output path is not a directory: {resolved}")
+        try:
+            has_entries = next(resolved.iterdir(), None) is not None
+        except OSError as exc:
+            raise QAError(f"could not inspect output directory: {resolved}") from exc
+        if has_entries:
+            raise QAError(f"output directory must be empty: {resolved}")
+    else:
+        try:
+            resolved.mkdir(parents=True)
+        except OSError as exc:
+            raise QAError(f"could not create output directory: {resolved}") from exc
+    return resolved
+
+
+def file_url_path(value: Any, label: str, *, require_exists: bool = True,
+                  reject_symlink: bool = False) -> Path:
+    if not isinstance(value, str) or not value:
+        raise FenceError(f"{label} is missing")
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme not in ("", "file") or parsed.netloc not in ("", "localhost"):
+        raise FenceError(f"{label} is not a local path")
+    raw = urllib.parse.unquote(parsed.path if parsed.scheme == "file" else value)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        raise FenceError(f"{label} is not absolute")
+    if reject_symlink and path.is_symlink():
+        raise FenceError(f"{label} must not be a symlink")
+    path = path.resolve()
+    if require_exists and not path.exists():
+        raise FenceError(f"{label} does not exist: {path}")
+    return path
+
+
+def required_uuid(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not UUID_RE.fullmatch(value):
+        raise FenceError(f"{label} is not a UUID")
+    return value
+
+
+def parse_session(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        nested = raw["session"]
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise FenceError(f"invalid managed session metadata: {path}") from exc
+    if not isinstance(raw, dict) or not isinstance(nested, dict):
+        raise FenceError("managed session metadata is not an object")
+    return raw, nested
+
+
+def load_session(path: Path) -> SessionBinding:
+    session_path = path.expanduser().resolve(strict=True)
+    raw, nested = parse_session(session_path)
+    device_id = required_uuid(nested.get("deviceID"), "session deviceID")
+    epoch = required_uuid(nested.get("epoch"), "session epoch")
+    session_id = str(nested.get("sessionID", epoch)).strip()
+    if not session_id or any(ch.isspace() for ch in session_id):
+        raise FenceError("session sessionID is invalid")
+    try:
+        process_id = int(nested["processID"])
+        grpc_port = int(nested["grpcPort"])
+        top_port = int(raw["adbServerPort"])
+        nested_port = int(nested.get("adbServerPort", top_port))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FenceError("session process/port metadata is invalid") from exc
+    if top_port != nested_port or not PRIVATE_ADB_PORT_MIN <= top_port <= 65535:
+        raise FenceError("session adbServerPort is not a private non-default port")
+    adb_serial = str(nested.get("adbSerial", "")).strip()
+    avd_name = str(raw.get("avdName", "")).strip()
+    if process_id <= 0 or not adb_serial or not avd_name or not 1 <= grpc_port <= 65535:
+        raise FenceError("session device/process identity is incomplete")
+
+    adb_path = file_url_path(raw.get("adb_path"), "adb_path", reject_symlink=True)
+    sdk_root = file_url_path(raw.get("sdk_root"), "sdk_root")
+    canonical_adb = (sdk_root / "platform-tools" / "adb").resolve()
+    if adb_path != canonical_adb or not os.access(adb_path, os.X_OK):
+        raise FenceError("session adb_path is not the canonical sdk_root platform-tools/adb")
+    process_path = file_url_path(
+        raw.get("process_executable_path"), "process_executable_path", reject_symlink=True
+    )
+    if not process_path.is_file() or not os.access(process_path, os.X_OK):
+        raise FenceError("session process_executable_path is not executable")
+    process_signature = str(raw.get("process_start_signature", "")).strip()
+    if not process_signature:
+        raise FenceError("session process_start_signature is missing")
+    avd_directory_value = raw.get("avdDirectory")
+    avd_directory = None
+    if avd_directory_value is not None:
+        avd_directory = file_url_path(avd_directory_value, "avdDirectory")
+    process_uid_value = raw.get("process_uid")
+    try:
+        process_uid = int(process_uid_value)
+    except (TypeError, ValueError) as exc:
+        raise FenceError("session process_uid is invalid") from exc
+    if process_uid <= 0:
+        raise FenceError("session process_uid is invalid")
+
+    try:
+        qa_root = session_path.parents[4]
+        runtime_root = qa_root / "Runtime"
+        if session_path.parent.parent.parent.parent != runtime_root:
+            raise FenceError("session is outside a managed QA Runtime tree")
+        if qa_root not in adb_path.parents or qa_root not in process_path.parents:
+            raise FenceError("session tools are outside the selected QA store")
+        if avd_directory is not None and qa_root not in avd_directory.parents:
+            raise FenceError("session avdDirectory is outside the selected QA store")
+    except IndexError as exc:
+        raise FenceError("session path is not under a managed QA store") from exc
+
+    discovery_path = (
+        Path.home() / "Library/Caches/TemporaryItems/avd/running"
+        / f"pid_{process_id}.ini"
+    )
+    return SessionBinding(
+        session_path=session_path, qa_root=qa_root, adb_path=adb_path, sdk_root=sdk_root,
+        adb_server_port=top_port, adb_serial=adb_serial, device_id=device_id,
+        session_id=session_id, epoch=epoch, process_id=process_id, avd_name=avd_name,
+        grpc_port=grpc_port, process_executable_path=process_path,
+        process_start_signature=process_signature, discovery_path=discovery_path,
+        avd_directory=avd_directory, process_uid=process_uid,
+    )
+
+
+def same_session_identity(expected: SessionBinding, observed: SessionBinding) -> bool:
+    return expected.identity() == observed.identity()
+
+
+def process_output(pid: int, field: str) -> str:
+    try:
+        result = subprocess.run(["ps", "-p", str(pid), "-o", f"{field}="],
+                                capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise FenceError(f"could not inspect managed process {pid}") from exc
+    value = result.stdout.strip()
+    if result.returncode != 0 or not value:
+        raise FenceError(f"managed process {pid} is not alive")
+    return value
+
+
+def shell_command_tokens(command: str, label: str) -> list[str]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        raise FenceError(f"{label} is not valid shell syntax") from exc
+    if not tokens:
+        raise FenceError(f"{label} is empty")
+    return tokens
+
+
+def exact_option_values(tokens: Sequence[str], option: str) -> list[str | None]:
+    values: list[str | None] = []
+    for index, token in enumerate(tokens):
+        if token == option:
+            values.append(tokens[index + 1] if index + 1 < len(tokens) else None)
+        elif token.startswith(option + "="):
+            values.append(token[len(option) + 1:])
+    return values
+
+
+def require_one_exact_option(tokens: Sequence[str], option: str, expected: str,
+                             label: str) -> None:
+    values = exact_option_values(tokens, option)
+    if values != [expected]:
+        raise FenceError(f"{label} does not contain exactly {option} {expected!r}")
+
+
+def require_exact_flag(tokens: Sequence[str], flag: str, label: str) -> None:
+    if tokens.count(flag) != 1 or any(token.startswith(flag + "=") for token in tokens):
+        raise FenceError(f"{label} does not contain exactly the {flag} flag")
+
+
+def verify_process(binding: SessionBinding) -> str:
+    try:
+        os.kill(binding.process_id, 0)
+    except OSError as exc:
+        raise FenceError(f"managed process {binding.process_id} is not alive") from exc
+    command = process_output(binding.process_id, "command")
+    command_tokens = shell_command_tokens(command, "managed process command")
+    if command_tokens[0] != str(binding.process_executable_path):
+        raise FenceError("managed process executable path no longer matches selected session")
+    require_one_exact_option(command_tokens, "-avd", binding.avd_name,
+                             "managed process AVD argument")
+    require_one_exact_option(command_tokens, "-grpc", str(binding.grpc_port),
+                             "managed process gRPC argument")
+    require_exact_flag(command_tokens, "-grpc-use-token", "managed process token mode")
+    observed_start = process_output(binding.process_id, "lstart")
+    if observed_start != binding.process_start_signature:
+        raise FenceError("managed process start signature changed")
+    return command
+
+
+def verify_discovery(binding: SessionBinding) -> dict[str, Any]:
+    path = binding.discovery_path
+    if path.is_symlink():
+        raise FenceError("managed gRPC discovery file must not be a symlink")
+    if not path.is_file():
+        raise FenceError(f"managed gRPC discovery file is missing: {path}")
+    try:
+        discovery_stat = path.stat()
+        session_stat = binding.session_path.stat()
+    except OSError as exc:
+        raise FenceError("managed gRPC discovery/session metadata cannot be stat'ed") from exc
+    expected_owner = binding.process_uid
+    if expected_owner is None:
+        raise FenceError("session process owner is unavailable")
+    if discovery_stat.st_uid != expected_owner:
+        raise FenceError("managed gRPC discovery owner does not match the session process")
+    if (discovery_stat.st_mode & 0o777) != 0o600:
+        raise FenceError("managed gRPC discovery file mode is not exactly 0600")
+    if discovery_stat.st_mtime_ns < session_stat.st_mtime_ns:
+        raise FenceError("managed gRPC discovery file predates the selected session metadata")
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            values[key.strip().lower()] = value.strip()
+    if values.get("grpc.port") != str(binding.grpc_port):
+        raise FenceError("managed gRPC discovery port changed")
+    token = values.get("grpc.token", "")
+    if not token or token.casefold() in NULL_VALUES:
+        raise FenceError("managed gRPC discovery token is missing")
+    command = values.get("cmdline", "")
+    command_tokens = shell_command_tokens(command, "managed gRPC discovery cmdline")
+    if command_tokens[0] != str(binding.process_executable_path):
+        raise FenceError("managed gRPC discovery executable path does not match the session")
+    require_one_exact_option(command_tokens, "-avd", binding.avd_name,
+                             "managed gRPC discovery AVD argument")
+    require_one_exact_option(command_tokens, "-grpc", str(binding.grpc_port),
+                             "managed gRPC discovery gRPC argument")
+    require_exact_flag(command_tokens, "-grpc-use-token", "managed gRPC discovery token mode")
+    if binding.avd_directory is not None:
+        discovered_avd = values.get("avd.dir", "")
+        if not discovered_avd or Path(discovered_avd).expanduser().resolve() != binding.avd_directory:
+            raise FenceError("managed gRPC discovery AVD directory does not match the session")
+    discovered_serial = values.get("port.serial", "")
+    expected_serial = binding.adb_serial.removeprefix("emulator-")
+    if discovered_serial not in {binding.adb_serial, expected_serial}:
+        raise FenceError("managed gRPC discovery serial does not match the session")
+    launcher_dir = values.get("launcher.dir", "")
+    expected_launcher = binding.process_executable_path.parents[2]
+    if launcher_dir and Path(launcher_dir).expanduser().resolve() != expected_launcher:
+        raise FenceError("managed gRPC discovery launcher does not match the process")
+    return {
+        "path": str(path), "grpc_port": int(values["grpc.port"]),
+        "token_present": True, "token_mode_consistent": True,
+        "owner_uid": discovery_stat.st_uid, "mode": oct(discovery_stat.st_mode & 0o777),
+        "mtime_ns": discovery_stat.st_mtime_ns, "session_mtime_ns": session_stat.st_mtime_ns,
+        "process_command_consistent": True,
+        "authentication_proof": "not_proven; this runner uses private ADB only and makes no gRPC RPC",
+        "authenticated": False,
+        "token_source": "managed discovery file; token value is not retained",
+    }
+
+
+def parse_density(output: str) -> tuple[int | None, int | None]:
+    physical = re.search(r"Physical density:\s*(\d+)", output)
+    override = re.search(r"Override density:\s*(\d+)", output)
+    return (int(override.group(1)) if override else None,
+            int(physical.group(1)) if physical else None)
+
+
+def parse_interactive(output: str) -> bool | None:
+    match = INTERACTIVE_RE.search(output)
+    return None if match is None else match.group(1) == "true"
+
+
+def normal_setting(value: str) -> str | None:
+    value = value.strip()
+    return None if value in {"", "null", "none", "NULL"} else value
+
+
+def effective_float(value: str | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def parse_bounds(value: str) -> tuple[int, int, int, int] | None:
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", value.strip())
+    if match is None:
+        return None
+    left, top, right, bottom = (int(item) for item in match.groups())
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right, bottom
+
+
+def bounds_intersect(first: tuple[int, int, int, int],
+                     second: tuple[int, int, int, int]) -> bool:
+    return (
+        min(first[2], second[2]) > max(first[0], second[0])
+        and min(first[3], second[3]) > max(first[1], second[1])
+    )
+
+
+def bounds_fully_contained(inner: tuple[int, int, int, int],
+                           outer: tuple[int, int, int, int]) -> bool:
+    return (
+        outer[0] <= inner[0] and outer[1] <= inner[1]
+        and inner[2] <= outer[2] and inner[3] <= outer[3]
+    )
+
+
+def xml_root(xml_bytes: bytes) -> ET.Element:
+    try:
+        return ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise SurfaceError("UiAutomator returned malformed XML") from exc
+
+
+def xml_viewport(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Return the producer's screen viewport from the hierarchy bounds.
+
+    UiAutomator on this Android 16 guest omits `visible-to-user` on ordinary
+    nodes.  The root content node's positive bounds are the producer-level
+    viewport, so they are the stable visibility signal we can use without
+    inventing an attribute that the producer did not emit.
+    """
+    root = xml_root(xml_bytes)
+    children = list(root)
+    for child in children:
+        bounds = parse_bounds(child.attrib.get("bounds", ""))
+        if bounds is not None:
+            return bounds
+    candidates = [
+        bounds for node in root.iter()
+        if (bounds := parse_bounds(node.attrib.get("bounds", ""))) is not None
+    ]
+    if not candidates:
+        return None
+    left = min(item[0] for item in candidates)
+    top = min(item[1] for item in candidates)
+    right = max(item[2] for item in candidates)
+    bottom = max(item[3] for item in candidates)
+    return (left, top, right, bottom)
+
+
+def xml_nodes(xml_bytes: bytes) -> Iterable[ET.Element]:
+    return xml_root(xml_bytes).iter()
+
+
+def node_label(node: ET.Element) -> str:
+    return " ".join(value.strip() for value in
+                    (node.attrib.get("text", ""), node.attrib.get("content-desc", ""))
+                    if value.strip())
+
+
+def node_visible(node: ET.Element, *, require_clickable: bool,
+                 viewport: tuple[int, int, int, int] | None = None) -> bool:
+    visibility = node.attrib.get("visible-to-user")
+    if visibility is not None and visibility.casefold() == "false":
+        return False
+    if visibility is not None and visibility.casefold() != "true":
+        return False
+    enabled = node.attrib.get("enabled")
+    if enabled is not None and enabled.casefold() == "false":
+        return False
+    if require_clickable and node.attrib.get("clickable", "false").casefold() != "true":
+        return False
+    bounds = parse_bounds(node.attrib.get("bounds", ""))
+    return bounds is not None and (viewport is None or bounds_fully_contained(bounds, viewport))
+
+
+def label_matches(label: str, expected: Sequence[str]) -> bool:
+    folded = label.casefold()
+    return any(item.casefold() in folded for item in expected)
+
+
+def find_visible_semantic_node(xml_bytes: bytes, *, packages: Iterable[str],
+                               labels: Sequence[str], require_clickable: bool = False,
+                               viewport: tuple[int, int, int, int] | None = None) -> SemanticMatch | None:
+    allowed = {item.casefold() for item in packages}
+    viewport = xml_viewport(xml_bytes) if viewport is None else viewport
+    for node in xml_nodes(xml_bytes):
+        package = node.attrib.get("package", "").casefold()
+        label = node_label(node)
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if package not in allowed or not label or bounds is None:
+            continue
+        if not label_matches(label, labels) or not node_visible(
+            node, require_clickable=require_clickable, viewport=viewport
+        ):
+            continue
+        return SemanticMatch(
+            package=node.attrib.get("package", ""), label=label, bounds=bounds,
+            clickable=node.attrib.get("clickable", "false").casefold() == "true",
+            enabled=node.attrib.get("enabled", "true").casefold() != "false",
+        )
+    return None
+
+
+def find_probe_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Return the package-owned, scrollable native probe container.
+
+    The probe deliberately uses the platform ``ScrollView`` without a custom
+    resource ID.  Identify it from the fresh UiAutomator hierarchy, its
+    package, its native class, and ``scrollable=true``.  The bounds must be
+    fully inside the producer viewport before they can be used for an input
+    gesture; this keeps a stale or foreign scroll node from supplying
+    coordinates.
+    """
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        return None
+    candidates: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        class_name = node.attrib.get("class", "").casefold()
+        is_scroll_view = class_name in {"android.widget.scrollview", "android.widget.nestedscrollview"}
+        if not is_scroll_view or node.attrib.get("scrollable", "false").casefold() != "true":
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        if bounds[2] - bounds[0] < 96 or bounds[3] - bounds[1] < 96:
+            continue
+        candidates.append(bounds)
+    if not candidates:
+        return None
+    return max(candidates, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
+
+
+def probe_scroll_swipe(xml_bytes: bytes) -> tuple[int, int, int, int, int] | None:
+    """Derive one bounded vertical scroll gesture from a fresh hierarchy."""
+    bounds = find_probe_scroll_container(xml_bytes)
+    if bounds is None:
+        return None
+    left, top, right, bottom = bounds
+    height = bottom - top
+    margin = max(24, min(64, height // 8))
+    start_y, end_y = bottom - margin, top + margin
+    if start_y <= end_y:
+        return None
+    return (left + right) // 2, start_y, (left + right) // 2, end_y, 250
+
+
+def probe_scroll_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int, int, int], str], ...]:
+    """Return semantic package-owned geometry for scroll-progress validation."""
+    container = find_probe_scroll_container(xml_bytes)
+    if container is None:
+        return ()
+    entries: list[tuple[str, tuple[int, int, int, int], str]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_intersect(bounds, container):
+            continue
+        entries.append((
+            node_label(node), bounds, node.attrib.get("class", ""),
+        ))
+    return tuple(entries)
+
+
+def focused_package(window_dump: str) -> str | None:
+    match = WINDOW_FOCUS_RE.search(window_dump)
+    if match is None:
+        return None
+    component = re.sub(r"^u\d+:", "", match.group("component"))
+    return component.split("/", 1)[0] or None
+
+
+def _current_activity_record(activity_dump: str) -> tuple[str, list[str]] | None:
+    """Return only the current top ActivityRecord and its bounded record text.
+
+    `intent.pkg` is deliberately ignored.  For a runtime permission request it
+    names the resolved PermissionController activity, not the app whose UID
+    owns the request.  The ActivityRecord's launched-from fields are the
+    caller binding that the activity manager exposes for this purpose.
+    """
+    lines = activity_dump.splitlines()
+    top_index = None
+    top_component = None
+    top_record = None
+    top_markers = ("mResumedActivity", "topResumedActivity", "mFocusedApp")
+    for index, line in enumerate(lines):
+        if not any(marker.casefold() in line.casefold() for marker in top_markers):
+            continue
+        component_match = re.search(
+            r"\b(?P<user>u\d+)\s+(?P<component>[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)",
+            line,
+        )
+        record_match = re.search(r"ActivityRecord\{(?P<record>[^}]+)\}", line)
+        if component_match is None or record_match is None:
+            continue
+        top_index = index
+        top_component = component_match.group("component")
+        top_record = record_match.group("record").split()[0]
+        break
+    if top_index is None or top_component is None or top_record is None:
+        return None
+    record_starts = [
+        index for index, line in enumerate(lines)
+        if (record_match := re.search(r"ActivityRecord\{(?P<record>[^}]+)\}", line))
+        and record_match.group("record").split()[0] == top_record
+        and index >= top_index
+    ]
+    # The top-resume summary and the detailed Hist/Task record are often
+    # separate sections.  Match the exact ActivityRecord identity, then keep
+    # each bounded record block separate so a neighbouring historical caller
+    # cannot satisfy the current record's ownership check.
+    for start in record_starts:
+        block = [lines[start]]
+        for line in lines[start + 1:start + 96]:
+            record_match = re.search(r"ActivityRecord\{(?P<record>[^}]+)\}", line)
+            if record_match and record_match.group("record").split()[0] != top_record:
+                break
+            block.append(line)
+        block_text = "\n".join(block)
+        if re.search(r"\blaunchedFromUid\s*[:=]", block_text) or re.search(
+            r"\blaunchedFromPackage\s*[:=]", block_text
+        ):
+            return top_component, block
+    return top_component, [lines[top_index]]
+
+
+def permission_dialog_attributed_to_probe(activity_dump: str,
+                                          expected_uid: int | None = None) -> bool:
+    """Bind the *current* GrantPermissionsActivity to this installed probe.
+
+    A permission-controller window or a nearby historical activity is not an
+    ownership proof.  The current top record must be the native
+    `GrantPermissionsActivity`, and its activity-manager caller fields must
+    name both this package and the UID observed after installation.
+    """
+    if expected_uid is None:
+        return False
+    record = _current_activity_record(activity_dump)
+    if record is None:
+        return False
+    component, lines = record
+    package, activity = component.split("/", 1)
+    if package.casefold() not in {item.casefold() for item in PERMISSION_PACKAGES}:
+        return False
+    if "GrantPermissionsActivity" not in activity:
+        return False
+    block = "\n".join(lines)
+    uid_match = re.search(r"\blaunchedFromUid\s*[:=]\s*(\d+)\b", block)
+    package_match = re.search(
+        r"\blaunchedFromPackage\s*[:=]\s*([^\s,}]+)", block,
+    )
+    return (
+        uid_match is not None and int(uid_match.group(1)) == expected_uid
+        and package_match is not None
+        and package_match.group(1).strip().casefold() == PACKAGE.casefold()
+    )
+
+
+def permission_dialog_has_probe_label(xml_bytes: bytes) -> bool:
+    viewport = xml_viewport(xml_bytes)
+    return find_visible_semantic_node(
+        xml_bytes, packages=PERMISSION_PACKAGES, labels=(PROBE_LABEL,),
+        viewport=viewport,
+    ) is not None
+
+
+def notification_empty_evidence(xml_bytes: bytes) -> bool:
+    """Prove that SystemUI's notification stack has no visible rows.
+
+    The semantic anchor is the real AOSP `notification_stack_scroller`; an
+    arbitrary SystemUI label or a focused shade window is not enough.  Rows
+    with zero bounds are producer-hidden and do not count as visible cards.
+    """
+    viewport = xml_viewport(xml_bytes)
+    stack_present = False
+    visible_rows = 0
+    system_ui_packages = {value.casefold() for value in SYSTEM_UI_PACKAGES}
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() not in system_ui_packages:
+            continue
+        resource_id = node.attrib.get("resource-id", "").rsplit("/", 1)[-1]
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if resource_id == NOTIFICATION_STACK_RESOURCE_ID:
+            if node_visible(node, require_clickable=False, viewport=viewport):
+                stack_present = True
+        elif resource_id == NOTIFICATION_ROW_RESOURCE_ID:
+            if node_visible(node, require_clickable=False, viewport=viewport):
+                visible_rows += 1
+    return stack_present and visible_rows == 0
+
+
+def notification_surface_evidence(xml_bytes: bytes, labels: Sequence[str]) -> bool:
+    """Require a visible notification stack row containing the probe label."""
+    viewport = xml_viewport(xml_bytes)
+    stack_bounds: tuple[int, int, int, int] | None = None
+    row_bounds: list[tuple[int, int, int, int]] = []
+    system_ui_packages = {value.casefold() for value in SYSTEM_UI_PACKAGES}
+    nodes = list(xml_nodes(xml_bytes))
+    for node in nodes:
+        if node.attrib.get("package", "").casefold() not in system_ui_packages:
+            continue
+        resource_id = node.attrib.get("resource-id", "").rsplit("/", 1)[-1]
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None:
+            continue
+        if resource_id == NOTIFICATION_STACK_RESOURCE_ID and node_visible(
+            node, require_clickable=False, viewport=viewport
+        ):
+            stack_bounds = bounds
+        elif resource_id == NOTIFICATION_ROW_RESOURCE_ID and node_visible(
+            node, require_clickable=False, viewport=viewport
+        ):
+            row_bounds.append(bounds)
+    if stack_bounds is None or not row_bounds:
+        return False
+    for node in nodes:
+        if node.attrib.get("package", "").casefold() not in system_ui_packages:
+            continue
+        label = node_label(node)
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if (
+            label and bounds is not None and label_matches(label, labels)
+            and node_visible(node, require_clickable=False, viewport=viewport)
+            and bounds_fully_contained(bounds, stack_bounds)
+            and any(bounds_fully_contained(bounds, row) for row in row_bounds)
+        ):
+            return True
+    return False
+
+
+def owned_notification_state_clean(notification_dump: str) -> bool:
+    # Inspect only records that are explicitly owned by this package.  Root's
+    # watcher may have an overlapping numeric ID; a global ID search would
+    # incorrectly claim that Root state was ours and could invite unsafe
+    # cleanup conclusions.
+    lines = notification_dump.splitlines()
+    for index, line in enumerate(lines):
+        if not re.search(rf"(?:^|[\s(])(?:pkg|package)\s*[=:]\s*{re.escape(PACKAGE)}(?:\s|$|[,)])",
+                         line, flags=re.IGNORECASE):
+            continue
+        block = "\n".join(lines[max(0, index - 16):index + 48]).casefold()
+        if NOTIFICATION_CHANNEL.casefold() in block:
+            return False
+        if any(re.search(rf"(?:^|\s)(?:id|notificationid|key)\s*[=:]?[^\n]*\b{re.escape(notification_id)}\b",
+                         block, flags=re.IGNORECASE) for notification_id in NOTIFICATION_IDS):
+            return False
+        # A record with our package marker is itself owned residue, even when
+        # a framework build omits the numeric ID from dumpsys output.
+        return False
+    return True
+
+
+def owned_notification_present(notification_dump: str, *, notification_id: str) -> bool:
+    """Prove that the requested notification belongs to this probe.
+
+    A visible SystemUI node with the probe's title is insufficient: the title
+    can remain in a stale hierarchy after the app has posted nothing, and a
+    different app can use the same words.  Bind the surface to the exact
+    package, channel, and notification ID emitted by ``SystemUIProbe``.
+    """
+    if notification_id not in NOTIFICATION_IDS:
+        raise ValueError(f"unsupported probe notification ID: {notification_id}")
+    package_marker = re.compile(
+        rf"(?:^|[\s(])(?:pkg|package)\s*[=:]\s*{re.escape(PACKAGE)}(?:\s|$|[,)])",
+        flags=re.IGNORECASE,
+    )
+    identity_marker = re.compile(
+        rf"(?:^|[\s(])(?:id|notificationid)\s*[=:]\s*{re.escape(notification_id)}\b",
+        flags=re.IGNORECASE,
+    )
+    lines = notification_dump.splitlines()
+    for index, line in enumerate(lines):
+        if not package_marker.search(line):
+            continue
+        block = "\n".join(lines[max(0, index - 12):index + 64])
+        if NOTIFICATION_CHANNEL.casefold() not in block.casefold():
+            continue
+        if identity_marker.search(block):
+            return True
+    return False
+
+
+def owned_media_session_clean(media_dump: str) -> bool:
+    folded = media_dump.casefold()
+    return PACKAGE.casefold() not in folded and MEDIA_SESSION_TAG.casefold() not in folded
+
+
+def owned_media_session_present(media_dump: str) -> bool:
+    """Require both the probe package and its exact MediaSession tag."""
+    folded = media_dump.casefold()
+    return PACKAGE.casefold() in folded and MEDIA_SESSION_TAG.casefold() in folded
+
+
+def semantic_acceptance(window_dump: str, xml_bytes: bytes, spec: SurfaceSpec) -> SemanticMatch:
+    current = focused_package(window_dump)
+    if current is None or current.casefold() not in {item.casefold() for item in spec.focus_packages}:
+        raise SurfaceError(f"focused window package is not accepted: observed={current!r}")
+    match = find_visible_semantic_node(
+        xml_bytes, packages=spec.node_packages, labels=spec.labels,
+        require_clickable=spec.clickable, viewport=xml_viewport(xml_bytes),
+    )
+    if match is None:
+        raise SurfaceError(f"no visible enabled semantic node for labels={spec.labels}")
+    current_folded = current.casefold()
+    node_folded = match.package.casefold()
+    mappings = {(focus.casefold(), node.casefold()) for focus, node in spec.node_focus_mappings}
+    if node_folded != current_folded and (current_folded, node_folded) not in mappings:
+        raise SurfaceError(
+            f"semantic node package does not match focused package: focus={current!r} node={match.package!r}"
+        )
+    return match
+
+
+def validate_png(data: bytes) -> None:
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise SurfaceError("screencap did not return a PNG signature")
+    offset, saw_ihdr, saw_iend = 8, False, False
+    while offset + 12 <= len(data):
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        kind = data[offset + 4:offset + 8]
+        end = offset + 12 + size
+        if end > len(data):
+            raise SurfaceError("PNG chunk exceeds returned data")
+        payload = data[offset + 8:offset + 8 + size]
+        expected_crc = int.from_bytes(data[offset + 8 + size:end], "big")
+        if zlib.crc32(kind + payload) & 0xFFFFFFFF != expected_crc:
+            raise SurfaceError("PNG chunk CRC is invalid")
+        if kind == b"IHDR":
+            if size != 13:
+                raise SurfaceError("PNG IHDR has an invalid size")
+            saw_ihdr = True
+        if kind == b"IEND":
+            if size != 0 or end != len(data):
+                raise SurfaceError("PNG IEND is not the final chunk")
+            saw_iend = True
+            break
+        offset = end
+    if not saw_ihdr or not saw_iend:
+        raise SurfaceError("PNG is incomplete")
+
+
+def load_artifact_receipt(path: Path) -> dict[str, Any]:
+    path = path.expanduser().resolve(strict=True)
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        artifact = receipt["artifact"]
+        artifact_path = Path(artifact["path"]).expanduser().resolve(strict=True)
+        expected_hash = str(artifact["sha256"]).lower()
+        package, activity = str(artifact["package"]), str(artifact["activity"])
+        expected_signer = str(artifact["signing"]["certificate_sha256"]).lower()
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise QAError(f"invalid probe artifact receipt: {path}") from exc
+    if package != PACKAGE or activity != "dev.meomeoplayer.systemuiprobe.MainActivity":
+        raise QAError("artifact receipt is for a different probe package/activity")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_signer):
+        raise QAError("probe artifact receipt has no valid signer certificate digest")
+    if not artifact_path.is_file() or sha256_file(artifact_path) != expected_hash:
+        raise QAError("probe artifact SHA-256 does not match its receipt")
+    receipt["_receipt_path"], receipt["_artifact_path"] = str(path), str(artifact_path)
+    return receipt
+
+
+def parse_package_certificate_digests(package_dump: str) -> frozenset[str]:
+    """Extract certificate digests only when dumpsys prints them explicitly.
+
+    The exact APK byte hash is the authoritative installed identity in this
+    runner.  Some Android builds also expose a certificate digest in
+    `dumpsys package`; when present we cross-check it, but we never turn an
+    unrelated package field into a signer claim.
+    """
+    digests: set[str] = set()
+    for line in package_dump.splitlines():
+        folded = line.casefold()
+        if not any(marker in folded for marker in ("signature", "certificate", "signing")):
+            continue
+        for value in re.findall(r"(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])", line,
+                                flags=re.IGNORECASE):
+            digests.add(value.lower())
+        for value in re.findall(r"(?<![0-9a-f])((?:[0-9a-f]{2}:){31}[0-9a-f]{2})(?![0-9a-f])",
+                                line, flags=re.IGNORECASE):
+            digests.add(value.replace(":", "").lower())
+    return frozenset(digests)
+
+
+def require_probe_absent(installed: bool) -> None:
+    if installed:
+        raise QAError("preexisting_probe_refused: probe package must be absent before QA")
+
+
+def final_exit_code(status: str, restore_status: str) -> int:
+    if restore_status != "restored":
+        return 1
+    return 0 if status == "completed" else 1
+
+
+def restore_state_json(state: RestoreState) -> dict[str, Any]:
+    return dataclasses.asdict(state)
+
+
+class GuestQA:
+    def __init__(self, binding: SessionBinding, artifact: Mapping[str, Any],
+                 output: Path, *, timeout: float, grant_notifications_for_media: bool) -> None:
+        self.binding, self.artifact = binding, artifact
+        self.output, self.timeout = output.expanduser().resolve(), timeout
+        self.grant_notifications_for_media = grant_notifications_for_media
+        self.remote_prefix = f"{REMOTE_ROOT}/{uuid.uuid4().hex}"
+        self.restore_state: RestoreState | None = None
+        self.boot_id: str | None = None
+        self.probe_uid: int | None = None
+        self.mutation_started = False
+        self.mutation_log: list[dict[str, Any]] = []
+        self.report: dict[str, Any] = {
+            "schema": "meomeo.guest-systemui-surface-qa.v2", "status": "prepared",
+            "started_at_utc": utc_now(), "session": binding.identity(),
+            "artifact_receipt": artifact.get("_receipt_path"),
+            "artifact_sha256": artifact["artifact"]["sha256"],
+            "owned_remote_prefix": self.remote_prefix,
+            "profiles": [dataclasses.asdict(profile) for profile in PROFILES],
+            "surfaces": [], "mutation_log": self.mutation_log,
+            "restore": {"status": "not_started", "errors": []},
+            "limits": [
+                "XML and PNG are captured separately and are not an atomic frame proof.",
+                "Semantic acceptance requires the current focused package to equal the semantic node package (unless an explicit surface mapping exists), a producer-visible node fully contained by the hierarchy viewport, and an enabled semantic anchor; an explicit visible-to-user=false is rejected.",
+                "The optional media surface is skipped unless explicitly requested.",
+                "The runner never confirms power-menu actions.",
+            ],
+        }
+        self._write_report()
+
+    def _write_report(self) -> None:
+        atomic_write_json(self.output / "run.json", self.report)
+
+    def _raw_command(self, args: Sequence[str], timeout: float | None = None) -> ADBResult:
+        command = [str(self.binding.adb_path), "-H", "127.0.0.1",
+                   "-P", str(self.binding.adb_server_port), "-s", self.binding.adb_serial, *args]
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=timeout or self.timeout,
+                check=False, env={**os.environ,
+                "ANDROID_ADB_SERVER_PORT": str(self.binding.adb_server_port),
+                "ADB_SERVER_SOCKET": f"tcp:127.0.0.1:{self.binding.adb_server_port}"},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ADBTimeout(f"ADB command timed out: {args[:3]}") from exc
+        if len(result.stdout.encode()) > MAX_COMMAND_OUTPUT_BYTES or len(result.stderr.encode()) > MAX_COMMAND_OUTPUT_BYTES:
+            raise QAError("ADB command output exceeded bounded size")
+        return ADBResult(tuple(command), result.returncode, result.stdout, result.stderr)
+
+    def _read_boot_id_unfenced(self) -> str:
+        result = self._raw_command(("shell", "cat", "/proc/sys/kernel/random/boot_id"), timeout=10)
+        if result.returncode:
+            raise FenceError("could not read guest boot ID")
+        values = result.stdout.strip().splitlines()
+        boot = values[0] if values else ""
+        if not BOOT_ID_RE.fullmatch(boot):
+            raise FenceError("guest returned an invalid boot ID")
+        return boot
+
+    def fence(self) -> None:
+        current = load_session(self.binding.session_path)
+        if not same_session_identity(self.binding, current):
+            raise FenceError("runtime session identity changed; refusing to continue")
+        verify_process(current)
+        verify_discovery(current)
+        boot = self._read_boot_id_unfenced()
+        if self.boot_id is None:
+            self.boot_id = boot
+        elif self.boot_id != boot:
+            raise FenceError("guest boot ID changed; refusing to continue")
+
+    def ready(self) -> None:
+        self.fence()
+        state = self._raw_command(("get-state",), timeout=10)
+        if state.returncode != 0 or state.stdout.strip() != "device":
+            raise FenceError("private ADB device is not ready")
+        devices = self._raw_command(("devices",), timeout=10)
+        if devices.returncode != 0 or not any(
+            line.startswith(self.binding.adb_serial + "\tdevice")
+            for line in devices.stdout.splitlines()
+        ):
+            raise FenceError("selected private ADB serial is not attached")
+        boot = self._raw_command(("shell", "getprop", "sys.boot_completed"), timeout=10)
+        if boot.returncode != 0 or boot.stdout.strip() != "1":
+            raise FenceError("guest boot is not complete")
+        self.fence()
+        self.report["boot_id"] = self.boot_id
+        self._write_report()
+
+    @staticmethod
+    def _mutation_is_allowlisted(args: Sequence[str], label: str, remote_prefix: str) -> bool:
+        if (
+            label not in MUTATION_LABELS
+            and not label.startswith("tap-permission:")
+            and not label.startswith("ui-dump:")
+            and not label.startswith("scroll-probe:")
+        ):
+            return False
+        if args[:1] == ["install"]:
+            return label == "install-probe" and PACKAGE in " ".join(args)
+        if args[:1] == ["uninstall"]:
+            return label == "uninstall-probe" and list(args[1:]) == [PACKAGE]
+        if args[:2] == ["shell", "wm"] and args[2:3] == ["density"]:
+            return label in {"wm-density-profile", "density-restore"}
+        if args[:4] == ["shell", "settings", "put", "system"] and args[4:5] == ["font_scale"]:
+            return label in {"font-scale-profile", "font-scale-restore"}
+        if args[:4] == ["shell", "settings", "delete", "system"] and args[4:5] == ["font_scale"]:
+            return label == "font-scale-restore"
+        if args[:4] == ["shell", "settings", "put", "secure"] and args[4:5] == ["ui_night_mode"]:
+            return label == "night-mode-restore"
+        if args[:4] == ["shell", "settings", "delete", "secure"] and args[4:5] == ["ui_night_mode"]:
+            return label == "night-mode-restore"
+        if args[:4] == ["shell", "settings", "put", "system"] and args[4:5] == ["system_locales"]:
+            return label == "locale-restore"
+        if args[:4] == ["shell", "settings", "delete", "system"] and args[4:5] == ["system_locales"]:
+            return label == "locale-restore"
+        if args[:4] == ["shell", "am", "start"]:
+            return label == "start-probe" and ACTIVITY in args
+        if args[:3] == ["shell", "am", "force-stop"]:
+            return label == "force-stop-probe" and list(args[3:4]) == [PACKAGE]
+        if args[:4] == ["shell", "cmd", "statusbar", "expand-notifications"]:
+            return label == "expand-notifications"
+        if args[:3] == ["shell", "input", "keyevent"]:
+            key = args[-1]
+            if key == "KEYCODE_POWER" and "--longpress" in args:
+                return label == "key-power-menu"
+            return KEYEVENT_LABELS.get(key) == label
+        if args[:3] == ["shell", "input", "tap"]:
+            return label.startswith("tap-permission:")
+        if args[:3] == ["shell", "input", "swipe"]:
+            if not label.startswith("scroll-probe:") or len(args) != 8:
+                return False
+            try:
+                coordinates = [int(value) for value in args[3:8]]
+            except ValueError:
+                return False
+            x1, y1, x2, y2, duration = coordinates
+            return (
+                min(x1, y1, x2, y2) >= 0
+                and x1 == x2
+                and y1 > y2
+                and 100 <= duration <= 1000
+            )
+        if args[:3] == ["shell", "mkdir", "-p"]:
+            return label == "mkdir-remote" and list(args[3:4]) == [remote_prefix]
+        if args[:3] == ["shell", "uiautomator", "dump"]:
+            return label.startswith("ui-dump:") and len(args) == 4 and args[3].startswith(remote_prefix + "/")
+        if args[:3] == ["shell", "rm", "-rf"]:
+            return label == "rm-remote" and list(args[3:4]) == [remote_prefix]
+        return False
+
+    def adb(self, args: Sequence[str], *, label: str, mutate: bool = False,
+            check: bool = True, timeout: float | None = None) -> ADBResult:
+        if mutate and not self._mutation_is_allowlisted(args, label, self.remote_prefix):
+            raise QAError(f"mutation is not allowlisted: {label} {list(args)}")
+        self.fence()
+        if mutate:
+            self.mutation_started = True
+        mutation = {
+            "label": label, "argv": list(args), "mutating": mutate,
+            "allowlisted": True if mutate else None, "pre_fence": "passed",
+            "post_fence": "not_required", "returncode": None,
+            "intent_recorded_at_utc": utc_now(), "dispatch": "not_started",
+        }
+        self.mutation_log.append(mutation)
+        self._write_report()
+        mutation["dispatch"] = "started"
+        mutation["dispatch_started_at_utc"] = utc_now()
+        self._write_report()
+        try:
+            result = self._raw_command(args, timeout=timeout)
+        except ADBTimeout as exc:
+            mutation.update({
+                "dispatch": "timeout", "dispatch_finished_at_utc": utc_now(),
+                "outcome": "timeout", "error": str(exc),
+            })
+            self._write_report()
+            raise
+        except Exception as exc:
+            mutation.update({
+                "dispatch": "failed", "dispatch_finished_at_utc": utc_now(),
+                "outcome": "dispatch_failed", "error": str(exc),
+            })
+            self._write_report()
+            raise
+        mutation.update({
+            "dispatch": "completed", "dispatch_finished_at_utc": utc_now(),
+            "returncode": result.returncode,
+            "outcome": "completed" if result.returncode == 0 else "command_failed",
+        })
+        if mutate:
+            try:
+                self.fence()
+                mutation["post_fence"] = "passed"
+            except Exception as exc:
+                mutation.update({"post_fence": "failed", "outcome": "post_fence_failed",
+                                 "error": str(exc)})
+                self._write_report()
+                raise
+        self._write_report()
+        if check and result.returncode != 0:
+            message = (result.stderr or result.stdout).strip().replace("\n", " ")
+            raise QAError(f"ADB command failed ({result.returncode}): {message[:400]}")
+        return result
+
+    def shell(self, *args: str, label: str, mutate: bool = False, check: bool = True) -> str:
+        return self.adb(["shell", *args], label=label, mutate=mutate, check=check).stdout
+
+    def shell_bytes(self, *args: str) -> bytes:
+        self.fence()
+        command = [str(self.binding.adb_path), "-H", "127.0.0.1",
+                   "-P", str(self.binding.adb_server_port), "-s", self.binding.adb_serial,
+                   "exec-out", *args]
+        try:
+            result = subprocess.run(
+                command, capture_output=True, timeout=self.timeout, check=False,
+                env={**os.environ,
+                     "ANDROID_ADB_SERVER_PORT": str(self.binding.adb_server_port),
+                     "ADB_SERVER_SOCKET": f"tcp:127.0.0.1:{self.binding.adb_server_port}"},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise QAError("ADB binary shell command timed out") from exc
+        if result.returncode != 0:
+            raise QAError(f"ADB binary exec-out command failed: {args[:2]}")
+        if len(result.stdout) > MAX_COMMAND_OUTPUT_BYTES:
+            raise QAError("ADB binary shell output exceeded bounded size")
+        self.fence()
+        return result.stdout
+
+    def save_baseline(self) -> None:
+        density_output = self.shell("wm", "density", label="read-density")
+        override, physical = parse_density(density_output)
+        if physical is None:
+            raise QAError("baseline physical density is unavailable")
+        font = normal_setting(self.shell("settings", "get", "system", "font_scale", label="read-font-scale"))
+        night = normal_setting(self.shell("settings", "get", "secure", "ui_night_mode", label="read-night-mode"))
+        locales = normal_setting(self.shell("settings", "get", "system", "system_locales", label="read-system-locales"))
+        interactive = parse_interactive(self.shell("dumpsys", "power", label="read-power"))
+        if interactive is None:
+            raise QAError("baseline interactive state is unavailable")
+        self.restore_state = RestoreState(
+            density_override=override, physical_density=physical, font_scale=font,
+            night_mode=night, system_locales=locales, interactive=interactive,
+            camera_permission=self.permission_state("android.permission.CAMERA"),
+            notification_permission=self.permission_state("android.permission.POST_NOTIFICATIONS"),
+        )
+        self.report["baseline"] = {
+            "density_output": density_output.strip(), "density_override": override,
+            "physical_density": physical, "font_scale": font, "night_mode": night,
+            "system_locales": locales, "interactive": interactive,
+            "camera_permission": self.restore_state.camera_permission,
+            "notification_permission": self.restore_state.notification_permission,
+        }
+        self._write_report()
+
+    def permission_state(self, permission: str) -> str:
+        result = self.adb(["shell", "pm", "check-permission", permission, PACKAGE],
+                           label="read-permission", check=False)
+        return (result.stdout or result.stderr).strip().lower() or "unknown"
+
+    def package_state(self) -> dict[str, Any]:
+        result = self.adb(["shell", "pm", "list", "packages", "-U", PACKAGE],
+                           label="read-package-inventory", check=False)
+        if result.returncode != 0:
+            raise QAError("could not inspect probe package inventory")
+        rows = [line.strip() for line in result.stdout.splitlines()
+                if line.strip().startswith(f"package:{PACKAGE}")]
+        if not rows:
+            return {
+                "installed": False, "paths": [], "uid": None, "sha256": None,
+                "signer_cert_sha256": None, "signer_digests_observed": [],
+            }
+        if len(rows) != 1:
+            raise QAError("probe package inventory is ambiguous")
+        uid_match = re.search(r"\buid:(\d+)\b", rows[0])
+        paths_result = self.adb(["shell", "pm", "path", PACKAGE],
+                                label="read-package-path", check=False)
+        paths = [line.split(":", 1)[1].strip() for line in paths_result.stdout.splitlines()
+                 if line.startswith("package:") and "/" in line]
+        digest = None
+        if len(paths) == 1:
+            digest_result = self.adb(["shell", "sha256sum", paths[0]],
+                                     label="read-package-digest", check=False)
+            match = re.search(r"\b([0-9a-fA-F]{64})\b", digest_result.stdout)
+            digest = match.group(1).lower() if match else None
+        package_dump = self.adb(["shell", "dumpsys", "package", PACKAGE],
+                                label="read-package-signing", check=False)
+        signer_digests = parse_package_certificate_digests(package_dump.stdout)
+        return {"installed": True, "paths": paths,
+                "uid": int(uid_match.group(1)) if uid_match else None, "sha256": digest,
+                "signer_cert_sha256": next(iter(signer_digests), None) if len(signer_digests) == 1 else None,
+                "signer_digests_observed": sorted(signer_digests)}
+
+    def _expected_artifact_identity(self) -> tuple[str, str]:
+        artifact = self.artifact.get("artifact")
+        if not isinstance(artifact, Mapping):
+            raise QAError("probe artifact identity is unavailable")
+        expected_hash = str(artifact.get("sha256", "")).lower()
+        signing = artifact.get("signing")
+        expected_signer = str(signing.get("certificate_sha256", "")).lower() if isinstance(signing, Mapping) else ""
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+            raise QAError("probe artifact APK digest is unavailable")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_signer):
+            raise QAError("probe artifact signer digest is unavailable")
+        return expected_hash, expected_signer
+
+    def reconcile_install_attempt(self) -> bool:
+        """Resolve an interrupted install before any owned cleanup.
+
+        Only an absent package or the exact APK bytes from this receipt are
+        safe outcomes.  An existing package with another digest, signer, or
+        incomplete identity blocks uninstall rather than being guessed as
+        run-owned.
+        """
+        if self.restore_state is None or not self.restore_state.install_attempted:
+            return False
+        expected_hash, expected_signer = self._expected_artifact_identity()
+        observed = self.package_state()
+        reconciliation: dict[str, Any] = {
+            "observed_installed": bool(observed.get("installed")),
+            "observed_sha256": observed.get("sha256"),
+            "observed_signer_cert_sha256": observed.get("signer_cert_sha256"),
+            "expected_sha256": expected_hash,
+            "expected_signer_cert_sha256": expected_signer,
+            "signer_binding": "exact APK hash binds installed signer to receipt signer",
+        }
+        if not observed.get("installed"):
+            reconciliation["outcome"] = "absent_after_attempt"
+            self.restore_state.install_reconciliation = reconciliation
+            self._write_report()
+            return False
+        if observed.get("sha256") != expected_hash:
+            reconciliation["outcome"] = "ambiguous_digest_mismatch"
+            self.restore_state.install_reconciliation = reconciliation
+            self._write_report()
+            raise QAError("install outcome ambiguous; installed package digest does not match receipt")
+        observed_signers = set(observed.get("signer_digests_observed") or [])
+        if observed_signers and expected_signer not in observed_signers:
+            reconciliation["outcome"] = "ambiguous_signer_mismatch"
+            self.restore_state.install_reconciliation = reconciliation
+            self._write_report()
+            raise QAError("install outcome ambiguous; installed package signer does not match receipt")
+        reconciliation["outcome"] = "exact_receipt_identity"
+        self.restore_state.install_reconciliation = reconciliation
+        self.restore_state.installed_by_run = True
+        self.restore_state.package_matches_artifact = True
+        self.probe_uid = observed.get("uid")
+        self._write_report()
+        return True
+
+    def ensure_package(self) -> None:
+        if self.restore_state is None:
+            raise QAError("baseline must be captured before package installation")
+        current = self.package_state()
+        self.restore_state.package_preexisting = bool(current["installed"])
+        require_probe_absent(bool(current["installed"]))
+        self.restore_state.install_attempted = True
+        self.report["package"] = restore_state_json(self.restore_state)
+        self._write_report()
+        try:
+            self.adb(["install", "--no-streaming", str(self.artifact["_artifact_path"])],
+                     label="install-probe", mutate=True, timeout=120)
+        except Exception:
+            # Restore will perform the same reconciliation under its session
+            # fence.  Do not mark the package owned merely because dispatch
+            # started.
+            raise
+        after = self.package_state()
+        if not after["installed"]:
+            raise QAError("probe package is absent after install")
+        expected, expected_signer = self._expected_artifact_identity()
+        if after["sha256"] != expected:
+            raise QAError("installed probe APK SHA-256 differs from host artifact")
+        observed_signers = set(after.get("signer_digests_observed") or [])
+        if observed_signers and expected_signer not in observed_signers:
+            raise QAError("installed probe signer certificate differs from host artifact")
+        self.restore_state.installed_by_run = True
+        self.restore_state.package_matches_artifact = True
+        self.restore_state.install_reconciliation = {
+            "outcome": "exact_receipt_identity",
+            "observed_sha256": after["sha256"],
+            "observed_signer_cert_sha256": after.get("signer_cert_sha256"),
+            "expected_sha256": expected,
+            "expected_signer_cert_sha256": expected_signer,
+            "signer_binding": "exact APK hash binds installed signer to receipt signer",
+        }
+        self.probe_uid = after.get("uid")
+        self._write_report()
+
+    def set_profile(self, profile: Profile) -> None:
+        self.adb(["shell", "wm", "density", str(profile.density)],
+                  label="wm-density-profile", mutate=True)
+        self.adb(["shell", "settings", "put", "system", "font_scale", profile.font_scale],
+                  label="font-scale-profile", mutate=True)
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            density = self.shell("wm", "density", label="read-profile-density")
+            font = normal_setting(self.shell("settings", "get", "system", "font_scale",
+                                              label="read-profile-font"))
+            override, _ = parse_density(density)
+            if override == profile.density and effective_float(font) == float(profile.font_scale):
+                return
+            time.sleep(0.35)
+        raise QAError(f"profile did not settle: {profile.name}")
+
+    def ui_dump(self, name: str) -> bytes:
+        self.shell("mkdir", "-p", self.remote_prefix, label="mkdir-remote", mutate=True)
+        remote = f"{self.remote_prefix}/{name}.xml"
+        self.shell("uiautomator", "dump", remote, label=f"ui-dump:{name}", mutate=True)
+        data = self.shell_bytes("cat", remote)
+        if b"<?xml" not in data and b"<hierarchy" not in data:
+            raise SurfaceError(f"UiAutomator dump is not XML for {name}")
+        return data
+
+    def screenshot(self) -> bytes:
+        return self.shell_bytes("screencap", "-p")
+
+    def capture(self, profile: Profile, surface: str, xml: bytes, window: str,
+                *, match: SemanticMatch | None = None, note: str = "",
+                activity: str | None = None) -> Path:
+        png = self.screenshot()
+        validate_png(png)
+        destination = self.output / "captures" / profile.name / surface
+        destination.mkdir(parents=True, exist_ok=True)
+        if activity is None:
+            activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
+        power = self.shell("dumpsys", "power", label="read-power")
+        (destination / "hierarchy.xml").write_bytes(xml)
+        (destination / "screenshot.png").write_bytes(png)
+        (destination / "window.txt").write_text(window, encoding="utf-8")
+        (destination / "activity.txt").write_text(activity, encoding="utf-8")
+        (destination / "power.txt").write_text(power, encoding="utf-8")
+        atomic_write_json(destination / "capture.json", {
+            "profile": dataclasses.asdict(profile), "surface": surface,
+            "captured_at_utc": utc_now(), "note": note,
+            "screenshot_sha256": hashlib.sha256(png).hexdigest(),
+            "hierarchy_sha256": hashlib.sha256(xml).hexdigest(),
+            "focused_package": focused_package(window),
+            "semantic_match": dataclasses.asdict(match) if match else None,
+            "interactive": parse_interactive(power),
+        })
+        return destination
+
+    def wait_for_surface(self, spec: SurfaceSpec, name: str, seconds: float = 10.0) -> tuple[bytes, str, SemanticMatch]:
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            try:
+                return xml, window, semantic_acceptance(window, xml, spec)
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(f"surface {name} did not reach semantic readiness: {last_reason}")
+
+    def wait_for_notification_surface(
+        self, name: str, *, media: bool = False, seconds: float = 10.0,
+    ) -> tuple[bytes, str, SemanticMatch]:
+        """Wait for the expanded shade and the probe's active notification record."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        notification_id = "4102" if media else "4101"
+        spec = self.notification_spec(media=media)
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            notification_result = self.adb(
+                ["shell", "dumpsys", "notification", "--noredact"],
+                label="read-notifications", check=False,
+            )
+            try:
+                if notification_result.returncode != 0:
+                    raise SurfaceError("dumpsys notification failed while waiting for owned surface")
+                match = semantic_acceptance(window, xml, spec)
+                if not notification_surface_evidence(xml, spec.labels):
+                    raise SurfaceError(
+                        "expanded shade lacks a visible notification row containing the probe label"
+                    )
+                if not owned_notification_present(
+                    notification_result.stdout, notification_id=notification_id,
+                ):
+                    raise SurfaceError(
+                        f"owned notification record {notification_id} is not active"
+                    )
+                if media:
+                    media_result = self.adb(
+                        ["shell", "dumpsys", "media_session"],
+                        label="read-media-session", check=False,
+                    )
+                    if media_result.returncode != 0 or not owned_media_session_present(
+                        media_result.stdout
+                    ):
+                        raise SurfaceError("owned MediaSession is not active")
+                return xml, window, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"surface {name} did not reach owned notification readiness: {last_reason}"
+        )
+
+    def wait_for_permission_surface(
+        self, name: str, seconds: float = 10.0,
+    ) -> tuple[bytes, str, str, SemanticMatch]:
+        """Wait for PermissionController plus an owned-caller task context."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        spec = self.permission_spec()
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
+            try:
+                expected_uid = getattr(self, "probe_uid", None)
+                if not permission_dialog_attributed_to_probe(activity, expected_uid):
+                    raise SurfaceError("permission dialog caller is not attributed to the owned probe")
+                if not permission_dialog_has_probe_label(xml):
+                    raise SurfaceError("permission dialog does not identify the owned probe label")
+                match = semantic_acceptance(window, xml, spec)
+                return xml, window, activity, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(f"surface {name} did not reach attributed semantic readiness: {last_reason}")
+
+    def wait_for_notification_empty(
+        self, name: str, seconds: float = 10.0,
+    ) -> tuple[bytes, str, SemanticMatch]:
+        deadline, last_reason = time.monotonic() + seconds, ""
+        spec = SurfaceSpec(
+            frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+            ("Internet", "Display brightness", "Open settings", "Power menu"),
+        )
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            try:
+                match = semantic_acceptance(window, xml, spec)
+                if not notification_empty_evidence(xml):
+                    raise SurfaceError("notification stack contains a visible row or lacks its AOSP empty-list anchor")
+                return xml, window, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(f"surface {name} did not reach an evidenced empty notification list: {last_reason}")
+
+    def wait_for_focusless_capture(self, name: str, seconds: float = 5.0) -> tuple[bytes, str]:
+        deadline = time.monotonic() + seconds
+        last_xml, last_window = b"", ""
+        while time.monotonic() < deadline:
+            last_window = self.shell("dumpsys", "window", "windows", label="read-window")
+            last_xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            if focused_package(last_window):
+                return last_xml, last_window
+            time.sleep(0.35)
+        raise SurfaceError("no focused window package for capture")
+
+    def home(self) -> tuple[bytes, str, SemanticMatch]:
+        self.adb(["shell", "input", "keyevent", "KEYCODE_HOME"], label="key-home", mutate=True)
+        return self.wait_for_surface(HOME_SURFACE_SPEC, "home")
+
+    def back(self) -> None:
+        self.adb(["shell", "input", "keyevent", "KEYCODE_BACK"], label="key-back", mutate=True)
+        time.sleep(0.25)
+
+    def find_probe_control_after_scroll(self, labels: Sequence[str]) -> SemanticMatch:
+        """Find an owned probe action, scrolling only its fresh native ScrollView."""
+        current = self.ui_dump(f"probe-control-{uuid.uuid4().hex}")
+        for attempt in range(MAX_PROBE_SCROLL_ATTEMPTS + 1):
+            match = find_visible_semantic_node(
+                current, packages={PACKAGE}, labels=labels, require_clickable=True,
+                viewport=xml_viewport(current),
+            )
+            if match is not None:
+                return match
+            if attempt == MAX_PROBE_SCROLL_ATTEMPTS:
+                break
+            swipe = probe_scroll_swipe(current)
+            before_signature = probe_scroll_signature(current)
+            if swipe is None or not before_signature:
+                raise SurfaceError(
+                    "owned ProbeScrollView is unavailable or has no bounded semantic content"
+                )
+            self.adb(
+                ["shell", "input", "swipe", *(str(value) for value in swipe)],
+                label=f"scroll-probe:{'|'.join(labels)}", mutate=True,
+            )
+            current = self.ui_dump(f"probe-control-after-scroll-{uuid.uuid4().hex}")
+            after_signature = probe_scroll_signature(current)
+            if not after_signature or after_signature == before_signature:
+                raise SurfaceError(
+                    "owned ProbeScrollView did not expose a semantic geometry change after scroll"
+                )
+        raise SurfaceError(f"no current visible enabled clickable probe control for {labels}")
+
+    def tap_permission_or_probe(self, xml: bytes, *, labels: Sequence[str],
+                                packages: Iterable[str], label: str) -> str:
+        package_set = set(packages)
+        if PACKAGE.casefold() in {item.casefold() for item in package_set}:
+            # launch_probe()'s readiness dump can be one frame old by the time
+            # the tap is dispatched, especially after a density/font change.
+            # Reacquire the owned hierarchy immediately before deriving input.
+            xml = self.ui_dump(f"probe-tap-{uuid.uuid4().hex}")
+        match = find_visible_semantic_node(
+            xml, packages=package_set, labels=labels, require_clickable=True,
+            viewport=xml_viewport(xml),
+        )
+        if match is None and PACKAGE.casefold() in {item.casefold() for item in package_set}:
+            match = self.find_probe_control_after_scroll(labels)
+        if match is None:
+            raise SurfaceError(f"no current visible enabled clickable control for {labels}")
+        x, y = (match.bounds[0] + match.bounds[2]) // 2, (match.bounds[1] + match.bounds[3]) // 2
+        self.adb(["shell", "input", "tap", str(x), str(y)],
+                  label=f"tap-permission:{label}", mutate=True)
+        return match.label
+
+    def launch_probe(self) -> tuple[bytes, str, SemanticMatch]:
+        self.adb(["shell", "am", "start", "-W", "-n", ACTIVITY],
+                  label="start-probe", mutate=True, timeout=20)
+        return self.wait_for_surface(
+            SurfaceSpec(frozenset({PACKAGE}), frozenset({PACKAGE}), (PROBE_LABEL,)),
+            "probe",
+        )
+
+    def permission_spec(self) -> SurfaceSpec:
+        return SurfaceSpec(frozenset(PERMISSION_PACKAGES), frozenset(PERMISSION_PACKAGES),
+                           tuple(PERMISSION_ACTIONS), clickable=True)
+
+    def notification_spec(self, *, media: bool = False) -> SurfaceSpec:
+        labels = ("SystemUI media test",) if media else (PROBE_LABEL,)
+        return SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES), labels)
+
+    def capture_current(self, profile: Profile, surface: str, spec: SurfaceSpec, note: str = "") -> Path:
+        xml, window, match = self.wait_for_surface(spec, surface)
+        return self.capture(profile, surface, xml, window, match=match, note=note)
+
+    def run_permission_notification_media(self, profile: Profile) -> None:
+        xml, _, _ = self.launch_probe()
+        camera_permission = self.permission_state("android.permission.CAMERA")
+        if camera_permission.casefold() == "granted":
+            self.record_verified_permission_skip(
+                profile, "permission-camera", "android.permission.CAMERA", camera_permission,
+            )
+        else:
+            try:
+                self.tap_permission_or_probe(
+                    xml, labels=("Request camera permission", "Request camera access"),
+                    packages={PACKAGE}, label="camera-request",
+                )
+                permission_xml, permission_window, permission_activity, permission_match = \
+                    self.wait_for_permission_surface("permission-camera")
+                path = self.capture(profile, "permission-camera", permission_xml, permission_window,
+                                    match=permission_match, activity=permission_activity)
+                self.record_success(profile, "permission-camera", path)
+                self.tap_permission_or_probe(
+                    permission_xml, labels=("Don't allow", "Don’t allow", "Deny"),
+                    packages=PERMISSION_PACKAGES, label="camera-deny",
+                )
+            except SurfaceError as exc:
+                current_permission = self.permission_state("android.permission.CAMERA")
+                if current_permission.casefold() == "granted":
+                    self.record_verified_permission_skip(
+                        profile, "permission-camera", "android.permission.CAMERA", current_permission,
+                    )
+                else:
+                    self.record_failure(profile, "permission-camera", exc)
+        self.home()
+
+        xml, _, _ = self.launch_probe()
+        try:
+            self.tap_permission_or_probe(
+                xml, labels=("Post a real Android notification", "Post a notification"),
+                packages={PACKAGE}, label="notification-request",
+            )
+            notification_permission = self.permission_state(
+                "android.permission.POST_NOTIFICATIONS"
+            )
+            if notification_permission.casefold() == "granted":
+                self.record_verified_permission_skip(
+                    profile, "permission-notification", "android.permission.POST_NOTIFICATIONS",
+                    notification_permission,
+                )
+            else:
+                try:
+                    permission_xml, permission_window, permission_activity, permission_match = \
+                        self.wait_for_permission_surface("permission-notification", seconds=5)
+                    path = self.capture(profile, "permission-notification", permission_xml, permission_window,
+                                        match=permission_match, activity=permission_activity)
+                    self.record_success(profile, "permission-notification", path)
+                    self.tap_permission_or_probe(
+                        permission_xml, labels=("Allow",), packages=PERMISSION_PACKAGES,
+                        label="notification-allow",
+                    )
+                except SurfaceError as exc:
+                    current_permission = self.permission_state(
+                        "android.permission.POST_NOTIFICATIONS"
+                    )
+                    if current_permission.casefold() == "granted":
+                        self.record_verified_permission_skip(
+                            profile, "permission-notification",
+                            "android.permission.POST_NOTIFICATIONS", current_permission,
+                        )
+                    else:
+                        self.record_failure(profile, "permission-notification", exc)
+            self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
+                     label="expand-notifications", mutate=True)
+            notification_xml, notification_window, notification_match = \
+                self.wait_for_notification_surface("notifications-probe")
+            path = self.capture(
+                profile, "notifications-probe", notification_xml, notification_window,
+                match=notification_match,
+                note="expanded SystemUI shade matched the probe title and exact owned notification record",
+            )
+            self.record_success(profile, "notifications-probe", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "notifications-probe", exc)
+        self.home()
+
+        if not self.grant_notifications_for_media:
+            self.record_optional_skip(profile, "media-probe", "media permission flag was not supplied")
+            return
+        xml, _, _ = self.launch_probe()
+        try:
+            self.tap_permission_or_probe(
+                xml, labels=("Start a real Android media notification", "Start media notification"),
+                packages={PACKAGE}, label="media-start",
+            )
+            if self.permission_state("android.permission.POST_NOTIFICATIONS").casefold() != "granted":
+                self.record_optional_skip(
+                    profile, "media-probe",
+                    "notification permission is not granted; media surface was not dispatched",
+                )
+                self.home()
+                return
+            self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
+                     label="expand-notifications", mutate=True)
+            media_xml, media_window, media_match = self.wait_for_notification_surface(
+                "media-probe", media=True,
+            )
+            path = self.capture(
+                profile, "media-probe", media_xml, media_window, match=media_match,
+                note="expanded SystemUI shade matched the media title, exact owned notification record, and MediaSession",
+            )
+            self.record_success(profile, "media-probe", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "media-probe", exc)
+        self.home()
+
+    def run_profile(self, profile: Profile) -> None:
+        self.set_profile(profile)
+        self.home()
+        try:
+            path = self.capture_current(
+                profile, "home", HOME_SURFACE_SPEC,
+                note="home anchor",
+            )
+            self.record_success(profile, "home", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "home", exc)
+
+        try:
+            self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
+                     label="expand-notifications", mutate=True)
+            empty_xml, empty_window, empty_match = self.wait_for_notification_empty(
+                "visible-notification-stack-empty"
+            )
+            path = self.capture(profile, "visible-notification-stack-empty", empty_xml, empty_window,
+                                 match=empty_match,
+                                 note="visible notification stack empty: AOSP notification_stack_scroller had no fully contained visible rows")
+            self.record_success(profile, "visible-notification-stack-empty", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "visible-notification-stack-empty", exc)
+        finally:
+            self.back()
+            self.home()
+
+        self.run_permission_notification_media(profile)
+
+        self.home()
+        try:
+            self.adb(["shell", "input", "keyevent", "KEYCODE_VOLUME_UP"],
+                     label="key-volume", mutate=True)
+            path = self.capture_current(
+                profile, "volume-up",
+                SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+                            ("volume", "ring", "media")),
+            )
+            self.record_success(profile, "volume-up", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "volume-up", exc)
+        finally:
+            self.back()
+            self.home()
+
+        self.home()
+        try:
+            self.adb(["shell", "input", "keyevent", "KEYCODE_APP_SWITCH"],
+                     label="key-app-switch", mutate=True)
+            path = self.capture_current(
+                profile, "recents",
+                SurfaceSpec(frozenset(LAUNCHER_PACKAGES), frozenset(LAUNCHER_PACKAGES),
+                            ("Recents", "Overview", "Clear all", "No recent items")),
+            )
+            self.record_success(profile, "recents", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "recents", exc)
+        finally:
+            self.home()
+
+        if self.restore_state and self.restore_state.interactive:
+            try:
+                self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
+                         label="key-power", mutate=True)
+                path = self.capture_current(
+                    profile, "keyguard",
+                    SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+                                ("Emergency", "Enter PIN", "Swipe up to unlock", "Lock screen")),
+                )
+                self.record_success(profile, "keyguard", path)
+            except SurfaceError as exc:
+                self.record_failure(profile, "keyguard", exc)
+            finally:
+                self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
+                         label="key-power", mutate=True)
+                self.home()
+        else:
+            self.record_failure(profile, "keyguard", SurfaceError("baseline interactive state was unknown/false"))
+
+        try:
+            self.adb(["shell", "input", "keyevent", "--longpress", "KEYCODE_POWER"],
+                     label="key-power-menu", mutate=True)
+            path = self.capture_current(
+                profile, "power-menu",
+                SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
+                            ("Power off", "Restart", "Emergency", "Lockdown"), clickable=True),
+            )
+            self.record_success(profile, "power-menu", path)
+        except SurfaceError as exc:
+            self.record_failure(profile, "power-menu", exc)
+        finally:
+            self.back()
+            self.home()
+
+    def record_success(self, profile: Profile, surface: str, path: Path) -> None:
+        self.report["surfaces"].append({
+            "profile": profile.name, "surface": surface, "status": "captured",
+            "path": str(path), "recorded_at_utc": utc_now(),
+        })
+        self._write_report()
+
+    def record_failure(self, profile: Profile, surface: str, error: Exception) -> None:
+        self.report["surfaces"].append({
+            "profile": profile.name, "surface": surface, "status": "incomplete",
+            "reason": str(error), "recorded_at_utc": utc_now(),
+        })
+        self._write_report()
+
+    def record_verified_permission_skip(
+        self, profile: Profile, surface: str, permission: str, state: str,
+    ) -> None:
+        """Record why no native permission dialog was captured.
+
+        A pre-granted permission is a valid runtime state, but it is not a
+        captured permission surface.  Keep that distinction explicit instead
+        of silently swallowing the missing dialog.
+        """
+        self.report["surfaces"].append({
+            "profile": profile.name, "surface": surface, "status": "incomplete",
+            "reason": "verified_already_granted_skip: permission dialog was not applicable",
+            "verification": {
+                "verified": True, "permission": permission, "state": state.strip().lower(),
+            },
+            "recorded_at_utc": utc_now(),
+        })
+        self._write_report()
+
+    def record_optional_skip(self, profile: Profile, surface: str, reason: str) -> None:
+        self.report["surfaces"].append({
+            "profile": profile.name, "surface": surface, "status": "skipped_optional",
+            "reason": reason, "recorded_at_utc": utc_now(),
+        })
+        self._write_report()
+
+    def wait_process_gone(self) -> None:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            pid = self.shell("pidof", PACKAGE, label="read-probe-process", check=False).strip()
+            if not pid:
+                return
+            time.sleep(0.35)
+        raise QAError("probe process did not disappear after force-stop")
+
+    def verify_owned_state_gone(self) -> dict[str, bool]:
+        notification_result = self.adb(
+            ["shell", "dumpsys", "notification", "--noredact"],
+            label="verify-notifications-clean", check=False,
+        )
+        media_result = self.adb(
+            ["shell", "dumpsys", "media_session"],
+            label="verify-media-session-clean", check=False,
+        )
+        notifications = notification_result.stdout
+        media = media_result.stdout
+        package_absent = not self.package_state()["installed"]
+        return {
+            "package_absent": package_absent,
+            "notifications_no_owned_records": notification_result.returncode == 0 and owned_notification_state_clean(notifications),
+            "media_session_released": media_result.returncode == 0 and owned_media_session_clean(media),
+        }
+
+    def restore_setting(self, namespace: str, key: str, value: str | None, label: str) -> None:
+        if value is None:
+            self.adb(["shell", "settings", "delete", namespace, key], label=label, mutate=True)
+        else:
+            self.adb(["shell", "settings", "put", namespace, key, value], label=label, mutate=True)
+
+    def verify_baseline(self) -> list[str]:
+        if self.restore_state is None:
+            return ["baseline was never captured"]
+        state, errors = self.restore_state, []
+        override, physical = parse_density(self.shell("wm", "density", label="verify-density"))
+        if override != state.density_override or physical != state.physical_density:
+            errors.append("density baseline mismatch")
+        font = normal_setting(self.shell("settings", "get", "system", "font_scale", label="verify-font-scale"))
+        if effective_float(font) != effective_float(state.font_scale):
+            errors.append("font scale baseline mismatch")
+        night = normal_setting(self.shell("settings", "get", "secure", "ui_night_mode", label="verify-night-mode"))
+        if night != state.night_mode:
+            errors.append("night mode baseline mismatch")
+        locales = normal_setting(self.shell("settings", "get", "system", "system_locales", label="verify-system-locales"))
+        if locales != state.system_locales:
+            errors.append("system locales baseline mismatch")
+        interactive = parse_interactive(self.shell("dumpsys", "power", label="verify-power"))
+        if interactive != state.interactive:
+            errors.append("interactive baseline mismatch")
+        return errors
+
+    def restore(self) -> bool:
+        state = self.restore_state
+        if state is None:
+            self.report["restore"] = {"status": "not_started", "errors": []}
+            self._write_report()
+            return True
+        errors: list[str] = []
+        blocked = False
+        had_mutations = self.mutation_started
+        if not had_mutations:
+            self.report["restore"] = {
+                "status": "restored", "errors": [], "completed_at_utc": utc_now(),
+                "original": restore_state_json(state),
+                "note": "no guest mutation was issued before the run failed",
+            }
+            self._write_report()
+            return True
+        try:
+            self.fence()
+        except FenceError as exc:
+            self.report["restore"] = {"status": "blocked_session_fence", "errors": [str(exc)],
+                                      "original": restore_state_json(state)}
+            self._write_report()
+            return False
+
+        def attempt(label: str, action: Callable[[], None]) -> bool:
+            nonlocal blocked
+            if blocked:
+                return False
+            try:
+                action()
+                return True
+            except FenceError as exc:
+                blocked = True
+                errors.append(f"{label}: session fence blocked further mutation: {exc}")
+                return False
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+                return False
+
+        cleanup_blocked = False
+        if state.install_attempted and not state.installed_by_run:
+            try:
+                self.reconcile_install_attempt()
+            except Exception as exc:
+                cleanup_blocked = True
+                errors.append(f"reconcile install outcome: {exc}; probe cleanup is blocked")
+        if state.installed_by_run and not cleanup_blocked:
+            stopped = attempt("force-stop probe", lambda: self.adb(
+                ["shell", "am", "force-stop", PACKAGE], label="force-stop-probe", mutate=True))
+            process_gone = stopped and attempt("wait probe process gone", self.wait_process_gone)
+            if process_gone:
+                attempt("uninstall probe", lambda: self.adb(
+                    ["uninstall", PACKAGE], label="uninstall-probe", mutate=True))
+                attempt("verify probe owned state gone", lambda: self._require_owned_state_gone())
+            else:
+                errors.append("uninstall probe: skipped because force-stop process fence failed")
+        if state.density_override is None:
+            attempt("density restore", lambda: self.adb(
+                ["shell", "wm", "density", "reset"], label="density-restore", mutate=True))
+        else:
+            attempt("density restore", lambda: self.adb(
+                ["shell", "wm", "density", str(state.density_override)],
+                label="density-restore", mutate=True))
+        attempt("font scale restore", lambda: self.restore_setting(
+            "system", "font_scale", state.font_scale, "font-scale-restore"))
+        attempt("night mode restore", lambda: self.restore_setting(
+            "secure", "ui_night_mode", state.night_mode, "night-mode-restore"))
+        attempt("system locales restore", lambda: self.restore_setting(
+            "system", "system_locales", state.system_locales, "locale-restore"))
+
+        def restore_interactive() -> None:
+            current = parse_interactive(self.shell("dumpsys", "power", label="read-current-power"))
+            if current is None:
+                raise QAError("current interactive state is unknown")
+            if current != state.interactive:
+                self.adb(["shell", "input", "keyevent", "KEYCODE_POWER"],
+                         label="key-power", mutate=True)
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if parse_interactive(self.shell("dumpsys", "power", label="read-restored-power")) == state.interactive:
+                        return
+                    time.sleep(0.25)
+                raise QAError("interactive state did not restore")
+        attempt("interactive restore", restore_interactive)
+
+        if not blocked:
+            attempt("restore Home", self.home)
+            attempt("remove owned remote XML", lambda: self.adb(
+                ["shell", "rm", "-rf", self.remote_prefix], label="rm-remote", mutate=True))
+            attempt("verify owned remote XML removed", self.verify_remote_removed)
+            try:
+                errors.extend(self.verify_baseline())
+                self.fence()
+            except FenceError as exc:
+                blocked = True
+                errors.append(f"final restore fence: {exc}")
+            except Exception as exc:
+                errors.append(f"final baseline verification: {exc}")
+        state.restore_errors = errors
+        owned = getattr(self, "_owned_state", None)
+        self.report["restore"] = {
+            "status": "blocked_session_fence" if blocked else ("restored" if not errors else "failed"),
+            "errors": errors, "completed_at_utc": utc_now(),
+            "owned_state": owned, "original": restore_state_json(state),
+        }
+        self._write_report()
+        return self.report["restore"]["status"] == "restored"
+
+    def _require_owned_state_gone(self) -> None:
+        owned = self.verify_owned_state_gone()
+        self._owned_state = owned
+        if not all(owned.values()):
+            raise QAError(f"owned guest state remains: {owned}")
+
+    def verify_remote_removed(self) -> None:
+        result = self.adb(["shell", "test", "!", "-e", self.remote_prefix],
+                           label="verify-remote-removed", check=False)
+        if result.returncode != 0:
+            raise QAError("owned remote XML prefix still exists")
+
+    def run(self) -> None:
+        self.report["status"] = "running"
+        self._write_report()
+        try:
+            self.ready()
+            self.save_baseline()
+            self.ensure_package()
+            self.report["package"] = restore_state_json(self.restore_state) if self.restore_state else {}
+            self._write_report()
+            for profile in PROFILES:
+                self.report["active_profile"] = profile.name
+                self._write_report()
+                self.run_profile(profile)
+            incomplete = any(row.get("status") == "incomplete" for row in self.report["surfaces"])
+            self.report["status"] = "completed_with_incomplete_surfaces" if incomplete else "completed"
+        except FenceError as exc:
+            self.report["status"], self.report["fatal_error"] = "blocked_session_fence", str(exc)
+        except Exception as exc:
+            self.report["status"], self.report["fatal_error"] = "failed", str(exc)
+        finally:
+            try:
+                restore_ok = self.restore()
+            except Exception as exc:
+                restore_ok = False
+                self.report["restore"] = {
+                    "status": "failed", "errors": [f"unhandled restore failure: {exc}"],
+                }
+            self.report["exit_code"] = final_exit_code(
+                self.report["status"], self.report["restore"].get("status", "failed"))
+            self.report["finished_at_utc"] = utc_now()
+            self._write_report()
+            self._restore_ok = restore_ok
+
+
+def preflight(session_path: Path, artifact_receipt: Path, output: Path) -> None:
+    output = prepare_output_directory(output)
+    binding = load_session(session_path)
+    command = verify_process(binding)
+    discovery = verify_discovery(binding)
+    receipt = load_artifact_receipt(artifact_receipt)
+    result = {
+        "schema": "meomeo.guest-systemui-surface-qa-preflight.v2",
+        "status": "ready_for_owner_run", "created_at_utc": utc_now(),
+        "session": binding.identity(), "process_command_prefix": command[:400],
+        "discovery": discovery, "artifact_receipt": receipt["_receipt_path"],
+        "artifact": receipt["artifact"], "mutations_performed": [],
+        "limits": [
+            "Preflight is host-only: it does not use ADB, install the APK, mutate settings, or capture UI.",
+            "The run must repeat the full process/discovery/boot fence before the first mutation.",
+        ],
+    }
+    atomic_write_json(output / "preflight.json", result)
+    print(json.dumps(result, indent=2))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("preflight", "run"):
+        command = sub.add_parser(name)
+        command.add_argument("--session", type=Path, required=True)
+        command.add_argument("--artifact-receipt", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
+        command.add_argument("--timeout", type=float, default=25.0)
+        if name == "run":
+            command.add_argument("--grant-notifications-for-media", action="store_true",
+                                 help="allow notification permission for the optional media surface")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "preflight":
+        preflight(args.session, args.artifact_receipt, args.output)
+        return 0
+    output = prepare_output_directory(args.output)
+    binding = load_session(args.session)
+    receipt = load_artifact_receipt(args.artifact_receipt)
+    runner = GuestQA(binding, receipt, output, timeout=args.timeout,
+                     grant_notifications_for_media=args.grant_notifications_for_media)
+    runner.run()
+    return int(runner.report.get("exit_code", 1))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
