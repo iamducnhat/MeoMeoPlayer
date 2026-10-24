@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import EmulatorPlatform
 
@@ -102,6 +103,157 @@ final class GuestDisplayOrientationTests: XCTestCase {
             XCTAssertEqual(logical.u, sample.u, accuracy: 1e-12, "round trip U rotation \(rotation.rawValue)")
             XCTAssertEqual(logical.v, sample.v, accuracy: 1e-12, "round trip V rotation \(rotation.rawValue)")
         }
+    }
+
+    func testMetalUVAffineMatchesLogicalToPhysicalCorners() {
+        let expected: [GuestDisplayRotation: [SIMD2<Float>]] = [
+            .r0: [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)],
+            .r90: [SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1), SIMD2(0, 0)],
+            .r180: [SIMD2(1, 1), SIMD2(0, 1), SIMD2(0, 0), SIMD2(1, 0)],
+            .r270: [SIMD2(0, 1), SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1)]
+        ]
+        let corners: [SIMD2<Float>] = [
+            SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)
+        ]
+
+        for rotation in GuestDisplayRotation.allCases {
+            let affine = GuestDisplayUVAffine(rotation: rotation)
+            XCTAssertEqual(
+                corners.map { affine.sampleCoordinate(u: $0.x, v: $0.y) },
+                expected[rotation],
+                "rotation \(rotation.rawValue)"
+            )
+        }
+    }
+
+    func testPresentationTransformRequiresFrameGeometryAndMapsPixelCorners() {
+        let state = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .change,
+            generation: 9,
+            displayID: 0,
+            rotation: .r90,
+            logicalSize: GuestDisplaySize(width: 900, height: 1_600),
+            guestUptimeMilliseconds: 10,
+            unavailabilityReason: nil
+        )
+        XCTAssertNil(
+            GuestDisplayPresentationTransform(
+                rawSize: GuestDisplaySize(width: 900, height: 1_600),
+                state: state
+            )
+        )
+
+        let transform = GuestDisplayPresentationTransform(
+            rawSize: GuestDisplaySize(width: 1_600, height: 900),
+            state: state
+        )
+        XCTAssertNotNil(transform)
+        XCTAssertEqual(transform?.physicalPixelPoint(x: 0, y: 0).x, 1_599)
+        XCTAssertEqual(transform?.physicalPixelPoint(x: 0, y: 0).y, 0)
+        XCTAssertEqual(transform?.physicalPixelPoint(x: 899, y: 1_599).x, 0)
+        XCTAssertEqual(transform?.physicalPixelPoint(x: 899, y: 1_599).y, 899)
+    }
+
+    @MainActor
+    func testBridgeBlocksLogicalInputUntilAFrameValidatesPendingOrientation() {
+        let bridge = DisplayBridge()
+        let state = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .initial,
+            generation: 1,
+            displayID: 0,
+            rotation: .r0,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 1,
+            unavailabilityReason: nil
+        )
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(state))
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        XCTAssertNil(bridge.presentationTransform)
+        XCTAssertFalse(
+            bridge.sendLogicalTouch([
+                TouchPoint(identifier: 0, x: 20, y: 30, pressure: 1)
+            ])
+        )
+
+        bridge.invalidateGuestDisplayOrientation()
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        XCTAssertNil(bridge.presentationTransform)
+    }
+
+    @MainActor
+    func testRepeatedNativeFrameGeometryDoesNotRepublishPresentationState() {
+        let bridge = DisplayBridge()
+        let state = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .initial,
+            generation: 1,
+            displayID: 0,
+            rotation: .r0,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 1,
+            unavailabilityReason: nil
+        )
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(state))
+
+        var publicationCount = 0
+        let cancellable = bridge.objectWillChange.sink { _ in publicationCount += 1 }
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        let firstFramePublicationCount = publicationCount
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+
+        XCTAssertTrue(bridge.guestDisplayOrientationAvailable)
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
+        XCTAssertEqual(publicationCount, firstFramePublicationCount)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    @MainActor
+    func testOrientationChangeFencesOldMappingUntilFreshNativeFrame() {
+        let bridge = DisplayBridge()
+        let initial = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .initial,
+            generation: 1,
+            displayID: 0,
+            rotation: .r0,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 1,
+            unavailabilityReason: nil
+        )
+        let changed = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .change,
+            generation: 2,
+            displayID: 0,
+            rotation: .r180,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 2,
+            unavailabilityReason: nil
+        )
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(initial))
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertEqual(bridge.presentationTransform?.rotation, .r0)
+        XCTAssertTrue(bridge.guestDisplayOrientationAvailable)
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
+        XCTAssertEqual(bridge.frameStore.nativePresentationTransform?.rotation, .r0)
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(changed))
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        XCTAssertNil(bridge.presentationTransform)
+        // Keep the last visible aspect and UV snapshot while input/display
+        // admission waits for the first frame in the new orientation epoch.
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
+        XCTAssertEqual(bridge.frameStore.nativePresentationTransform?.rotation, .r0)
+
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertTrue(bridge.guestDisplayOrientationAvailable)
+        XCTAssertEqual(bridge.presentationTransform?.rotation, .r180)
+        XCTAssertEqual(bridge.frameStore.nativePresentationTransform?.rotation, .r180)
     }
 
     func testDecoderAcceptsInitialChangeUnavailableAndKeepsGenerationProcessLocal() throws {

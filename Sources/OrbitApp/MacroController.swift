@@ -67,6 +67,7 @@ final class MacroController: ObservableObject {
     private var playbackSink: MacroExecutionSinkAdapter?
 
     private weak var recordingBridge: DisplayBridge?
+    private var recordingPresentationObserverToken: UUID?
     private var recordingEpoch: UUID?
     private var recordingGeneration: UInt64?
     private var recordingEvents: [MacroEvent] = []
@@ -254,6 +255,7 @@ final class MacroController: ObservableObject {
             contactCoordinator: model.inputCoordinator(deviceID),
             playbackGenerationFence: playbackGenerationFence
         )
+        sink.installPresentationChangeObserver()
         let clock = MacroSessionAwareClock(sink: sink, fence: fence)
         let playback = MacroPlaybackController(sink: sink, clock: clock)
         self.playback = playback
@@ -277,6 +279,7 @@ final class MacroController: ObservableObject {
                 guard let self else { return }
                 sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
+                sink.removePresentationChangeObserver()
                 self.isPlaying = false
                 self.playback = nil
                 self.playbackSink = nil
@@ -286,6 +289,7 @@ final class MacroController: ObservableObject {
                 guard let self else { return }
                 sink.invalidateBeforeRelease()
                 sink.releaseActiveInputsIfSessionValid()
+                sink.removePresentationChangeObserver()
                 self.isPlaying = false
                 self.playback = nil
                 self.playbackSink = nil
@@ -310,6 +314,7 @@ final class MacroController: ObservableObject {
         playback = nil
         status = "Stopped."
         sink?.releaseActiveInputsIfSessionValid()
+        sink?.removePresentationChangeObserver()
         playbackSink = nil
         Task { await currentPlayback?.cancel() }
     }
@@ -325,7 +330,14 @@ final class MacroController: ObservableObject {
             return
         }
         recordingBridge?.inputObserver = nil
+        recordingBridge?.logicalInputObserver = nil
         recordingBridge = bridge
+        recordingPresentationObserverToken = bridge.addGuestDisplayPresentationChangeObserver { [weak self] _, _ in
+            guard let self, self.isRecording else { return }
+            self.stopRecording()
+            self.error = "Recording stopped because Android display orientation changed."
+            self.status = ""
+        }
         recordingEpoch = session.epoch
         recordingGeneration = bridge.sessionGeneration
         recordingEvents = []
@@ -334,7 +346,23 @@ final class MacroController: ObservableObject {
         error = nil
         status = "Recording input…"
         bridge.inputObserver = { [weak self] observation in
-            self?.record(observation)
+            // Touches and wheels are recorded from the logical stream below;
+            // the compatibility observer remains the source for key/text
+            // events and must not duplicate physical coordinates.
+            switch observation.payload {
+            case .touch, .scroll:
+                return
+            case .key, .systemKey, .text:
+                self?.record(observation)
+            }
+        }
+        bridge.logicalInputObserver = { [weak self] observation in
+            switch observation.payload {
+            case .touch, .scroll:
+                self?.record(observation)
+            case .key, .systemKey, .text:
+                return
+            }
         }
     }
 
@@ -342,6 +370,11 @@ final class MacroController: ObservableObject {
         guard isRecording else { return }
         let bridge = recordingBridge
         bridge?.inputObserver = nil
+        bridge?.logicalInputObserver = nil
+        if let token = recordingPresentationObserverToken {
+            bridge?.removeGuestDisplayPresentationChangeObserver(token)
+            recordingPresentationObserverToken = nil
+        }
         recordingBridge = nil
         recordingEpoch = nil
         recordingGeneration = nil
@@ -637,6 +670,7 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     let contactCoordinator: ControlContactCoordinator
     private let playbackGenerationFence: MacroPlaybackGenerationFence
     private let playbackGeneration: UInt64
+    private var presentationChangeObserverToken: UUID?
     private var activeTouches: [Int: (physicalID: Int, point: MacroPoint)] = [:]
     private var activeKeys: Set<String> = []
     private var nextEphemeralLogicalID = ControlContactID.macroLogicalRange.upperBound
@@ -660,6 +694,27 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         self.playbackGeneration = playbackGenerationFence.generation
     }
 
+    func installPresentationChangeObserver() {
+        guard presentationChangeObserverToken == nil else { return }
+        presentationChangeObserverToken = bridge?.addGuestDisplayPresentationChangeObserver { [weak self] oldTransform, _ in
+            self?.presentationWillChange(from: oldTransform)
+        }
+    }
+
+    func removePresentationChangeObserver() {
+        guard let token = presentationChangeObserverToken else { return }
+        bridge?.removeGuestDisplayPresentationChangeObserver(token)
+        presentationChangeObserverToken = nil
+    }
+
+    /// Runs synchronously before DisplayBridge publishes a new mapping. The
+    /// playback fence prevents queued macro commands from acquiring a new
+    /// contact, while releases still use the old logical transform.
+    private func presentationWillChange(from oldTransform: GuestDisplayPresentationTransform?) {
+        playbackGenerationFence.invalidate()
+        releaseActiveInputsIfSessionValid(using: oldTransform)
+    }
+
     func isSessionValid(_ fence: MacroSessionFence) async -> Bool {
         guard fence.id == expectedEpoch,
               playbackGenerationFence.accepts(playbackGeneration),
@@ -679,9 +734,14 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: point)
-        bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)])
+        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)]) else {
+            releaseTouch(logicalID: logicalID)
+            throw MacroScriptError.staleSession
+        }
         releaseTouch(logicalID: logicalID)
-        bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)]) else {
+            throw MacroScriptError.staleSession
+        }
     }
 
     func swipe(from: MacroPoint, to: MacroPoint, duration: TimeInterval) async throws {
@@ -691,17 +751,25 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         let finish = pixelPoint(to)
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: from)
         activeTouches[logicalID] = (physicalID, from)
-        bridge.touch([TouchPoint(identifier: physicalID, x: start.x, y: start.y, pressure: 1)])
+        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: start.x, y: start.y, pressure: 1)]) else {
+            activeTouches[logicalID] = nil
+            contactCoordinator.releaseMacro(logicalID: logicalID)
+            throw MacroScriptError.staleSession
+        }
         do {
             if duration > 0 { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
             try ensureSession()
-            bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 1)])
-            bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
+            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 1)]) else {
+                throw MacroScriptError.staleSession
+            }
+            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)]) else {
+                throw MacroScriptError.staleSession
+            }
             activeTouches[logicalID] = nil
             contactCoordinator.releaseMacro(logicalID: logicalID)
         } catch {
             if sessionIsValidNow() {
-                bridge.touch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
+                _ = bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
             }
             activeTouches[logicalID] = nil
             contactCoordinator.releaseMacro(logicalID: logicalID)
@@ -724,10 +792,18 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         if pressure > 0 {
             let physicalID = try activeTouches[id]?.physicalID ?? acquireTouch(logicalID: id, point: point)
             activeTouches[id] = (physicalID, point)
-            bridge.touch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)])
+            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)]) else {
+                if activeTouches[id]?.physicalID == physicalID {
+                    activeTouches[id] = nil
+                    contactCoordinator.releaseMacro(logicalID: id)
+                }
+                throw MacroScriptError.staleSession
+            }
         } else if let active = activeTouches.removeValue(forKey: id) {
             contactCoordinator.releaseMacro(logicalID: id)
-            bridge.touch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+            guard bridge.sendLogicalTouch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)]) else {
+                throw MacroScriptError.staleSession
+            }
         }
     }
 
@@ -735,7 +811,12 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
-        bridge.scroll(x: pixel.x, y: pixel.y, dx: Int(deltaX.rounded()), dy: Int(deltaY.rounded()))
+        guard bridge.sendLogicalScroll(
+            x: pixel.x,
+            y: pixel.y,
+            dx: Int(deltaX.rounded()),
+            dy: Int(deltaY.rounded())
+        ) else { throw MacroScriptError.staleSession }
     }
 
     func key(_ key: String) async throws {
@@ -791,7 +872,7 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
     }
 
-    func releaseActiveInputsIfSessionValid() {
+    func releaseActiveInputsIfSessionValid(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         guard runtimeSessionIsValidNow(), let bridge else {
             for id in activeTouches.keys { contactCoordinator.releaseMacro(logicalID: id) }
             activeTouches.removeAll()
@@ -799,8 +880,8 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             return
         }
         for (logicalID, active) in activeTouches {
-            let pixel = pixelPoint(active.point)
-            bridge.touch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+            let pixel = pixelPoint(active.point, using: transformOverride)
+            _ = bridge.sendLogicalTouch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
             contactCoordinator.releaseMacro(logicalID: logicalID)
         }
         for key in activeKeys {
@@ -892,9 +973,14 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         return true
     }
 
-    private func pixelPoint(_ point: MacroPoint) -> (x: Int, y: Int) {
+    private func pixelPoint(
+        _ point: MacroPoint,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> (x: Int, y: Int) {
         let size: (width: Int, height: Int)
-        if let bridge, bridge.frameSize.width > 1, bridge.frameSize.height > 1 {
+        if let transformOverride {
+            size = (transformOverride.logicalSize.width, transformOverride.logicalSize.height)
+        } else if let bridge, bridge.frameSize.width > 1, bridge.frameSize.height > 1 {
             size = (Int(bridge.frameSize.width.rounded(.down)), Int(bridge.frameSize.height.rounded(.down)))
         } else if let configuration = model?.activeConfigurations[deviceID] ?? model?.device(deviceID)?.configuration {
             size = (max(1, configuration.displayWidth), max(1, configuration.displayHeight))

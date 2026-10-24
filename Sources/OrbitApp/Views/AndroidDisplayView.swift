@@ -67,7 +67,10 @@ public struct AndroidDisplayView: View {
     public var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.black
-            AndroidMetalFrameView(store: frameStore)
+            AndroidMetalFrameView(
+                store: frameStore,
+                presentationTransform: bridge.presentationTransform
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if inputEnabled {
@@ -81,6 +84,7 @@ public struct AndroidDisplayView: View {
                     scrollSensitivity: scrollSensitivity,
                     invertScroll: invertScroll,
                     keyboardCapture: keyboardCapture,
+                    presentationTransform: bridge.presentationTransform,
                     onPlanFailure: { failure in
                         planFailure = failure
                     }
@@ -123,6 +127,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
     let scrollSensitivity: CGFloat
     let invertScroll: Bool
     let keyboardCapture: Bool
+    let presentationTransform: GuestDisplayPresentationTransform?
     let onPlanFailure: (ControlPlanFailure) -> Void
 
     func makeNSView(context: Context) -> AndroidInputView {
@@ -136,6 +141,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
             keyboardCapture: keyboardCapture,
+            presentationTransform: presentationTransform,
             onPlanFailure: onPlanFailure
         )
     }
@@ -151,6 +157,7 @@ private struct AndroidInputSurface: NSViewRepresentable {
             scrollSensitivity: scrollSensitivity,
             invertScroll: invertScroll,
             keyboardCapture: keyboardCapture,
+            presentationTransform: presentationTransform,
             onPlanFailure: onPlanFailure
         )
     }
@@ -227,6 +234,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var scrollSensitivity: CGFloat
     private var invertScroll: Bool
     private var keyboardCapture: Bool
+    private var presentationTransform: GuestDisplayPresentationTransform?
+    private var boundLogicalFrameSize: CGSize
+    private var presentationChangeObserverToken: UUID?
     private var onPlanFailure: (ControlPlanFailure) -> Void
     private var windowObserver: NSObjectProtocol?
     private var resizeObserver: NSObjectProtocol?
@@ -277,6 +287,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
         keyboardCapture: Bool,
+        presentationTransform: GuestDisplayPresentationTransform?,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
         self.bridge = bridge
@@ -304,8 +315,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         self.scrollSensitivity = max(0.1, min(8, scrollSensitivity))
         self.invertScroll = invertScroll
         self.keyboardCapture = keyboardCapture
+        self.presentationTransform = presentationTransform
+        self.boundLogicalFrameSize = bridge.frameSize
         self.onPlanFailure = onPlanFailure
+        self.presentationChangeObserverToken = nil
         super.init(frame: .zero)
+        self.presentationChangeObserverToken = bridge.addGuestDisplayPresentationChangeObserver { [weak self] oldTransform, _ in
+            self?.presentationWillChange(from: oldTransform)
+        }
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
     }
@@ -326,6 +343,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         scrollSensitivity: CGFloat,
         invertScroll: Bool,
         keyboardCapture: Bool,
+        presentationTransform: GuestDisplayPresentationTransform?,
         onPlanFailure: @escaping (ControlPlanFailure) -> Void
     ) {
         let effectiveProfile = mappingEnabled ? controlProfile : nil
@@ -345,7 +363,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             }
         }
 
-        let frameSizeChanged = self.bridge.frameSize != bridge.frameSize
+        let frameSizeChanged = boundLogicalFrameSize != bridge.frameSize
+        let presentationTransformChanged = self.presentationTransform != presentationTransform
+        if presentationTransformChanged {
+            // Release every live contact through the old logical-to-physical
+            // mapping before accepting the newly published transform. This
+            // also covers a 180° turn whose logical dimensions are unchanged.
+            cancelAllInput(using: self.presentationTransform)
+        }
         if frameSizeChanged {
             cancelAllInput()
         }
@@ -362,7 +387,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             wheelRemainder = .zero
         }
         let wasKeyboardCapture = self.keyboardCapture
+        if self.bridge !== bridge {
+            if let token = presentationChangeObserverToken {
+                self.bridge.removeGuestDisplayPresentationChangeObserver(token)
+            }
+            presentationChangeObserverToken = bridge.addGuestDisplayPresentationChangeObserver { [weak self] oldTransform, _ in
+                self?.presentationWillChange(from: oldTransform)
+            }
+        }
         self.bridge = bridge
+        self.boundLogicalFrameSize = bridge.frameSize
+        self.presentationTransform = presentationTransform
         self.mappings = mappings
         self.mappingEnabled = mappingEnabled
         self.controlProfile = effectiveProfile
@@ -525,7 +560,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             )
             return
         }
-        bridge.scroll(x: point.x, y: point.y, dx: dx, dy: dy)
+        _ = bridge.sendLogicalScroll(x: point.x, y: point.y, dx: dx, dy: dy)
     }
 
     override func magnify(with event: NSEvent) {
@@ -787,6 +822,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         plannerDeadlineTask?.cancel()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        if let presentationChangeObserverToken {
+            let bridge = self.bridge
+            Task { @MainActor in
+                bridge.removeGuestDisplayPresentationChangeObserver(presentationChangeObserverToken)
+            }
+        }
     }
 
     override func resignFirstResponder() -> Bool {
@@ -807,6 +848,18 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         if window?.firstResponder === self {
             _ = resignFirstResponder()
         }
+        if let presentationChangeObserverToken {
+            bridge.removeGuestDisplayPresentationChangeObserver(presentationChangeObserverToken)
+            self.presentationChangeObserverToken = nil
+        }
+    }
+
+    /// Bridge invokes this synchronously before publishing a new transform.
+    /// Keep the local transform unavailable until SwiftUI binds the new
+    /// state, so an AppKit event cannot be paired with the wrong geometry.
+    private func presentationWillChange(from oldTransform: GuestDisplayPresentationTransform?) {
+        cancelAllInput(using: oldTransform)
+        presentationTransform = nil
     }
 
     @discardableResult
@@ -870,7 +923,8 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private func execute(
         _ plan: ControlPlan,
         restoringPlanner: ControlPlanner? = nil,
-        restoringDeadline: TimeInterval? = nil
+        restoringDeadline: TimeInterval? = nil,
+        inputTransform: GuestDisplayPresentationTransform? = nil
     ) {
         if let failure = plan.failure {
             onPlanFailure(failure)
@@ -885,6 +939,20 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 schedulePlannerDeadline(restoringDeadline)
             } else {
                 schedulePlannerDeadline(nil)
+            }
+            return
+        }
+
+        let needsCoordinateInput = plan.commands.contains { command in
+            switch command {
+            case .touchFrame, .scroll: return true
+            case .keyDown, .keyUp: return false
+            }
+        }
+        guard !needsCoordinateInput || inputTransform != nil || presentationTransform != nil else {
+            if let restoringPlanner {
+                self.planner = restoringPlanner
+                schedulePlannerDeadline(restoringDeadline)
             }
             return
         }
@@ -906,7 +974,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                         .map { ($0.identifier, $0) }
                 )
                 let manual = Array(activeTouches.values)
-                let plannerPoints = candidatePlannerContacts.values.map(touchPoint(for:))
+                let plannerPoints = candidatePlannerContacts.values.map {
+                    touchPoint(for: $0, using: inputTransform)
+                }
                 guard contactCoordinator?.canAdmitPlannerContacts(Set(candidatePlannerContacts.keys)) ?? true else {
                     if let restoringPlanner {
                         self.planner = restoringPlanner
@@ -920,7 +990,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 guard let frames = AndroidTouchFrameAdmission.batches(
                     manual: manual,
                     planner: plannerPoints,
-                    released: released.map { touchPoint(for: $0) }
+                    released: released.map {
+                        touchPoint(for: $0, using: inputTransform)
+                    }
                 ) else {
                     if let restoringPlanner {
                         self.planner = restoringPlanner
@@ -945,14 +1017,20 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         for command in prepared {
             switch command {
             case .touchFrames(let frames):
-                for frame in frames { bridge.touch(frame) }
+                for frame in frames { _ = bridge.sendLogicalTouch(frame, using: inputTransform) }
             case .direct(.keyDown(let key)):
                 sendGuestKey(key, type: .keydown)
             case .direct(.keyUp(let key)):
                 sendGuestKey(key, type: .keyup)
             case .direct(.scroll(let point, let deltaX, let deltaY)):
-                let pixel = guestPixel(for: point)
-                bridge.scroll(x: pixel.x, y: pixel.y, dx: Int(deltaX.rounded()), dy: Int(deltaY.rounded()))
+                let pixel = guestPixel(for: point, using: inputTransform)
+                _ = bridge.sendLogicalScroll(
+                    x: pixel.x,
+                    y: pixel.y,
+                    dx: Int(deltaX.rounded()),
+                    dy: Int(deltaY.rounded()),
+                    using: inputTransform
+                )
             case .direct(.touchFrame):
                 // Touch frames are converted to bounded batches above.
                 assertionFailure("unprepared touch frame")
@@ -961,17 +1039,34 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         schedulePlannerDeadline(plan.nextDeadline)
     }
 
-    private func touchPoint(for contact: ControlContact) -> TouchPoint {
-        let pixel = guestPixel(for: contact.point)
+    private func touchPoint(
+        for contact: ControlContact,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> TouchPoint {
+        let size = transformOverride?.logicalSize
+            ?? GuestDisplaySize(
+                width: max(1, Int(bridge.frameSize.width.rounded(.down))),
+                height: max(1, Int(bridge.frameSize.height.rounded(.down)))
+            )
+        let pixel = (
+            x: max(0, min(size.width - 1, Int((contact.point.x * Double(max(0, size.width - 1))).rounded()))),
+            y: max(0, min(size.height - 1, Int((contact.point.y * Double(max(0, size.height - 1))).rounded())))
+        )
         return TouchPoint(identifier: contact.identifier, x: pixel.x, y: pixel.y, pressure: contact.pressure > 0 ? 1 : 0)
     }
 
-    private func guestPixel(for point: ControlPoint) -> (x: Int, y: Int) {
-        let width = max(1, Int(bridge.frameSize.width.rounded(.down)))
-        let height = max(1, Int(bridge.frameSize.height.rounded(.down)))
+    private func guestPixel(
+        for point: ControlPoint,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> (x: Int, y: Int) {
+        let size = transformOverride?.logicalSize
+            ?? GuestDisplaySize(
+                width: max(1, Int(bridge.frameSize.width.rounded(.down))),
+                height: max(1, Int(bridge.frameSize.height.rounded(.down)))
+            )
         return (
-            max(0, min(width - 1, Int((point.x * Double(width - 1)).rounded()))),
-            max(0, min(height - 1, Int((point.y * Double(height - 1)).rounded())))
+            max(0, min(size.width - 1, Int((point.x * Double(size.width - 1)).rounded()))),
+            max(0, min(size.height - 1, Int((point.y * Double(size.height - 1)).rounded())))
         )
     }
 
@@ -1027,7 +1122,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     @discardableResult
-    private func sendTouch(id: Int, x: Int, y: Int, pressure: Int) -> Bool {
+    private func sendTouch(
+        id: Int,
+        x: Int,
+        y: Int,
+        pressure: Int,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        guard transformOverride != nil || presentationTransform != nil else { return false }
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
         let isManualContact = (ControlContactID.manualPrimary...ControlContactID.pinchSecond).contains(id)
         let previousPoint = activeTouches[id]
@@ -1051,7 +1153,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         // identifier without sending an eleven-point wire payload.
         let frames = AndroidTouchFrameAdmission.batches(
             manual: Array(activeTouches.values),
-            planner: plannerContacts.values.map(touchPoint(for:)),
+            planner: plannerContacts.values.map {
+                touchPoint(for: $0, using: transformOverride)
+            },
             released: pressure == 0 ? [point] : []
         )
         guard let frames else {
@@ -1076,8 +1180,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             reportManualContactAdmissionFailure(requestedAdditional: 1)
             return false
         }
-        for frame in frames { bridge.touch(frame) }
-        return true
+        return frames.allSatisfy { bridge.sendLogicalTouch($0, using: transformOverride) }
     }
 
     private func reportManualContactAdmissionFailure(requestedAdditional: Int) {
@@ -1093,13 +1196,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
     }
 
-    private func cancelAllInput() {
+    private func cancelAllInput(using transformOverride: GuestDisplayPresentationTransform? = nil) {
         plannerDeadlineTask?.cancel()
         plannerDeadlineTask = nil
         if var planner {
             let plan = planner.cancelAll()
             self.planner = planner
-            execute(plan)
+            execute(plan, inputTransform: transformOverride)
             plannerContacts.removeAll()
             contactCoordinator?.updatePlannerActiveContacts([])
         }
@@ -1115,7 +1218,13 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         lastGuestPoints.removeAll(keepingCapacity: true)
         var released = Set<Int>()
         for point in active + mapped where released.insert(point.identifier).inserted {
-            sendTouch(id: point.identifier, x: point.x, y: point.y, pressure: 0)
+            _ = sendTouch(
+                id: point.identifier,
+                x: point.x,
+                y: point.y,
+                pressure: 0,
+                using: transformOverride
+            )
         }
     }
 

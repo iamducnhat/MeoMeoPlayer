@@ -52,6 +52,9 @@ private struct AndroidMetalVertex {
 
 private struct AndroidMetalUniforms {
     var scale: SIMD2<Float>
+    var uvOrigin: SIMD2<Float>
+    var uvAxisU: SIMD2<Float>
+    var uvAxisV: SIMD2<Float>
 }
 
 /// The upload path is intentionally process-local. The shared path removes
@@ -737,6 +740,9 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
 
     struct OrbitUniforms {
         float2 scale;
+        float2 uvOrigin;
+        float2 uvAxisU;
+        float2 uvAxisV;
     };
 
     struct OrbitVertexOut {
@@ -751,7 +757,9 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         OrbitVertexOut out;
         OrbitVertex inputVertex = vertices[vertexID];
         out.position = float4(inputVertex.position * uniforms.scale, 0.0, 1.0);
-        out.texCoord = inputVertex.texCoord;
+        out.texCoord = uniforms.uvOrigin
+            + inputVertex.texCoord.x * uniforms.uvAxisU
+            + inputVertex.texCoord.y * uniforms.uvAxisV;
         return out;
     }
 
@@ -763,6 +771,168 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         return float4(color.rgb, 1.0);
     }
     """#
+
+    /// Keep the production quad in one place so the bounded GPU readback
+    /// harness below exercises the same vertex layout and shader source as the
+    /// live MTKView path. The harness is diagnostic only; production frames
+    /// still remain IOSurface-backed and never pass through CPU readback.
+    private static let quadVertices = [
+        AndroidMetalVertex(position: SIMD2(-1, 1), texCoord: SIMD2(0, 0)),
+        AndroidMetalVertex(position: SIMD2(-1, -1), texCoord: SIMD2(0, 1)),
+        AndroidMetalVertex(position: SIMD2(1, -1), texCoord: SIMD2(1, 1)),
+        AndroidMetalVertex(position: SIMD2(-1, 1), texCoord: SIMD2(0, 0)),
+        AndroidMetalVertex(position: SIMD2(1, -1), texCoord: SIMD2(1, 1)),
+        AndroidMetalVertex(position: SIMD2(1, 1), texCoord: SIMD2(1, 0)),
+    ]
+
+    enum ProductionShaderReadbackError: Error, LocalizedError {
+        case invalidSource
+        case unavailableDevice
+        case missingMetalResource(String)
+        case commandFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidSource:
+                return "The production shader readback source does not match the raw guest dimensions."
+            case .unavailableDevice:
+                return "No hardware Metal device is available for the production shader readback."
+            case let .missingMetalResource(resource):
+                return "The production shader readback could not create \(resource)."
+            case let .commandFailed(status):
+                return "The production shader readback command failed: \(status)."
+            }
+        }
+    }
+
+    /// Execute the exact production vertex/fragment shader against a small
+    /// shared-memory texture and read the rendered target back for a bounded
+    /// rotation assertion. This is intentionally test/diagnostic support;
+    /// the live path samples IOSurface textures directly and never calls it.
+    static func renderProductionShaderReadback(
+        sourceData: Data,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        transform: GuestDisplayPresentationTransform,
+        device suppliedDevice: MTLDevice? = nil
+    ) throws -> (data: Data, width: Int, height: Int) {
+        guard sourceWidth == transform.rawSize.width,
+              sourceHeight == transform.rawSize.height,
+              sourceWidth > 0,
+              sourceHeight > 0,
+              sourceData.count == sourceWidth * sourceHeight * 4 else {
+            throw ProductionShaderReadbackError.invalidSource
+        }
+        guard let device = suppliedDevice ?? MTLCreateSystemDefaultDevice() else {
+            throw ProductionShaderReadbackError.unavailableDevice
+        }
+        guard let commandQueue = device.makeCommandQueue() else {
+            throw ProductionShaderReadbackError.missingMetalResource("command queue")
+        }
+        guard let library = try? device.makeLibrary(source: Self.shaderSource, options: nil),
+              let vertex = library.makeFunction(name: "orbit_vertex"),
+              let fragment = library.makeFunction(name: "orbit_fragment") else {
+            throw ProductionShaderReadbackError.missingMetalResource("production shader library")
+        }
+        let pipelineDescriptor = MTLRenderPipelineDescriptor()
+        pipelineDescriptor.vertexFunction = vertex
+        pipelineDescriptor.fragmentFunction = fragment
+        pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: pipelineDescriptor) else {
+            throw ProductionShaderReadbackError.missingMetalResource("production render pipeline")
+        }
+
+        let sourceDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: sourceWidth,
+            height: sourceHeight,
+            mipmapped: false
+        )
+        sourceDescriptor.usage = [.shaderRead]
+        sourceDescriptor.storageMode = .shared
+        guard let source = device.makeTexture(descriptor: sourceDescriptor) else {
+            throw ProductionShaderReadbackError.missingMetalResource("source texture")
+        }
+        sourceData.withUnsafeBytes { bytes in
+            source.replace(
+                region: MTLRegionMake2D(0, 0, sourceWidth, sourceHeight),
+                mipmapLevel: 0,
+                withBytes: bytes.baseAddress!,
+                bytesPerRow: sourceWidth * 4
+            )
+        }
+
+        let logicalWidth = transform.logicalSize.width
+        let logicalHeight = transform.logicalSize.height
+        let targetDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: logicalWidth,
+            height: logicalHeight,
+            mipmapped: false
+        )
+        targetDescriptor.usage = [.renderTarget, .shaderRead]
+        targetDescriptor.storageMode = .shared
+        guard let target = device.makeTexture(descriptor: targetDescriptor) else {
+            throw ProductionShaderReadbackError.missingMetalResource("readback target texture")
+        }
+        let samplerDescriptor = MTLSamplerDescriptor()
+        samplerDescriptor.minFilter = .linear
+        samplerDescriptor.magFilter = .linear
+        samplerDescriptor.mipFilter = .notMipmapped
+        samplerDescriptor.sAddressMode = .clampToEdge
+        samplerDescriptor.tAddressMode = .clampToEdge
+        guard let sampler = device.makeSamplerState(descriptor: samplerDescriptor),
+              let vertexBuffer = device.makeBuffer(
+                  bytes: Self.quadVertices,
+                  length: MemoryLayout<AndroidMetalVertex>.stride * Self.quadVertices.count,
+                  options: .storageModeShared
+              ),
+              let commandBuffer = commandQueue.makeCommandBuffer() else {
+            throw ProductionShaderReadbackError.missingMetalResource("readback command resources")
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            throw ProductionShaderReadbackError.missingMetalResource("readback render encoder")
+        }
+        let affine = transform.uvAffine
+        var uniforms = AndroidMetalUniforms(
+            scale: SIMD2(1, 1),
+            uvOrigin: affine.origin,
+            uvAxisU: affine.axisU,
+            uvAxisV: affine.axisV
+        )
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+        encoder.setVertexBytes(
+            &uniforms,
+            length: MemoryLayout<AndroidMetalUniforms>.stride,
+            index: 1
+        )
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: Self.quadVertices.count)
+        encoder.endEncoding()
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else {
+            throw ProductionShaderReadbackError.commandFailed(String(describing: commandBuffer.status))
+        }
+
+        var output = Data(count: logicalWidth * logicalHeight * 4)
+        output.withUnsafeMutableBytes { bytes in
+            target.getBytes(
+                bytes.baseAddress!,
+                bytesPerRow: logicalWidth * 4,
+                from: MTLRegionMake2D(0, 0, logicalWidth, logicalHeight),
+                mipmapLevel: 0
+            )
+        }
+        return (output, logicalWidth, logicalHeight)
+    }
 
     private let metalDevice: MTLDevice?
     private let commandQueue: MTLCommandQueue?
@@ -802,6 +972,9 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
     private var hasSubmittedSurfaceSequence = false
     private var displayWidth = 0
     private var displayHeight = 0
+    /// Shared with the bridge's validated orientation state. The transform
+    /// changes only shader UVs; IOSurface/texture storage stays raw.
+    private var presentationTransform: GuestDisplayPresentationTransform?
     /// All slots in a generation use one allocation strategy. Access is
     /// protected by stateLock because an old upload task can overlap resize.
     private var activeUploadMode: AndroidMetalUploadMode = .privateGPU
@@ -897,14 +1070,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
 
         // Two triangles cover the complete aspect-fitted rectangle. The
         // former three-vertex triangle only rendered its lower-left half.
-        let vertices = [
-            AndroidMetalVertex(position: SIMD2(-1, 1), texCoord: SIMD2(0, 0)),
-            AndroidMetalVertex(position: SIMD2(-1, -1), texCoord: SIMD2(0, 1)),
-            AndroidMetalVertex(position: SIMD2(1, -1), texCoord: SIMD2(1, 1)),
-            AndroidMetalVertex(position: SIMD2(-1, 1), texCoord: SIMD2(0, 0)),
-            AndroidMetalVertex(position: SIMD2(1, -1), texCoord: SIMD2(1, 1)),
-            AndroidMetalVertex(position: SIMD2(1, 1), texCoord: SIMD2(1, 0)),
-        ]
+        let vertices = Self.quadVertices
         let resolvedVertexBuffer = resolvedDevice?.makeBuffer(
             bytes: vertices,
             length: MemoryLayout<AndroidMetalVertex>.stride * vertices.count,
@@ -1427,6 +1593,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         surfaceSlots.removeAll(keepingCapacity: false)
         surfaceBindings.removeAll(keepingCapacity: false)
         surfaceUploadWorkScheduled = false
+        presentationTransform = nil
         stateLock.unlock()
         let nextMetricsGeneration = metrics.beginPresentationGeneration()
         stateLock.lock()
@@ -1435,6 +1602,16 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         displayWidth = 0
         displayHeight = 0
         clearDisplayedDrawable()
+        needsDisplay = true
+    }
+
+    /// Update the logical presentation mapping without touching the raw
+    /// texture ring. This is the native rotation path: the next draw samples
+    /// the same IOSurface/Metal texture through a different UV affine.
+    func updatePresentationTransform(_ transform: GuestDisplayPresentationTransform?) {
+        stateLock.lock()
+        presentationTransform = transform
+        stateLock.unlock()
         needsDisplay = true
     }
 
@@ -2151,13 +2328,24 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             hasSubmittedSurfaceSequence = true
             stateLock.unlock()
         }
+        stateLock.lock()
+        let transform = presentationTransform
+        stateLock.unlock()
         let drawableAspect = max(0.001, drawableSize.width / max(drawableSize.height, 1))
-        let sourceAspect = Float(displayWidth) / Float(max(displayHeight, 1))
+        let sourceWidth = transform?.logicalSize.width ?? displayWidth
+        let sourceHeight = transform?.logicalSize.height ?? displayHeight
+        let sourceAspect = Float(sourceWidth) / Float(max(sourceHeight, 1))
         let viewAspect = Float(drawableAspect)
         let scale: SIMD2<Float> = sourceAspect > viewAspect
             ? SIMD2(1, viewAspect / sourceAspect)
             : SIMD2(sourceAspect / viewAspect, 1)
-        var uniforms = AndroidMetalUniforms(scale: scale)
+        let affine = transform?.uvAffine ?? .identity
+        var uniforms = AndroidMetalUniforms(
+            scale: scale,
+            uvOrigin: affine.origin,
+            uvAxisU: affine.axisU,
+            uvAxisV: affine.axisV
+        )
         encoder.setRenderPipelineState(pipelineState)
         encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<AndroidMetalUniforms>.stride, index: 1)
@@ -2350,13 +2538,24 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             stateLock.unlock()
         }
 
+        stateLock.lock()
+        let transform = presentationTransform
+        stateLock.unlock()
         let drawableAspect = max(0.001, drawableSize.width / max(drawableSize.height, 1))
-        let sourceAspect = Float(displayWidth) / Float(max(displayHeight, 1))
+        let sourceWidth = transform?.logicalSize.width ?? displayWidth
+        let sourceHeight = transform?.logicalSize.height ?? displayHeight
+        let sourceAspect = Float(sourceWidth) / Float(max(sourceHeight, 1))
         let viewAspect = Float(drawableAspect)
         let scale: SIMD2<Float> = sourceAspect > viewAspect
             ? SIMD2(1, viewAspect / sourceAspect)
             : SIMD2(sourceAspect / viewAspect, 1)
-        var uniforms = AndroidMetalUniforms(scale: scale)
+        let affine = transform?.uvAffine ?? .identity
+        var uniforms = AndroidMetalUniforms(
+            scale: scale,
+            uvOrigin: affine.origin,
+            uvAxisU: affine.axisU,
+            uvAxisV: affine.axisV
+        )
         encoder.setRenderPipelineState(pipelineState)
         encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<AndroidMetalUniforms>.stride, index: 1)
@@ -2423,11 +2622,14 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
 /// SwiftUI `Image` or invalidates the surrounding player view.
 struct AndroidMetalFrameView: View {
     let store: DisplayFrameStore
+    let presentationTransform: GuestDisplayPresentationTransform?
     @State private var initializationError: String?
 
     var body: some View {
         ZStack {
-            AndroidMetalCanvasRepresentable(store: store) { message in
+            AndroidMetalCanvasRepresentable(
+                store: store
+            ) { message in
                 initializationError = message
             }
             if let initializationError {
@@ -2491,6 +2693,8 @@ private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
         private weak var surface: AndroidMetalSurface?
         private var rawCancellable: AnyCancellable?
         private var surfaceCancellable: AnyCancellable?
+        private var presentationCancellable: AnyCancellable?
+        private var appliedPresentationTransform: GuestDisplayPresentationTransform?
         private var lastEnqueuedSequence: UInt64?
         private var lastEnqueuedSurfaceSequence: UInt64?
 
@@ -2520,14 +2724,20 @@ private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
                         surface.clearFrame()
                     }
                 }
+            presentationCancellable = store.$nativePresentationTransform
+                .sink { [weak self] transform in
+                    self?.applyPresentationTransform(transform)
+                }
         }
 
         func attach(_ surface: AndroidMetalSurface) {
             if self.surface !== surface {
                 lastEnqueuedSequence = nil
                 lastEnqueuedSurfaceSequence = nil
+                appliedPresentationTransform = nil
             }
             self.surface = surface
+            applyPresentationTransform(store.nativePresentationTransform)
             if let frame = store.rawFrame, lastEnqueuedSequence != frame.sequence {
                 lastEnqueuedSequence = frame.sequence
                 surface.enqueue(frame)
@@ -2544,9 +2754,25 @@ private struct AndroidMetalCanvasRepresentable: NSViewRepresentable {
             rawCancellable = nil
             surfaceCancellable?.cancel()
             surfaceCancellable = nil
+            presentationCancellable?.cancel()
+            presentationCancellable = nil
             surface = nil
+            appliedPresentationTransform = nil
             lastEnqueuedSequence = nil
             lastEnqueuedSurfaceSequence = nil
+        }
+
+        /// The frame store is the renderer's authoritative publication
+        /// boundary. A transform change invalidates every pending/in-flight
+        /// native slot before the new UV affine is applied, so a SwiftUI
+        /// update arriving later cannot pair the wrong mapping with a lease.
+        private func applyPresentationTransform(_ transform: GuestDisplayPresentationTransform?) {
+            guard let surface else { return }
+            if appliedPresentationTransform != transform {
+                surface.clearFrame()
+                appliedPresentationTransform = transform
+            }
+            surface.updatePresentationTransform(transform)
         }
     }
 }

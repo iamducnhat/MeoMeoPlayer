@@ -1109,6 +1109,11 @@ public final class DisplayFrameStore: ObservableObject {
     /// Metal surface until its command buffer completes; no pixel `Data` is
     /// created for this path.
     @Published public private(set) var surfaceFrame: IOSurfaceDisplayFrame?
+    /// The validated orientation snapshot that belongs to the native frame
+    /// channel.  The bridge updates this on the MainActor before publishing a
+    /// fresh raw/IOSurface lease, so the Metal coordinator can fence its old
+    /// texture ring without waiting for an unrelated SwiftUI view update.
+    @Published public private(set) var nativePresentationTransform: GuestDisplayPresentationTransform?
     /// Called when a compatibility `CGImage` consumer starts or stops asking
     /// for frames. The bridge maps this demand to the explicit compatibility
     /// capture command in the IOSurface RuntimeBridge mode.
@@ -1219,6 +1224,27 @@ public final class DisplayFrameStore: ObservableObject {
         self.image = image
     }
 
+    /// Remove only the native frame channel while retaining the last
+    /// compatibility snapshot for thumbnails/recording. Orientation changes
+    /// use this fence so an old raw/IOSurface lease cannot be redrawn through
+    /// an identity or stale UV mapping while the next frame is validated.
+    func clearNativeFrame() {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+        latestPresentationSequence = nil
+        rawFrame = nil
+        surfaceFrame = nil
+    }
+
+    /// Fence a conversion that has not reached the native frame channel yet,
+    /// while retaining the last validated frame for the visible freeze during
+    /// an orientation transition. The next valid transform calls
+    /// `clearNativeFrame()` before admitting the next native lease.
+    func fencePendingNativeFrame() {
+        presentationGeneration &+= 1
+        pendingCompressedFrame = nil
+    }
+
     /// Compatibility path for older RuntimeBridge PNG frames. The CGImage is
     /// kept for recording/thumbnail consumers immediately, while its bounded
     /// RGBA conversion happens off the MainActor and is published to the same
@@ -1248,9 +1274,18 @@ public final class DisplayFrameStore: ObservableObject {
         latestPresentationSequence = nil
         rawFrame = nil
         surfaceFrame = nil
+        nativePresentationTransform = nil
         image = nil
         hasCompatibilityImage = false
         lastCompatibilityImageUptime = 0
+    }
+
+    /// Publish the orientation snapshot used by the native canvas. This is a
+    /// low-rate state change (orientation/geometry only), separate from the
+    /// high-rate frame publishers above.
+    func updateNativePresentationTransform(_ transform: GuestDisplayPresentationTransform?) {
+        guard nativePresentationTransform != transform else { return }
+        nativePresentationTransform = transform
     }
 
     private func startCompressedConversionIfNeeded() {
@@ -1415,6 +1450,7 @@ public final class DisplayBridge: ObservableObject {
         let runtimePython: URL?
         let surfaceServiceName: String?
         let surfaceServerPID: Int32?
+        let requireGuestDisplayOrientation: Bool
     }
 
     /// A five-second gap is long enough to distinguish a stalled stream from
@@ -1466,7 +1502,18 @@ public final class DisplayBridge: ObservableObject {
     public let frameStore: DisplayFrameStore
     @Published public private(set) var fps: Double = 0
     @Published public private(set) var status: String = "stopped"
+    /// Logical guest dimensions used by host layout and input. Native frame
+    /// storage continues to retain the raw physical dimensions.
     @Published public private(set) var frameSize: CGSize = .zero
+    /// Raw dimensions of the most recent native guest frame.
+    @Published public private(set) var rawFrameSize: CGSize = .zero
+    /// Validated logical-to-physical mapping consumed by Metal and logical
+    /// input. Nil means that the current frame is not orientation-ready.
+    @Published public private(set) var presentationTransform: GuestDisplayPresentationTransform?
+    /// Input is admitted only after a native frame validates watcher geometry.
+    @Published public private(set) var guestDisplayOrientationAvailable = false
+    /// Bounded, actionable orientation diagnostic for lifecycle/UI owners.
+    @Published public private(set) var guestDisplayOrientationError: String?
     @Published public private(set) var lastError: String?
     @Published public private(set) var guestClipboard: String?
     /// True only after a valid MMAP frame was copied into owned `Data` and its
@@ -1485,6 +1532,10 @@ public final class DisplayBridge: ObservableObject {
     /// Current stop/start generation, exposed so a macro recorder can reject
     /// stale observations after a session replacement.
     public var sessionGeneration: UInt64 { generation }
+    /// Native IOSurface sessions can require an orientation watcher before
+    /// accepting coordinate input. Legacy pipe/MMAP callers keep the
+    /// identity-compatible input path unless they opt in explicitly.
+    public private(set) var requiresGuestDisplayOrientation = false
     /// Monotonic count of valid frames accepted by the current bridge run.
     /// This is intentionally diagnostic state rather than a published SwiftUI
     /// property: callers that need a transport proof can sample it on the
@@ -1501,6 +1552,16 @@ public final class DisplayBridge: ObservableObject {
     /// Called on the MainActor after a command enters the bounded input writer.
     /// Macro playback should clear this callback or disable recording first.
     public var inputObserver: ((InputObservation) -> Void)?
+    /// Logical-coordinate input observations for macro recording. The legacy
+    /// observer remains physical for compatibility with existing diagnostics.
+    public var logicalInputObserver: ((InputObservation) -> Void)?
+
+    public typealias GuestDisplayPresentationChangeHandler = (
+        _ oldTransform: GuestDisplayPresentationTransform?,
+        _ newTransform: GuestDisplayPresentationTransform?
+    ) -> Void
+
+    private var presentationChangeObservers: [UUID: GuestDisplayPresentationChangeHandler] = [:]
 
     private var process: Process?
     private var stdout: FileHandle?
@@ -1527,6 +1588,19 @@ public final class DisplayBridge: ObservableObject {
     private var didObserveMMapAckTimeoutFallback = false
     private var hasEstablishedFrame = false
     private var currentRunLaunchedMMap = false
+    private var guestDisplayOrientationState: GuestDisplayOrientationState?
+    private var lastGuestDisplayOrientationGeneration: UInt64?
+    /// Keep the last validated logical size while a watcher transition is
+    /// waiting for its next native frame. This prevents the host window from
+    /// bouncing through the raw physical aspect ratio during that short
+    /// input/display fence.
+    private var lastValidLogicalFrameSize: CGSize = .zero
+    /// A watcher reset must wait for a frame from the new watcher/display
+    /// epoch before reusing a matching raw size from the previous epoch.
+    private var orientationNeedsFreshRawFrame = true
+    /// Physical contacts are tracked at the wire boundary so every input
+    /// owner can be released before a new orientation becomes visible.
+    private var activePhysicalTouches: [Int: TouchPoint] = [:]
     private var lastFPSPublishUptime: TimeInterval = 0
     private let fpsPublishInterval: TimeInterval = 0.25
     private var configuredRuntimeBridgeScript: URL?
@@ -1537,6 +1611,23 @@ public final class DisplayBridge: ObservableObject {
         frameStore.compatibilityDemandChanged = { [weak self] enabled in
             self?.updateSurfaceCompatibilityDemand(enabled: enabled)
         }
+    }
+
+    /// Register a synchronous presentation-change observer. The observer is
+    /// invoked on the MainActor before the bridge publishes a new transform,
+    /// allowing input owners to release logical contacts through the old
+    /// mapping. The returned token must be removed when the owner is detached.
+    @discardableResult
+    public func addGuestDisplayPresentationChangeObserver(
+        _ observer: @escaping GuestDisplayPresentationChangeHandler
+    ) -> UUID {
+        let token = UUID()
+        presentationChangeObservers[token] = observer
+        return token
+    }
+
+    public func removeGuestDisplayPresentationChangeObserver(_ token: UUID) {
+        presentationChangeObservers.removeValue(forKey: token)
     }
 
     /// Captures one authenticated IOSurface frame for a diagnostic/editor
@@ -1619,14 +1710,16 @@ public final class DisplayBridge: ObservableObject {
         grpcPort: Int,
         tokenFile: URL? = nil,
         preferMMap: Bool = true,
-        maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback
+        maxFPS: Int = DisplayFrameRatePolicy.conservativeFallback,
+        requireGuestDisplayOrientation: Bool = false
     ) async throws {
         try await start(
             grpcPort: grpcPort,
             tokenFile: tokenFile,
             discoveryDirectory: nil,
             preferMMap: preferMMap,
-            maxFPS: maxFPS
+            maxFPS: maxFPS,
+            requireGuestDisplayOrientation: requireGuestDisplayOrientation
         )
     }
 
@@ -1642,7 +1735,8 @@ public final class DisplayBridge: ObservableObject {
         runtimeBridgeScript: URL? = nil,
         runtimePython: URL? = nil,
         surfaceServiceName: String? = nil,
-        surfaceServerPID: Int32? = nil
+        surfaceServerPID: Int32? = nil,
+        requireGuestDisplayOrientation: Bool = false
     ) async throws {
         try await start(
             grpcPort: grpcPort,
@@ -1654,6 +1748,7 @@ public final class DisplayBridge: ObservableObject {
             runtimePython: runtimePython,
             surfaceServiceName: surfaceServiceName,
             surfaceServerPID: surfaceServerPID,
+            requireGuestDisplayOrientation: requireGuestDisplayOrientation,
             reason: .external
         )
     }
@@ -1668,6 +1763,7 @@ public final class DisplayBridge: ObservableObject {
         runtimePython: URL?,
         surfaceServiceName: String?,
         surfaceServerPID: Int32?,
+        requireGuestDisplayOrientation: Bool,
         reason: StartReason
     ) async throws {
         guard (1...65_535).contains(grpcPort) else {
@@ -1722,6 +1818,10 @@ public final class DisplayBridge: ObservableObject {
         sessionID = session
         image = nil
         frameStore.clear()
+        invalidateGuestDisplayOrientation()
+        activePhysicalTouches.removeAll(keepingCapacity: true)
+        lastValidLogicalFrameSize = .zero
+        rawFrameSize = .zero
         frameSize = .zero
         fps = 0
         usesSharedMemory = false
@@ -1738,6 +1838,11 @@ public final class DisplayBridge: ObservableObject {
         configuredRuntimePython = runtimePython
         self.surfaceServiceName = surfaceServiceName
         self.surfaceServerPID = surfaceServerPID
+        // The orientation requirement is an explicit caller contract. A
+        // surface service/PID only identifies the transport; native CLI and
+        // diagnostic callers may intentionally keep the legacy identity path
+        // until they have started a watcher and opt into the fence.
+        requiresGuestDisplayOrientation = requireGuestDisplayOrientation
         if case .external = reason {
             activeStartConfiguration = StartConfiguration(
                 grpcPort: grpcPort,
@@ -1748,7 +1853,8 @@ public final class DisplayBridge: ObservableObject {
                 runtimeBridgeScript: runtimeBridgeScript,
                 runtimePython: runtimePython,
                 surfaceServiceName: surfaceServiceName,
-                surfaceServerPID: surfaceServerPID
+                surfaceServerPID: surfaceServerPID,
+                requireGuestDisplayOrientation: requiresGuestDisplayOrientation
             )
         }
 
@@ -1856,6 +1962,7 @@ public final class DisplayBridge: ObservableObject {
                             runtimePython: self.configuredRuntimePython,
                             surfaceServiceName: self.surfaceServiceName,
                             surfaceServerPID: self.surfaceServerPID,
+                            requireGuestDisplayOrientation: self.requiresGuestDisplayOrientation,
                             reason: .legacyPipeFallback
                         )
                     } catch is CancellationError {
@@ -2138,6 +2245,10 @@ public final class DisplayBridge: ObservableObject {
         frameStore.clear()
         fps = 0
         usesSharedMemory = false
+        invalidateGuestDisplayOrientation()
+        activePhysicalTouches.removeAll(keepingCapacity: true)
+        lastValidLogicalFrameSize = .zero
+        rawFrameSize = .zero
         frameSize = .zero
         frameArrivalTimes.removeAll(keepingCapacity: true)
         frameSequence = 0
@@ -2281,6 +2392,7 @@ public final class DisplayBridge: ObservableObject {
                 runtimePython: configuration.runtimePython,
                 surfaceServiceName: configuration.surfaceServiceName,
                 surfaceServerPID: configuration.surfaceServerPID,
+                requireGuestDisplayOrientation: configuration.requireGuestDisplayOrientation,
                 reason: .staleRecovery(nonce: nonce)
             )
         } catch is CancellationError {
@@ -2311,6 +2423,239 @@ public final class DisplayBridge: ObservableObject {
         }.value
     }
 
+    /// Apply one validated orientation event from the current guest watcher.
+    /// The watcher decoder owns wire validation; this boundary additionally
+    /// fences the local generation and waits for a native frame before
+    /// admitting input. A pending first event is accepted and returns true,
+    /// but `guestDisplayOrientationAvailable` remains false until geometry
+    /// can be checked against the frame that Metal will present.
+    @discardableResult
+    public func applyGuestDisplayOrientation(_ state: GuestDisplayOrientationState) -> Bool {
+        guard state.schemaVersion == GuestDisplayOrientationDecoder.schemaVersion else {
+            rejectGuestDisplayOrientation("Unsupported guest display orientation schema.")
+            return false
+        }
+        guard state.displayID == 0 else {
+            rejectGuestDisplayOrientation(
+                "Guest display " + String(state.displayID) + " is unavailable; only display 0 is supported."
+            )
+            return false
+        }
+        guard state.generation > 0 else {
+            rejectGuestDisplayOrientation("Guest display orientation generation is invalid.")
+            return false
+        }
+        if let previous = lastGuestDisplayOrientationGeneration,
+           state.generation <= previous {
+            rejectGuestDisplayOrientation(
+                "Guest display orientation generation " + String(state.generation)
+                    + " is older than " + String(previous) + "."
+            )
+            return false
+        }
+        if state.event == .unavailable {
+            guard state.rotation == nil, state.logicalSize == nil else {
+                rejectGuestDisplayOrientation("Unavailable orientation must not contain display geometry.")
+                return false
+            }
+        } else {
+            guard let rotation = state.rotation,
+                  let logicalSize = state.logicalSize,
+                  (1...GuestDisplayOrientationGeometry.maxDimension).contains(logicalSize.width),
+                  (1...GuestDisplayOrientationGeometry.maxDimension).contains(logicalSize.height) else {
+                rejectGuestDisplayOrientation("Guest display orientation is missing valid logical geometry.")
+                return false
+            }
+            _ = rotation
+        }
+
+        lastGuestDisplayOrientationGeneration = state.generation
+        guestDisplayOrientationState = state
+        if state.event == .unavailable {
+            orientationNeedsFreshRawFrame = true
+            let reason = state.unavailabilityReason.map {
+                "Guest display orientation unavailable: \($0)"
+            } ?? "Guest display orientation is unavailable. Input is paused until the guest reports a valid state."
+            publishGuestDisplayPresentation(
+                transform: nil,
+                available: false,
+                error: reason,
+                logicalSize: rawFrameSize
+            )
+            return true
+        }
+
+        // A changed watcher state is not atomically paired with the next
+        // native IOSurface lease. Keep the old mapping fenced until a fresh
+        // frame has crossed the same bridge generation, including a 180°
+        // change whose raw dimensions remain identical.
+        orientationNeedsFreshRawFrame = true
+        guestDisplayOrientationError = nil
+        reconcileGuestDisplayPresentation()
+        return true
+    }
+
+    /// Reset orientation state at a bridge-session boundary. A new watcher
+    /// may legitimately start at generation one after this explicit reset.
+    /// Keeping the transform nil here is a deliberate input fail-closed fence.
+    public func invalidateGuestDisplayOrientation() {
+        let previousRawFrameSize = rawFrameSize
+        guestDisplayOrientationState = nil
+        lastGuestDisplayOrientationGeneration = nil
+        orientationNeedsFreshRawFrame = true
+        publishGuestDisplayPresentation(
+            transform: nil,
+            available: false,
+            error: nil,
+            logicalSize: previousRawFrameSize
+        )
+    }
+
+    private func rejectGuestDisplayOrientation(_ message: String) {
+        guestDisplayOrientationState = nil
+        orientationNeedsFreshRawFrame = true
+        publishGuestDisplayPresentation(
+            transform: nil,
+            available: false,
+            error: message,
+            logicalSize: rawFrameSize
+        )
+    }
+
+    /// Reconcile the pending watcher state with the dimensions of the latest
+    /// raw frame. This is called before the frame enters the Metal store so a
+    /// resize cannot render through a stale quarter-turn mapping.
+    private func reconcileGuestDisplayPresentation() {
+        guard !orientationNeedsFreshRawFrame else {
+            publishGuestDisplayPresentation(
+                transform: nil,
+                available: false,
+                error: guestDisplayOrientationError,
+                logicalSize: rawFrameSize
+            )
+            return
+        }
+        guard rawFrameSize.width > 0, rawFrameSize.height > 0 else {
+            publishGuestDisplayPresentation(
+                transform: nil,
+                available: false,
+                error: guestDisplayOrientationError,
+                logicalSize: rawFrameSize
+            )
+            return
+        }
+        guard let state = guestDisplayOrientationState,
+              state.isAvailable else {
+            publishGuestDisplayPresentation(
+                transform: nil,
+                available: false,
+                error: guestDisplayOrientationError,
+                logicalSize: rawFrameSize
+            )
+            return
+        }
+        let rawSize = GuestDisplaySize(
+            width: Int(rawFrameSize.width.rounded(.down)),
+            height: Int(rawFrameSize.height.rounded(.down))
+        )
+        guard let transform = GuestDisplayPresentationTransform(rawSize: rawSize, state: state) else {
+            let error =
+                "Guest orientation geometry does not match the native frame "
+                    + String(rawSize.width) + "×" + String(rawSize.height) + "."
+            publishGuestDisplayPresentation(
+                transform: nil,
+                available: false,
+                error: error,
+                logicalSize: rawFrameSize
+            )
+            return
+        }
+        publishGuestDisplayPresentation(
+            transform: transform,
+            available: true,
+            error: nil,
+            logicalSize: CGSize(width: transform.logicalSize.width, height: transform.logicalSize.height)
+        )
+    }
+
+    private func publishGuestDisplayPresentation(
+        transform: GuestDisplayPresentationTransform?,
+        available: Bool,
+        error: String?,
+        logicalSize: CGSize
+    ) {
+        if presentationTransform != transform {
+            let oldTransform = presentationTransform
+            if transform != nil {
+                frameStore.clearNativeFrame()
+            } else if oldTransform != nil {
+                frameStore.fencePendingNativeFrame()
+            }
+            let observers = Array(presentationChangeObservers.values)
+            for observer in observers {
+                observer(oldTransform, transform)
+            }
+            releaseActivePhysicalTouches()
+            presentationTransform = transform
+        }
+        // Keep the transform and the next native lease on the same MainActor
+        // publication boundary. The Metal coordinator observes this snapshot
+        // directly; the SwiftUI bridge property remains useful for layout
+        // and input diagnostics but is not the renderer's timing primitive.
+        if let transform {
+            frameStore.updateNativePresentationTransform(transform)
+            lastValidLogicalFrameSize = logicalSize
+        }
+        if guestDisplayOrientationAvailable != available {
+            guestDisplayOrientationAvailable = available
+        }
+        if guestDisplayOrientationError != error {
+            guestDisplayOrientationError = error
+        }
+        let effectiveLogicalSize: CGSize
+        if transform != nil {
+            effectiveLogicalSize = logicalSize
+        } else if lastValidLogicalFrameSize != .zero {
+            effectiveLogicalSize = lastValidLogicalFrameSize
+        } else {
+            effectiveLogicalSize = .zero
+        }
+        if frameSize != effectiveLogicalSize {
+            frameSize = effectiveLogicalSize
+        }
+    }
+
+    private func releaseActivePhysicalTouches() {
+        guard !activePhysicalTouches.isEmpty else { return }
+        let releases = activePhysicalTouches.values.map { point -> TouchPoint in
+            var release = point
+            release.pressure = 0
+            return release
+        }
+        guard touch(releases) else {
+            lastError = "The display orientation changed while active Android contacts could not be released."
+            return
+        }
+        // `touch` removes successful releases from this table. Keep the
+        // explicit clear as a guard if a future low-level input path changes
+        // its bookkeeping implementation.
+        activePhysicalTouches.removeAll(keepingCapacity: true)
+    }
+
+    /// Accept raw dimensions from a native frame before it enters the frame
+    /// store. This centralizes the fresh-frame fence and is intentionally
+    /// internal so focused tests can exercise publication coalescing without
+    /// constructing a live RuntimeBridge process.
+    func updateNativeFrameGeometry(width: Int, height: Int) {
+        guard width > 0, height > 0 else { return }
+        let nextRawFrameSize = CGSize(width: width, height: height)
+        if rawFrameSize != nextRawFrameSize {
+            rawFrameSize = nextRawFrameSize
+        }
+        orientationNeedsFreshRawFrame = false
+        reconcileGuestDisplayPresentation()
+    }
+
     /// Send an emulator key event. The default `mac` code type matches native
     /// macOS `NSEvent.keyCode` values used by AndroidDisplayView.
     public func key(code: Int, type: KeyEventType = .keypress, codeType: KeyCodeType = .mac) {
@@ -2321,11 +2666,12 @@ public final class DisplayBridge: ObservableObject {
             "code_type": codeType.rawValue,
         ]
         if send(command: command) {
-            observe(.key(code: code, type: type, codeType: codeType))
+            observeShared(.key(code: code, type: type, codeType: codeType))
         }
     }
 
-    public func touch(_ points: [TouchPoint], display: Int = 0) {
+    @discardableResult
+    public func touch(_ points: [TouchPoint], display: Int = 0) -> Bool {
         let encodedPoints: [[String: Any]] = points.map { point in
             [
                 "identifier": point.identifier,
@@ -2339,21 +2685,82 @@ public final class DisplayBridge: ObservableObject {
             ]
         }
         if send(command: ["type": "touch", "display": display, "touches": encodedPoints]) {
+            for point in points {
+                if point.pressure > 0 {
+                    activePhysicalTouches[point.identifier] = point
+                } else {
+                    activePhysicalTouches.removeValue(forKey: point.identifier)
+                }
+            }
             observe(.touch(points: points, display: display))
+            return true
         }
+        return false
     }
 
-    public func scroll(x: Int, y: Int, dx: Int, dy: Int) {
+    @discardableResult
+    public func scroll(x: Int, y: Int, dx: Int, dy: Int) -> Bool {
         let clampedDX = max(-2048, min(2048, dx))
         let clampedDY = max(-2048, min(2048, dy))
         if send(command: ["type": "wheel", "x": x, "y": y, "dx": clampedDX, "dy": clampedDY]) {
             observe(.scroll(x: x, y: y, dx: clampedDX, dy: clampedDY))
+            return true
         }
+        return false
+    }
+
+    /// Send a logical guest touch after the display orientation has been
+    /// validated against a native frame. An explicit transform is used by
+    /// cancellation paths so contacts are released through the old mapping
+    /// before a newly published orientation takes effect.
+    @discardableResult
+    public func sendLogicalTouch(
+        _ points: [TouchPoint],
+        display: Int = 0,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        guard let transform = transformOverride ?? presentationTransform else {
+            guard !requiresGuestDisplayOrientation else { return false }
+            guard touch(points, display: display) else { return false }
+            observeLogical(.touch(points: points, display: display))
+            return true
+        }
+        let mapped = points.map(transform.physicalTouchPoint)
+        guard touch(mapped, display: display) else { return false }
+        observeLogical(.touch(points: points, display: display))
+        return true
+    }
+
+    /// Send a logical wheel event. RuntimeBridge/QEMU treats dx/dy as wheel
+    /// axes rather than screen-space vectors, so only the logical anchor is
+    /// rotated; the deltas remain unchanged.
+    @discardableResult
+    public func sendLogicalScroll(
+        x: Int,
+        y: Int,
+        dx: Int,
+        dy: Int,
+        using transformOverride: GuestDisplayPresentationTransform? = nil
+    ) -> Bool {
+        guard let transform = transformOverride ?? presentationTransform else {
+            guard !requiresGuestDisplayOrientation else { return false }
+            guard scroll(x: x, y: y, dx: dx, dy: dy) else { return false }
+            let clampedDX = max(-2048, min(2048, dx))
+            let clampedDY = max(-2048, min(2048, dy))
+            observeLogical(.scroll(x: x, y: y, dx: clampedDX, dy: clampedDY))
+            return true
+        }
+        let anchor = transform.physicalPixelPoint(x: x, y: y)
+        guard scroll(x: anchor.x, y: anchor.y, dx: dx, dy: dy) else { return false }
+        let clampedDX = max(-2048, min(2048, dx))
+        let clampedDY = max(-2048, min(2048, dy))
+        observeLogical(.scroll(x: x, y: y, dx: clampedDX, dy: clampedDY))
+        return true
     }
 
     public func text(_ text: String) {
         if send(command: ["type": "text", "text": text]) {
-            observe(.text(text))
+            observeShared(.text(text))
         }
     }
 
@@ -2364,7 +2771,7 @@ public final class DisplayBridge: ObservableObject {
     public func requestClipboard() { send(command: ["type": "clipboard_get"]) }
     public func systemKey(_ name: String) {
         if send(command: ["type": "key_named", "key": name]) {
-            observe(.systemKey(name))
+            observeShared(.systemKey(name))
         }
     }
 
@@ -2380,6 +2787,35 @@ public final class DisplayBridge: ObservableObject {
 
     private func observe(_ payload: InputObservation.Payload) {
         inputObserver?(InputObservation(payload: payload, sessionGeneration: generation))
+    }
+
+    private func observeLogical(_ payload: InputObservation.Payload) {
+        logicalInputObserver?(InputObservation(payload: payload, sessionGeneration: generation))
+    }
+
+    private func observeShared(_ payload: InputObservation.Payload) {
+        let observation = InputObservation(payload: payload, sessionGeneration: generation)
+        inputObserver?(observation)
+        logicalInputObserver?(observation)
+    }
+
+    /// A managed IOSurface session must never show a raw frame while the
+    /// watcher geometry is still pending or disagrees with the native frame.
+    /// Compatibility-only sessions deliberately keep the legacy identity path
+    /// and therefore remain ready without a watcher.
+    private var nativePresentationIsReady: Bool {
+        !requiresGuestDisplayOrientation
+            || (guestDisplayOrientationAvailable && presentationTransform != nil)
+    }
+
+    private func noteNativePresentationWaiting() {
+        if status != "waiting for display orientation" {
+            status = "waiting for display orientation"
+        }
+        if lastError == nil {
+            lastError = guestDisplayOrientationError
+                ?? "Waiting for a valid Android display orientation before presenting the native frame."
+        }
     }
 
     private func consume(header: WireHeader, payload: Data, runID: UInt64, sessionID: String) {
@@ -2446,8 +2882,19 @@ public final class DisplayBridge: ObservableObject {
         let format = (header.format ?? "rgba8888").lowercased()
         let nextFrameSequence = frameSequence &+ 1
         let now = ProcessInfo.processInfo.systemUptime
-        let nextFrameSize = CGSize(width: width, height: height)
-        let dimensionsChanged = frameSize != nextFrameSize
+        let nextRawFrameSize = CGSize(width: width, height: height)
+        let dimensionsChanged = rawFrameSize != nextRawFrameSize
+        if header.type != "compatibility-frame" {
+            updateNativeFrameGeometry(width: width, height: height)
+        }
+        if header.type == "frame", !nativePresentationIsReady {
+            // The pipe producer has already consumed/acknowledged this frame
+            // at the RuntimeBridge boundary. Drop the untrusted pixels rather
+            // than letting an identity/raw frame leak onto the managed native
+            // canvas; the next geometry-valid frame will be admitted.
+            noteNativePresentationWaiting()
+            return
+        }
         let rawFrame: DisplayRawFrame?
         if format == "rgba8888", header.type == "frame" {
             rawFrame = DisplayRawFrame(
@@ -2485,6 +2932,10 @@ public final class DisplayBridge: ObservableObject {
             // IOSurface lease remains the Metal canvas' source of truth.
             // Keep it out of the frame sequence/FPS accounting and do not
             // clear the current surface frame.
+            if presentationTransform == nil,
+               frameSize != nextRawFrameSize {
+                frameSize = nextRawFrameSize
+            }
             if let image {
                 self.image = image
                 frameStore.presentCompatibilityImage(image)
@@ -2513,7 +2964,6 @@ public final class DisplayBridge: ObservableObject {
         }
         firstFrameWatchdog?.cancel(); firstFrameWatchdog = nil
         if lastError != nil { lastError = nil }
-        if frameSize != nextFrameSize { frameSize = nextFrameSize }
         if status != "streaming" { status = "streaming" }
         frameSequence = nextFrameSequence
         lastFrameArrivalUptime = now
@@ -2705,10 +3155,22 @@ public final class DisplayBridge: ObservableObject {
             }
             return
         }
-        frameStore.present(surfaceFrame: frame)
         let now = ProcessInfo.processInfo.systemUptime
-        let nextSize = CGSize(width: frame.metadata.width, height: frame.metadata.height)
-        if frameSize != nextSize { frameSize = nextSize }
+        updateNativeFrameGeometry(width: frame.metadata.width, height: frame.metadata.height)
+        guard nativePresentationIsReady else {
+            // This lease was never submitted to Metal, so completing it here
+            // is the correct bounded ACK. No raw/r0 fallback is permitted for
+            // a managed native session while watcher geometry is uncertain.
+            frame.complete()
+            noteNativePresentationWaiting()
+            finishSurfaceFrameDrain(
+                coalescer: coalescer,
+                runID: runID,
+                sessionID: sessionID
+            )
+            return
+        }
+        frameStore.present(surfaceFrame: frame)
         frameSequence = max(frameSequence, frame.metadata.sequence)
         lastFrameArrivalUptime = now
         hasEstablishedFrame = true
@@ -2718,14 +3180,25 @@ public final class DisplayBridge: ObservableObject {
         frameArrivalTimes.append(now)
         startFrameRateFreshnessMonitorIfNeeded(runID: runID, sessionID: sessionID)
         refreshFrameRate(at: now)
-        if coalescer.finishDrain() {
-            Task { @MainActor [weak self, coalescer] in
-                self?.drainSurfaceFrames(
-                    coalescer: coalescer,
-                    runID: runID,
-                    sessionID: sessionID
-                )
-            }
+        finishSurfaceFrameDrain(
+            coalescer: coalescer,
+            runID: runID,
+            sessionID: sessionID
+        )
+    }
+
+    private func finishSurfaceFrameDrain(
+        coalescer: IOSurfaceFrameCoalescer,
+        runID: UInt64,
+        sessionID: String
+    ) {
+        guard coalescer.finishDrain() else { return }
+        Task { @MainActor [weak self, coalescer] in
+            self?.drainSurfaceFrames(
+                coalescer: coalescer,
+                runID: runID,
+                sessionID: sessionID
+            )
         }
     }
 
