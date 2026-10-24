@@ -957,28 +957,43 @@ private final class FrameCoalescer: @unchecked Sendable {
     }
 }
 
+/// One native frame together with the host request boundary that admitted it.
+/// The request boundary is deliberately host-local. It is not the guest
+/// DisplayManager generation and must never be interpreted as an atomic
+/// orientation transaction with the guest compositor.
+struct IOSurfacePendingFrame: @unchecked Sendable {
+    let frame: IOSurfaceDisplayFrame
+    let requestEpoch: UInt64
+}
+
 /// Coalesces native IOSurface leases before they reach the MainActor. A lease
 /// replaced here was never submitted to Metal, so it can be acknowledged
 /// immediately; the latest lease remains bounded until the surface consumer
-/// takes it.
-private final class IOSurfaceFrameCoalescer: @unchecked Sendable {
+/// takes it. `replace` separates the short coalescer lock from lease
+/// completion so the request-boundary lock never covers an acknowledgement.
+final class IOSurfaceFrameCoalescer: @unchecked Sendable {
     private let lock = NSLock()
-    private var latest: IOSurfaceDisplayFrame?
+    private var latest: IOSurfacePendingFrame?
     private var drainScheduled = false
 
-    func offer(_ frame: IOSurfaceDisplayFrame) -> Bool {
-        let replaced: IOSurfaceDisplayFrame?
+    func replace(_ pending: IOSurfacePendingFrame) -> (replaced: IOSurfacePendingFrame?, shouldSchedule: Bool) {
+        let replaced: IOSurfacePendingFrame?
         lock.lock()
         replaced = latest
-        latest = frame
+        latest = pending
         let shouldSchedule = !drainScheduled
         if shouldSchedule { drainScheduled = true }
         lock.unlock()
-        replaced?.complete()
-        return shouldSchedule
+        return (replaced, shouldSchedule)
     }
 
-    func takeLatest() -> IOSurfaceDisplayFrame? {
+    func offer(_ pending: IOSurfacePendingFrame) -> Bool {
+        let result = replace(pending)
+        result.replaced?.frame.complete()
+        return result.shouldSchedule
+    }
+
+    func takeLatest() -> IOSurfacePendingFrame? {
         lock.lock()
         defer { lock.unlock() }
         let frame = latest
@@ -994,13 +1009,98 @@ private final class IOSurfaceFrameCoalescer: @unchecked Sendable {
         return false
     }
 
-    func reset() {
+    /// Remove the pending lease without completing it. The caller uses this
+    /// when it must complete outside another synchronization boundary.
+    func takeAndReset() -> IOSurfacePendingFrame? {
         lock.lock()
         let frame = latest
         latest = nil
         drainScheduled = false
         lock.unlock()
-        frame?.complete()
+        return frame
+    }
+
+    func reset() {
+        takeAndReset()?.frame.complete()
+    }
+}
+
+/// Fences the native request stream at a host invalidation boundary. A ticket
+/// is captured immediately before `IOSurfaceDisplayTransport.request()` and
+/// is admitted only while the same epoch is current. The boundary never holds
+/// its lock across a Mach request, a Metal completion, a callback, or an
+/// await. This rejects both queued stale leases and late responses from a
+/// request that started before invalidation, even when their dimensions and
+/// producer metadata happen to match the new orientation.
+final class IOSurfaceRequestBoundary: @unchecked Sendable {
+    struct Ticket: Equatable, Sendable {
+        let epoch: UInt64
+    }
+
+    private let lock = NSLock()
+    private var epoch: UInt64 = 0
+    private var activeCoalescer: IOSurfaceFrameCoalescer?
+
+    /// Bind tickets to the currently running worker's coalescer. This keeps a
+    /// canceled worker from reusing a newly current epoch after a transport
+    /// restart merely because it shares the same host boundary object.
+    func activate(coalescer: IOSurfaceFrameCoalescer) {
+        lock.lock()
+        activeCoalescer = coalescer
+        lock.unlock()
+    }
+
+    func beginRequest() -> Ticket {
+        lock.lock()
+        let ticket = Ticket(epoch: epoch)
+        lock.unlock()
+        return ticket
+    }
+
+    func isCurrent(_ ticket: Ticket) -> Bool {
+        lock.lock()
+        let current = ticket.epoch == epoch
+        lock.unlock()
+        return current
+    }
+
+    func isCurrent(_ ticket: Ticket, coalescer: IOSurfaceFrameCoalescer) -> Bool {
+        lock.lock()
+        let current = ticket.epoch == epoch && activeCoalescer === coalescer
+        lock.unlock()
+        return current
+    }
+
+    /// Advances the request epoch and removes any queued lease. Completing
+    /// the removed lease happens after the boundary lock is released.
+    func invalidate(coalescer: IOSurfaceFrameCoalescer) {
+        lock.lock()
+        epoch &+= 1
+        let pending = coalescer.takeAndReset()
+        lock.unlock()
+        pending?.frame.complete()
+    }
+
+    /// Atomically checks the ticket and installs the lease into the bounded
+    /// coalescer. Replaced or rejected leases are completed after the
+    /// boundary lock is released.
+    func offer(
+        _ frame: IOSurfaceDisplayFrame,
+        ticket: Ticket,
+        coalescer: IOSurfaceFrameCoalescer
+    ) -> Bool {
+        lock.lock()
+        guard ticket.epoch == epoch, activeCoalescer === coalescer else {
+            lock.unlock()
+            frame.complete()
+            return false
+        }
+        let result = coalescer.replace(
+            IOSurfacePendingFrame(frame: frame, requestEpoch: ticket.epoch)
+        )
+        lock.unlock()
+        result.replaced?.frame.complete()
+        return result.shouldSchedule
     }
 }
 
@@ -1597,6 +1697,9 @@ public final class DisplayBridge: ObservableObject {
     private var frameArrivalTimes: [TimeInterval] = []
     private var frameCoalescer = FrameCoalescer()
     private var surfaceFrameCoalescer = IOSurfaceFrameCoalescer()
+    /// Host-local request fence for the managed IOSurface path. This remains
+    /// separate from both the guest watcher generation and producer metadata.
+    private let surfaceRequestBoundary = IOSurfaceRequestBoundary()
     private var stderrDiagnostic: String?
     private var firstFrameWatchdog: Task<Void, Never>?
     private var staleFrameRecoveryTask: Task<Void, Never>?
@@ -2122,7 +2225,7 @@ public final class DisplayBridge: ObservableObject {
         surfaceWorker = nil
         surfaceTransport?.stop()
         surfaceTransport = nil
-        surfaceFrameCoalescer.reset()
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         generation &+= 1
         if process?.isRunning == true {
             _ = inputWriter?.send(["type": "stop"])
@@ -2171,7 +2274,7 @@ public final class DisplayBridge: ObservableObject {
             surfaceWorker = nil
             surfaceTransport?.stop()
             surfaceTransport = nil
-            surfaceFrameCoalescer.reset()
+            surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
             generation &+= 1
             inputWriter?.invalidate(flush: true)
             process = nil
@@ -2196,7 +2299,7 @@ public final class DisplayBridge: ObservableObject {
         surfaceWorker = nil
         surfaceTransport?.stop()
         surfaceTransport = nil
-        surfaceFrameCoalescer.reset()
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         generation &+= 1
         let stoppingGeneration = generation
         // Drop the writer from the live session immediately. User input must
@@ -2277,7 +2380,7 @@ public final class DisplayBridge: ObservableObject {
         hasEstablishedFrame = false
         currentRunLaunchedMMap = false
         frameCoalescer.reset()
-        surfaceFrameCoalescer.reset()
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         stderrDiagnostic = nil
         mmapFallbackDiagnostic = nil
         inputTransportDiagnostic = nil
@@ -2488,6 +2591,13 @@ public final class DisplayBridge: ObservableObject {
             _ = rotation
         }
 
+        // The watcher event and the next native IOSurface lease are separate
+        // channels. Advance the host request fence before recording the new
+        // state so a queued or in-flight frame from the previous event cannot
+        // become the "fresh" same-size frame for this one. This is a host
+        // request boundary only; it does not claim an atomic guest compositor
+        // transaction with the DisplayManager event.
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         lastGuestDisplayOrientationGeneration = state.generation
         guestDisplayOrientationState = state
         if state.event == .unavailable {
@@ -2519,6 +2629,11 @@ public final class DisplayBridge: ObservableObject {
     /// Keeping the transform nil here is a deliberate input fail-closed fence.
     public func invalidateGuestDisplayOrientation() {
         let previousRawFrameSize = rawFrameSize
+        // The watcher state and native frame are separate channels. Advance
+        // the host request fence before accepting any further lease so a
+        // response from a request that began before this invalidation cannot
+        // reopen the old mapping, even when its dimensions are unchanged.
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         guestDisplayOrientationState = nil
         lastGuestDisplayOrientationGeneration = nil
         orientationNeedsFreshRawFrame = true
@@ -2531,6 +2646,10 @@ public final class DisplayBridge: ObservableObject {
     }
 
     private func rejectGuestDisplayOrientation(_ message: String) {
+        // A rejected event also closes the old presentation epoch. Retaining
+        // a queued lease here would allow an invalid watcher state to be
+        // paired with a pre-event native frame after the next retry.
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         guestDisplayOrientationState = nil
         orientationNeedsFreshRawFrame = true
         publishGuestDisplayPresentation(
@@ -3026,11 +3145,13 @@ public final class DisplayBridge: ObservableObject {
         surfaceWorkerCancellation?.cancel()
         surfaceTransport?.stop()
         surfaceTransport = nil
-        surfaceFrameCoalescer.reset()
+        surfaceRequestBoundary.invalidate(coalescer: surfaceFrameCoalescer)
         surfaceFrameCoalescer = IOSurfaceFrameCoalescer()
+        surfaceRequestBoundary.activate(coalescer: surfaceFrameCoalescer)
 
         let cancellation = IOSurfaceWorkerCancellation()
         let coalescer = surfaceFrameCoalescer
+        let requestBoundary = surfaceRequestBoundary
         let requestInterval = IOSurfaceRequestCadence.interval(forFPS: maxFPS)
         let noFrameInterval = IOSurfaceRequestCadence.noFrameInterval(forFPS: maxFPS)
         let workItem = DispatchWorkItem { [weak self] in
@@ -3083,6 +3204,7 @@ public final class DisplayBridge: ObservableObject {
                     // waking the worker and can add a second full period when
                     // the bounded request itself takes one cadence interval.
                     let requestStart = ProcessInfo.processInfo.systemUptime
+                    let requestTicket = requestBoundary.beginRequest()
                     guard let frame = try transport.request(timeoutMilliseconds: 100) else {
                         let requestEnd = ProcessInfo.processInfo.systemUptime
                         // Empty responses use the same start-budget rule as
@@ -3099,7 +3221,11 @@ public final class DisplayBridge: ObservableObject {
                         frame.complete()
                         break
                     }
-                    let shouldSchedule = coalescer.offer(frame)
+                    let shouldSchedule = requestBoundary.offer(
+                        frame,
+                        ticket: requestTicket,
+                        coalescer: coalescer
+                    )
                     if shouldSchedule {
                         Task { @MainActor [weak self, coalescer] in
                             self?.drainSurfaceFrames(
@@ -3157,11 +3283,31 @@ public final class DisplayBridge: ObservableObject {
             coalescer.reset()
             return
         }
-        guard let frame = coalescer.takeLatest() else {
+        guard let pending = coalescer.takeLatest() else {
             _ = coalescer.finishDrain()
             return
         }
-        guard frame.metadata.width > 0, frame.metadata.height > 0 else {
+        let frame = pending.frame
+        guard surfaceRequestBoundary.isCurrent(
+            IOSurfaceRequestBoundary.Ticket(epoch: pending.requestEpoch),
+            coalescer: coalescer
+        ) else {
+            // The drain may have taken this lease immediately before the
+            // orientation invalidation. Same-size producer metadata is not a
+            // freshness proof; reject the stale host request epoch.
+            frame.complete()
+            finishSurfaceFrameDrain(
+                coalescer: coalescer,
+                runID: runID,
+                sessionID: sessionID
+            )
+            return
+        }
+        guard frame.metadata.width > 0,
+              frame.metadata.height > 0,
+              frame.metadata.generation > 0,
+              frame.metadata.sequence > 0,
+              frame.metadata.requestID > 0 else {
             frame.complete()
             if coalescer.finishDrain() {
                 Task { @MainActor [weak self, coalescer] in

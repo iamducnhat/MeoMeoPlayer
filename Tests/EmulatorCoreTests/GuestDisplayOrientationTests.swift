@@ -256,6 +256,60 @@ final class GuestDisplayOrientationTests: XCTestCase {
         XCTAssertEqual(bridge.frameStore.nativePresentationTransform?.rotation, .r180)
     }
 
+    @MainActor
+    func testUnavailableStateKeepsPresentationFencedUntilReappearanceFrame() {
+        let bridge = DisplayBridge()
+        let initial = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .initial,
+            generation: 1,
+            displayID: 0,
+            rotation: .r0,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 1,
+            unavailabilityReason: nil
+        )
+        let unavailable = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .unavailable,
+            generation: 2,
+            displayID: 0,
+            rotation: nil,
+            logicalSize: nil,
+            guestUptimeMilliseconds: 2,
+            unavailabilityReason: "display removed"
+        )
+        let reappeared = GuestDisplayOrientationState(
+            schemaVersion: GuestDisplayOrientationDecoder.schemaVersion,
+            event: .change,
+            generation: 3,
+            displayID: 0,
+            rotation: .r0,
+            logicalSize: GuestDisplaySize(width: 1_600, height: 900),
+            guestUptimeMilliseconds: 3,
+            unavailabilityReason: nil
+        )
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(initial))
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertTrue(bridge.guestDisplayOrientationAvailable)
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(unavailable))
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        XCTAssertNil(bridge.presentationTransform)
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertFalse(
+            bridge.guestDisplayOrientationAvailable,
+            "A frame received while the guest display is unavailable must not reopen presentation"
+        )
+
+        XCTAssertTrue(bridge.applyGuestDisplayOrientation(reappeared))
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertTrue(bridge.guestDisplayOrientationAvailable)
+        XCTAssertEqual(bridge.presentationTransform?.rotation, .r0)
+    }
+
     func testDecoderAcceptsInitialChangeUnavailableAndKeepsGenerationProcessLocal() throws {
         var decoder = GuestDisplayOrientationDecoder()
         let initial = try XCTUnwrap(decoder.decodeState(line: Self.event(

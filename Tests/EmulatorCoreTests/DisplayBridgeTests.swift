@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import Foundation
 import Darwin
+import IOSurface
 @testable import EmulatorPlatform
 
 private func materializedFixturePython() throws -> URL {
@@ -94,7 +95,121 @@ private func writeMMapRecoveryFixture(to script: URL) throws {
     """#.write(to: script, atomically: true, encoding: .utf8)
 }
 
+private func makeBoundarySurface() throws -> IOSurfaceRef {
+    let properties: [CFString: Any] = [
+        kIOSurfaceWidth: 1,
+        kIOSurfaceHeight: 1,
+        kIOSurfaceBytesPerElement: 4,
+        kIOSurfaceBytesPerRow: 4,
+        kIOSurfaceAllocSize: 4,
+        kIOSurfacePixelFormat: IOSurfaceSnapshot.rgbaPixelFormat,
+    ]
+    return try XCTUnwrap(IOSurfaceCreate(properties as CFDictionary))
+}
+
+private func makeBoundaryFrame(
+    surface: IOSurfaceRef,
+    generation: UInt64,
+    sequence: UInt64,
+    requestID: UInt64
+) -> IOSurfaceDisplayFrame {
+    IOSurfaceDisplayFrame(
+        testingSurface: surface,
+        metadata: IOSurfaceDisplayFrameMetadata(
+            width: 1,
+            height: 1,
+            bytesPerRow: 4,
+            pixelFormat: IOSurfaceSnapshot.rgbaPixelFormat,
+            generation: generation,
+            sequence: sequence,
+            requestID: requestID
+        )
+    )
+}
+
 final class DisplayBridgeTests: XCTestCase {
+    func testIOSurfaceRequestBoundaryCompletesQueuedLeaseOnInvalidation() throws {
+        let surface = try makeBoundarySurface()
+        let coalescer = IOSurfaceFrameCoalescer()
+        let boundary = IOSurfaceRequestBoundary()
+        boundary.activate(coalescer: coalescer)
+        let frame = makeBoundaryFrame(surface: surface, generation: 4, sequence: 42, requestID: 7)
+        let ticket = boundary.beginRequest()
+
+        XCTAssertTrue(boundary.offer(frame, ticket: ticket, coalescer: coalescer))
+        boundary.invalidate(coalescer: coalescer)
+
+        XCTAssertNil(coalescer.takeLatest())
+        XCTAssertTrue(frame.isCompleted, "Invalidation must finish a queued lease exactly once")
+        frame.complete()
+        XCTAssertTrue(frame.isCompleted, "A late completion must remain idempotent")
+    }
+
+    func testIOSurfaceRequestBoundaryRejectsLateOldRequestWithSameSizeMetadata() throws {
+        let surface = try makeBoundarySurface()
+        let coalescer = IOSurfaceFrameCoalescer()
+        let boundary = IOSurfaceRequestBoundary()
+        boundary.activate(coalescer: coalescer)
+        let oldFrame = makeBoundaryFrame(
+            surface: surface,
+            generation: 9,
+            sequence: 180,
+            requestID: 18
+        )
+        let oldTicket = boundary.beginRequest()
+        XCTAssertTrue(boundary.offer(oldFrame, ticket: oldTicket, coalescer: coalescer))
+
+        // Simulate a MainActor drain taking the old lease immediately before
+        // orientation invalidation. The request ticket must still reject it.
+        let taken = try XCTUnwrap(coalescer.takeLatest())
+        boundary.invalidate(coalescer: coalescer)
+        XCTAssertFalse(
+            boundary.isCurrent(IOSurfaceRequestBoundary.Ticket(epoch: taken.requestEpoch)),
+            "A request that started before invalidation must not cross the new barrier"
+        )
+        taken.frame.complete()
+        XCTAssertTrue(oldFrame.isCompleted)
+
+        // Producer sequence/generation may reset on a new connection. A
+        // same-size frame is accepted only because it belongs to the new
+        // host request epoch, not because of a guessed producer comparison.
+        let newFrame = makeBoundaryFrame(
+            surface: surface,
+            generation: 1,
+            sequence: 1,
+            requestID: 1
+        )
+        let newTicket = boundary.beginRequest()
+        XCTAssertTrue(boundary.offer(newFrame, ticket: newTicket, coalescer: coalescer))
+        let accepted = try XCTUnwrap(coalescer.takeLatest())
+        XCTAssertEqual(accepted.frame.metadata.width, oldFrame.metadata.width)
+        XCTAssertEqual(accepted.frame.metadata.height, oldFrame.metadata.height)
+        XCTAssertEqual(accepted.frame.metadata.generation, 1)
+        accepted.frame.complete()
+        XCTAssertTrue(newFrame.isCompleted)
+    }
+
+    func testIOSurfaceRequestBoundaryRejectsCanceledWorkerBoundToOldCoalescer() throws {
+        let surface = try makeBoundarySurface()
+        let oldCoalescer = IOSurfaceFrameCoalescer()
+        let newCoalescer = IOSurfaceFrameCoalescer()
+        let boundary = IOSurfaceRequestBoundary()
+        boundary.activate(coalescer: oldCoalescer)
+        boundary.invalidate(coalescer: oldCoalescer)
+        boundary.activate(coalescer: newCoalescer)
+
+        // This models a canceled worker that starts one final request after
+        // the transport restart has already installed the new coalescer.
+        let lateOldFrame = makeBoundaryFrame(surface: surface, generation: 1, sequence: 1, requestID: 1)
+        let currentTicket = boundary.beginRequest()
+        XCTAssertFalse(
+            boundary.offer(lateOldFrame, ticket: currentTicket, coalescer: oldCoalescer),
+            "A worker from the old transport must not use the new request epoch"
+        )
+        XCTAssertTrue(lateOldFrame.isCompleted)
+        XCTAssertNil(newCoalescer.takeLatest())
+    }
+
     @MainActor
     func testHighRateFrameStoreDoesNotPublishThroughBridge() throws {
         let bridge = DisplayBridge()

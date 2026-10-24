@@ -72,6 +72,21 @@ final class AppModel: ObservableObject {
     private var displayWatcherNeedsRestart: Set<UUID> = []
     private var displayWatcherReportedIssues: [UUID: String] = [:]
     private var displayWatcherBannerOwner: UUID?
+    /// A watcher state is only a recovery input. This observer clears the
+    /// recovery surface after DisplayBridge has admitted the first fresh
+    /// native frame and published a non-nil presentation transform.
+    private var displayWatcherPresentationObservers: [UUID: (bridge: DisplayBridge, token: UUID)] = [:]
+    /// Progress ownership for the short gap between a validated watcher state
+    /// and the first native frame that crosses its fresh-frame barrier. The
+    /// observer may clear only this exact value for this bridge/session; an
+    /// unrelated operation that updates `progress` must remain visible.
+    private struct DisplayWatcherPresentationWait {
+        let bridge: DisplayBridge
+        let sessionEpoch: UUID
+        let message: String
+    }
+    private var displayWatcherPresentationWaits: [UUID: DisplayWatcherPresentationWait] = [:]
+    private static let displayWatcherPresentationWaitMessage = "Waiting for a fresh Android display frame…"
     /// Pause/resume is a host-side operation layered over the guest's ADB
     /// console. Keep one serial task per device so a rapid Pause/Resume pair
     /// cannot issue overlapping console commands or let an older operation
@@ -377,7 +392,8 @@ final class AppModel: ObservableObject {
                     sdk: sessionSDK,
                     bootID: observation.bootID
                 )
-                phases[id] = .running; progress[id] = nil
+                phases[id] = .running
+                clearDisplayWatcherRecoveryIfReady(id)
                 monitor(session: session, client: client)
                 if hasVerifiedManagedBinding {
                     refreshManagedRoot(id)
@@ -1481,6 +1497,117 @@ final class AppModel: ObservableObject {
             && runtime.activeSessions[id]?.epoch == session.epoch
     }
 
+    private func removeDisplayWatcherPresentationObserver(_ id: UUID) {
+        displayWatcherPresentationWaits.removeValue(forKey: id)
+        guard let registration = displayWatcherPresentationObservers.removeValue(forKey: id) else {
+            return
+        }
+        registration.bridge.removeGuestDisplayPresentationChangeObserver(registration.token)
+    }
+
+    /// Install one readiness observer for the current bridge. The bridge
+    /// invokes presentation observers before publishing the new transform, so
+    /// `newTransform != nil` is the precise event that proves a fresh native
+    /// frame crossed the host request fence. Watcher state alone is not enough.
+    private func installDisplayWatcherPresentationObserver(
+        _ id: UUID,
+        bridge: DisplayBridge,
+        session: RuntimeSession
+    ) {
+        removeDisplayWatcherPresentationObserver(id)
+        let expectedBridgeGeneration = bridge.sessionGeneration
+        let expectedSessionEpoch = session.epoch
+        let token = bridge.addGuestDisplayPresentationChangeObserver { [weak self, weak bridge] _, newTransform in
+            guard let self, let bridge, newTransform != nil else { return }
+            guard let wait = self.displayWatcherPresentationWaits[id],
+                  wait.bridge === bridge,
+                  wait.sessionEpoch == expectedSessionEpoch else { return }
+            guard self.bridges[id] === bridge,
+                  bridge.sessionGeneration == expectedBridgeGeneration,
+                  self.displayWatcherEpochs[id] == expectedSessionEpoch,
+                  self.isCurrentDisplayWatcherSession(id, session: session) else { return }
+            self.displayWatcherPresentationWaits.removeValue(forKey: id)
+            self.clearDisplayWatcherIssue(id)
+            if self.progress[id] == wait.message {
+                self.progress[id] = nil
+            }
+        }
+        displayWatcherPresentationObservers[id] = (bridge: bridge, token: token)
+    }
+
+    /// Mark that a completed lifecycle transition is waiting for a native
+    /// frame. The watcher state is already valid when this is called; a
+    /// non-nil orientation error therefore means the watcher is unavailable,
+    /// not that a frame is merely late. `replaceCurrentProgress` is used only
+    /// by transition completion paths, while live watcher callbacks preserve
+    /// an unrelated operation's progress string.
+    @discardableResult
+    private func markDisplayWatcherPresentationWait(
+        _ id: UUID,
+        bridge: DisplayBridge,
+        replaceCurrentProgress: Bool
+    ) -> Bool {
+        guard bridges[id] === bridge,
+              bridge.requiresGuestDisplayOrientation,
+              bridge.guestDisplayOrientationError == nil,
+              bridge.presentationTransform == nil,
+              let session = sessions[id],
+              isCurrentDisplayWatcherSession(id, session: session) else {
+            displayWatcherPresentationWaits.removeValue(forKey: id)
+            return false
+        }
+        let wait = DisplayWatcherPresentationWait(
+            bridge: bridge,
+            sessionEpoch: session.epoch,
+            message: Self.displayWatcherPresentationWaitMessage
+        )
+        displayWatcherPresentationWaits[id] = wait
+        if replaceCurrentProgress
+            || progress[id] == nil
+            || progress[id] == wait.message
+            || progress[id]?.hasPrefix("Display orientation") == true {
+            progress[id] = wait.message
+        }
+        return true
+    }
+
+    /// Complete a lifecycle transition's progress only after its display
+    /// recovery boundary is ready. Callers are transition owners, so an
+    /// already-ready bridge clears the ordinary operation message as well;
+    /// the pending-frame branch replaces it with the explicitly owned wait
+    /// message. Live watcher callbacks use `markDisplayWatcherPresentationWait`
+    /// directly and therefore never clear an unrelated operation's progress.
+    private func clearDisplayWatcherRecoveryIfReady(_ id: UUID, bridge: DisplayBridge) {
+        guard bridges[id] === bridge else { return }
+        guard bridge.requiresGuestDisplayOrientation else {
+            displayWatcherPresentationWaits.removeValue(forKey: id)
+            clearDisplayWatcherIssue(id)
+            progress[id] = nil
+            return
+        }
+        guard bridge.guestDisplayOrientationAvailable && bridge.presentationTransform != nil else {
+            // A valid watcher state with no orientation error is a pending
+            // fresh-frame wait. An unavailable state keeps its explicit
+            // recovery progress and issue instead of being relabeled as a
+            // normal display wait.
+            _ = markDisplayWatcherPresentationWait(id, bridge: bridge, replaceCurrentProgress: true)
+            return
+        }
+        displayWatcherPresentationWaits.removeValue(forKey: id)
+        clearDisplayWatcherIssue(id)
+        progress[id] = nil
+    }
+
+    private func clearDisplayWatcherRecoveryIfReady(_ id: UUID) {
+        guard let bridge = bridges[id] else {
+            displayWatcherPresentationWaits.removeValue(forKey: id)
+            clearDisplayWatcherIssue(id)
+            progress[id] = nil
+            return
+        }
+        clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
+    }
+
     /// Start or reattach the one watcher owned by a runtime session. The
     /// watcher waits for its initial state before returning; callbacks are
     /// fenced again at the bridge boundary so a late line cannot reach a new
@@ -1515,6 +1642,7 @@ final class AppModel: ObservableObject {
         // pipe/MMAP bridges keep their identity-compatible input behavior and
         // must not be blocked on an orientation helper they do not consume.
         guard bridgeAtEntry.requiresGuestDisplayOrientation else {
+            removeDisplayWatcherPresentationObserver(id)
             if displayWatcherEpochs[id] == session.epoch {
                 await stopDisplayWatcher(id, expectedSession: session)
                 guard self.isCurrentDisplayWatcherSession(id, session: session),
@@ -1535,6 +1663,7 @@ final class AppModel: ObservableObject {
         let watcher = displayWatchers[id] ?? GuestDisplayWatcherSession()
         displayWatchers[id] = watcher
         displayWatcherEpochs[id] = session.epoch
+        installDisplayWatcherPresentationObserver(id, bridge: activeBridge, session: session)
 
         let needsRestart = displayWatcherNeedsRestart.remove(id) != nil
         if !needsRestart, let currentState = watcher.state {
@@ -1549,7 +1678,9 @@ final class AppModel: ObservableObject {
                     "The Android display orientation could not be applied after reconnect. Reconnect the display again."
                 )
             }
-            if currentState.isAvailable { clearDisplayWatcherIssue(id) }
+            // The cached watcher state only starts a new native request
+            // barrier. Keep the recovery surface until a fresh frame is
+            // admitted and the presentation observer fires.
             return
         }
 
@@ -1576,6 +1707,7 @@ final class AppModel: ObservableObject {
                       let bridge = self.bridges[id] else { return }
                 let wasUnavailable = state.event == .unavailable
                 guard bridge.applyGuestDisplayOrientation(state) else {
+                    self.displayWatcherPresentationWaits.removeValue(forKey: id)
                     self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                     self.reportDisplayWatcherIssue(
                         id,
@@ -1585,9 +1717,17 @@ final class AppModel: ObservableObject {
                     return
                 }
                 guard wasUnavailable else {
-                    self.clearDisplayWatcherIssue(id)
+                    // A valid watcher event is not yet a valid native frame.
+                    // The presentation observer clears the issue after the
+                    // fresh transform is published by DisplayBridge.
+                    _ = self.markDisplayWatcherPresentationWait(
+                        id,
+                        bridge: bridge,
+                        replaceCurrentProgress: false
+                    )
                     return
                 }
+                self.displayWatcherPresentationWaits.removeValue(forKey: id)
                 self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                 let detail = state.unavailabilityReason.map {
                     "Android display orientation is unavailable: \($0). Reconnect the display to retry."
@@ -1603,6 +1743,7 @@ final class AppModel: ObservableObject {
                       self.displayWatcherTokens[id] == callbackToken,
                       self.isCurrentDisplayWatcherSession(id, session: session) else { return }
                 self.displayWatcherNeedsRestart.insert(id)
+                self.displayWatcherPresentationWaits.removeValue(forKey: id)
                 self.bridges[id]?.invalidateGuestDisplayOrientation()
                 self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                 self.reportDisplayWatcherIssue(
@@ -1633,6 +1774,7 @@ final class AppModel: ObservableObject {
            displayWatcherEpochs[id] != expectedEpoch {
             return
         }
+        removeDisplayWatcherPresentationObserver(id)
         displayWatcherTokens[id] = nil
         displayWatcherEpochs[id] = nil
         displayWatcherNeedsRestart.remove(id)
@@ -2146,7 +2288,8 @@ final class AppModel: ObservableObject {
                     sdk: selectedSDK,
                     bootID: observation.bootID
                 )
-                self.phases[id] = .running; self.progress[id] = nil
+                self.phases[id] = .running
+                self.clearDisplayWatcherRecoveryIfReady(id)
                 if let index = self.devices.firstIndex(where: { $0.id == id }) {
                     let openedAt = Date()
                     self.devices[index].lastOpenedAt = openedAt
@@ -2531,7 +2674,7 @@ final class AppModel: ObservableObject {
                 return authoritativePauseResult(id, session: session, bridge: bridge)
             }
             phases[id] = .running
-            progress[id] = nil
+            clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
             error = "Android could not be paused. It remains running."
             log(
                 id,
@@ -2722,7 +2865,7 @@ final class AppModel: ObservableObject {
                         return self.authoritativePauseResult(id, session: session, bridge: bridge)
                     }
                     self.phases[id] = .running
-                    self.progress[id] = nil
+                    self.clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
                     return .running
                 } catch is CancellationError {
                     return self.authoritativePauseResult(id, session: session, bridge: bridge)
@@ -2764,7 +2907,7 @@ final class AppModel: ObservableObject {
                 guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
                     return self.authoritativePauseResult(id, session: session, bridge: bridge)
                 }
-                self.progress[id] = nil
+                self.clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
                 return .running
             } catch is CancellationError {
                 return self.authoritativePauseResult(id, session: session, bridge: bridge)
@@ -2984,7 +3127,10 @@ final class AppModel: ObservableObject {
                 guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
                     return
                 }
-                self.progress[id] = nil
+                // `startDisplayWatcher` may have only replayed a cached
+                // state. Do not clear a recovery banner until the bridge has
+                // accepted a fresh native frame and published its transform.
+                self.clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
             } catch is CancellationError {
                 return
             }
@@ -3081,7 +3227,8 @@ final class AppModel: ObservableObject {
                     bootID: observation.bootID
                 )
             }
-            phases[id] = .running; progress[id] = nil
+            phases[id] = .running
+            clearDisplayWatcherRecoveryIfReady(id)
             monitor(session: restored, client: client)
         } catch {
             guard sessions[id] == restored, phases[id] != .stopping else { throw error }
@@ -3203,6 +3350,7 @@ final class AppModel: ObservableObject {
         remoteADBSerials[id] = nil; remoteFrameFPS[id] = nil
         resolvedSDKByDevice[id] = nil
         verifiedManagedBindingByDevice.remove(id)
+        removeDisplayWatcherPresentationObserver(id)
         displayWatchers[id] = nil
         displayWatcherEpochs[id] = nil
         displayWatcherTokens[id] = nil
