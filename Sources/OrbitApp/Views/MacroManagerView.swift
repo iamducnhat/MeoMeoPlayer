@@ -57,7 +57,8 @@ private struct MacroManagerContent: View {
         } message: {
             Text("This deletes the saved macro from this device.")
         }
-        .frame(minWidth: 860, minHeight: 560)
+        .presentationSizing(.fitted)
+        .frame(minWidth: 860, idealWidth: 960, minHeight: 560, idealHeight: 640)
     }
 
     private var macroLibrary: some View {
