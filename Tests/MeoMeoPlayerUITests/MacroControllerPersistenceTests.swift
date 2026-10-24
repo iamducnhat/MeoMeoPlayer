@@ -15,6 +15,22 @@ final class MacroControllerPersistenceTests: XCTestCase {
         XCTAssertGreaterThan(fence.generation, token)
     }
 
+    func testStopStartLateRunCannotFinishReplacementRun() {
+        let lease = MacroPlaybackRunLease()
+        let stoppedRun = lease.begin()
+
+        // MacroController.stop() invalidates the current run before the new
+        // run is installed. The old task can still reach its completion
+        // handler after that point.
+        lease.invalidate()
+        let replacementRun = lease.begin()
+
+        XCTAssertFalse(lease.finishIfCurrent(stoppedRun))
+        XCTAssertTrue(lease.isCurrent(replacementRun))
+        XCTAssertTrue(lease.finishIfCurrent(replacementRun))
+        XCTAssertNil(lease.currentID)
+    }
+
     func testSaveFailureKeepsDraftAndLibraryState() throws {
         let root = try makeTemporaryStore()
         defer { try? FileManager.default.removeItem(at: root) }

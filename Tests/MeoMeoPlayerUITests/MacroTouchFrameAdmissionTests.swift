@@ -116,4 +116,44 @@ final class MacroTouchFrameAdmissionTests: XCTestCase {
             )
         )
     }
+
+    func testSecondFrameFailureRetainsCommittedAndCandidateContactsForCleanup() throws {
+        let committedPoint = try MacroPoint(x: 0.2, y: 0.3)
+        let candidatePoint = try MacroPoint(x: 0.8, y: 0.7)
+        let committed: [Int: MacroTouchFrameDelivery.ActiveTouch] = [
+            11: (physicalID: 2, point: committedPoint)
+        ]
+        let candidate: [Int: MacroTouchFrameDelivery.ActiveTouch] = [
+            22: (physicalID: 7, point: candidatePoint)
+        ]
+        let release = TouchPoint(identifier: 2, x: 200, y: 300, pressure: 0)
+        var delivery = MacroTouchFrameDelivery()
+        var attemptedFrames: [[TouchPoint]] = []
+        var acceptedFrames: [[TouchPoint]] = []
+
+        let delivered = delivery.send(
+            active: candidate,
+            committed: committed,
+            released: [release],
+            pixelPoint: { point in
+                (x: Int((point.x * 1_000).rounded()), y: Int((point.y * 1_000).rounded()))
+            },
+            sendFrame: { frame in
+                attemptedFrames.append(frame)
+                guard attemptedFrames.count == 1 else { return false }
+                acceptedFrames.append(frame)
+                return true
+            }
+        )
+
+        XCTAssertFalse(delivered)
+        XCTAssertEqual(attemptedFrames, [
+            [release],
+            [TouchPoint(identifier: 7, x: 800, y: 700)]
+        ])
+        XCTAssertEqual(acceptedFrames, [[release]])
+        XCTAssertEqual(delivery.recoveryTouches[11]?.physicalID, 2)
+        XCTAssertEqual(delivery.recoveryTouches[22]?.physicalID, 7)
+        XCTAssertTrue(delivery.recoveryTouchPoints.isEmpty)
+    }
 }
