@@ -2063,3 +2063,52 @@ the JAR archive hash differs. The build receipt is
 `qa/host037-build-verification-20261024.json` under the external engineering
 store. Host037 has not yet been installed or accepted through actual window,
 reconnect, resize, control-placement or live four-rotation input checks.
+
+### Pause/reconnect integration and live input checks in progress
+
+The user confirmed five Home columns at normal widths, adapting to three or
+four where five accessible touch targets no longer fit. This is the accepted
+layout policy, not an instruction to keep shrinking five columns indefinitely.
+
+Review found that intentionally pausing the guest also stops its display
+watcher heartbeat. The host must stop the helper and release held input before
+pausing, then resume Android and establish a fresh watcher before admitting
+input. The in-progress host also exposes Pause/Resume and Reconnect Display in
+the native Device menu. Host037 remains an immutable earlier build; the next
+host build and an actual pause longer than the watchdog threshold are separate
+acceptance gates.
+
+The live TouchReceiptProbe has received the three expected taps at rotation
+zero. Subsequent portrait checks have not yet passed. Early harness attempts
+had a missing native-frame lease completion and incorrect coordinate/receipt
+expectations; those failed reports remain preserved. Later attempts complete
+native leases and receive new frames, but the expected portrait touch receipt
+is still absent. Metal texture rotation tests do not close this real Android
+input gate. The engine input coordinate contract is being investigated before
+any production mapping change or success claim.
+
+A bounded follow-up isolated the rotation-90 coordinate contract with one
+known touch identifier and a stable probe Activity. Sending raw `(180,480)`
+reached logical guest coordinates about `(480,1420)`, while the current mapped
+payload `(1119,180)` reached `(180,481)`, as expected. Both down/up pairs were
+received, and raw EVDEV records matched the submitted physical coordinates.
+The report is `logical-input-QA/candidate-20261024T134904Z/candidate-report.json`
+under the Host036 fixture, SHA-256
+`e456dfb275325e666d9cf79a7a9dce3b213a8010e9eb5ee01bfc37a18a242c69`.
+This supports the existing rotation-90 mapping; it does not accept all four
+rotations or identify the earlier receipt-readiness race conclusively. The
+probe and owned helper were removed, and the same boot/PID/root/rotation
+baseline was restored before the next bounded campaign.
+
+The next host source serializes pause/resume and display reconnect against
+session identity, process liveness and bridge identity. Successful console
+transitions publish the current guest state before superseded requests hand
+off, while Stop/replacement wins invalidate the old operation. Intentional
+pause stops the owned watcher before halting Android; resume re-establishes
+the helper before input becomes available. Periodic guest ADB observations
+are skipped while paused or transitioning. A recovered watcher clears only
+the device-owned display issue it reported, preserving unrelated errors.
+The target compiles and the 29-file macOS policy check passes; actual
+Pause/Resume, failure recovery and keyboard/menu captures remain pending.
+Console timeout semantics remain a separate limit: a returned command error
+is not independent proof of whether the VM processed that command.

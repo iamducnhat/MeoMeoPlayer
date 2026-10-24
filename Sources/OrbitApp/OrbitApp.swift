@@ -161,7 +161,13 @@ struct OrbitCommands: Commands {
             if let device = commandDevice {
                 Button("Start Device") { model.start(device.id) }.keyboardShortcut("r").disabled(model.phase(device.id).isActive || !model.managedSystemReady)
                 Button("Stop Device") { model.stop(device.id) }.keyboardShortcut(".").disabled(!model.phase(device.id).isActive)
+                Button(model.phase(device.id) == .paused ? "Resume Device" : "Pause Device") {
+                    model.phase(device.id) == .paused ? model.resume(device.id) : model.pause(device.id)
+                }
+                .disabled(![.running, .paused].contains(model.phase(device.id)))
                 Button("Open Player") { model.openInstance(device.id) }.keyboardShortcut("2")
+                Button("Reconnect Display") { model.reconnectDisplay(device.id) }
+                    .disabled(model.sessions[device.id] == nil || model.phase(device.id) != .running)
                 Divider()
                 Button("Device Settings…") { model.openDeviceSettings(device.id) }.keyboardShortcut(",", modifiers: [.command, .option])
                 Button("Controls Editor…") { model.openControlsEditor(device.id) }.keyboardShortcut("a", modifiers: [.command, .shift])

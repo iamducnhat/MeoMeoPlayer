@@ -35,7 +35,9 @@ final class AppModel: ObservableObject {
     @Published var activity: [ActivityEntry] = []
     @Published var apkInstallFilename: [UUID: String] = [:]
     @Published var apkInstallStatus: [UUID: String] = [:]
-    @Published var error: String?
+    @Published var error: String? {
+        didSet { displayWatcherBannerOwner = nil }
+    }
     @Published var progress: [UUID: String] = [:]
     @Published var showNewDevice = false
     @Published var showActivity = false
@@ -68,6 +70,19 @@ final class AppModel: ObservableObject {
     private var displayWatcherEpochs: [UUID: UUID] = [:]
     private var displayWatcherTokens: [UUID: UUID] = [:]
     private var displayWatcherNeedsRestart: Set<UUID> = []
+    private var displayWatcherReportedIssues: [UUID: String] = [:]
+    private var displayWatcherBannerOwner: UUID?
+    /// Pause/resume is a host-side operation layered over the guest's ADB
+    /// console. Keep one serial task per device so a rapid Pause/Resume pair
+    /// cannot issue overlapping console commands or let an older operation
+    /// publish a phase after a newer request has won.
+    private var pauseOperationTokens: [UUID: UUID] = [:]
+    private var pauseOperationTasks: [UUID: Task<PauseOperationResult, Never>] = [:]
+    /// Display reconnect is another owner of the watcher and bridge. It is
+    /// fenced separately so a pause cannot let an older reconnect finish by
+    /// starting a helper against the paused guest.
+    private var displayReconnectTokens: [UUID: UUID] = [:]
+    private var displayReconnectTasks: [UUID: Task<Void, Never>] = [:]
     /// A start task must clear only its own slot. A cancelled old boot may
     /// finish after a replacement job has already been installed for the
     /// same device ID.
@@ -407,6 +422,10 @@ final class AppModel: ObservableObject {
         // The watcher owns a guest process and remote JAR. Reap it before
         // dropping the session identity or stopping the host bridge so its
         // cleanup fence can still validate the exact boot.
+        let reconnectTask = invalidateDisplayReconnect(id)
+        _ = await reconnectTask?.value
+        let pauseTask = invalidatePauseOperation(id)
+        _ = await pauseTask?.value
         await stopDisplayWatcher(id, expectedSession: expectedSession)
         // Stopping the helper is asynchronous. A user stop/restart can win
         // that race and install a new session for the same device ID, so the
@@ -1477,6 +1496,7 @@ final class AppModel: ObservableObject {
                     "The Android display orientation could not be applied after reconnect. Reconnect the display again."
                 )
             }
+            if currentState.isAvailable { clearDisplayWatcherIssue(id) }
             return
         }
 
@@ -1506,19 +1526,22 @@ final class AppModel: ObservableObject {
                     self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                     self.reportDisplayWatcherIssue(
                         id,
-                        message: "Android display orientation was rejected. Use Reconnect Display to try again.",
+                        message: "Android display orientation was rejected. Choose Device → Reconnect Display to try again.",
                         detail: "Android display orientation was rejected; reconnect the display to retry."
                     )
                     return
                 }
-                guard wasUnavailable else { return }
+                guard wasUnavailable else {
+                    self.clearDisplayWatcherIssue(id)
+                    return
+                }
                 self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                 let detail = state.unavailabilityReason.map {
                     "Android display orientation is unavailable: \($0). Reconnect the display to retry."
                 } ?? "Android display orientation is unavailable. Reconnect the display to retry."
                 self.reportDisplayWatcherIssue(
                     id,
-                    message: "Android display orientation is unavailable. Use Reconnect Display to try again.",
+                    message: "Android display orientation is unavailable. Choose Device → Reconnect Display to try again.",
                     detail: detail
                 )
             },
@@ -1531,7 +1554,7 @@ final class AppModel: ObservableObject {
                 self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
                 self.reportDisplayWatcherIssue(
                     id,
-                    message: "Android display orientation watcher stopped. Use Reconnect Display to try again.",
+                    message: "Android display orientation watcher stopped. Choose Device → Reconnect Display to try again.",
                     detail: "Android display orientation watcher stopped: \(failure.localizedDescription). Reconnect the display to retry."
                 )
             }
@@ -2193,6 +2216,9 @@ final class AppModel: ObservableObject {
     }
 
     private func stopLocal(_ id: UUID) {
+        let reconnectTask = invalidateDisplayReconnect(id)
+        let watcherEpochAtEntry = displayWatcherEpochs[id]
+        let pauseTask = invalidatePauseOperation(id)
         cancelAPKInstall(id)
         let managedRootJob = managedRootJobs[id]
         cancelManagedRootControl(id)
@@ -2205,8 +2231,18 @@ final class AppModel: ObservableObject {
             if jobs[id] == nil {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    await self.stopDisplayWatcher(id)
-                    guard self.sessions[id] == nil else { return }
+                    // A session-less stop can be cleaning up a stale helper
+                    // after a replacement start. Fence that cleanup to the
+                    // watcher generation observed at entry and recheck that
+                    // no replacement session/job won while we awaited.
+                    guard self.sessions[id] == nil, self.jobs[id] == nil else { return }
+                    _ = await reconnectTask?.value
+                    _ = await pauseTask?.value
+                    guard self.sessions[id] == nil, self.jobs[id] == nil else { return }
+                    if let watcherEpochAtEntry {
+                        await self.stopDisplayWatcher(id, expectedEpoch: watcherEpochAtEntry)
+                    }
+                    guard self.sessions[id] == nil, self.jobs[id] == nil else { return }
                     self.finishStop(id)
                     await self.flushInstanceStatus(id: id)
                 }
@@ -2216,6 +2252,8 @@ final class AppModel: ObservableObject {
         phases[id] = .stopping; progress[id] = "Shutting down…"
         monitors[id]?.cancel(); monitors[id] = nil
         Task {
+            _ = await reconnectTask?.value
+            _ = await pauseTask?.value
             await managedRootJob?.value
             await stopDisplayWatcher(id, expectedSession: session)
             guard sessions[id] == session else { return }
@@ -2245,6 +2283,8 @@ final class AppModel: ObservableObject {
         }
         let pendingInstalls = Array(apkInstallJobs.values)
         for id in Array(apkInstallJobs.keys) { cancelAPKInstall(id) }
+        let pendingReconnectTasks = sessions.keys.compactMap { invalidateDisplayReconnect($0) }
+        let pendingPauseTasks = sessions.keys.compactMap { invalidatePauseOperation($0) }
         let pendingManagedRoot = Array(managedRootJobs.values)
         for id in Array(managedRootJobs.keys) { cancelManagedRootControl(id) }
         for id in sessions.keys {
@@ -2252,6 +2292,8 @@ final class AppModel: ObservableObject {
             monitors[id]?.cancel()
         }
         for task in pendingInstalls { await task.value }
+        for task in pendingReconnectTasks { _ = await task.value }
+        for task in pendingPauseTasks { _ = await task.value }
         let pending = Array(jobs.values)
         pending.forEach { $0.cancel() }
         monitors.values.forEach { $0.cancel() }
@@ -2282,6 +2324,24 @@ final class AppModel: ObservableObject {
         sendInstanceCommand(command, id: id)
     }
 
+    func pause(_ id: UUID) {
+        guard phase(id) == .running else { return }
+        if role.isManager {
+            sendInstanceCommand(.pause, id: id)
+        } else {
+            pauseLocal(id)
+        }
+    }
+
+    func resume(_ id: UUID) {
+        guard phase(id) == .paused else { return }
+        if role.isManager {
+            sendInstanceCommand(.resume, id: id)
+        } else {
+            resumeLocal(id)
+        }
+    }
+
     private func togglePauseLocal(_ id: UUID) {
         setPauseLocal(id, paused: phase(id) != .paused)
     }
@@ -2294,24 +2354,411 @@ final class AppModel: ObservableObject {
         setPauseLocal(id, paused: false)
     }
 
+    private enum PauseOperationResult: Equatable {
+        case paused
+        case running
+        case superseded
+    }
+
+    private func isCurrentPauseSession(
+        _ id: UUID,
+        session: RuntimeSession,
+        bridge: DisplayBridge
+    ) -> Bool {
+        sessions[id] == session
+            && runtime.activeSessions[id] == session
+            && runtime.isRunning(session: session)
+            && phases[id] != .stopping
+            && bridges[id] === bridge
+    }
+
+    private func isCurrentPauseOperation(
+        _ id: UUID,
+        session: RuntimeSession,
+        bridge: DisplayBridge,
+        token: UUID
+    ) -> Bool {
+        pauseOperationTokens[id] == token
+            && isCurrentPauseSession(id, session: session, bridge: bridge)
+    }
+
+    private func finishPauseOperation(_ id: UUID, token: UUID) {
+        guard pauseOperationTokens[id] == token else { return }
+        pauseOperationTokens[id] = nil
+        pauseOperationTasks[id] = nil
+    }
+
+    private func finishDisplayReconnect(_ id: UUID, token: UUID) {
+        guard displayReconnectTokens[id] == token else { return }
+        displayReconnectTokens[id] = nil
+        displayReconnectTasks[id] = nil
+    }
+
+    @discardableResult
+    private func invalidateDisplayReconnect(_ id: UUID) -> Task<Void, Never>? {
+        displayReconnectTokens[id] = nil
+        let task = displayReconnectTasks.removeValue(forKey: id)
+        task?.cancel()
+        return task
+    }
+
+    private func isCurrentDisplayReconnect(
+        _ id: UUID,
+        session: RuntimeSession,
+        bridge: DisplayBridge,
+        token: UUID
+    ) -> Bool {
+        displayReconnectTokens[id] == token
+            && sessions[id] == session
+            && runtime.activeSessions[id] == session
+            && runtime.isRunning(session: session)
+            && phases[id] == .running
+            && bridges[id] === bridge
+    }
+
+    /// When a serialized pause/reconnect request is superseded, the phase is
+    /// the last authoritative console state. Preserve it for the next queued
+    /// request; only a dead/replaced session remains genuinely unknown.
+    private func authoritativePauseResult(
+        _ id: UUID,
+        session: RuntimeSession,
+        bridge: DisplayBridge
+    ) -> PauseOperationResult {
+        guard isCurrentPauseSession(id, session: session, bridge: bridge) else {
+            return .superseded
+        }
+        switch phase(id) {
+        case .paused:
+            return .paused
+        case .running:
+            return .running
+        default:
+            return .superseded
+        }
+    }
+
+    @discardableResult
+    private func invalidatePauseOperation(_ id: UUID) -> Task<PauseOperationResult, Never>? {
+        pauseOperationTokens[id] = nil
+        let task = pauseOperationTasks.removeValue(forKey: id)
+        task?.cancel()
+        return task
+    }
+
+    /// Re-establish the authenticated ADB fence and native display watcher
+    /// after the emulator's guest CPU has resumed.  The watcher is deliberately
+    /// restarted only after Android reports boot completion again; starting it
+    /// against a paused guest would turn an intentional pause into a helper
+    /// timeout and leave the bridge in an ambiguous state.
+    private func restartDisplayAfterResume(
+        id: UUID,
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        client: ADBClient,
+        bridge: DisplayBridge,
+        token: UUID
+    ) async throws {
+        guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        try await client.waitUntilBooted(timeout: 15)
+        guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        let bootID = try await client.bootID()
+        guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        await client.setSessionFence(.init(runtimeSession: session, bootID: bootID, configRevision: 1))
+        guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+        try await startDisplayWatcher(id: id, session: session, sdk: sdk, bootID: bootID)
+        guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+            throw GuestDisplayWatcherSessionError.sessionChanged
+        }
+    }
+
+    /// A failed pause must not strand the guest with its display/input path
+    /// stopped. The pause command is bounded, so when it fails the runtime is
+    /// kept running and the watcher is restored before the failure is shown.
+    private func recoverDisplayAfterPauseFailure(
+        id: UUID,
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        client: ADBClient,
+        bridge: DisplayBridge,
+        token: UUID,
+        pauseError: Error
+    ) async -> PauseOperationResult {
+        guard isCurrentPauseSession(id, session: session, bridge: bridge) else {
+            return .superseded
+        }
+        guard pauseOperationTokens[id] == token else {
+            return authoritativePauseResult(id, session: session, bridge: bridge)
+        }
+        do {
+            try await restartDisplayAfterResume(
+                id: id,
+                session: session,
+                sdk: sdk,
+                client: client,
+                bridge: bridge,
+                token: token
+            )
+            guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                return authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+            phases[id] = .running
+            progress[id] = nil
+            error = "Android could not be paused. It remains running."
+            log(
+                id,
+                "Android pause failed but the display watcher was restored: \(pauseError.localizedDescription)",
+                level: "error"
+            )
+            return .running
+        } catch is CancellationError {
+            return authoritativePauseResult(id, session: session, bridge: bridge)
+        } catch {
+            // A failed watcher restart must leave the VM stoppable and the
+            // display fail-closed. Do not mark it paused when the guest is
+            // still running but its presentation path needs reconnection.
+            guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                return authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+            await stopDisplayWatcher(id, expectedSession: session)
+            guard isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                return authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+            bridge.invalidateGuestDisplayOrientation()
+            phases[id] = .running
+            progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+            reportDisplayWatcherIssue(
+                id,
+                message: "Android could not be paused and its display is unavailable. Choose Device → Reconnect Display to try again.",
+                detail: "Android pause failed: \(pauseError.localizedDescription). Display watcher recovery failed: \(error.localizedDescription)."
+            )
+            return .running
+        }
+    }
+
+    private func recoverRunningAfterResumeFailure(
+        id: UUID,
+        session: RuntimeSession,
+        bridge: DisplayBridge,
+        token: UUID,
+        resumeCommandSucceeded: Bool,
+        error: Error
+    ) async -> PauseOperationResult {
+        guard isCurrentPauseSession(id, session: session, bridge: bridge) else {
+            return .superseded
+        }
+        guard resumeCommandSucceeded else {
+            // `emu avd resume` can fail before the guest CPU is released. In
+            // that case retain the paused phase and leave the watcher stopped
+            // rather than presenting a false running state or starting a
+            // watchdog against a guest that may still be paused.
+            guard pauseOperationTokens[id] == token else {
+                return authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+            bridge.invalidateGuestDisplayOrientation()
+            phases[id] = .paused
+            progress[id] = "Android remains paused. Try Resume again."
+            self.error = "Android could not resume. It remains paused. Choose Resume to try again."
+            log(
+                id,
+                "Android resume command failed; the guest remains paused: \(error.localizedDescription)",
+                level: "error"
+            )
+            return .paused
+        }
+        guard pauseOperationTokens[id] == token else {
+            return authoritativePauseResult(id, session: session, bridge: bridge)
+        }
+        await stopDisplayWatcher(id, expectedSession: session)
+        guard isCurrentPauseSession(id, session: session, bridge: bridge) else {
+            return .superseded
+        }
+        guard pauseOperationTokens[id] == token else {
+            return authoritativePauseResult(id, session: session, bridge: bridge)
+        }
+        bridge.invalidateGuestDisplayOrientation()
+        // The runtime resume command may have succeeded even when the helper
+        // could not be restarted. Keep the device in a running/stoppable
+        // state and make the blocked display recovery explicit.
+        phases[id] = .running
+        progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+        reportDisplayWatcherIssue(
+            id,
+            message: "Android resumed, but its display is unavailable. Choose Device → Reconnect Display to try again.",
+            detail: "Android resume/display recovery failed: \(error.localizedDescription)."
+        )
+        return .running
+    }
+
     private func setPauseLocal(_ id: UUID, paused: Bool) {
-        guard let session = sessions[id], let sdk = runtimeSDK(for: id) else { return }
+        guard let session = sessions[id],
+              let sdk = runtimeSDK(for: id),
+              let bridge = bridges[id],
+              let client = clients[id],
+              phase(id) == .running || phase(id) == .paused else { return }
+        let token = UUID()
+        let previousTask = pauseOperationTasks[id]
+        pauseOperationTokens[id] = token
+        let reconnectTask = invalidateDisplayReconnect(id)
         let managedRootJob = managedRootJobs[id]
         cancelManagedRootControl(id)
-        Task {
-            do {
-                await managedRootJob?.value
-                if paused {
-                    guard phase(id) == .running else { return }
-                    try await runtime.pause(session: session, sdk: sdk)
-                    phases[id] = .paused
-                } else {
-                    guard phase(id) == .paused else { return }
-                    try await runtime.resume(session: session, sdk: sdk)
-                    phases[id] = .running
+        let task: Task<PauseOperationResult, Never> = Task { @MainActor [weak self] in
+            guard let self else { return .superseded }
+            defer { self.finishPauseOperation(id, token: token) }
+
+            let previousResult = await previousTask?.value
+            await reconnectTask?.value
+            guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                return self.authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+            await managedRootJob?.value
+            guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                return self.authoritativePauseResult(id, session: session, bridge: bridge)
+            }
+
+            if paused {
+                if previousResult == .paused {
+                    self.phases[id] = .paused
+                    return .paused
                 }
-            } catch { report(error, id: id) }
+                if previousResult == .running, self.phase(id) != .running {
+                    self.phases[id] = .running
+                }
+                guard self.phase(id) == .running else { return .superseded }
+
+                // Invalidate the presentation first. This synchronously
+                // releases physical contacts through the bridge observer;
+                // macro playback is fenced and released before the guest CPU
+                // is paused, so no held input survives the transition.
+                self.macroControllers[id]?.stop()
+                bridge.invalidateGuestDisplayOrientation()
+                await self.stopDisplayWatcher(id, expectedSession: session)
+                guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                }
+                do {
+                    try await self.runtime.pause(session: session, sdk: sdk)
+                } catch is CancellationError {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                } catch {
+                    guard self.isCurrentPauseSession(id, session: session, bridge: bridge) else {
+                        return .superseded
+                    }
+                    if self.pauseOperationTokens[id] == token {
+                        return await self.recoverDisplayAfterPauseFailure(
+                            id: id,
+                            session: session,
+                            sdk: sdk,
+                            client: client,
+                            bridge: bridge,
+                            token: token,
+                            pauseError: error
+                        )
+                    }
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                }
+                // Publish the console transition before checking the token.
+                // A newer request may supersede this task while the command
+                // is in flight; the next queued operation must still see the
+                // guest's actual paused state.
+                guard self.isCurrentPauseSession(id, session: session, bridge: bridge) else {
+                    return .superseded
+                }
+                self.phases[id] = .paused
+                guard self.pauseOperationTokens[id] == token else {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                }
+                return .paused
+            }
+
+            if previousResult == .paused, self.phase(id) != .paused {
+                self.phases[id] = .paused
+            }
+            if previousResult == .running {
+                // The previous serialized operation established that the
+                // guest is running before its watcher transition completed.
+                // Rebuild the display fence without issuing a duplicate
+                // resume command. This is the handoff used by a rapid
+                // pause → resume → pause sequence when the old pause stopped
+                // its watcher before reaching ADB.
+                do {
+                    try await self.restartDisplayAfterResume(
+                        id: id,
+                        session: session,
+                        sdk: sdk,
+                        client: client,
+                        bridge: bridge,
+                        token: token
+                    )
+                    guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                        return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                    }
+                    self.phases[id] = .running
+                    self.progress[id] = nil
+                    return .running
+                } catch is CancellationError {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                } catch {
+                    return await self.recoverRunningAfterResumeFailure(
+                        id: id,
+                        session: session,
+                        bridge: bridge,
+                        token: token,
+                        resumeCommandSucceeded: true,
+                        error: error
+                    )
+                }
+            }
+            guard self.phase(id) == .paused else { return .superseded }
+            var resumeCommandSucceeded = false
+            do {
+                try await self.runtime.resume(session: session, sdk: sdk)
+                resumeCommandSucceeded = true
+                // Publish the console transition before any await that may
+                // let a newer request supersede this task. This prevents a
+                // queued pause from mistaking a successfully resumed guest
+                // for the old paused phase.
+                guard self.isCurrentPauseSession(id, session: session, bridge: bridge) else {
+                    return .superseded
+                }
+                self.phases[id] = .running
+                guard self.pauseOperationTokens[id] == token else {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                }
+                try await self.restartDisplayAfterResume(
+                    id: id,
+                    session: session,
+                    sdk: sdk,
+                    client: client,
+                    bridge: bridge,
+                    token: token
+                )
+                guard self.isCurrentPauseOperation(id, session: session, bridge: bridge, token: token) else {
+                    return self.authoritativePauseResult(id, session: session, bridge: bridge)
+                }
+                self.progress[id] = nil
+                return .running
+            } catch is CancellationError {
+                return self.authoritativePauseResult(id, session: session, bridge: bridge)
+            } catch {
+                return await self.recoverRunningAfterResumeFailure(
+                    id: id,
+                    session: session,
+                    bridge: bridge,
+                    token: token,
+                    resumeCommandSucceeded: resumeCommandSucceeded,
+                    error: error
+                )
+            }
         }
+        pauseOperationTasks[id] = task
     }
 
     func sendKey(_ id: UUID, _ code: Int) {
@@ -2454,20 +2901,30 @@ final class AppModel: ObservableObject {
         guard let session = sessions[id],
               let bridge = bridges[id],
               let sdk = runtimeSDK(for: id),
-              let client = clients[id] else { return }
+              let client = clients[id],
+              phase(id) == .running,
+              pauseOperationTokens[id] == nil,
+              displayReconnectTasks[id] == nil else { return }
         let requestedFPS = activeConfigurations[id]?.maxFPS ?? device(id)?.configuration.maxFPS ?? DisplayFrameRatePolicy.conservativeFallback
         let captureFPS = DisplayFrameRatePolicy.effectiveCaptureLaunchFPS(requested: requestedFPS)
-        Task {
+        let token = UUID()
+        displayReconnectTokens[id] = token
+        let task: Task<Void, Never> = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.finishDisplayReconnect(id, token: token) }
             do {
-                let bootID = try await client.bootID()
-                guard self.isCurrentDisplayWatcherSession(id, session: session) else {
-                    throw GuestDisplayWatcherSessionError.sessionChanged
+                guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
+                    return
                 }
-                let bridgeResources = try displayBridgeResources()
+                let bootID = try await client.bootID()
+                guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
+                    return
+                }
+                let bridgeResources = try self.displayBridgeResources()
                 try await bridge.start(
                     grpcPort: session.grpcPort,
                     tokenFile: nil,
-                    discoveryDirectory: runtime.discoveryDirectory(session: session),
+                    discoveryDirectory: self.runtime.discoveryDirectory(session: session),
                     maxFPS: captureFPS,
                     runtimeBridgeScript: bridgeResources.script,
                     runtimePython: bridgeResources.python,
@@ -2475,26 +2932,36 @@ final class AppModel: ObservableObject {
                     surfaceServerPID: session.processID,
                     requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
                 )
-                try await startDisplayWatcher(
+                guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
+                    return
+                }
+                try await self.startDisplayWatcher(
                     id: id,
                     session: session,
                     sdk: sdk,
                     bootID: bootID
                 )
+                guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
+                    return
+                }
+                self.progress[id] = nil
+            } catch is CancellationError {
+                return
             }
             catch {
                 // A reconnect can outlive a stop/restart for the same device
                 // ID. Do not report the old operation or invalidate the new
                 // bridge when its session fence no longer matches.
-                guard self.isCurrentDisplayWatcherSession(id, session: session),
-                      self.phases[id] != .stopping,
-                      let currentBridge = self.bridges[id], currentBridge === bridge else {
+                guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {
                     return
                 }
-                currentBridge.invalidateGuestDisplayOrientation()
-                progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
-                report(error, id: id)
+                bridge.invalidateGuestDisplayOrientation()
+                self.progress[id] = "Display orientation is unavailable. Reconnect the display to retry."
+                self.report(error, id: id)
             }
+        }
+        if displayReconnectTokens[id] == token {
+            displayReconnectTasks[id] = task
         }
     }
 
@@ -2606,8 +3073,17 @@ final class AppModel: ObservableObject {
     }
 
     private func reportDisplayWatcherIssue(_ id: UUID, message: String, detail: String? = nil) {
+        displayWatcherReportedIssues[id] = message
         error = message
+        displayWatcherBannerOwner = id
         log(id, detail ?? message, level: "error")
+    }
+
+    private func clearDisplayWatcherIssue(_ id: UUID) {
+        guard let message = displayWatcherReportedIssues.removeValue(forKey: id) else { return }
+        // Another operation or another device may have replaced the banner.
+        // A recovered watcher owns only the exact issue it reported.
+        if displayWatcherBannerOwner == id, error == message { error = nil }
     }
 
     func report(_ error: Error, id: UUID? = nil) { self.error = error.localizedDescription; log(id, error.localizedDescription, level: "error") }
@@ -2675,6 +3151,12 @@ final class AppModel: ObservableObject {
         if let expectedSession, sessions[id] != expectedSession {
             return
         }
+        pauseOperationTokens[id] = nil
+        pauseOperationTasks[id]?.cancel()
+        pauseOperationTasks[id] = nil
+        displayReconnectTokens[id] = nil
+        displayReconnectTasks[id]?.cancel()
+        displayReconnectTasks[id] = nil
         invalidateAPKInstall(id)
         cancelManagedRootControl(id)
         bridges[id]?.stop(); bridges[id] = nil; activeConfigurations[id] = nil; sessions[id] = nil; clients[id] = nil
@@ -2706,6 +3188,10 @@ final class AppModel: ObservableObject {
                 guard self.runtime.isRunning(session: session) else {
                     self.cancelManagedRootControl(session.deviceID)
                     self.invalidateAPKInstall(session.deviceID)
+                    let reconnectTask = self.invalidateDisplayReconnect(session.deviceID)
+                    let pauseTask = self.invalidatePauseOperation(session.deviceID)
+                    _ = await reconnectTask?.value
+                    _ = await pauseTask?.value
                     await self.stopDisplayWatcher(session.deviceID, expectedSession: session)
                     guard self.sessions[session.deviceID] == session,
                           self.phases[session.deviceID] != .stopping,
@@ -2720,6 +3206,13 @@ final class AppModel: ObservableObject {
                     self.progress[session.deviceID] = "The Android process exited. Open the runtime log for details."
                     self.log(session.deviceID, "Android process exited", level: "error")
                     return
+                }
+                if self.phase(session.deviceID) == .paused || self.pauseOperationTasks[session.deviceID] != nil {
+                    // Intentional pause and its bounded transition do not need
+                    // periodic ADB observations; avoiding them keeps the
+                    // paused guest quiet and prevents a transition timeout
+                    // from being mistaken for a runtime failure.
+                    continue
                 }
                 if let observation = try? await client.observation() {
                     self.observations[session.deviceID] = observation
