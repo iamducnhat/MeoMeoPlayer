@@ -844,24 +844,33 @@ private final class FoundationGuestDisplayWatcherProcess: GuestDisplayWatcherPro
         _ handle: FileHandle,
         into continuation: AsyncStream<Data>.Continuation
     ) {
-        Task.detached(priority: .utility) {
-            while true {
-                guard let data = try? handle.read(upToCount: 64 * 1_024), !data.isEmpty else { break }
-                switch continuation.yield(data) {
-                case .enqueued:
-                    continue
-                case .dropped, .terminated:
-                    // A dropped chunk can split an NDJSON line and must never
-                    // be silently ignored. Closing the stream makes the
-                    // session fail closed instead of decoding a partial event.
-                    continuation.finish()
-                    return
-                @unknown default:
-                    continuation.finish()
-                    return
-                }
+        // `FileHandle.read(upToCount:)` is allowed to wait for the requested
+        // amount of data.  On a long-lived adb shell pipe that means a small
+        // flushed NDJSON record can remain invisible until the helper exits,
+        // which defeats the initial-state and heartbeat deadlines.  The
+        // readability handler wakes for the bytes that are actually available
+        // and `availableData` returns immediately for that readable portion.
+        handle.readabilityHandler = { readableHandle in
+            let data = readableHandle.availableData
+            guard !data.isEmpty else {
+                readableHandle.readabilityHandler = nil
+                continuation.finish()
+                return
             }
-            continuation.finish()
+
+            switch continuation.yield(data) {
+            case .enqueued:
+                break
+            case .dropped, .terminated:
+                // A dropped chunk can split an NDJSON line and must never be
+                // silently ignored. Closing the stream makes the session
+                // fail closed instead of decoding a partial event.
+                readableHandle.readabilityHandler = nil
+                continuation.finish()
+            @unknown default:
+                readableHandle.readabilityHandler = nil
+                continuation.finish()
+            }
         }
     }
 }

@@ -473,18 +473,21 @@ final class GuestDisplayWatcherSessionTests: XCTestCase {
         XCTAssertTrue(callsAfterRetry.contains { ($0.last ?? "").contains("rm") })
     }
 
-    func testFoundationProcessDrainsFinalOutputAfterChildExit() async throws {
+    func testFoundationProcessStreamsOutputBeforeLongLivedChildExit() async throws {
         let process = try FoundationGuestDisplayWatcherProcessLauncher().launch(
             executable: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "printf 'final\\n'"]
+            arguments: ["-c", "printf 'initial\\n'; sleep 1"]
         )
         var output = Data()
         for await chunk in process.stdout {
             output.append(chunk)
+            break
         }
 
+        XCTAssertTrue(process.isRunning, "The first line must arrive while the child still owns its pipe.")
+        process.terminate()
         let status = await process.waitForExit(timeout: 1)
-        XCTAssertEqual(status, 0)
-        XCTAssertEqual(String(decoding: output, as: UTF8.self), "final\n")
+        XCTAssertNotNil(status)
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "initial\n")
     }
 }
