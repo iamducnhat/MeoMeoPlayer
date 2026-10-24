@@ -117,3 +117,12 @@ first, then closes the drawer; Back at the Home root is consumed so the Home
 task stays visible instead of exposing the previously used application. API 33
 and later use `OnBackInvokedDispatcher`; the legacy activity callback keeps the
 same state policy on the package's older runtime floor.
+
+### Narrow-screen column policy
+
+The user confirmed on 24 October 2026: keep five columns when the workspace
+is wide enough; reduce to three or four on narrow displays rather than
+shrinking hit areas below the native accessibility budget. The existing
+adaptive column calculation implements this policy. High density and font
+scale must still preserve scrolling, readable labels and keyboard access;
+column adaptation alone is not accessibility acceptance.

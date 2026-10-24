@@ -1956,3 +1956,9 @@ window occlusion with zero presented frames. Those captures do not establish
 resize smoothness or successful desktop projection. No visibility guard was
 bypassed. Reviewed source through `a29cc51` was pushed to the existing private
 repository; later work remains subject to review and a subsequent push.
+
+The user confirmed on 24 October that Home should retain five columns when
+there is room and adapt to three or four on narrow displays to preserve usable
+touch targets. The existing adaptive column policy is retained; a five-column
+layout is not forced into a 225dp-wide portrait workspace. This is an explicit
+product decision, not a new runtime-acceptance claim.
