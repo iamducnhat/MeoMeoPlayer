@@ -19,11 +19,12 @@ second taskbar.
 - **Five-column HOME grid.** The home grid keeps five columns by default, as
   required by the product layout. After real window insets and padding are
   applied, the measured content width is checked against a 48dp minimum target
-plus actual spacing and a native `TextPaint` measurement of a representative
-label. A narrow portrait window such as the 225dp logical width at density
-640/font scale 2 may use fewer columns when five or three would break labels;
-this is a bounded accessibility exception, not a user-facing grid preference.
-It scrolls instead of allowing the search or dock to cover a label.
+  and 8dp gaps. Five columns remain the default, including the 400dp-wide
+  landscape workspace at density 640. As confirmed by the user on 25 October
+  2026, a narrower supported workspace may reduce to four or three columns
+  when five targets do not fit. Scaled label width does not silently change
+  the column count. The grid scrolls when its measured rows exceed the space
+  above Search and the dock.
   Labels use native `sp` measurement with `WRAP_CONTENT` and bounded line
   counts; Android's nonlinear accessibility font scaling is allowed to grow a
   row and the grid scrolls rather than applying a hand-written `fontScale`

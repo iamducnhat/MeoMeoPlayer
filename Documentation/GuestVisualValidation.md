@@ -176,3 +176,35 @@ Back, the runner polls the diagnostic fields to verify the hidden state, and
 the final drawer query is then reacquired and checked again. This prevents an
 already-hidden or unconfirmed IME from turning Back into drawer navigation,
 but it does not make the XML and screenshot channels atomic.
+
+
+## Home 0.9.20 first-touch regression, 25 October 2026
+
+The Home 0.9.19 Search control could take touch-mode focus on its first tap
+without opening the drawer. Home 0.9.20 requests focus on `ACTION_DOWN` and
+returns the event to the native View handler. Click activation still belongs
+to the native `ACTION_UP` path; the change does not invoke a second tap or
+manually open the drawer on pointer-down.
+
+The platform-signed APK has SHA-256
+`fb210f2f0a7e92f6503668784b042435685ae03547f81b15944305c3d7e9ea4d`.
+It was installed only into the disposable Host046 guest on the complete
+Home0919 system image. This updated-APK fixture is separate from the new
+Home0920 full-image build.
+
+All three selected configurations opened the real drawer after one touchscreen
+tap: 120 DPI/font scale 2/light, 480 DPI/font scale 1.3/dark, and
+640 DPI/font scale 2/dark. Each capture contained the visible, focused drawer
+EditText on attempt one, with `retry_used=false`. Search produced the expected
+empty result for `NoSuchMeoMeoApp999` and a Settings match for `Settings`.
+The session and boot identities stayed unchanged, and the runner restored
+320 DPI, font scale 1, light appearance and rotation zero.
+
+The gate receipt is
+`QA/host036-normal-v2-20261024/Metrics-home0920-host046/home0920-one-tap-live-20261025/home0920-first-tap-gate-receipt.json`,
+SHA-256
+`69aeb0a31f793ce076af6e1ec849df954feb6090bab7b4465d5e3b937d3766db`.
+The selected-case visual matrix remains incomplete while Root and Quick
+Settings reachability are checked. These observations do not establish
+TalkBack acceptance, the full density/orientation matrix, or fresh-boot
+acceptance of the complete Home0920 image.
