@@ -967,6 +967,11 @@ final class AppModel: ObservableObject {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             configuration.hides = false
+            // Keep the manager and its per-instance app on the same explicit
+            // store.  OpenConfiguration only needs this one allowlisted value;
+            // inheriting the manager's full environment could leak unrelated
+            // development credentials or overrides into the child.
+            configuration.environment = ["ORBIT_DATA_DIR": store.baseURL.standardizedFileURL.path]
             NSWorkspace.shared.openApplication(at: generated.url, configuration: configuration) { [weak self] _, error in
                 guard let error else { return }
                 Task { @MainActor in
@@ -1304,6 +1309,10 @@ final class AppModel: ObservableObject {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             configuration.hides = false
+            // The child and manager must resolve the same device store when
+            // this command launches a fresh manager process. Pass only the
+            // store binding; do not inherit the caller's full environment.
+            configuration.environment = ["ORBIT_DATA_DIR": store.baseURL.standardizedFileURL.path]
             NSWorkspace.shared.openApplication(at: manager, configuration: configuration) { [weak self] _, error in
                 guard let error else { return }
                 Task { @MainActor in
