@@ -28,6 +28,20 @@ class RootProbeCrossUidRunnerTests(unittest.TestCase):
         for artifact in MODULE.KNOWN_ARTIFACTS.values():
             self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
 
+    def test_verification_sdk_is_explicit_and_absolute(self) -> None:
+        with self.assertRaises(MODULE.RunnerError):
+            MODULE._absolute_non_symlink_path(pathlib.Path("sdk"), "verification SDK root")
+        parser = MODULE.build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args([
+                "preflight", "--session", "/tmp/session.json", "--output", "/tmp/out",
+            ])
+        args = parser.parse_args([
+            "preflight", "--session", "/tmp/session.json",
+            "--verification-sdk", "/Users/example/Android/sdk", "--output", "/tmp/out",
+        ])
+        self.assertEqual(args.verification_sdk, pathlib.Path("/Users/example/Android/sdk"))
+
     def test_package_parser_requires_one_identity_and_signer(self) -> None:
         package = MODULE.REQUESTER_PACKAGE
         state = MODULE.parse_package_state(

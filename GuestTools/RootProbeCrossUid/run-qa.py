@@ -96,6 +96,28 @@ class Artifact:
         }
 
 
+@dataclasses.dataclass(frozen=True)
+class VerificationTools:
+    """Read-only host tools used to verify the fixed APK artifacts.
+
+    This toolchain is deliberately separate from ``SessionBinding.sdk_root``.
+    The latter is the managed runtime SDK used by the selected emulator and
+    may contain only platform-tools/emulator; it is not assumed to contain
+    build-tools.  A caller must provide this SDK explicitly.
+    """
+
+    sdk_root: Path
+    aapt2: Path
+    apksigner: Path
+
+    def json(self) -> dict[str, str]:
+        return {
+            "sdk_root": str(self.sdk_root),
+            "aapt2": str(self.aapt2),
+            "apksigner": str(self.apksigner),
+        }
+
+
 @dataclasses.dataclass
 class InstallState:
     package: str
@@ -134,14 +156,36 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _absolute_non_symlink_path(path: Path, label: str) -> Path:
+    candidate = path.expanduser()
+    if not candidate.is_absolute():
+        raise RunnerError(f"{label} must be an absolute path")
+    if candidate.is_symlink():
+        raise RunnerError(f"{label} must not be a symlink: {candidate}")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise RunnerError(f"{label} is unavailable: {candidate}") from exc
+    if resolved != candidate:
+        raise RunnerError(f"{label} contains a symlinked path component: {candidate}")
+    return candidate
+
+
 def _tool_in_sdk(sdk_root: Path, name: str) -> Path:
+    sdk_root = _absolute_non_symlink_path(sdk_root, "verification SDK root")
+    build_tools = sdk_root / "build-tools"
+    if build_tools.is_symlink() or not build_tools.is_dir():
+        raise RunnerError(f"verification SDK build-tools directory is unavailable: {build_tools}")
     candidates = sorted(
-        (path for path in (sdk_root / "build-tools").glob("*/" + name)
-         if path.is_file() and os.access(path, os.X_OK) and not path.is_symlink()),
+        (path for version_dir in build_tools.iterdir()
+         if version_dir.is_dir() and not version_dir.is_symlink()
+         for path in [version_dir / name]
+         if path.is_file() and os.access(path, os.X_OK) and not path.is_symlink()
+         and path.resolve(strict=True) == path),
         key=lambda path: path.parent.name,
     )
     if not candidates:
-        raise RunnerError(f"SDK tool is unavailable: {name}")
+        raise RunnerError(f"verification SDK tool is unavailable: {name}")
     return candidates[-1]
 
 
@@ -186,15 +230,24 @@ def _apk_activity(aapt2: Path, apk: Path) -> str | None:
     return match.group(1) if match else None
 
 
-def load_known_artifacts(binding: SessionBinding) -> dict[str, Artifact]:
+def resolve_verification_tools(sdk_root: Path) -> VerificationTools:
+    sdk_root = _absolute_non_symlink_path(sdk_root, "verification SDK root")
+    return VerificationTools(
+        sdk_root=sdk_root,
+        aapt2=_tool_in_sdk(sdk_root, "aapt2"),
+        apksigner=_tool_in_sdk(sdk_root, "apksigner"),
+    )
+
+
+def load_known_artifacts(verification_tools: VerificationTools) -> dict[str, Artifact]:
     stage_candidate = KNOWN_STAGE.expanduser()
     if stage_candidate.is_symlink() or not stage_candidate.is_dir():
         raise RunnerError(
             f"fixed QA APK staging directory is unavailable or symlinked: {stage_candidate}"
         )
     stage = stage_candidate.resolve(strict=True)
-    apksigner = _tool_in_sdk(binding.sdk_root, "apksigner")
-    aapt2 = _tool_in_sdk(binding.sdk_root, "aapt2")
+    apksigner = verification_tools.apksigner
+    aapt2 = verification_tools.aapt2
     artifacts: dict[str, Artifact] = {}
     for package, expected in KNOWN_ARTIFACTS.items():
         path_candidate = stage / expected["filename"]
@@ -367,12 +420,14 @@ def allowlisted_mutation(args: Sequence[str], label: str, artifact_paths: Mappin
 
 class CrossUidQA:
     def __init__(self, binding: SessionBinding, artifacts: Mapping[str, Artifact],
-                 output: Path, *, wait_seconds: float = 90.0) -> None:
+                 output: Path, verification_tools: VerificationTools, *,
+                 wait_seconds: float = 90.0) -> None:
         if wait_seconds <= 0 or wait_seconds > MAX_WAIT_SECONDS:
             raise RunnerError(f"wait-seconds must be between 1 and {MAX_WAIT_SECONDS}")
         self.binding = binding
         self.artifacts = dict(artifacts)
         self.output = output
+        self.verification_tools = verification_tools
         self.wait_seconds = wait_seconds
         self.boot_id: str | None = None
         self.mutations: list[dict[str, Any]] = []
@@ -384,6 +439,7 @@ class CrossUidQA:
             "status": "prepared",
             "started_at_utc": utc_now(),
             "session": binding.identity(),
+            "verification_tools": verification_tools.json(),
             "artifacts": {package: artifact.json() for package, artifact in self.artifacts.items()},
             "consent_wait": {
                 "route": "MeoMeoRoot GUI",
@@ -679,17 +735,19 @@ class CrossUidQA:
             self._write_report()
 
 
-def preflight(session_path: Path, output: Path) -> None:
+def preflight(session_path: Path, verification_sdk: Path, output: Path) -> None:
     output = prepare_output_directory(output)
     binding = load_session(session_path)
     command = verify_process(binding)
     discovery = verify_discovery(binding)
-    artifacts = load_known_artifacts(binding)
+    verification_tools = resolve_verification_tools(verification_sdk)
+    artifacts = load_known_artifacts(verification_tools)
     result = {
         "schema": "meomeo.root-probe-cross-uid-qa-preflight.v1",
         "status": "ready_for_owner_run",
         "created_at_utc": utc_now(),
         "session": binding.identity(),
+        "verification_tools": verification_tools.json(),
         "process_command_prefix": command[:400],
         "discovery": discovery,
         "fixed_stage": str(KNOWN_STAGE),
@@ -699,6 +757,7 @@ def preflight(session_path: Path, output: Path) -> None:
             "Preflight is host-only and does not use ADB, install APKs, start an activity, or mutate a guest.",
             "Run repeats the full process/discovery/boot fence before the first mutation.",
             "The owner must approve root through the normal MeoMeoRoot GUI while the bounded wait is active.",
+            "APK identity uses the explicit verification SDK; ADB remains bound to the selected managed session.",
         ],
     }
     atomic_write_json(output / "preflight.json", result)
@@ -712,6 +771,8 @@ def build_parser() -> argparse.ArgumentParser:
         command = sub.add_parser(name)
         command.add_argument("--session", type=Path, required=True,
                              help="explicit managed Android session JSON")
+        command.add_argument("--verification-sdk", type=Path, required=True,
+                             help="absolute, non-symlink SDK root containing build-tools/aapt2 and apksigner")
         command.add_argument("--output", type=Path, required=True)
         if name == "run":
             command.add_argument("--wait-seconds", type=float, default=90.0)
@@ -721,12 +782,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "preflight":
-        preflight(args.session, args.output)
+        preflight(args.session, args.verification_sdk, args.output)
         return 0
     output = prepare_output_directory(args.output)
     binding = load_session(args.session)
-    artifacts = load_known_artifacts(binding)
-    runner = CrossUidQA(binding, artifacts, output, wait_seconds=args.wait_seconds)
+    verification_tools = resolve_verification_tools(args.verification_sdk)
+    artifacts = load_known_artifacts(verification_tools)
+    runner = CrossUidQA(
+        binding, artifacts, output, verification_tools, wait_seconds=args.wait_seconds,
+    )
     runner.run()
     return 0 if runner.report.get("status") == "completed" else 1
 

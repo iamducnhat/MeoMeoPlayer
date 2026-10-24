@@ -120,6 +120,7 @@ Run the host-only artifact/session preflight first:
 ```bash
 python3 GuestTools/RootProbeCrossUid/run-qa.py preflight \
   --session /path/to/managed-session.json \
+  --verification-sdk /Users/nguyenducnhat/Library/Android/sdk \
   --output /path/to/qa-output
 ```
 
@@ -128,9 +129,16 @@ After reviewing `preflight.json`, run the bounded guest gate:
 ```bash
 python3 GuestTools/RootProbeCrossUid/run-qa.py run \
   --session /path/to/managed-session.json \
+  --verification-sdk /Users/nguyenducnhat/Library/Android/sdk \
   --output /path/to/qa-output \
   --wait-seconds 90
 ```
+
+`--verification-sdk` is required and must name an absolute, non-symlink SDK
+root containing `build-tools/aapt2` and `build-tools/apksigner`. It is used
+only for read-only host APK package/signer verification. The selected session's
+managed SDK remains the only source for ADB, and no SDK is inferred from the
+environment or from `PATH`.
 
 While the run reports `consent_wait.status` as
 `waiting_for_manual_consent`, approve the request in the normal MeoMeoRoot
