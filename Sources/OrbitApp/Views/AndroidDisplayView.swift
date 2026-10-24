@@ -330,6 +330,14 @@ internal struct AndroidTouchFrameDelivery {
         recoveryReleased.removeAll(keepingCapacity: true)
     }
 
+    /// A new RuntimeBridge session cannot receive release frames belonging to
+    /// the old session. Discard the old recovery ledger at that boundary so a
+    /// later gesture is never released into, or prefixed by, a replacement
+    /// guest session.
+    mutating func resetForSessionBoundary() {
+        clear()
+    }
+
     private mutating func retainRecovery(
         committedActive: [Int: TouchPoint],
         candidateActive: [Int: TouchPoint],
@@ -541,6 +549,25 @@ internal enum AndroidKeyDeliveryState {
         profileKeyDowns.removeAll()
         didReportKeyDeliveryFailure = false
     }
+
+    /// A replacement RuntimeBridge session cannot safely retry commands from
+    /// the old pipe. Clear both the transport ledger and every AppKit-side
+    /// key owner without sending anything through the new session.
+    static func resetForSessionBoundary(
+        keyDeliveryLedger: inout AndroidKeyDeliveryLedger,
+        modifierKeys: inout Set<UInt16>,
+        rawKeys: inout Set<UInt16>,
+        profileKeyDowns: inout [UInt16: String],
+        textKeys: inout Set<UInt16>,
+        didReportKeyDeliveryFailure: inout Bool
+    ) {
+        keyDeliveryLedger.reset()
+        modifierKeys.removeAll()
+        rawKeys.removeAll()
+        profileKeyDowns.removeAll()
+        textKeys.removeAll()
+        didReportKeyDeliveryFailure = false
+    }
 }
 
 /// Command editing chords belong to the guest only when Command is the sole
@@ -554,6 +581,26 @@ internal enum AndroidCommandShortcutPolicy {
             && !flags.contains(.option)
             && !flags.contains(.control)
             && !flags.contains(.function)
+    }
+}
+
+/// Native Command key-ups must remain available to AppKit only when the
+/// display has no guest-owned key or text state for that physical key. A
+/// Command modifier can be present on the release of a mapped/raw guest key;
+/// deferring that release would strand the Android contact.
+internal enum AndroidCommandKeyUpPolicy {
+    static func shouldDeferToNativeHost(
+        hasCommandModifier: Bool,
+        hasProfileOwnership: Bool,
+        hasMappedOwnership: Bool,
+        hasRawOwnership: Bool,
+        hasTextOwnership: Bool
+    ) -> Bool {
+        hasCommandModifier
+            && !hasProfileOwnership
+            && !hasMappedOwnership
+            && !hasRawOwnership
+            && !hasTextOwnership
     }
 }
 
@@ -720,12 +767,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let sessionChanged = self.bridge !== bridge
             || self.bridge.sessionGeneration != bridge.sessionGeneration
         if sessionChanged {
-            // A replacement RuntimeBridge owns a new guest session. Any
-            // uncertain key from the old pipe cannot be released through the
-            // new one, so the session boundary is the only place that may
-            // discard the fail-closed ledger.
-            keyDeliveryLedger.reset()
-            didReportKeyDeliveryFailure = false
+            // A replacement RuntimeBridge owns a new guest session. Release
+            // attempts from the old pipe must never be prefixed onto the new
+            // session, so discard every local owner without sending through
+            // this bridge.
+            resetInputStateForSessionBoundary()
         }
         if presentationTransformChanged {
             // Release every live contact through the old logical-to-physical
@@ -1244,8 +1290,17 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         guard !consumePendingKeyRecovery() else { return }
         let heldProfileKey = profileKeyDowns[event.keyCode]
-        if heldProfileKey == nil,
-           textKeys.remove(event.keyCode) != nil || event.modifierFlags.contains(.command) { return }
+        let hadTextOwnership = textKeys.remove(event.keyCode) != nil
+        let hasMappedOwnership = mappedKeys[event.keyCode] != nil
+        let hasRawOwnership = rawKeys.contains(event.keyCode)
+        if AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: event.modifierFlags.contains(.command),
+            hasProfileOwnership: heldProfileKey != nil,
+            hasMappedOwnership: hasMappedOwnership,
+            hasRawOwnership: hasRawOwnership,
+            hasTextOwnership: hadTextOwnership
+        ) { return }
+        if heldProfileKey == nil, hadTextOwnership, !hasMappedOwnership, !hasRawOwnership { return }
         let eventKey = heldProfileKey ?? profileKey(for: event)
         if let profile = controlProfile,
            profileAcceptsKey(profile, key: eventKey),
@@ -2112,6 +2167,49 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         }
         mappedKeys.removeAll()
         activeTouches.removeAll()
+    }
+
+    /// Discards host-side ownership at a RuntimeBridge session boundary. The
+    /// previous transport is no longer a valid destination, so this path must
+    /// not call `sendTouch`, `deliverKey`, or any other bridge enqueue method.
+    /// Dynamic coordinator leases are released locally before the new session
+    /// can admit another gesture.
+    private func resetInputStateForSessionBoundary() {
+        plannerDeadlineTask?.cancel()
+        plannerDeadlineTask = nil
+        plannerDeadline = nil
+
+        for mappedKey in mappedKeys.values {
+            releaseMappingContact(owner: mappedKey.owner)
+        }
+        mappedKeys.removeAll()
+        _ = contactCoordinator?.setManualContacts(
+            [
+                ControlContactID.manualPrimary,
+                ControlContactID.manualSecondary,
+                ControlContactID.pinchFirst,
+                ControlContactID.pinchSecond
+            ],
+            active: false
+        )
+        contactCoordinator?.updatePlannerActiveContacts([])
+
+        AndroidKeyDeliveryState.resetForSessionBoundary(
+            keyDeliveryLedger: &keyDeliveryLedger,
+            modifierKeys: &modifierKeys,
+            rawKeys: &rawKeys,
+            profileKeyDowns: &profileKeyDowns,
+            textKeys: &textKeys,
+            didReportKeyDeliveryFailure: &didReportKeyDeliveryFailure
+        )
+        touchDelivery.resetForSessionBoundary()
+        activeTouches.removeAll()
+        plannerContacts.removeAll()
+        planner = nil
+        pinchOwner = nil
+        lastGuestPoints.removeAll(keepingCapacity: true)
+        marked = NSAttributedString(string: "")
+        resetGestureAccumulators()
     }
 
     private func resetGestureAccumulators() {

@@ -557,6 +557,112 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertFalse(didReportKeyDeliveryFailure)
     }
 
+    func testSessionBoundaryDiscardsOldKeyAndTouchRecoveryWithoutSendingToNewSession() {
+        var ledger = AndroidKeyDeliveryLedger()
+        let command = AndroidKeyDeliveryLedger.Command.physical(code: 12, codeType: KeyCodeType.mac.rawValue)
+        XCTAssertTrue(ledger.keyDown(command) { _, _ in true })
+        XCTAssertFalse(ledger.keyUp(command) { _, _ in false })
+
+        var modifierKeys: Set<UInt16> = [59]
+        var rawKeys: Set<UInt16> = [12]
+        var profileKeyDowns: [UInt16: String] = [12: "space"]
+        var textKeys: Set<UInt16> = [36]
+        var didReportKeyDeliveryFailure = true
+
+        var delivery = AndroidTouchFrameDelivery()
+        let oldContact = TouchPoint(identifier: 4, x: 80, y: 90, pressure: 1)
+        var sendCount = 0
+        XCTAssertFalse(delivery.send(
+            frames: [[oldContact]],
+            committedActive: [:],
+            candidateActive: [oldContact.identifier: oldContact],
+            released: [],
+            sendFrame: { _ in
+                sendCount += 1
+                return false
+            }
+        ))
+        XCTAssertTrue(delivery.hasPendingRecovery)
+
+        AndroidKeyDeliveryState.resetForSessionBoundary(
+            keyDeliveryLedger: &ledger,
+            modifierKeys: &modifierKeys,
+            rawKeys: &rawKeys,
+            profileKeyDowns: &profileKeyDowns,
+            textKeys: &textKeys,
+            didReportKeyDeliveryFailure: &didReportKeyDeliveryFailure
+        )
+        delivery.resetForSessionBoundary()
+
+        XCTAssertTrue(ledger.held.isEmpty)
+        XCTAssertTrue(ledger.uncertain.isEmpty)
+        XCTAssertFalse(ledger.blocked)
+        XCTAssertTrue(modifierKeys.isEmpty)
+        XCTAssertTrue(rawKeys.isEmpty)
+        XCTAssertTrue(profileKeyDowns.isEmpty)
+        XCTAssertTrue(textKeys.isEmpty)
+        XCTAssertFalse(didReportKeyDeliveryFailure)
+        XCTAssertFalse(delivery.hasPendingRecovery)
+
+        let freshContact = TouchPoint(identifier: 5, x: 100, y: 110, pressure: 1)
+        XCTAssertTrue(delivery.sendAfterRecovery(
+            frames: [[freshContact]],
+            committedActive: [:],
+            candidateActive: [freshContact.identifier: freshContact],
+            released: [],
+            sendFrame: { _ in
+                sendCount += 1
+                return true
+            }
+        ))
+        XCTAssertEqual(sendCount, 2, "session reset must not emit an old-session release frame")
+    }
+
+    func testCommandKeyUpDefersOnlyUntrackedNativeOwnership() {
+        XCTAssertTrue(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: true,
+            hasProfileOwnership: false,
+            hasMappedOwnership: false,
+            hasRawOwnership: false,
+            hasTextOwnership: false
+        ))
+        XCTAssertFalse(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: true,
+            hasProfileOwnership: false,
+            hasMappedOwnership: true,
+            hasRawOwnership: false,
+            hasTextOwnership: false
+        ), "a Command-modified mapped-key release must reach Android")
+        XCTAssertFalse(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: true,
+            hasProfileOwnership: false,
+            hasMappedOwnership: false,
+            hasRawOwnership: true,
+            hasTextOwnership: false
+        ), "a Command-modified raw-key release must reach Android")
+        XCTAssertFalse(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: true,
+            hasProfileOwnership: true,
+            hasMappedOwnership: false,
+            hasRawOwnership: false,
+            hasTextOwnership: false
+        ), "a held profile key must release before native deferral")
+        XCTAssertFalse(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: true,
+            hasProfileOwnership: false,
+            hasMappedOwnership: false,
+            hasRawOwnership: false,
+            hasTextOwnership: true
+        ), "a Command-modified text key still belongs to the text path")
+        XCTAssertFalse(AndroidCommandKeyUpPolicy.shouldDeferToNativeHost(
+            hasCommandModifier: false,
+            hasProfileOwnership: false,
+            hasMappedOwnership: false,
+            hasRawOwnership: false,
+            hasTextOwnership: false
+        ))
+    }
+
     func testCommandEditingShortcutPolicyLeavesModifiedCommandsToHostMenus() {
         XCTAssertTrue(
             AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut(.command),
