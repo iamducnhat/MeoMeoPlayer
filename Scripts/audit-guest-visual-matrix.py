@@ -3471,6 +3471,28 @@ def write_report(path: Path, report: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def validate_selected_case_ids(
+    plan: Mapping[str, Any], selected_case_ids: set[str] | None
+) -> set[str] | None:
+    """Validate an optional live selection without touching the guest.
+
+    ``--case-id`` is intentionally a selection of the canonical plan, not a
+    way to synthesize an ad-hoc configuration.  Rejecting a typo before the
+    session fence prevents a report that looks complete while silently
+    running no requested case.
+    """
+    if selected_case_ids is None:
+        return None
+    known_case_ids = {str(case["id"]) for case in plan["cases"]}
+    unknown_case_ids = sorted(set(selected_case_ids) - known_case_ids)
+    if unknown_case_ids:
+        raise AuditError(
+            "selected case IDs are not present in the matrix: "
+            + ", ".join(unknown_case_ids)
+        )
+    return set(selected_case_ids)
+
+
 def offline_report(plan: Mapping[str, Any]) -> dict[str, Any]:
     report = initial_report(plan, mode="offline-plan")
     report["reason"] = "live execution was not requested; no guest or ADB was touched"
@@ -3506,6 +3528,19 @@ def live_report(
     selected_case_ids: set[str] | None,
 ) -> dict[str, Any]:
     report = initial_report(plan, mode="live-session-fenced")
+    selected_case_ids = validate_selected_case_ids(plan, selected_case_ids)
+    if selected_case_ids is not None:
+        report["selection"] = {
+            "mode": "selected",
+            "case_ids": sorted(selected_case_ids),
+            "unselected_required_cases": sorted(
+                str(case["id"])
+                for case in plan["cases"]
+                if case["status"] == "required" and case["id"] not in selected_case_ids
+            ),
+        }
+    else:
+        report["selection"] = {"mode": "all", "case_ids": None}
     report["host_config"] = host_config(binding, plan)
     report["session"] = binding.public_identity
     adb = ADB(binding)
@@ -3596,12 +3631,28 @@ def live_report(
                 report["gates"]["required_cases"] = "incomplete"
                 for remaining in plan["cases"]:
                     if remaining["id"] not in {item.get("id") for item in report["cases"]}:
+                        not_selected = (
+                            selected_case_ids is not None
+                            and remaining["id"] not in selected_case_ids
+                        )
                         report["cases"].append(
                             {
                                 "id": remaining["id"],
-                                "status": "incomplete" if remaining["status"] == "required" else remaining["status"],
+                                "status": (
+                                    "not_selected"
+                                    if not_selected
+                                    else (
+                                        "incomplete"
+                                        if remaining["status"] == "required"
+                                        else remaining["status"]
+                                    )
+                                ),
                                 "case": remaining,
-                                "reason": "aborted after restore guard failure",
+                                "reason": (
+                                    "case was not selected"
+                                    if not_selected
+                                    else "aborted after restore guard failure"
+                                ),
                                 "surfaces": [],
                             }
                         )
@@ -3609,16 +3660,37 @@ def live_report(
         seen_case_ids = {item.get("id") for item in report["cases"]}
         for remaining in plan["cases"]:
             if remaining["id"] not in seen_case_ids:
+                not_selected = (
+                    selected_case_ids is not None
+                    and remaining["id"] not in selected_case_ids
+                )
                 report["cases"].append(
                     {
                         "id": remaining["id"],
-                        "status": "incomplete" if remaining["status"] == "required" else remaining["status"],
+                        "status": (
+                            "not_selected"
+                            if not_selected
+                            else (
+                                "incomplete"
+                                if remaining["status"] == "required"
+                                else remaining["status"]
+                            )
+                        ),
                         "case": remaining,
-                        "reason": "aborted before this case because a restore guard failed",
+                        "reason": (
+                            "case was not selected"
+                            if not_selected
+                            else "aborted before this case because a restore guard failed"
+                        ),
                         "surfaces": [],
                     }
                 )
-        required = [item for item in report["cases"] if item.get("case", {}).get("status") == "required"]
+        required = [
+            item
+            for item in report["cases"]
+            if item.get("case", {}).get("status") == "required"
+            and item.get("status") != "not_selected"
+        ]
         if required and all(
             item["status"] == "captured_pending_visual_review" for item in required
         ):

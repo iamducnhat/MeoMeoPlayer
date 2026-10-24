@@ -33,7 +33,7 @@ from typing import Any, NoReturn
 from urllib.parse import unquote, urlparse
 
 
-PLAN_SCHEMA = "meomeoplayer.guest-visual-matrix-plan.v2"
+PLAN_SCHEMA = "meomeoplayer.guest-visual-matrix-plan.v3"
 EXPECTED_MEMBERSHIP_SCHEMA = "meomeoplayer.b629-image-membership-readonly.v1"
 RUNTIME_BINDING_SCHEMA = "meomeoplayer.runtime-app-binding-readonly.v1"
 RUNTIME_BINDING_KIND = "runtime_app_binding"
@@ -1089,6 +1089,22 @@ def build_plan(
             theme="light",
         ),
         _case(
+            "landscape-low-density-120-font2-light",
+            width=1600,
+            height=900,
+            dpi=120,
+            font_scale=2.0,
+            theme="light",
+        ),
+        _case(
+            "landscape-mid-480-font13-dark",
+            width=1600,
+            height=900,
+            dpi=480,
+            font_scale=1.3,
+            theme="dark",
+        ),
+        _case(
             "high-density",
             width=1600,
             height=900,
@@ -1103,6 +1119,14 @@ def build_plan(
             dpi=640,
             font_scale=2.0,
             theme="light",
+        ),
+        _case(
+            "compact-dark-640-font2",
+            width=1600,
+            height=900,
+            dpi=640,
+            font_scale=2.0,
+            theme="dark",
         ),
         _case(
             "high-density-paired-2560x1440",
@@ -1189,8 +1213,11 @@ def build_plan(
                 "baseline-restored",
                 "baseline-dark",
                 "low-density-120",
+                "landscape-low-density-120-font2-light",
+                "landscape-mid-480-font13-dark",
                 "high-density",
                 "high-density-font2",
+                "compact-dark-640-font2",
                 "high-density-paired-2560x1440",
             ],
             "blocked_cases_are_never_pass": True,
@@ -1551,8 +1578,11 @@ def validate_plan(plan: dict[str, Any]) -> None:
         "baseline-restored",
         "baseline-dark",
         "low-density-120",
+        "landscape-low-density-120-font2-light",
+        "landscape-mid-480-font13-dark",
         "high-density",
         "high-density-font2",
+        "compact-dark-640-font2",
         "high-density-paired-2560x1440",
     }
     required = {case["id"] for case in cases if case.get("status") == "required"}

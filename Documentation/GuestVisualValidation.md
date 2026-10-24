@@ -92,10 +92,50 @@ checks under `macOS-27-UI-Guidelines.md`.
 ## Recorded 24 October follow-up
 
 The fresh `4f8` fixture with a signed Root 0.5.10 update produced actual PNG/XML
-pairs for all six required landscape cases: light and dark at 240 DPI,
+pairs for the six original required landscape cases: light and dark at 240 DPI,
 120 DPI, 640 DPI, 640 DPI with font scale 2.0, and 2560 × 1440 at 640 DPI.
 Every case restored its captured display/theme settings exactly. These runs
 used the explicit runtime binding and installed Home/Root APK hashes.
+
+## Expanded accessibility follow-up matrix
+
+The plan schema is now `meomeoplayer.guest-visual-matrix-plan.v3`. It keeps the
+original six required landscape cases and adds three required landscape cases:
+
+- `landscape-low-density-120-font2-light` — `1600×900 @ 120 dpi`, font scale
+  `2.0`, light theme;
+- `landscape-mid-480-font13-dark` — `1600×900 @ 480 dpi`, font scale `1.3`,
+  dark theme;
+- `compact-dark-640-font2` — `1600×900 @ 640 dpi`, font scale `2.0`, dark
+  theme.
+
+These cases use the same five-surface capture contract as the original matrix:
+Home, empty drawer, filtered drawer, Root, and Quick Settings. They do not
+claim a visible-IME pass or all-tile Quick Settings reachability. The existing
+bounded probes may record those observations when a real safe node is exposed;
+otherwise the probe remains blocked. RTL activation remains a separate blocked
+case because the complete privileged setting/property/locale sequence is not
+available to the runner, and dynamic color remains captured guest state.
+
+To run only the three new cases after the explicit runtime binding and session
+have been refreshed, pass each canonical ID to the live worker:
+
+```sh
+python3 Scripts/audit-guest-visual-matrix.py \
+  --root "$PWD" \
+  --plan "$MEOMEO_QA_PLAN" \
+  --runtime-binding "$MEOMEO_QA_RECEIPT" \
+  --session "$MEOMEO_QA_SESSION" \
+  --output "$MEOMEO_QA_OUTPUT" \
+  --case-id landscape-low-density-120-font2-light \
+  --case-id landscape-mid-480-font13-dark \
+  --case-id compact-dark-640-font2 \
+  --live --allow-mutations
+```
+
+Unselected required cases are recorded as `not_selected`; they do not turn the
+selected-case gate into an incomplete result. The report remains pending manual
+visual review until the captured PNG/XML pairs are reviewed.
 
 Manual review viewed all thirty primary images. Home kept five columns and
 its dock within the screen. At font scale 2.0, the existing launcher policy

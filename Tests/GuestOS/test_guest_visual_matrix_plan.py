@@ -29,7 +29,7 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
 
     def test_plan_is_bound_to_current_b629_app_membership(self) -> None:
         self.assertEqual(
-            self.plan["schema"], "meomeoplayer.guest-visual-matrix-plan.v2"
+            self.plan["schema"], "meomeoplayer.guest-visual-matrix-plan.v3"
         )
         self.assertIn(
             self.plan["release"]["release_label"],
@@ -50,8 +50,11 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
                 "baseline-restored",
                 "baseline-dark",
                 "low-density-120",
+                "landscape-low-density-120-font2-light",
+                "landscape-mid-480-font13-dark",
                 "high-density",
                 "high-density-font2",
+                "compact-dark-640-font2",
                 "high-density-paired-2560x1440",
                 "portrait-900x1600-320",
                 "portrait-paired-1440x2560-640",
@@ -61,9 +64,29 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
         )
         self.assertEqual(cases["baseline-restored"]["display"]["density_dpi"], 240)
         self.assertEqual(cases["low-density-120"]["display"]["density_dpi"], 120)
+        self.assertEqual(
+            cases["landscape-low-density-120-font2-light"]["display"]["density_dpi"],
+            120,
+        )
+        self.assertEqual(
+            cases["landscape-low-density-120-font2-light"]["font_scale"],
+            2.0,
+        )
+        self.assertEqual(
+            cases["landscape-mid-480-font13-dark"]["display"]["density_dpi"],
+            480,
+        )
+        self.assertEqual(
+            cases["landscape-mid-480-font13-dark"]["font_scale"],
+            1.3,
+        )
+        self.assertEqual(cases["landscape-mid-480-font13-dark"]["theme"], "dark")
         self.assertEqual(cases["high-density"]["display"]["density_dpi"], 640)
         self.assertEqual(cases["high-density"]["display"]["logical_height_dp"], 225.0)
         self.assertEqual(cases["high-density-font2"]["font_scale"], 2.0)
+        self.assertEqual(cases["compact-dark-640-font2"]["display"]["density_dpi"], 640)
+        self.assertEqual(cases["compact-dark-640-font2"]["font_scale"], 2.0)
+        self.assertEqual(cases["compact-dark-640-font2"]["theme"], "dark")
         self.assertEqual(
             cases["high-density-paired-2560x1440"]["display"]["logical_width_dp"],
             640.0,

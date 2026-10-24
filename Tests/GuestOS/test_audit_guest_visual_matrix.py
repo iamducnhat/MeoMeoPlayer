@@ -63,7 +63,7 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
             for item in report["cases"]
             if item["case"]["status"] == "required"
         ]
-        self.assertEqual(len(required), 6)
+        self.assertEqual(len(required), 9)
         self.assertTrue(all(item["status"] == "incomplete" for item in required))
         blocked = [
             item
@@ -73,6 +73,27 @@ class GuestVisualMatrixAuditTests(unittest.TestCase):
         self.assertTrue(all(item["status"].startswith("blocked_") for item in blocked))
         self.assertEqual(report["gates"]["host_presentation"], "not_claimed")
         self.assertEqual(report["gates"]["visual_review"], "required")
+
+    def test_selected_case_ids_are_canonical_and_typo_safe(self) -> None:
+        selected = self.module.validate_selected_case_ids(
+            self.plan,
+            {
+                "landscape-low-density-120-font2-light",
+                "landscape-mid-480-font13-dark",
+                "compact-dark-640-font2",
+            },
+        )
+        self.assertEqual(
+            selected,
+            {
+                "landscape-low-density-120-font2-light",
+                "landscape-mid-480-font13-dark",
+                "compact-dark-640-font2",
+            },
+        )
+        with self.assertRaises(self.module.AuditError) as context:
+            self.module.validate_selected_case_ids(self.plan, {"typo-case"})
+        self.assertIn("typo-case", str(context.exception))
 
     def test_bounds_parser_detects_clipping_and_sibling_interactive_overlap(self) -> None:
         xml = b"""<hierarchy>
