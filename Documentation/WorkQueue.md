@@ -2381,3 +2381,27 @@ permanently shrink the landscape window. Actual orientation round-trip and
 resize checks on the next signed host build remain required. The source
 through `8635f16` was audited and pushed privately; the later geometry commit
 and in-progress display-boundary work are not included in that push.
+
+### 25 October: Host045 request-boundary build and startup snapshot
+
+Host045 built from `a698ae0`. The release receipt is
+`E/qa/host045-request-boundary-build-receipt.json`, SHA-256
+`b6ff99cdc49c5893d3fc11ed3ecb7ec2d4372fd84cb6c9374f3eb0fb5d436d21`.
+The previously running E5 child stopped normally with engine PID `57327`; a
+new child from Host045 then started manager PID `24291` and engine PID `24350`
+in runtime epoch
+`EB91ACAB-BF66-45CA-AB89-FCC0C33C1D8C`.
+
+The actual Home surface became visible and the boot-progress state cleared.
+A bounded startup snapshot recorded native IOSurface upload, zero CPU pixel
+bytes copied, zero Metal errors, and 88 surface frames with 87
+acknowledgements. The captures are
+`QA/host036-normal-v2-20261024/host-captures/host045-e5-startup-current.jpeg`
+and `host045-e5-running-wide.jpeg`; the corresponding metrics are under
+`QA/host036-normal-v2-20261024/Metrics-host045/`. This is startup evidence,
+not a long stability run or a 240 FPS result.
+
+Rotation, live resize, and failure-state checks remain pending, including
+runtime acceptance of the orientation size memory repair. The Home0919 full
+AOSP export run `adcdda1b-4c14-4765-8d7e-56dbb39c7871` is still active and has
+not been verified.
