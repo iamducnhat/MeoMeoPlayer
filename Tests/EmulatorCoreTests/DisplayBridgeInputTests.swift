@@ -58,13 +58,13 @@ final class DisplayBridgeInputTests: XCTestCase {
             runtimePython: runtimePython
         )
         let generation = bridge.sessionGeneration
-        bridge.key(code: 30, type: .keydown, codeType: .evdev)
-        bridge.key(code: 30, type: .keyup, codeType: .evdev)
+        XCTAssertTrue(bridge.key(code: 30, type: .keydown, codeType: .evdev))
+        XCTAssertTrue(bridge.key(code: 30, type: .keyup, codeType: .evdev))
         bridge.touch([TouchPoint(identifier: 7, x: 20, y: 30, pressure: 1)])
         bridge.touch([TouchPoint(identifier: 7, x: 20, y: 30, pressure: 0)])
         bridge.scroll(x: 20, y: 30, dx: 4, dy: -5)
         bridge.text("hello")
-        bridge.systemKey("GoBack")
+        XCTAssertTrue(bridge.systemKey("GoBack"))
 
         let deadline = Date().addingTimeInterval(3)
         while observations.count < 7 && Date() < deadline {
@@ -100,6 +100,14 @@ final class DisplayBridgeInputTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertGreaterThanOrEqual((try String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline).count), 7)
+    }
+
+    @MainActor
+    func testKeyAndSystemKeyReportRejectedEnqueueAfterStop() {
+        let bridge = DisplayBridge()
+
+        XCTAssertFalse(bridge.key(code: 30, type: .keydown, codeType: .evdev))
+        XCTAssertFalse(bridge.systemKey("GoBack"))
     }
 
     @MainActor

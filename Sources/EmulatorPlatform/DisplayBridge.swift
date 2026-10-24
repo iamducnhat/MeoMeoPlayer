@@ -2880,7 +2880,12 @@ public final class DisplayBridge: ObservableObject {
 
     /// Send an emulator key event. The default `mac` code type matches native
     /// macOS `NSEvent.keyCode` values used by AndroidDisplayView.
-    public func key(code: Int, type: KeyEventType = .keypress, codeType: KeyCodeType = .mac) {
+    ///
+    /// The result reports bounded local enqueue acceptance. It does not claim
+    /// that Android has already dispatched the event; RuntimeBridge does not
+    /// expose a guest acknowledgement for this input path.
+    @discardableResult
+    public func key(code: Int, type: KeyEventType = .keypress, codeType: KeyCodeType = .mac) -> Bool {
         let command: [String: Any] = [
             "type": "key",
             "code": code,
@@ -2889,7 +2894,9 @@ public final class DisplayBridge: ObservableObject {
         ]
         if send(command: command) {
             observeShared(.key(code: code, type: type, codeType: codeType))
+            return true
         }
+        return false
     }
 
     @discardableResult
@@ -2991,10 +2998,15 @@ public final class DisplayBridge: ObservableObject {
     }
 
     public func requestClipboard() { send(command: ["type": "clipboard_get"]) }
-    public func systemKey(_ name: String) {
+    /// Send a named Android system key. The result reports bounded local
+    /// enqueue acceptance, not guest execution acknowledgement.
+    @discardableResult
+    public func systemKey(_ name: String) -> Bool {
         if send(command: ["type": "key_named", "key": name]) {
             observeShared(.systemKey(name))
+            return true
         }
+        return false
     }
 
     @discardableResult

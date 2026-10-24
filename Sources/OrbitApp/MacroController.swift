@@ -833,6 +833,7 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     private var activeKeys: Set<String> = []
     private var nextEphemeralLogicalID = ControlContactID.macroLogicalRange.upperBound
     private static let maximumTouchCleanupAttempts = 3
+    private static let maximumKeyCleanupAttempts = 3
 
     init(
         model: AppModel,
@@ -1000,17 +1001,21 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         if let named = Self.systemKeyName(key) {
-            bridge.systemKey(named)
+            guard bridge.systemKey(named) else { throw MacroScriptError.staleSession }
             return
         }
-        bridge.key(code: try Self.physicalKeyCode(key), type: .keypress, codeType: .mac)
+        guard bridge.key(code: try Self.physicalKeyCode(key), type: .keypress, codeType: .mac) else {
+            throw MacroScriptError.staleSession
+        }
     }
 
     func keyDown(_ key: String) async throws {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let code = try Self.physicalKeyCode(key)
-        bridge.key(code: code, type: .keydown, codeType: .mac)
+        guard bridge.key(code: code, type: .keydown, codeType: .mac) else {
+            throw MacroScriptError.staleSession
+        }
         activeKeys.insert(key)
     }
 
@@ -1018,7 +1023,12 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         try ensureSession()
         guard let bridge else { throw MacroScriptError.staleSession }
         let code = try Self.physicalKeyCode(key)
-        bridge.key(code: code, type: .keyup, codeType: .mac)
+        guard bridge.key(code: code, type: .keyup, codeType: .mac) else {
+            // Keep the local ledger intact when enqueueing the release fails;
+            // the bounded cleanup path can still retry it while the runtime
+            // session remains valid.
+            throw MacroScriptError.staleSession
+        }
         activeKeys.remove(key)
     }
 
@@ -1042,9 +1052,13 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             try await keyUp(key)
         } catch {
             if sessionIsValidNow(), let bridge, let code = try? Self.physicalKeyCode(key) {
-                bridge.key(code: code, type: .keyup, codeType: .mac)
+                // A failed release remains in `activeKeys` until this retry
+                // is accepted. If it is still rejected, the enclosing run
+                // cleanup retains ownership for its bounded retry window.
+                if bridge.key(code: code, type: .keyup, codeType: .mac) {
+                    activeKeys.remove(key)
+                }
             }
-            activeKeys.remove(key)
             throw error
         }
     }
@@ -1098,9 +1112,13 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
         activeTouches.removeAll()
         touchDelivery = MacroTouchFrameDelivery()
+        // Key-up has the same local-enqueue-only guarantee as touch release.
+        // Retry a bounded number of times, then clear host ownership so a
+        // later macro cannot be starved by an unrecoverable stale transport.
         for key in activeKeys {
-            if let code = try? Self.physicalKeyCode(key) {
-                bridge.key(code: code, type: .keyup, codeType: .mac)
+            guard let code = try? Self.physicalKeyCode(key) else { continue }
+            for _ in 0..<Self.maximumKeyCleanupAttempts {
+                if bridge.key(code: code, type: .keyup, codeType: .mac) { break }
             }
         }
         activeKeys.removeAll()
