@@ -31,7 +31,7 @@ SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
 )
-PATCH_SHA256 = "fe66deae49e6696ffe2ef3c5202fbd711ccf1fb8eb9cf68c1ea1b21e2f91c6c5"
+PATCH_SHA256 = "81326cb66418b71d0c20815577c2562c86a1bcca2b72b9e4b279c91a94c8f6e5"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-statusbar-battery-patch.v1"
 SOURCE_FILE = Path(
     "packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/"
@@ -39,7 +39,7 @@ SOURCE_FILE = Path(
 )
 SOURCE_BLOB_SHA1 = "06040fa8971613f0f4a4e037bc7b5731db99304b"
 SOURCE_BEFORE_SHA256 = "9e31c70b48f82b4067bac16addfad6dd615741e13fa283ab8349bc841c93d749"
-SOURCE_AFTER_SHA256 = "5da544aaf54c56cd1681b8c9d81ca3beb1ecf6d2fbbeefa4cefd7b28bfb1d974"
+SOURCE_AFTER_SHA256 = "86dba64bed1769504268b3cdd4383d312309d83cdf8126aaf17db2fa279d7e13"
 
 
 class PatchError(RuntimeError):

@@ -1,17 +1,8 @@
 --- a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/viewmodel/BatteryViewModel.kt
 +++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/viewmodel/BatteryViewModel.kt
-@@ -17,6 +17,7 @@
- package com.android.systemui.statusbar.pipeline.battery.ui.viewmodel
- 
- import android.content.Context
+@@ -19,0 +20 @@
 +import android.util.TypedValue
- import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
- import androidx.compose.material3.MaterialTheme
- import androidx.compose.runtime.Composable
-@@ -309,7 +310,18 @@
-             return if (StatusBarConnectedDisplays.isEnabled) {
-                 (13 * getScaleFactor(context)).sp
-             } else {
+@@ -312 +313,12 @@
 -                13.sp
 +                // Keep the status-bar chrome slot in dp while preserving the
 +                // framework/Compose non-linear fontScale conversion. A raw
@@ -25,6 +16,3 @@
 +                    heightPx,
 +                    resources.displayMetrics,
 +                ).sp
-             }
-         }
- 
