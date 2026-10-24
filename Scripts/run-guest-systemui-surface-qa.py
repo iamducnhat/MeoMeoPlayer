@@ -3430,9 +3430,11 @@ class GuestQA:
                     details={"baseline_inventory": self.baseline_notification_inventory},
                 )
             else:
-                self.record_skipped(
+                self.record_failure(
                     profile, "visible-notification-stack-empty",
-                    "baseline notification inventory was unavailable; empty-state applicability could not be proven",
+                    SurfaceError(
+                        "baseline notification inventory was unavailable; empty-state applicability could not be proven"
+                    ),
                     details={"baseline_inventory": self.baseline_notification_inventory},
                 )
         except SurfaceError as exc:
