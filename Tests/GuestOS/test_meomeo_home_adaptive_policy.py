@@ -63,7 +63,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertNotIn("searchInDock", self.source)
         self.assertNotIn("ImageButton searchButton", self.source)
         self.assertIn("Search is a separate launchpad-style Home affordance", self.source)
-        self.assertIn("int visibility = favorites.isEmpty() ? View.GONE : View.VISIBLE", self.source)
+        self.assertIn("favoriteDockShouldBeVisible = !favorites.isEmpty()", self.source)
+        self.assertIn("applyFavoriteDockVisibility()", self.source)
         self.assertIn("Search remains a separate", self.readme)
         self.assertIn("never inserted as a sixth dock item", self.readme)
 
@@ -167,8 +168,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.17"', self.manifest)
-        self.assertIn('android:versionCode="2026102404"', self.manifest)
+        self.assertIn('android:versionName="0.9.18"', self.manifest)
+        self.assertIn('android:versionCode="2026102405"', self.manifest)
 
     def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
         self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)

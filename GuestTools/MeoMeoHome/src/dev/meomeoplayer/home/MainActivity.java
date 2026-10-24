@@ -188,6 +188,9 @@ public final class MainActivity extends Activity {
     private AlertDialog homeSettingsDialog;
     private boolean showAllApps;
     private AppEntry currentPlayStore;
+    private View homeRoot;
+    private boolean favoriteDockShouldBeVisible;
+    private FocusBoundaryState favoriteDockFocusBoundary;
     private int wallpaperInsetTop;
     private int systemBottomInset;
     private int imeBottomInset;
@@ -1101,6 +1104,8 @@ public final class MainActivity extends Activity {
         compactHomeContent = null;
         compactSearchSlot = null;
         compactDockSlot = null;
+        homeRoot = null;
+        favoriteDockShouldBeVisible = false;
         // Configuration/wallpaper rebuilds replace the old tree. The new
         // Home grid must start with its native focus contract; an open drawer
         // is reapplied by openSearchOverlay() after the new tree is attached.
@@ -1108,7 +1113,9 @@ public final class MainActivity extends Activity {
         homeFocusBeforeDrawer = null;
         homeGridFocusBoundary = null;
         compactHomeFocusBoundary = null;
+        favoriteDockFocusBoundary = null;
         final FrameLayout root = new FrameLayout(this);
+        homeRoot = root;
         Drawable wallpaper = loadWallpaper();
         root.setBackground(new WallpaperBackdropDrawable(
                 wallpaper, darkTheme ? Color.rgb(10, 10, 12) : Color.rgb(243, 241, 245)));
@@ -2198,6 +2205,25 @@ public final class MainActivity extends Activity {
         return dock;
     }
 
+    private void applyFavoriteDockVisibility() {
+        if (favoriteDock == null) {
+            return;
+        }
+        int visibility = favoriteDockShouldBeVisible
+                && !drawerAccessibilityModalActive ? View.VISIBLE : View.GONE;
+        favoriteDock.setVisibility(visibility);
+        if (frostedFavoriteDock == null) {
+            return;
+        }
+        if (visibility != View.VISIBLE) {
+            frostedFavoriteDock.setVisibility(visibility);
+        } else if (favoriteDock.getWidth() > 0 && favoriteDock.getHeight() > 0) {
+            syncFrostedBounds(favoriteDock, frostedFavoriteDock);
+        } else {
+            frostedFavoriteDock.setVisibility(View.INVISIBLE);
+        }
+    }
+
     private void updateFavoritesDock() {
         if (favoriteDock == null) {
             return;
@@ -2265,18 +2291,18 @@ public final class MainActivity extends Activity {
             buttonParams.rightMargin = dp(3);
             favoriteDock.addView(button, buttonParams);
         }
-        int visibility = favorites.isEmpty() ? View.GONE : View.VISIBLE;
-        favoriteDock.setVisibility(visibility);
-        if (frostedFavoriteDock != null) {
-            // Keep the placeholder invisible until the control has real
-            // bounds. Once laid out, syncFrostedBounds also mirrors GONE or
-            // VISIBLE without exposing a one-pixel frosting artifact.
-            if (favoriteDock.getWidth() > 0 && favoriteDock.getHeight() > 0) {
-                syncFrostedBounds(favoriteDock, frostedFavoriteDock);
+        favoriteDockShouldBeVisible = !favorites.isEmpty();
+        if (drawerAccessibilityModalActive) {
+            // Package broadcasts and configuration refreshes can rebuild the
+            // dock while the drawer is already open. Reapply the existing
+            // boundary without replacing its saved pre-drawer state.
+            if (favoriteDockFocusBoundary == null) {
+                favoriteDockFocusBoundary = blockHomeFocusBoundary(favoriteDock);
             } else {
-                frostedFavoriteDock.setVisibility(View.INVISIBLE);
+                enforceBlockedHomeFocusBoundary(favoriteDock);
             }
         }
+        applyFavoriteDockVisibility();
     }
 
     private FrameLayout.LayoutParams searchOverlayParams() {
@@ -2299,7 +2325,8 @@ public final class MainActivity extends Activity {
             drawerAccessibilityModalActive = true;
 
             View focused = getCurrentFocus();
-            if (focused != null && !isDescendantOf(focused, searchOverlay)) {
+            if (focused != null && focused != homeRoot
+                    && !isDescendantOf(focused, searchOverlay)) {
                 homeFocusBeforeDrawer = focused;
             }
 
@@ -2310,6 +2337,11 @@ public final class MainActivity extends Activity {
             // parent too so keyboard focus cannot land on the scroll boundary
             // and then re-enter the Home subtree behind the drawer.
             compactHomeFocusBoundary = blockHomeFocusBoundary(compactHomeScroll);
+            // The Home-only dock is a separate sibling in regular layouts and
+            // a child of the fixed compact slot. Keep its regenerated buttons
+            // out of both accessibility and keyboard traversal as well.
+            favoriteDockFocusBoundary = blockHomeFocusBoundary(favoriteDock);
+            applyFavoriteDockVisibility();
 
             if (searchOverlay != null) {
                 searchOverlay.setImportantForAccessibility(
@@ -2338,10 +2370,13 @@ public final class MainActivity extends Activity {
         }
         restoreHomeFocusBoundary(homeGridFocusBoundary);
         restoreHomeFocusBoundary(compactHomeFocusBoundary);
+        restoreHomeFocusBoundary(favoriteDockFocusBoundary);
         homeGridFocusBoundary = null;
         compactHomeFocusBoundary = null;
+        favoriteDockFocusBoundary = null;
 
         drawerAccessibilityModalActive = false;
+        applyFavoriteDockVisibility();
         View focusCandidate = homeFocusBeforeDrawer;
         homeFocusBeforeDrawer = null;
         Runnable restoreFocus = () -> {
@@ -2370,13 +2405,20 @@ public final class MainActivity extends Activity {
             return null;
         }
         FocusBoundaryState state = new FocusBoundaryState(boundary);
+        enforceBlockedHomeFocusBoundary(boundary);
+        return state;
+    }
+
+    private void enforceBlockedHomeFocusBoundary(ViewGroup boundary) {
+        if (boundary == null) {
+            return;
+        }
         boundary.setImportantForAccessibility(
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         boundary.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         boundary.setFocusable(false);
         boundary.setFocusableInTouchMode(false);
         boundary.clearFocus();
-        return state;
     }
 
     private void restoreHomeFocusBoundary(FocusBoundaryState state) {
@@ -2403,6 +2445,7 @@ public final class MainActivity extends Activity {
 
     private boolean canRestoreHomeFocus(View view) {
         return view != null
+                && view != homeRoot
                 && view.isAttachedToWindow()
                 && view.getVisibility() == View.VISIBLE
                 && view.isShown()
@@ -2434,12 +2477,6 @@ public final class MainActivity extends Activity {
         }
         if (frostedSearchPill != null) {
             frostedSearchPill.setVisibility(View.GONE);
-        }
-        if (favoriteDock != null) {
-            favoriteDock.setVisibility(View.GONE);
-        }
-        if (frostedFavoriteDock != null) {
-            frostedFavoriteDock.setVisibility(View.GONE);
         }
         searchOverlay.setVisibility(View.VISIBLE);
         // The Home empty state is a sibling of the drawer in the root frame.
