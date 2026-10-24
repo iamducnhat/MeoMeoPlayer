@@ -2513,10 +2513,61 @@ the platform Home0919 APK update, so this is not a claim about the full
 Home0919 image.
 
 The Home0919/GPU0041 candidate composition passed its 309-entry packaging and
-required-clone checks and remains uninstalled and unpromoted. Its candidate
+required-clone checks and was uninstalled and unpromoted at that point. Its candidate
 receipt is
 `QA/host045-home0919-gpu0041-composition-qa-20261025.json`; the receipt
 explicitly records `native900_run=NOT_RUN`, no runtime launch, and Play
 Store/Play Integrity as not validated. The strict Host046 900-second run was
-prepared and released for launch after this composition check; no result is
-claimed yet.
+then prepared and released for launch after this composition check; its final
+result is recorded in the later native900 section below.
+
+### 25 October: Host046 strict native900 acceptance and QA-store import
+
+The first Host046 native900 attempt failed closed before Android boot because
+the host storage gate measured 11,475.78 MB available against 19,660.80 MB
+required. Its report remains preserved at
+`QA/native900-home0919-host046-900s-20261025/native-iosurface-lifecycle.json`;
+the gate was not weakened and no software-rendering fallback was enabled.
+
+After approved old QA userdata and cache cleanup, retry R2 ran with the
+unchanged native900 wrapper, frozen source archive `219eaeb`, Host046, and the
+candidate-only GPU0041/Home0919 composed system. The final report is
+`QA/native900-home0919-host046-900s-r2-20261025/native-iosurface-lifecycle.json`,
+SHA-256
+`f926b77359c2e04a29bb8a874ceef162e2170089611f4dcf000a3a8e6b57a6f0`.
+The report passed with seven of seven selected tests, a 900.20884275-second
+workload, Host GPU plus ANGLE Metal evidence, native DisplayBridge IOSurface,
+no MMAP/software fallback, root UID 0, Google Play Store present, and clean
+runtime/netsim teardown. Home and Settings alternated for 91 recorded
+contexts; guest frame-sequence progress and three bounded nonzero interior
+IOSurface probes were recorded. The production path records no CPU frame copy
+or CGImage conversion. The canonical manifest was unchanged before and after
+the run (`6a808e56d522e5bc3938d5abad17f0b2d0e9c81567726f5186a26f324c6112b4`).
+
+This acceptance is scoped to the guest lifecycle, Host GPU declaration,
+IOSurface transport and Android workload. The native900 test does not create
+an `NSApplication`, `NSWindow` or host MetalView; its “visible” checks are
+guest UI hierarchy checks. It therefore does not establish macOS window
+occlusion behavior, resize smoothness, host presentation FPS or a 240 FPS
+result. Its frame-arrival telemetry is transport polling/presentation-store
+telemetry rather than a per-frame macOS jitter measurement. The host GUI and
+resize acceptance remain separate evidence streams.
+
+The frozen `MeoMeoRuntime` promotion review then wrote the create-only receipt
+next to the candidate at
+`QA/meomeo-gpu0041-host045-home0919-sdk361-adcdda1b-composed-20261025.promotion.json`,
+SHA-256
+`dc5fa003e6f234f0fee11f94ab720280f2e247a14197203c98362a823583d7b9`.
+It is schema `meomeoplayer.managed-host-current-promotion.v2` with
+`eligible=true`, `displayTransport=iosurface`, and the R2 proof hash above.
+The command was create-only; it did not install a system or migrate userdata.
+
+The parent then imported that receipt into the isolated B36 QA store at
+`QA/host036-normal-v2-20261024/Systems/`. Read-only verification found the
+current `MeoMeoAndroid.meomeosystem` release
+`gpu0041-host045-android16-home0919-sdk361-adcdda1b-composed-20261025` with
+the same manifest hash. All 309 manifest entries matched size and SHA-256,
+with no missing, extra, mismatched or symlink files. The installed promotion
+receipt remained `eligible=true`, and the previous Home0918 and 1a2d rollback
+packages remained present. This was an isolated QA-store import; it did not
+change the primary user catalog or claim a guest boot after import.
