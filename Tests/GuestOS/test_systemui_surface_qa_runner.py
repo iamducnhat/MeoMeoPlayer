@@ -48,12 +48,28 @@ def valid_png(width: int = 2, height: int = 2) -> bytes:
 def node(package: str, *, text: str = "", content_desc: str = "",
          bounds: str = "[10,10][110,80]", visible: str = "true",
          enabled: str = "true", clickable: str = "false",
-         include_visibility: bool = True) -> str:
+         include_visibility: bool = True, resource_id: str = "",
+         class_name: str = "", scrollable: str = "false") -> str:
     visibility = f' visible-to-user="{visible}"' if include_visibility else ""
+    resource = f' resource-id="{resource_id}"' if resource_id else ""
+    class_attribute = f' class="{class_name}"' if class_name else ""
     return (
         f'<node package="{package}" text="{text}" content-desc="{content_desc}" '
-        f'bounds="{bounds}"{visibility} enabled="{enabled}" '
+        f'bounds="{bounds}"{visibility}{resource}{class_attribute} '
+        f'scrollable="{scrollable}" enabled="{enabled}" '
         f'clickable="{clickable}" />'
+    )
+
+
+def component_window(component: str) -> str:
+    return f"mCurrentFocus=Window{{aa u0 {component}}}\n"
+
+
+def activity_dump(component: str, uid: int) -> str:
+    app_id = uid - 10000 if uid >= 10000 else uid
+    return (
+        f"topResumedActivity=ActivityRecord{{aa u0 {component} t1}}\n"
+        f"  app=ProcessRecord{{bb 1234:owned/u0a{app_id}}}\n"
     )
 
 
@@ -498,6 +514,250 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             (MODULE.PROBE_LABEL,),
         ))
 
+    def test_media_carousel_acceptance_uses_native_qs_carousel_without_row(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.systemui" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.systemui", bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/media_carousel_scroller",
+                class_name="android.widget.HorizontalScrollView",
+            ).replace(" />", ">"
+            )
+            + node(
+                "com.android.systemui", bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/media_carousel",
+                class_name="android.widget.LinearLayout",
+            ).replace(" />", ">"
+            )
+            + node(
+                "com.android.systemui",
+                content_desc=MODULE.MEDIA_CONTENT_DESCRIPTION,
+                bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/qs_media_controls",
+                class_name="android.view.ViewGroup", clickable="true",
+            )
+            + node(
+                "com.android.systemui", text=MODULE.MEDIA_TITLE,
+                bounds="[840,238][1200,281]",
+                resource_id="com.android.systemui:id/header_title",
+                class_name="android.widget.TextView",
+            )
+            + "</node></node></node>"
+        )
+        match = MODULE.media_carousel_acceptance(
+            component_window("com.android.systemui/.SystemUI"), hierarchy,
+        )
+        self.assertEqual(match.title, MODULE.MEDIA_TITLE)
+        self.assertEqual(match.semantic_match.bounds, (808, 81, 1568, 351))
+
+    def test_media_carousel_rejects_wrong_owner_or_title_even_when_visible(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.systemui" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.systemui", bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/media_carousel_scroller",
+                class_name="android.widget.HorizontalScrollView",
+            ).replace(" />", ">")
+            + node(
+                "com.android.systemui", bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/media_carousel",
+                class_name="android.widget.LinearLayout",
+            ).replace(" />", ">")
+            + node(
+                "com.android.systemui", content_desc="Other app media",
+                bounds="[808,81][1568,351]",
+                resource_id="com.android.systemui:id/qs_media_controls",
+                class_name="android.view.ViewGroup", clickable="true",
+            )
+            + node(
+                "com.android.systemui", text="Other title",
+                bounds="[840,238][1200,281]",
+                resource_id="com.android.systemui:id/header_title",
+            )
+            + "</node></node></node>"
+        )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.media_carousel_acceptance(
+                component_window("com.android.systemui/.SystemUI"), hierarchy,
+            )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.media_carousel_acceptance(
+                component_window("com.example.other/.SystemUI"), hierarchy,
+            )
+
+    def test_permission_scroll_is_native_and_geometry_bounded(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                class_name="android.widget.ScrollView", scrollable="true",
+            ).replace(" />", ">")
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                resource_id="com.android.permissioncontroller:id/grant_dialog",
+                class_name="android.widget.LinearLayout",
+            )
+            + node(
+                "com.android.permissioncontroller", text="Allow", clickable="true",
+                bounds="[600,940][1000,1000]",
+            )
+            + "</node></node>"
+        )
+        self.assertEqual(MODULE.find_permission_scroll_container(hierarchy), (160, 96, 1440, 900))
+        self.assertEqual(MODULE.permission_scroll_swipe(hierarchy), (800, 836, 800, 160, 250))
+        self.assertTrue(MODULE.permission_scroll_signature(hierarchy))
+        foreign = hierarchy.replace(b"com.android.permissioncontroller", b"com.example.other")
+        self.assertIsNone(MODULE.find_permission_scroll_container(foreign))
+        outside = hierarchy.replace(b'[160,96][1440,900]', b'[0,96][1600,960]', 1)
+        self.assertIsNone(MODULE.find_permission_scroll_container(outside))
+
+    def test_permission_surface_can_start_with_buttons_below_high_density_viewport(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                class_name="android.widget.ScrollView", scrollable="true",
+            ).replace(" />", ">")
+            + node(
+                "com.android.permissioncontroller", text="Allow MeoMeo SystemUI Probe to take pictures?",
+                bounds="[320,432][1280,900]",
+                resource_id="com.android.permissioncontroller:id/permission_message",
+                class_name="android.widget.TextView",
+            )
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                resource_id="com.android.permissioncontroller:id/grant_dialog",
+                class_name="android.widget.LinearLayout",
+            )
+            + "</node></node>"
+        )
+        match = MODULE.permission_dialog_surface_match(hierarchy)
+        self.assertFalse(match.clickable)
+        self.assertIn(MODULE.PROBE_LABEL, match.label)
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.permission_dialog_surface_match(
+                hierarchy.replace(MODULE.PROBE_LABEL.encode(), b"Other app")
+            )
+
+    def test_permission_control_scroll_reacquires_owner_and_stops_at_first_visible_button(self) -> None:
+        before = xml(
+            '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                class_name="android.widget.ScrollView", scrollable="true",
+            ).replace(" />", ">")
+            + node(
+                "com.android.permissioncontroller", bounds="[160,96][1440,900]",
+                resource_id="com.android.permissioncontroller:id/grant_dialog",
+                class_name="android.widget.LinearLayout",
+            ).replace(" />", ">")
+            + node(
+                "com.android.permissioncontroller", text="Allow MeoMeo SystemUI Probe",
+                bounds="[600,940][1000,1000]", clickable="true",
+            )
+            + "</node></node></node>"
+        )
+        after = before.replace(b'[600,940][1000,1000]', b'[600,700][1000,760]')
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([before, after, after])
+        runner.swipes = []
+        permission_window = component_window(
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"
+        )
+        permission_activity = (
+            "topResumedActivity=ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t1}\n"
+            "  launchedFromUid=10152\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+
+        def ui_dump(_name: str) -> bytes:
+            return next(runner._ui_dumps)
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            if args[:2] == ("dumpsys", "window"):
+                return permission_window
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                return permission_activity
+            raise AssertionError(args)
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        runner.adb = adb
+        match = runner.find_permission_control_after_scroll(before, ("Allow",))
+        self.assertEqual(match.label, "Allow MeoMeo SystemUI Probe")
+        self.assertEqual(len(runner.swipes), 1)
+
+    def test_probe_readiness_accepts_visible_action_when_headline_is_offscreen(self) -> None:
+        hierarchy = xml(
+            node(
+                MODULE.PACKAGE, text="Post a notification",
+                content_desc="Post a real Android notification",
+                bounds="[20,100][300,170]", clickable="true",
+            )
+        )
+        match = MODULE.probe_main_activity_acceptance(
+            component_window(MODULE.ACTIVITY),
+            activity_dump(MODULE.ACTIVITY, 10152), hierarchy, 10152,
+        )
+        self.assertIn("Post a real Android notification", match.label)
+        headline_only = xml(node(MODULE.PACKAGE, text=MODULE.PROBE_LABEL))
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.probe_main_activity_acceptance(
+                component_window(MODULE.ACTIVITY),
+                activity_dump(MODULE.ACTIVITY, 10152), headline_only, 10152,
+            )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.probe_main_activity_acceptance(
+                component_window(MODULE.ACTIVITY),
+                activity_dump(MODULE.ACTIVITY, 10153), hierarchy, 10152,
+            )
+
+    def test_recents_acceptance_requires_quickstep_activity_and_native_anchors(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.launcher3" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.launcher3", bounds="[0,0][1600,900]",
+                resource_id="com.android.launcher3:id/overview_panel",
+                class_name="android.widget.ListView", scrollable="true",
+            ).replace(" />", ">")
+            + node(
+                "com.android.launcher3", bounds="[20,100][500,700]",
+                resource_id="com.android.launcher3:id/task_view_single",
+                class_name="android.view.ViewGroup",
+            )
+            + node(
+                "com.android.launcher3", text="Screenshot", bounds="[668,753][931,849]",
+                resource_id="com.android.launcher3:id/action_screenshot",
+                class_name="android.widget.Button", clickable="true",
+            )
+            + "</node></node>"
+        )
+        component = f"{MODULE.RECENTS_PACKAGE}/{MODULE.RECENTS_ACTIVITY}"
+        match = MODULE.recents_surface_acceptance(
+            component_window(component), activity_dump(component, 10120), hierarchy,
+        )
+        self.assertEqual(match.focused_component, component)
+        self.assertEqual(match.screenshot.label, "Screenshot")
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.recents_surface_acceptance(
+                component_window("com.android.launcher3/.Launcher"),
+                activity_dump(component, 10120), hierarchy,
+            )
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.recents_surface_acceptance(
+                component_window(component),
+                activity_dump(component, 10120),
+                hierarchy.replace(b"action_screenshot", b"foreign_action"),
+            )
+
     def test_owned_notification_and_media_cleanup_are_fail_closed(self) -> None:
         self.assertTrue(MODULE.owned_notification_state_clean("NotificationManager: no active records"))
         self.assertFalse(MODULE.owned_notification_state_clean(
@@ -581,6 +841,14 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
             ["shell", "input", "swipe", "160", "350", "160", "50", "250"],
             "arbitrary-swipe", prefix,
+        ))
+        self.assertTrue(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "800", "836", "800", "160", "250"],
+            "scroll-permission:Allow", prefix,
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "800", "160", "800", "836", "250"],
+            "scroll-permission:Allow", prefix + "/foreign",
         ))
 
     def test_verified_already_granted_permission_is_recorded_as_incomplete(self) -> None:

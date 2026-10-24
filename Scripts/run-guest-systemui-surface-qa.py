@@ -39,6 +39,7 @@ REMOTE_ROOT = "/data/local/tmp/meomeo-systemui-surface-qa"
 PRIVATE_ADB_PORT_MIN = 5038
 MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_PROBE_SCROLL_ATTEMPTS = 4
+MAX_PERMISSION_SCROLL_ATTEMPTS = 4
 FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 BOOT_ID_RE = UUID_RE
@@ -68,8 +69,31 @@ NOTIFICATION_IDS = frozenset({"4101", "4102"})
 NOTIFICATION_CHANNEL = "systemui_probe"
 MEDIA_SESSION_TAG = "MeoMeoSystemUIProbe"
 PROBE_LABEL = "MeoMeo SystemUI Probe"
+PROBE_CONTROL_LABELS = (
+    "Request camera permission", "Request camera access",
+    "Post a real Android notification", "Post a notification",
+    "Start a real Android media notification", "Start media notification",
+    "Apply external-files wallpaper",
+)
 NOTIFICATION_STACK_RESOURCE_ID = "notification_stack_scroller"
 NOTIFICATION_ROW_RESOURCE_ID = "expandableNotificationRow"
+MEDIA_CAROUSEL_SCROLLER_RESOURCE_ID = "media_carousel_scroller"
+MEDIA_CAROUSEL_RESOURCE_ID = "media_carousel"
+MEDIA_CONTROLS_RESOURCE_ID = "qs_media_controls"
+MEDIA_HEADER_TITLE_RESOURCE_ID = "header_title"
+MEDIA_TITLE = "SystemUI media test"
+MEDIA_CONTENT_DESCRIPTION = (
+    "SystemUI media test by MeoMeoPlayer is playing from MeoMeo SystemUI Probe"
+)
+PERMISSION_SCROLL_CLASSES = frozenset({
+    "android.widget.scrollview", "android.widget.nestedscrollview",
+})
+PERMISSION_ROOT_RESOURCE_IDS = frozenset({"grant_singleton", "grant_dialog"})
+RECENTS_PACKAGE = "com.android.launcher3"
+RECENTS_ACTIVITY = "com.android.quickstep.RecentsActivity"
+RECENTS_OVERVIEW_RESOURCE_ID = "overview_panel"
+RECENTS_TASK_RESOURCE_ID = "task_view_single"
+RECENTS_SCREENSHOT_RESOURCE_ID = "action_screenshot"
 MUTATION_LABELS = {
     "install-probe", "wm-density-profile", "font-scale-profile", "night-mode-restore",
     "font-scale-restore", "density-restore", "locale-restore", "interactive-restore",
@@ -174,6 +198,28 @@ class SemanticMatch:
     bounds: tuple[int, int, int, int]
     clickable: bool
     enabled: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class MediaCarouselMatch:
+    """Native AOSP media carousel ownership and semantic evidence."""
+
+    focused_package: str
+    scroller_bounds: tuple[int, int, int, int]
+    carousel_bounds: tuple[int, int, int, int]
+    controls_bounds: tuple[int, int, int, int]
+    title: str
+    semantic_match: SemanticMatch
+
+
+@dataclasses.dataclass(frozen=True)
+class RecentsSurfaceMatch:
+    """Quickstep RecentsActivity plus its native overview/task anchors."""
+
+    focused_component: str
+    overview_bounds: tuple[int, int, int, int]
+    task_bounds: tuple[int, int, int, int]
+    screenshot: SemanticMatch
 
 
 @dataclasses.dataclass(frozen=True)
@@ -705,6 +751,169 @@ def find_visible_semantic_node(xml_bytes: bytes, *, packages: Iterable[str],
     return None
 
 
+def _resource_id(node: ET.Element) -> str:
+    return node.attrib.get("resource-id", "").rsplit("/", 1)[-1]
+
+
+def media_carousel_acceptance(window_dump: str, xml_bytes: bytes) -> MediaCarouselMatch:
+    """Accept the actual AOSP QS media carousel without requiring a row.
+
+    Android 16 renders media controls in ``media_carousel`` rather than as an
+    ``expandableNotificationRow``.  The carousel is still bound to the real
+    SystemUI owner, exact native resource IDs, the probe's exact media title,
+    and the separately verified notification/MediaSession records.
+    """
+    current = focused_package(window_dump)
+    if current is None or current.casefold() != "com.android.systemui":
+        raise SurfaceError(
+            "media carousel focused owner is not com.android.systemui: "
+            f"observed={current!r}"
+        )
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        raise SurfaceError("media carousel hierarchy has no producer viewport")
+    nodes = list(xml_nodes(xml_bytes))
+    system_ui = "com.android.systemui"
+
+    def candidates(resource_id: str) -> list[ET.Element]:
+        return [
+            node for node in nodes
+            if node.attrib.get("package", "").casefold() == system_ui.casefold()
+            and _resource_id(node) == resource_id
+            and node_visible(node, require_clickable=False, viewport=viewport)
+        ]
+
+    scrollers = candidates(MEDIA_CAROUSEL_SCROLLER_RESOURCE_ID)
+    carousels = candidates(MEDIA_CAROUSEL_RESOURCE_ID)
+    controls = candidates(MEDIA_CONTROLS_RESOURCE_ID)
+    if len(scrollers) != 1 or len(carousels) != 1 or len(controls) != 1:
+        raise SurfaceError(
+            "media carousel native anchors are missing or ambiguous: "
+            f"scroller={len(scrollers)} carousel={len(carousels)} controls={len(controls)}"
+        )
+    scroller = scrollers[0]
+    carousel = carousels[0]
+    control = controls[0]
+    scroller_bounds = parse_bounds(scroller.attrib.get("bounds", ""))
+    carousel_bounds = parse_bounds(carousel.attrib.get("bounds", ""))
+    control_bounds = parse_bounds(control.attrib.get("bounds", ""))
+    assert scroller_bounds is not None and carousel_bounds is not None and control_bounds is not None
+    if not bounds_fully_contained(carousel_bounds, scroller_bounds):
+        raise SurfaceError("media carousel is not contained by its native scroller")
+    if not bounds_fully_contained(control_bounds, carousel_bounds):
+        raise SurfaceError("media controls are not contained by the native carousel")
+    if control.attrib.get("content-desc", "") != MEDIA_CONTENT_DESCRIPTION:
+        raise SurfaceError("media controls content description is not the owned exact title")
+
+    titles = [
+        node for node in nodes
+        if node.attrib.get("package", "").casefold() == system_ui.casefold()
+        and _resource_id(node) == MEDIA_HEADER_TITLE_RESOURCE_ID
+        and node.attrib.get("text", "") == MEDIA_TITLE
+        and node_visible(node, require_clickable=False, viewport=viewport)
+        and (title_bounds := parse_bounds(node.attrib.get("bounds", ""))) is not None
+        and bounds_fully_contained(title_bounds, control_bounds)
+    ]
+    if len(titles) != 1:
+        raise SurfaceError(
+            "owned media header title is missing or ambiguous: "
+            f"matches={len(titles)}"
+        )
+    semantic = SemanticMatch(
+        package=control.attrib.get("package", system_ui),
+        label=MEDIA_CONTENT_DESCRIPTION,
+        bounds=control_bounds,
+        clickable=control.attrib.get("clickable", "false").casefold() == "true",
+        enabled=control.attrib.get("enabled", "true").casefold() != "false",
+    )
+    if not semantic.enabled:
+        raise SurfaceError("owned media controls are disabled")
+    return MediaCarouselMatch(
+        focused_package=current,
+        scroller_bounds=scroller_bounds,
+        carousel_bounds=carousel_bounds,
+        controls_bounds=control_bounds,
+        title=MEDIA_TITLE,
+        semantic_match=semantic,
+    )
+
+
+def find_permission_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Find the native PermissionController grant ScrollView, fail closed.
+
+    The 640dp/large-font permission dialog keeps its action buttons below the
+    viewport.  Input may be derived only from the fresh, fully contained native
+    PermissionController ScrollView that owns ``grant_singleton`` or
+    ``grant_dialog``.
+    """
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        return None
+    allowed = {item.casefold() for item in PERMISSION_PACKAGES}
+    candidates: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() not in allowed:
+            continue
+        if node.attrib.get("class", "").casefold() not in PERMISSION_SCROLL_CLASSES:
+            continue
+        if node.attrib.get("scrollable", "false").casefold() != "true":
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        if bounds[2] - bounds[0] < 96 or bounds[3] - bounds[1] < 96:
+            continue
+        descendant_ids = {
+            _resource_id(descendant)
+            for descendant in node.iter()
+            if descendant.attrib.get("package", "").casefold() in allowed
+        }
+        if not descendant_ids.intersection(PERMISSION_ROOT_RESOURCE_IDS):
+            continue
+        candidates.append(bounds)
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def permission_scroll_swipe(xml_bytes: bytes) -> tuple[int, int, int, int, int] | None:
+    """Derive a bounded upward swipe wholly inside the owned dialog scrollview."""
+    bounds = find_permission_scroll_container(xml_bytes)
+    if bounds is None:
+        return None
+    left, top, right, bottom = bounds
+    height = bottom - top
+    margin = max(24, min(64, height // 8))
+    start_y, end_y = bottom - margin, top + margin
+    if start_y <= end_y:
+        return None
+    x = (left + right) // 2
+    if not (left <= x <= right and top <= end_y < start_y <= bottom):
+        return None
+    return x, start_y, x, end_y, 250
+
+
+def permission_scroll_signature(
+    xml_bytes: bytes,
+) -> tuple[tuple[str, str, tuple[int, int, int, int], str], ...]:
+    """Return fresh PermissionController geometry used to prove scroll progress."""
+    container = find_permission_scroll_container(xml_bytes)
+    if container is None:
+        return ()
+    allowed = {item.casefold() for item in PERMISSION_PACKAGES}
+    entries: list[tuple[str, str, tuple[int, int, int, int], str]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() not in allowed:
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_intersect(bounds, container):
+            continue
+        entries.append((
+            _resource_id(node), node_label(node), bounds, node.attrib.get("class", ""),
+        ))
+    return tuple(entries)
+
+
 def find_probe_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
     """Return the package-owned, scrollable native probe container.
 
@@ -791,6 +1000,25 @@ def focused_package(window_dump: str) -> str | None:
     # reject the title if that complete attribution is unavailable.
     identity = f"Window{{{body}}}"
     return _title_window_package(window_dump, identity)
+
+
+def focused_component(window_dump: str) -> str | None:
+    """Return the exact current-focus component when WMS exposes one.
+
+    Title-only windows such as ``NotificationShade`` intentionally return
+    ``None`` here; their package can be resolved through the stricter session
+    attribution used by :func:`focused_package`, but a title is not an
+    Activity component.
+    """
+    matches = list(WINDOW_FOCUS_RE.finditer(window_dump))
+    if len(matches) != 1:
+        return None
+    body = matches[0].group("body").strip()
+    parts = body.split(maxsplit=2)
+    if len(parts) != 3:
+        return None
+    descriptor = re.sub(r"^u\d+:", "", parts[2])
+    return descriptor if "/" in descriptor else None
 
 
 def _window_dump_blocks(window_dump: str) -> Iterable[tuple[str, str]]:
@@ -1069,6 +1297,7 @@ def _current_activity_record(activity_dump: str) -> tuple[str, list[str]] | None
     # separate sections.  Match the exact ActivityRecord identity, then keep
     # each bounded record block separate so a neighbouring historical caller
     # cannot satisfy the current record's ownership check.
+    fallback_block: list[str] | None = None
     for start in record_starts:
         block = [lines[start]]
         for line in lines[start + 1:start + 96]:
@@ -1076,12 +1305,146 @@ def _current_activity_record(activity_dump: str) -> tuple[str, list[str]] | None
             if record_match and record_match.group("record").split()[0] != top_record:
                 break
             block.append(line)
+        if fallback_block is None:
+            fallback_block = block
         block_text = "\n".join(block)
         if re.search(r"\blaunchedFromUid\s*[:=]", block_text) or re.search(
             r"\blaunchedFromPackage\s*[:=]", block_text
         ):
             return top_component, block
-    return top_component, [lines[top_index]]
+    return top_component, fallback_block or [lines[top_index]]
+
+
+def _normalized_component(component: str) -> str:
+    package, separator, activity = component.partition("/")
+    if not separator:
+        return component
+    if activity.startswith("."):
+        activity = package + activity
+    return f"{package}/{activity}"
+
+
+def _activity_process_uid(record: tuple[str, list[str]]) -> int | None:
+    """Read the UID of the exact current ActivityRecord's ProcessRecord."""
+    _, lines = record
+    block = "\n".join(lines)
+    values = re.findall(r"\bapp=ProcessRecord\{[^\n]*?/u(\d+)a(\d+)\b", block)
+    if len(values) != 1:
+        return None
+    user_id, app_id = (int(value) for value in values[0])
+    # ActivityManager prints an appId after the ``a`` marker (for example
+    # ``u0a152``), while pm list packages -U exposes the full per-user UID
+    # (10152).  Convert using UserHandle's per-user range without accepting a
+    # bare process number as ownership evidence.
+    full_app_id = app_id if app_id >= 10000 else 10000 + app_id
+    return user_id * 100000 + full_app_id
+
+
+def probe_main_activity_acceptance(
+    window_dump: str, activity_dump: str, xml_bytes: bytes, expected_uid: int | None,
+) -> SemanticMatch:
+    """Bind probe readiness to its focused MainActivity and installed UID.
+
+    The probe's large-font ScrollView can legitimately leave its headline off
+    screen.  A fresh visible known action anchor is therefore sufficient, but
+    a background package, a stale headline, or a different UID is not.
+    """
+    if expected_uid is None:
+        raise SurfaceError("owned probe UID is unavailable for MainActivity readiness")
+    focus = focused_component(window_dump)
+    if focus is None or _normalized_component(focus) != _normalized_component(ACTIVITY):
+        raise SurfaceError(f"focused component is not the owned probe MainActivity: {focus!r}")
+    record = _current_activity_record(activity_dump)
+    if record is None:
+        raise SurfaceError("current ActivityRecord is unavailable for the owned probe")
+    component, _ = record
+    if _normalized_component(component) != _normalized_component(ACTIVITY):
+        raise SurfaceError(f"current ActivityRecord is not the owned probe MainActivity: {component!r}")
+    process_uid = _activity_process_uid(record)
+    if process_uid != expected_uid:
+        raise SurfaceError(
+            f"owned probe MainActivity UID does not match installed package: "
+            f"observed={process_uid!r} expected={expected_uid!r}"
+        )
+    viewport = xml_viewport(xml_bytes)
+    match = find_visible_semantic_node(
+        xml_bytes, packages={PACKAGE}, labels=PROBE_CONTROL_LABELS,
+        require_clickable=True, viewport=viewport,
+    )
+    if match is None:
+        raise SurfaceError("owned probe MainActivity has no visible known anchor")
+    return match
+
+
+def recents_surface_acceptance(
+    window_dump: str, activity_dump: str, xml_bytes: bytes,
+) -> RecentsSurfaceMatch:
+    """Accept the native Quickstep RecentsActivity surface.
+
+    Generic launcher labels are not stable on this build.  The exact current
+    activity plus the native overview, task, and Screenshot action anchors are
+    the bounded semantic contract observed in the Android 16 guest.
+    """
+    focus = focused_component(window_dump)
+    expected_component = f"{RECENTS_PACKAGE}/{RECENTS_ACTIVITY}"
+    if focus is None or _normalized_component(focus) != expected_component:
+        raise SurfaceError(f"focused component is not Quickstep RecentsActivity: {focus!r}")
+    record = _current_activity_record(activity_dump)
+    if record is None or _normalized_component(record[0]) != expected_component:
+        observed = record[0] if record is not None else None
+        raise SurfaceError(f"current activity is not Quickstep RecentsActivity: {observed!r}")
+
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        raise SurfaceError("Recents hierarchy has no producer viewport")
+    nodes = list(xml_nodes(xml_bytes))
+    package = RECENTS_PACKAGE.casefold()
+
+    def visible_resource(resource_id: str) -> list[tuple[ET.Element, tuple[int, int, int, int]]]:
+        found: list[tuple[ET.Element, tuple[int, int, int, int]]] = []
+        for node in nodes:
+            if node.attrib.get("package", "").casefold() != package:
+                continue
+            if _resource_id(node) != resource_id:
+                continue
+            bounds = parse_bounds(node.attrib.get("bounds", ""))
+            if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
+                continue
+            found.append((node, bounds))
+        return found
+
+    overview = visible_resource(RECENTS_OVERVIEW_RESOURCE_ID)
+    if len(overview) != 1:
+        raise SurfaceError(f"native Recents overview_panel is missing or ambiguous: {len(overview)}")
+    overview_node, overview_bounds = overview[0]
+    tasks = [
+        (node, bounds) for node, bounds in visible_resource(RECENTS_TASK_RESOURCE_ID)
+        if bounds_fully_contained(bounds, overview_bounds)
+    ]
+    if not tasks:
+        raise SurfaceError("native Recents overview has no visible contained task_view_single")
+    screenshots = [
+        (node, bounds) for node, bounds in visible_resource(RECENTS_SCREENSHOT_RESOURCE_ID)
+        if node.attrib.get("clickable", "false").casefold() == "true"
+        and node.attrib.get("enabled", "true").casefold() != "false"
+        and node_label(node).casefold().find("screenshot") >= 0
+    ]
+    if len(screenshots) != 1:
+        raise SurfaceError(
+            f"native Recents Screenshot action is missing or ambiguous: {len(screenshots)}"
+        )
+    screenshot_node, screenshot_bounds = screenshots[0]
+    semantic = SemanticMatch(
+        package=screenshot_node.attrib.get("package", RECENTS_PACKAGE),
+        label=node_label(screenshot_node), bounds=screenshot_bounds,
+        clickable=True, enabled=True,
+    )
+    return RecentsSurfaceMatch(
+        focused_component=expected_component,
+        overview_bounds=overview_bounds,
+        task_bounds=tasks[0][1],
+        screenshot=semantic,
+    )
 
 
 def permission_dialog_attributed_to_probe(activity_dump: str,
@@ -1122,6 +1485,44 @@ def permission_dialog_has_probe_label(xml_bytes: bytes) -> bool:
         xml_bytes, packages=PERMISSION_PACKAGES, labels=(PROBE_LABEL,),
         viewport=viewport,
     ) is not None
+
+
+def permission_dialog_surface_match(xml_bytes: bytes) -> SemanticMatch:
+    """Return a native permission-dialog anchor before or after scrolling.
+
+    At high density the action buttons can start below the UiAutomator
+    viewport.  The attributed dialog is still a real surface when its native
+    grant ScrollView and owned permission message are visible; the bounded
+    input path later scrolls to an enabled action before tapping it.
+    """
+    viewport = xml_viewport(xml_bytes)
+    action = find_visible_semantic_node(
+        xml_bytes, packages=PERMISSION_PACKAGES, labels=tuple(PERMISSION_ACTIONS),
+        require_clickable=True, viewport=viewport,
+    )
+    if action is not None:
+        return action
+    container = find_permission_scroll_container(xml_bytes)
+    if container is None:
+        raise SurfaceError("PermissionController grant ScrollView is not visible")
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() not in {
+            item.casefold() for item in PERMISSION_PACKAGES
+        }:
+            continue
+        if _resource_id(node) != "permission_message":
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        if not bounds_intersect(bounds, container) or not label_matches(node_label(node), (PROBE_LABEL,)):
+            continue
+        return SemanticMatch(
+            package=node.attrib.get("package", ""), label=node_label(node),
+            bounds=bounds, clickable=False,
+            enabled=node.attrib.get("enabled", "true").casefold() != "false",
+        )
+    raise SurfaceError("attributed permission dialog has no visible owned message anchor")
 
 
 def notification_empty_evidence(xml_bytes: bytes) -> bool:
@@ -1454,6 +1855,7 @@ class GuestQA:
             and not label.startswith("tap-permission:")
             and not label.startswith("ui-dump:")
             and not label.startswith("scroll-probe:")
+            and not label.startswith("scroll-permission:")
         ):
             return False
         if args[:1] == ["install"]:
@@ -1489,7 +1891,10 @@ class GuestQA:
         if args[:3] == ["shell", "input", "tap"]:
             return label.startswith("tap-permission:")
         if args[:3] == ["shell", "input", "swipe"]:
-            if not label.startswith("scroll-probe:") or len(args) != 8:
+            if (
+                not (label.startswith("scroll-probe:") or label.startswith("scroll-permission:"))
+                or len(args) != 8
+            ):
                 return False
             try:
                 coordinates = [int(value) for value in args[3:8]]
@@ -1834,6 +2239,42 @@ class GuestQA:
             time.sleep(0.35)
         raise SurfaceError(f"surface {name} did not reach semantic readiness: {last_reason}")
 
+    def wait_for_probe_surface(
+        self, name: str = "probe", seconds: float = 10.0,
+    ) -> tuple[bytes, str, str, SemanticMatch]:
+        """Wait for the owned MainActivity, UID, and a visible known anchor."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
+            try:
+                match = probe_main_activity_acceptance(
+                    window, activity, xml, getattr(self, "probe_uid", None),
+                )
+                return xml, window, activity, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(f"surface {name} did not reach owned MainActivity readiness: {last_reason}")
+
+    def wait_for_recents_surface(
+        self, name: str = "recents", seconds: float = 10.0,
+    ) -> tuple[bytes, str, str, RecentsSurfaceMatch]:
+        """Wait for Quickstep's exact RecentsActivity native anchors."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", label="read-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
+            try:
+                match = recents_surface_acceptance(window, activity, xml)
+                return xml, window, activity, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(f"surface {name} did not reach native Recents readiness: {last_reason}")
+
     def wait_for_notification_surface(
         self, name: str, *, media: bool = False, seconds: float = 10.0,
     ) -> tuple[bytes, str, SemanticMatch]:
@@ -1851,11 +2292,19 @@ class GuestQA:
             try:
                 if notification_result.returncode != 0:
                     raise SurfaceError("dumpsys notification failed while waiting for owned surface")
-                match = semantic_acceptance(window, xml, spec)
-                if not notification_surface_evidence(xml, spec.labels):
-                    raise SurfaceError(
-                        "expanded shade lacks a visible notification row containing the probe label"
-                    )
+                if media:
+                    # Android 16's real media surface is the QS media
+                    # carousel, not an expandable notification row.  Keep the
+                    # returned SemanticMatch compatible with capture(), while
+                    # the native parser enforces the carousel/title contract.
+                    media_match = media_carousel_acceptance(window, xml)
+                    match = media_match.semantic_match
+                else:
+                    match = semantic_acceptance(window, xml, spec)
+                    if not notification_surface_evidence(xml, spec.labels):
+                        raise SurfaceError(
+                            "expanded shade lacks a visible notification row containing the probe label"
+                        )
                 if not owned_notification_present(
                     notification_result.stdout, notification_id=notification_id,
                 ):
@@ -1895,7 +2344,20 @@ class GuestQA:
                     raise SurfaceError("permission dialog caller is not attributed to the owned probe")
                 if not permission_dialog_has_probe_label(xml):
                     raise SurfaceError("permission dialog does not identify the owned probe label")
-                match = semantic_acceptance(window, xml, spec)
+                try:
+                    match = semantic_acceptance(window, xml, spec)
+                except SurfaceError as action_error:
+                    # At high density the native action buttons may begin
+                    # below the current viewport.  Keep the dialog accepted
+                    # only when its actual PermissionController ScrollView
+                    # and owned message are visible; tap_permission_or_probe
+                    # will perform the bounded native scroll before input.
+                    focused = focused_package(window)
+                    if focused is None or focused.casefold() not in {
+                        item.casefold() for item in PERMISSION_PACKAGES
+                    }:
+                        raise action_error
+                    match = permission_dialog_surface_match(xml)
                 return xml, window, activity, match
             except SurfaceError as exc:
                 last_reason = str(exc)
@@ -2065,18 +2527,116 @@ class GuestQA:
                 )
         raise SurfaceError(f"no current visible enabled clickable probe control for {labels}")
 
+    def find_permission_control_after_scroll(
+        self, initial_xml: bytes, labels: Sequence[str],
+    ) -> SemanticMatch:
+        """Reveal a permission action using only PermissionController's ScrollView.
+
+        Every attempt reacquires the hierarchy and the ActivityRecord/window
+        attribution.  A swipe is dispatched only when the current native
+        ``ScrollView`` is owned by PermissionController and its semantic
+        geometry changes afterward; at most four swipes are sent.
+        """
+        if not initial_xml:
+            raise SurfaceError("permission dialog hierarchy is empty before bounded scroll")
+        for attempt in range(MAX_PERMISSION_SCROLL_ATTEMPTS + 1):
+            # Reacquire a native hierarchy before reading the owner context so
+            # this attempt never derives a gesture from the caller's stale
+            # permission dump.
+            current = self.ui_dump(
+                f"permission-control-before-scroll-{uuid.uuid4().hex}"
+            )
+            window = self.shell(
+                "dumpsys", "window", label="permission-scroll-read-window",
+            )
+            activity = self.shell(
+                "dumpsys", "activity", "activities",
+                label="permission-scroll-read-activity",
+            )
+            expected_uid = getattr(self, "probe_uid", None)
+            focused = focused_package(window)
+            if (
+                focused is None
+                or focused.casefold() not in {item.casefold() for item in PERMISSION_PACKAGES}
+                or not permission_dialog_attributed_to_probe(activity, expected_uid)
+            ):
+                raise SurfaceError(
+                    "permission scroll attribution changed before deriving the next input"
+                )
+            match = find_visible_semantic_node(
+                current, packages=PERMISSION_PACKAGES, labels=labels,
+                require_clickable=True, viewport=xml_viewport(current),
+            )
+            if match is not None:
+                return match
+            if attempt == MAX_PERMISSION_SCROLL_ATTEMPTS:
+                break
+            swipe = permission_scroll_swipe(current)
+            before_signature = permission_scroll_signature(current)
+            if swipe is None or not before_signature:
+                raise SurfaceError(
+                    "owned PermissionController ScrollView is unavailable or has no bounded content"
+                )
+            self.adb(
+                ["shell", "input", "swipe", *(str(value) for value in swipe)],
+                label=f"scroll-permission:{'|'.join(labels)}", mutate=True,
+            )
+            # Reacquire the exact owner and hierarchy after dispatch.  This
+            # also ensures a failed/foreign transition cannot be hidden by a
+            # stale pre-swipe XML dump.
+            after_window = self.shell(
+                "dumpsys", "window", label="permission-scroll-after-window",
+            )
+            after_activity = self.shell(
+                "dumpsys", "activity", "activities",
+                label="permission-scroll-after-activity",
+            )
+            after_focused = focused_package(after_window)
+            if (
+                after_focused is None
+                or after_focused.casefold() not in {item.casefold() for item in PERMISSION_PACKAGES}
+                or not permission_dialog_attributed_to_probe(after_activity, expected_uid)
+            ):
+                raise SurfaceError(
+                    "permission scroll owner changed after input dispatch"
+                )
+            current = self.ui_dump(
+                f"permission-control-after-scroll-{uuid.uuid4().hex}"
+            )
+            after_signature = permission_scroll_signature(current)
+            if not after_signature or after_signature == before_signature:
+                raise SurfaceError(
+                    "PermissionController ScrollView did not expose semantic geometry progress"
+                )
+        raise SurfaceError(
+            f"no current visible enabled permission control for {labels} after "
+            f"{MAX_PERMISSION_SCROLL_ATTEMPTS} bounded scrolls"
+        )
+
     def tap_permission_or_probe(self, xml: bytes, *, labels: Sequence[str],
                                 packages: Iterable[str], label: str) -> str:
         package_set = set(packages)
+        is_permission = any(
+            item.casefold() in {value.casefold() for value in PERMISSION_PACKAGES}
+            for item in package_set
+        )
+        if is_permission:
+            # PermissionController input always goes through the fresh native
+            # attribution/scroll path, even when a button happened to be
+            # visible in the caller's older dump.
+            match = self.find_permission_control_after_scroll(xml, labels)
+        else:
+            match = None
         if PACKAGE.casefold() in {item.casefold() for item in package_set}:
             # launch_probe()'s readiness dump can be one frame old by the time
             # the tap is dispatched, especially after a density/font change.
             # Reacquire the owned hierarchy immediately before deriving input.
             xml = self.ui_dump(f"probe-tap-{uuid.uuid4().hex}")
-        match = find_visible_semantic_node(
-            xml, packages=package_set, labels=labels, require_clickable=True,
-            viewport=xml_viewport(xml),
-        )
+        if match is None:
+            match = find_visible_semantic_node(
+                xml, packages=package_set, labels=labels, require_clickable=True,
+                viewport=xml_viewport(xml),
+            )
         if match is None and PACKAGE.casefold() in {item.casefold() for item in package_set}:
             match = self.find_probe_control_after_scroll(labels)
         if match is None:
@@ -2089,10 +2649,8 @@ class GuestQA:
     def launch_probe(self) -> tuple[bytes, str, SemanticMatch]:
         self.adb(["shell", "am", "start", "-W", "-n", ACTIVITY],
                   label="start-probe", mutate=True, timeout=20)
-        return self.wait_for_surface(
-            SurfaceSpec(frozenset({PACKAGE}), frozenset({PACKAGE}), (PROBE_LABEL,)),
-            "probe",
-        )
+        xml, window, _activity, match = self.wait_for_probe_surface("probe")
+        return xml, window, match
 
     def permission_spec(self) -> SurfaceSpec:
         return SurfaceSpec(frozenset(PERMISSION_PACKAGES), frozenset(PERMISSION_PACKAGES),
@@ -2101,6 +2659,25 @@ class GuestQA:
     def notification_spec(self, *, media: bool = False) -> SurfaceSpec:
         labels = ("SystemUI media test",) if media else (PROBE_LABEL,)
         return SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES), labels)
+
+    def capture_recents_current(self, profile: Profile, surface: str = "recents") -> Path:
+        """Capture Quickstep Recents with activity and native anchor evidence."""
+        xml, window, activity, recents = self.wait_for_recents_surface(surface)
+        return self.capture(
+            profile, surface, xml, window, match=recents.screenshot,
+            activity=activity,
+            note=(
+                "native Quickstep RecentsActivity matched overview_panel, "
+                "task_view_single, and the enabled Screenshot action"
+            ),
+            evidence={
+                "surface_kind": "quickstep_recents",
+                "focused_component": recents.focused_component,
+                "overview_bounds": recents.overview_bounds,
+                "task_bounds": recents.task_bounds,
+                "screenshot_action": dataclasses.asdict(recents.screenshot),
+            },
+        )
 
     def capture_current(self, profile: Profile, surface: str, spec: SurfaceSpec, note: str = "") -> Path:
         xml, window, match = self.wait_for_surface(spec, surface)
@@ -2463,9 +3040,16 @@ class GuestQA:
             media_xml, media_window, media_match = self.wait_for_notification_surface(
                 "media-probe", media=True,
             )
+            media_native = media_carousel_acceptance(media_window, media_xml)
             path = self.capture(
                 profile, "media-probe", media_xml, media_window, match=media_match,
                 note="expanded SystemUI shade matched the media title, exact owned notification record, and MediaSession",
+                evidence={
+                    "surface_kind": "aosp_media_carousel",
+                    "media_carousel": dataclasses.asdict(media_native),
+                    "owned_notification_id": "4102",
+                    "owned_media_session_tag": MEDIA_SESSION_TAG,
+                },
             )
             self.record_success(profile, "media-probe", path)
         except SurfaceError as exc:
@@ -2516,11 +3100,7 @@ class GuestQA:
         try:
             self.adb(["shell", "input", "keyevent", "KEYCODE_APP_SWITCH"],
                      label="key-app-switch", mutate=True)
-            path = self.capture_current(
-                profile, "recents",
-                SurfaceSpec(frozenset(LAUNCHER_PACKAGES), frozenset(LAUNCHER_PACKAGES),
-                            ("Recents", "Overview", "Clear all", "No recent items")),
-            )
+            path = self.capture_recents_current(profile, "recents")
             self.record_success(profile, "recents", path)
         except SurfaceError as exc:
             self.record_failure(profile, "recents", exc)
