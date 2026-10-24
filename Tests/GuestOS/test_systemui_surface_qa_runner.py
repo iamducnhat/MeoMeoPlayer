@@ -102,6 +102,23 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(override, 640)
         self.assertIsNone(physical)
 
+    def test_default_density_profile_settles_without_redundant_override(self) -> None:
+        class FakeQA:
+            def __init__(self):
+                self.mutations = []
+            def adb(self, args, **kwargs):
+                self.mutations.append(args)
+            def shell(self, *args, **kwargs):
+                return "Physical density: 320\n" if args == ("wm", "density") else "1.00\n"
+        qa = FakeQA()
+        MODULE.GuestQA.set_profile(qa, MODULE.Profile("baseline", 320, "1.0"))
+        self.assertEqual(len(qa.mutations), 2)
+
+    def test_android16_full_window_dump_exposes_home_focus(self) -> None:
+        full = "  mCurrentFocus=Window{3875610 u0 dev.meomeoplayer.home/dev.meomeoplayer.home.MainActivity}\n"
+        self.assertEqual(MODULE.focused_package(full), "dev.meomeoplayer.home")
+        self.assertIsNone(MODULE.focused_package("  mTopFocusedDisplayId=0\n"))
+
     def test_power_state_parser_is_fail_closed(self) -> None:
         self.assertTrue(MODULE.parse_interactive("mInteractive=true"))
         self.assertFalse(MODULE.parse_interactive("mInteractive=false"))

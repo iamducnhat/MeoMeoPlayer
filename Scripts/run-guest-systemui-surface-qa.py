@@ -1610,8 +1610,9 @@ class GuestQA:
             density = self.shell("wm", "density", label="read-profile-density")
             font = normal_setting(self.shell("settings", "get", "system", "font_scale",
                                               label="read-profile-font"))
-            override, _ = parse_density(density)
-            if override == profile.density and effective_float(font) == float(profile.font_scale):
+            override, physical = parse_density(density)
+            effective_density = override if override is not None else physical
+            if effective_density == profile.density and effective_float(font) == float(profile.font_scale):
                 return
             time.sleep(0.35)
         raise QAError(f"profile did not settle: {profile.name}")
@@ -1661,7 +1662,7 @@ class GuestQA:
     def wait_for_surface(self, spec: SurfaceSpec, name: str, seconds: float = 10.0) -> tuple[bytes, str, SemanticMatch]:
         deadline, last_reason = time.monotonic() + seconds, ""
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             try:
                 return xml, window, semantic_acceptance(window, xml, spec)
@@ -1678,7 +1679,7 @@ class GuestQA:
         notification_id = "4102" if media else "4101"
         spec = self.notification_spec(media=media)
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             notification_result = self.adb(
                 ["shell", "dumpsys", "notification", "--noredact"],
@@ -1722,7 +1723,7 @@ class GuestQA:
         deadline, last_reason = time.monotonic() + seconds, ""
         spec = self.permission_spec()
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
             try:
@@ -1747,7 +1748,7 @@ class GuestQA:
             ("Internet", "Display brightness", "Open settings", "Power menu"),
         )
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", "windows", label="read-window")
+            window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             try:
                 match = semantic_acceptance(window, xml, spec)
@@ -1763,7 +1764,7 @@ class GuestQA:
         deadline = time.monotonic() + seconds
         last_xml, last_window = b"", ""
         while time.monotonic() < deadline:
-            last_window = self.shell("dumpsys", "window", "windows", label="read-window")
+            last_window = self.shell("dumpsys", "window", label="read-window")
             last_xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
             if focused_package(last_window):
                 return last_xml, last_window
@@ -1781,7 +1782,7 @@ class GuestQA:
         """
         deadline, last_reason = time.monotonic() + seconds, ""
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", "windows", label="read-volume-window")
+            window = self.shell("dumpsys", "window", label="read-volume-window")
             try:
                 return window, volume_overlay_acceptance(window)
             except SurfaceError as exc:
@@ -1804,7 +1805,7 @@ class GuestQA:
         png = self.screenshot()
         validate_png(png)
         after_window = self.shell(
-            "dumpsys", "window", "windows", label="read-volume-window-after-png",
+            "dumpsys", "window", label="read-volume-window-after-png",
         )
         after = volume_overlay_acceptance(after_window)
         if after.identity != before.identity:
