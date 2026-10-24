@@ -338,7 +338,11 @@ printf 'product-path-ok\n'
         self.assertIn("meomeoplayer-safety-center-patch.json", source[inventory_start:inventory_end])
 
         export_start = source.index("# Keep the exact source-patch receipt beside the exported product evidence.")
-        export_end = source.index("\n\n# A product-specific android_app", export_start)
+        # Keep this fixture focused on the Safety Center block.  The builder
+        # exports the Quickstep and SystemUI receipts immediately afterward;
+        # including those blocks would require unrelated variables and make a
+        # nounset compatibility test fail before it reaches its assertion.
+        export_end = source.index("\n\nQUICKSTEP_NAVIGATION_PATCH_EXPORT=", export_start)
         export_block = source[export_start:export_end]
         fixture = f"""#!/usr/bin/env bash
 set -Eeuo pipefail

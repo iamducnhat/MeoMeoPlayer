@@ -125,8 +125,8 @@ SYSTEMUI_COMPACT_QS_PATCH_RELATIVE = (
 SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/apply-compact-qs-patch.py"
 SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE = ".meomeoplayer-systemui-compact-qs-patch.json"
 SYSTEMUI_COMPACT_QS_PATCH_REPORT_EXPORT_RELATIVE = SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
-SYSTEMUI_COMPACT_QS_PATCH_SHA256 = "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
-SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256 = "b64310b78ae60d7570593f145455bcfe0f110241eca89e89f8b1393f0dbb4c9d"
+SYSTEMUI_COMPACT_QS_PATCH_SHA256 = "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
+SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256 = "5f25d085aea5c92043989b28f414497e4b6ea7550224a2248bdf2e0d62fc28f5"
 SYSTEMUI_COMPACT_QS_SOURCE_PROJECT = "frameworks/base"
 SYSTEMUI_COMPACT_QS_SOURCE_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 SYSTEMUI_COMPACT_QS_SOURCE_FILES = (
@@ -137,7 +137,7 @@ SYSTEMUI_COMPACT_QS_SOURCE_FILES = (
         ),
         "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
         "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
-        "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+        "after_sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4",
     },
     {
         "path": (
@@ -146,14 +146,14 @@ SYSTEMUI_COMPACT_QS_SOURCE_FILES = (
         ),
         "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
         "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
-        "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+        "after_sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d",
     },
 )
 SYSTEMUI_COMPACT_QS_LAYOUT_CONTRACT = {
     "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement",
     "fixed_footer": True,
     "pager_minimum_tile_height_dp": 72,
-    "pager_content_measurement": "unbounded_vertical_wrap_content",
+    "pager_content_measurement": "intrinsic_in_outer_vertical_scroll",
     "pager_clips_to_viewport": True,
     "nested_vertical_scroll": False,
     "font_scale_clamped": False,
