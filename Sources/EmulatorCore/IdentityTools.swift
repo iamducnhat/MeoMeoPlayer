@@ -291,6 +291,8 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
                 return "Display DPI must be between \(DeviceConfiguration.displayDPIRange.lowerBound) and \(DeviceConfiguration.displayDPIRange.upperBound). The current value is \(value)."
             case .fontScale:
                 return "Font scale must be between \(DeviceConfiguration.fontScaleRange.lowerBound) and \(DeviceConfiguration.fontScaleRange.upperBound). The current value is \(value)."
+            case .timeZone:
+                return "Time zone must be a valid IANA identifier or empty. The current value is \(value)."
             default:
                 break
             }
@@ -308,6 +310,8 @@ public enum DeviceConfigurationValidationError: Error, LocalizedError, Equatable
                 return "Keyboard mapping row \(row) needs exactly one character. Use a literal space for the space key; labels such as \"Space\" are not accepted."
             case let .duplicate(ofRow):
                 return "Keyboard mapping row \(row) duplicates row \(ofRow) when keys are matched case-insensitively. Choose a different character."
+            case .coordinatesMustBeFinite:
+                return "Keyboard mapping row \(row) needs finite x and y coordinates."
             }
         case let .requiresStopped(fields, phase):
             let names = fields.map(\.userFacingName).joined(separator: ", ")
@@ -332,6 +336,7 @@ private extension DeviceConfigurationField {
 public enum KeyMappingValidationIssue: Equatable, Sendable {
     case requiresSingleCharacter
     case duplicate(ofRow: Int)
+    case coordinatesMustBeFinite
 }
 
 public extension DeviceConfiguration {
@@ -390,6 +395,16 @@ public extension DeviceConfiguration {
                 allowed: "0.85...2.0"
             ))
         }
+        // AndroidRuntime omits -timezone for an empty value and otherwise
+        // accepts the same Foundation time-zone identifiers. Validate here so
+        // a bad value cannot be saved only to fail on the next launch.
+        if timeZone.isEmpty == false && TimeZone(identifier: timeZone) == nil {
+            errors.append(.invalidValue(
+                field: .timeZone,
+                value: timeZone,
+                allowed: "an IANA identifier or empty"
+            ))
+        }
         let displayValuesAreValid = Self.displayWidthRange.contains(displayWidth)
                 && Self.displayHeightRange.contains(displayHeight)
                 && Self.displayDPIRange.contains(displayDPI)
@@ -423,6 +438,9 @@ public extension DeviceConfiguration {
         var seenMappingKeys: [String: Int] = [:]
         for (index, mapping) in keyMappings.enumerated() {
             let row = index + 1
+            if mapping.x.isFinite == false || mapping.y.isFinite == false {
+                errors.append(.invalidKeyMapping(row: row, key: mapping.key, issue: .coordinatesMustBeFinite))
+            }
             guard mapping.key.count == 1 else {
                 errors.append(.invalidKeyMapping(row: row, key: mapping.key, issue: .requiresSingleCharacter))
                 continue

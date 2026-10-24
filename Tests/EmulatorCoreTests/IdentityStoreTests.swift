@@ -392,6 +392,63 @@ final class IdentityStoreTests: XCTestCase {
         XCTAssertNoThrow(try valid.validate())
     }
 
+    func testTimeZoneValidationMatchesRuntimeIdentifierContract() throws {
+        var valid = DeviceConfiguration()
+        valid.timeZone = "America/Los_Angeles"
+        XCTAssertNoThrow(try valid.validate())
+
+        // AndroidRuntime leaves an empty value unset, which keeps the host
+        // default behavior. The model must preserve that option.
+        valid.timeZone = ""
+        XCTAssertNoThrow(try valid.validate())
+
+        var invalid = DeviceConfiguration()
+        invalid.timeZone = "Mars/Olympus"
+        let errors = invalid.validationErrors()
+        guard case let .invalidValue(field, value, allowed) = errors.first(where: {
+            guard case let .invalidValue(field, _, _) = $0 else { return false }
+            return field == .timeZone
+        }) else {
+            return XCTFail("Expected an invalid time-zone validation error")
+        }
+        XCTAssertEqual(field, .timeZone)
+        XCTAssertEqual(value, "Mars/Olympus")
+        XCTAssertEqual(allowed, "an IANA identifier or empty")
+        XCTAssertTrue(invalid.validationErrors().contains {
+            if case .invalidValue(field: .timeZone, value: "Mars/Olympus", allowed: _) = $0 { return true }
+            return false
+        })
+        XCTAssertThrowsError(try invalid.validate())
+    }
+
+    func testLegacyKeyMappingCoordinatesRequireFiniteValuesWithoutAddingRangeLimits() throws {
+        var valid = DeviceConfiguration()
+        valid.keyMappings = [
+            KeyMapping(key: "W", x: 0.25, y: 0.75),
+            KeyMapping(key: "A", x: 800, y: 450),
+            // Finite pixel coordinates outside the display are still accepted
+            // here; ControlModels clamps them after pixel conversion.
+            KeyMapping(key: "S", x: -10, y: 2_000),
+        ]
+        XCTAssertNoThrow(try valid.validate())
+
+        valid.keyMappings[0].x = .nan
+        valid.keyMappings[1].y = .infinity
+        valid.keyMappings[2].x = -.infinity
+        let errors = valid.validationErrors()
+        let coordinateErrors = errors.compactMap { error -> Int? in
+            guard case let .invalidKeyMapping(row, _, issue) = error,
+                  issue == .coordinatesMustBeFinite else { return nil }
+            return row
+        }
+        XCTAssertEqual(coordinateErrors, [1, 2, 3])
+        XCTAssertEqual(coordinateErrors.count, 3)
+        XCTAssertTrue(errors.contains {
+            $0.localizedDescription == "Keyboard mapping row 1 needs finite x and y coordinates."
+        })
+        XCTAssertThrowsError(try valid.validate())
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Orbit-IdentityStore-\(UUID().uuidString)", isDirectory: true)
