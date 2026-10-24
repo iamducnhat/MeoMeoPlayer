@@ -168,8 +168,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.20"', self.manifest)
-        self.assertIn('android:versionCode="2026102501"', self.manifest)
+        self.assertIn('android:versionName="0.9.21"', self.manifest)
+        self.assertIn('android:versionCode="2026102502"', self.manifest)
 
     def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
         self.assertIn("homeGridVisibilityBeforeDrawer", self.source)
@@ -178,6 +178,39 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("appsGrid.setVisibility(homeGridVisibilityBeforeDrawer)", self.source)
         self.assertIn("pill.setFocusableInTouchMode(true)", self.source)
         self.assertIn("Search is the stable Home entry point", self.source)
+
+    def test_drawer_panel_is_not_a_focus_target_and_keeps_child_accessibility(self) -> None:
+        listener = self.source.index(
+            "drawerPanel.setOnClickListener(view -> { /* keep taps inside the drawer */ });"
+        )
+        listener_block = self.source[listener : listener + 900]
+        self.assertIn("drawerPanel.setFocusable(false);", listener_block)
+        self.assertIn("drawerPanel.setFocusableInTouchMode(false);", listener_block)
+        self.assertIn(
+            "drawerPanel.setImportantForAccessibility(\n"
+            "                View.IMPORTANT_FOR_ACCESSIBILITY_NO);",
+            listener_block,
+        )
+        self.assertNotIn("IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS", listener_block)
+
+        modal_start = self.source.index("private void setDrawerAccessibilityModal(boolean open)")
+        modal_end = self.source.index("private FocusBoundaryState blockHomeFocusBoundary", modal_start)
+        modal = self.source[modal_start:modal_end]
+        self.assertIn("searchOverlay.setImportantForAccessibility(\n"
+                      "                        View.IMPORTANT_FOR_ACCESSIBILITY_YES);", modal)
+        self.assertIn("drawerPanel.setImportantForAccessibility(\n"
+                      "                        View.IMPORTANT_FOR_ACCESSIBILITY_NO);", modal)
+        self.assertNotIn("drawerPanel.setImportantForAccessibility(\n"
+                         "                        View.IMPORTANT_FOR_ACCESSIBILITY_YES);", modal)
+        self.assertNotIn("drawerPanel.setImportantForAccessibility(\n"
+                         "                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);", modal)
+        # The parent is excluded only; the real drawer controls retain their
+        # own labels/focus targets.
+        self.assertIn('searchField.setContentDescription("Search apps");', self.source)
+        self.assertIn('clearSearchButton.setContentDescription("Clear search");', self.source)
+        self.assertIn('closeButton.setContentDescription("Close app drawer");', self.source)
+        self.assertIn("drawerGrid.setFocusable(true);", self.source)
+        self.assertIn("drawerContent.addView(drawerGrid", self.source)
 
     def test_compact_icon_budget_is_native_measured_and_bounded(self) -> None:
         self.assertIn("GuestHomeBudget.visualIconDpForViewport", self.source)

@@ -2073,6 +2073,16 @@ public final class MainActivity extends Activity {
 
         searchOverlay.setOnClickListener(view -> closeSearchOverlay());
         drawerPanel.setOnClickListener(view -> { /* keep taps inside the drawer */ });
+        // The panel only consumes taps so an outside-scrim click cannot be
+        // mistaken for a drawer action. It is not itself an action target:
+        // keeping it focusable creates a large unnamed node in the native
+        // accessibility tree and can strand keyboard/DPAD focus between the
+        // labelled search, close, clear, and app controls. `NO` excludes this
+        // container while leaving its accessible children discoverable.
+        drawerPanel.setFocusable(false);
+        drawerPanel.setFocusableInTouchMode(false);
+        drawerPanel.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         searchField.addTextChangedListener(new TextWatcher() {
             @Override
@@ -2384,7 +2394,7 @@ public final class MainActivity extends Activity {
             }
             if (drawerPanel != null) {
                 drawerPanel.setImportantForAccessibility(
-                        View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             }
             return;
         }
@@ -2398,7 +2408,7 @@ public final class MainActivity extends Activity {
         }
         if (drawerPanel != null) {
             drawerPanel.setImportantForAccessibility(
-                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         restoreHomeFocusBoundary(homeGridFocusBoundary);
         restoreHomeFocusBoundary(compactHomeFocusBoundary);
