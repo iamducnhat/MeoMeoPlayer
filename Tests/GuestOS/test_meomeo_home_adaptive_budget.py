@@ -47,6 +47,22 @@ public final class BudgetHarness {
         // More room never grows the icon above its baseline.
         expect("upper-bound", 40, GuestHomeBudget.visualIconDpForViewport(
                 240, 2, 2, 41, 1, 2, 40, 24));
+
+        // Native reference-caption policy: normal metrics keep five columns,
+        // fontScale 2 moves the 400dp content width to four, and a narrower
+        // viewport reaches three without ever shrinking the 48dp target.
+        expect("normal-five", 5, GuestHomeBudget.adaptiveColumnCount(
+                352, 5, 8, 48, 40, 4, 80));
+        expect("font2-four", 4, GuestHomeBudget.adaptiveColumnCount(
+                352, 5, 8, 48, 104, 4, 80));
+        expect("narrow-three", 3, GuestHomeBudget.adaptiveColumnCount(
+                280, 5, 8, 48, 104, 4, 80));
+        expect("target-floor-three", 3, GuestHomeBudget.adaptiveColumnCount(
+                160, 5, 8, 48, 104, 4, 80));
+        expect("too-narrow-two", 2, GuestHomeBudget.adaptiveColumnCount(
+                150, 5, 8, 48, 104, 4, 80));
+        expect("bounded-readable", 80,
+                GuestHomeBudget.boundedReadableCellWidthPx(104, 4, 48, 80));
     }
 }
 """

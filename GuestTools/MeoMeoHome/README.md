@@ -47,18 +47,22 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.19, version code
-2026102406. While the app drawer is open, the Home grid is made invisible
+The current development package is MeoMeoHome 0.9.22, version code
+2026102503. While the app drawer is open, the Home grid is made invisible
 while retaining its measured bounds and outer scroll position; this keeps
 recycled Home tile descendants out of the native accessibility hierarchy.
 Dismissal restores the grid and gives the Search pill first refusal for focus.
 Long-pressing an installed app tile opens the platform PopupMenu
 with `Open` and `App info`; the Settings tile keeps its Home settings shortcut.
 At the compact 400 x 225dp workspace used by the high-density
-accessibility matrix, HOME keeps five columns and the 48dp tile target while
-reducing only icon content and control spacing: the app glyph starts at 40dp
-inside the tile and shrinks only when the measured compact viewport and the
-native, scaled label metrics require it (with a 24dp visual floor). Inside
+accessibility matrix, HOME keeps five columns at normal text metrics and
+keeps the 48dp tile target. A native TextView measures the localized Settings
+caption as a stable reference shape; at a large accessibility scale the
+bounded readable-cell policy moves the grid to four columns (or three on a
+narrower viewport) instead of leaving five truncated labels. It never uses
+the longest installed app name to reflow the launcher. The app glyph starts
+at 40dp inside the tile and shrinks only when the measured compact viewport
+and the native, scaled label metrics require it (with a 24dp visual floor). Inside
 the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
 is 56dp high with a 4dp bottom margin. Search remains a separate
 launchpad-style pill; it is never inserted as a sixth dock item. The pill's
@@ -73,15 +77,19 @@ the full application names.
 When the fixed composition cannot fit Search, one complete measured grid row,
 and the Home-only dock in the current logical viewport, HOME switches to one
 outer vertical ScrollView. That flow contains the Search slot and the
-full-height five-column GridView; the dock is a fixed bottom slot above the
+full-height adaptive GridView; the dock is a fixed bottom slot above the
 guest's navigation inset. The GridView's own vertical scrolling is disabled in
 this mode, so a gesture scrolls the whole Home surface and cannot leave a
 half-painted row behind the fixed dock. The scroll content reserves the dock's
 height, keeping the final row reachable without overlap. The regular-height
 composition keeps its existing fixed controls and protected GridView viewport.
-The grid only reduces its column count when five native 48dp targets cannot fit
-the actual inset-adjusted width. This is a layout adaptation for the available
-viewport, not a forced density or font-scale change. Production installation
+The grid reduces its column count when the stable native reference caption
+cannot fit the actual inset-adjusted width, while retaining at least three
+48dp target-sized cells whenever that geometry fits. A bounded 80dp readable
+reference prevents one localized caption from collapsing a normal workspace;
+real labels remain native two-line TextViews and their full names remain in
+content descriptions. This is a layout adaptation for the available viewport,
+not a forced density or font-scale change. Production installation
 still requires the platform certificate belonging to the managed Android image;
 the local build script defaults to a developer signature when no platform key
 is supplied.

@@ -18,17 +18,21 @@ second taskbar.
   dynamic-color fallback.
 - **Five-column HOME grid.** The home grid keeps five columns by default, as
   required by the product layout. After real window insets and padding are
-  applied, the measured content width is checked against a 48dp minimum target
-  and 8dp gaps. Five columns remain the default, including the 400dp-wide
-  landscape workspace at density 640. As confirmed by the user on 25 October
-  2026, a narrower supported workspace may reduce to four or three columns
-  when five targets do not fit. Scaled label width does not silently change
-  the column count. The grid scrolls when its measured rows exceed the space
-  above Search and the dock.
+  applied, a native TextView measures the localized Settings caption as a
+  stable reference shape. The bounded reference-cell policy keeps five
+  columns at normal metrics, moves the 400dp-wide density-640 workspace to
+  four columns at a large accessibility scale when the caption needs it, and
+  permits three columns on a narrower supported viewport. The 48dp target is
+  never reduced; the longest installed application label is never used to
+  reflow the whole grid. The grid scrolls when its measured rows exceed the
+  space above Search and the dock.
   Labels use native `sp` measurement with `WRAP_CONTENT` and bounded line
   counts; Android's nonlinear accessibility font scaling is allowed to grow a
   row and the grid scrolls rather than applying a hand-written `fontScale`
-  multiplier. The accessibility focus ring remains visible.
+  multiplier. The accessibility focus ring remains visible. The reference
+  cell is capped at 80dp so a localized Settings caption cannot collapse the
+  normal layout; installed labels keep their native two-line rendering and
+  full content descriptions.
 - **Home-only favorites dock.** Settings, Files, MeoMeo Root, Play Store, and
   at most one real user app are presented as icon-only favorites at the bottom
   of HOME. The dock is a dynamic-color surface and disappears while the app
@@ -37,7 +41,7 @@ second taskbar.
 - **Functional app drawer.** Tapping the `Search apps` control or swiping up on
   the HOME grid opens one full-height drawer surface. The drawer contains the
   complete filtered PackageManager list, a keyboard-focusable search field, a
-  clear action, a close action, and the same five-column grid. Escape clears a
+  clear action, a close action, and the same adaptive grid. Escape clears a
   query before closing the drawer. Ctrl-K and `/` focus it from a physical
   keyboard. The editor uses the platform no-extract/no-fullscreen IME flags so
   landscape search keeps the drawer and its results visible instead of handing

@@ -114,6 +114,12 @@ public final class MainActivity extends Activity {
     private static final int APP_MENU_OPEN = 1;
     private static final int APP_MENU_INFO = 2;
     private static final int HOME_GRID_COLUMNS = 5;
+    private static final int MINIMUM_TILE_TARGET_DP = 48;
+    // A stable Settings caption is a reference shape, not a request to fit
+    // every installed label on one line. Bounding it keeps a large
+    // accessibility caption from collapsing the supported 400dp workspace
+    // below four columns; labels remain native two-line TextViews.
+    private static final int MAXIMUM_READABLE_CELL_DP = 80;
     private static final int LAUNCHER_LABEL_MAX_LINES = 2;
     private static final int ICON_CACHE_LIMIT = 96;
 
@@ -1148,9 +1154,11 @@ public final class MainActivity extends Activity {
         root.addView(bottomScrim, bottomScrimParams);
 
         appsGrid = new HomeGridView(this);
-        // Pixel-style launcher rhythm: five stable columns on every HOME
-        // page. The cells stretch across the canvas, which keeps app labels
-        // usable on the emulator's rectangular landscape display.
+        // Pixel-style launcher rhythm: five columns on a normally wide HOME
+        // page. refreshAdaptiveColumns() keeps that default but remeasures a
+        // stable native caption whenever the laid-out width or font metrics
+        // change, so high accessibility text can move the grid to four or
+        // three columns without shrinking the 48dp target.
         appsGrid.setNumColumns(HOME_GRID_COLUMNS);
         appsGrid.setColumnWidth(dp(48));
         appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
@@ -1381,7 +1389,8 @@ public final class MainActivity extends Activity {
     /**
      * Builds the overflow Home as three independent native regions: a fixed
      * Search slot below the status-bar safe area, a scrollable complete
-     * five-column grid, and a fixed Home-only dock above the bottom inset.
+     * adaptive grid (five columns normally, three or four when narrow), and a
+     * fixed Home-only dock above the bottom inset.
      * Large accessibility fonts therefore scroll only the content that needs
      * more room; Search and the dock remain usable at all times.
      */
@@ -1508,16 +1517,34 @@ public final class MainActivity extends Activity {
      * value is used by both the row budget and the adaptive icon calculation.
      */
     private int measuredLauncherLabelHeightPx() {
-        float density = getResources().getDisplayMetrics().density;
-        int widthPx = density > 0f
-                ? Math.round(currentWindowWidthDp() * density)
-                : dp(400);
-        int availableWidth = Math.max(0, widthPx - dp(48));
-        int columnWidth = Math.max(dp(48),
-                (availableWidth - dp(8) * (HOME_GRID_COLUMNS - 1)) / HOME_GRID_COLUMNS);
+        return measuredLauncherLabelHeightPx(appsGrid);
+    }
+
+    /**
+     * Measures the reference label at the column count that the same grid
+     * will actually use.  The old implementation always divided by five,
+     * which understated the row height as soon as an accessibility layout
+     * adapted to four or three columns.
+     */
+    private int measuredLauncherLabelHeightPx(GridView grid) {
+        int availableWidth = gridAvailableWidthPx(grid);
+        int columns = adaptiveColumnsForAvailableWidth(availableWidth,
+                HOME_GRID_COLUMNS);
+        int columnWidth = Math.max(dp(MINIMUM_TILE_TARGET_DP),
+                (availableWidth - dp(8) * Math.max(0, columns - 1)) / Math.max(1, columns));
         int horizontalPadding = dp(ultraCompactLauncher() ? 2 : 4);
-        int labelWidth = Math.max(dp(48), columnWidth - horizontalPadding * 2);
-        TextView sample = label("Play Store", labelTextSizeSp(), onSurfaceColor);
+        int labelWidth = Math.max(dp(MINIMUM_TILE_TARGET_DP),
+                columnWidth - horizontalPadding * 2);
+        // Settings is localized and stable. Play Store is the fixed product
+        // caption with the most representative word boundary in the default
+        // Home, so a two-line result remains in the row budget as well.
+        return Math.max(
+                measureLauncherLabelHeightPx(localizedSettingsCaption(), labelWidth),
+                measureLauncherLabelHeightPx("Play Store", labelWidth));
+    }
+
+    private int measureLauncherLabelHeightPx(String caption, int labelWidth) {
+        TextView sample = label(caption, labelTextSizeSp(), onSurfaceColor);
         sample.setIncludeFontPadding(true);
         sample.setMaxLines(LAUNCHER_LABEL_MAX_LINES);
         sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1530,13 +1557,79 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * Measures one stable, localized system caption for the column policy.
+     * Installed third-party labels are intentionally excluded: adding a long
+     * app name must not make the whole launcher reflow unpredictably.
+     */
+    private int measuredLauncherReferenceLabelWidthPx() {
+        return Math.max(
+                measureLauncherReferenceWidthPx(localizedSettingsCaption()),
+                measureLauncherReferenceWidthPx("Play Store"));
+    }
+
+    private int measureLauncherReferenceWidthPx(String caption) {
+        TextView sample = label(caption, labelTextSizeSp(), onSurfaceColor);
+        sample.setIncludeFontPadding(true);
+        sample.setSingleLine(true);
+        sample.setMaxLines(1);
+        sample.setEllipsize(null);
+        sample.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        sample.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        sample.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return Math.max(0, sample.getMeasuredWidth());
+    }
+
+    private String localizedSettingsCaption() {
+        for (AppEntry app : allApps) {
+            if (app.productIconKind == ICON_SETTINGS && app.label != null
+                    && app.label.trim().length() > 0) {
+                return app.label;
+            }
+        }
+        // Android's Settings label is localized by the system package when it
+        // is available. This stable fallback keeps the policy deterministic
+        // during the first pre-PackageManager layout pass.
+        return "Settings";
+    }
+
+    private int gridAvailableWidthPx(GridView grid) {
+        if (grid != null && grid.getWidth() > 0) {
+            return Math.max(0, grid.getWidth()
+                    - grid.getPaddingLeft() - grid.getPaddingRight());
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int widthPx = density > 0f
+                ? Math.round(currentWindowWidthDp() * density)
+                : dp(400);
+        return Math.max(0, widthPx - dp(48));
+    }
+
+    private int adaptiveColumnsForAvailableWidth(int availableWidth, int maximumColumns) {
+        int labelPadding = dp(ultraCompactLauncher() ? 2 : 4);
+        return GuestHomeBudget.adaptiveColumnCount(
+                availableWidth,
+                maximumColumns,
+                dp(8),
+                minimumTileWidthPx(),
+                measuredLauncherReferenceLabelWidthPx(),
+                labelPadding,
+                dp(MAXIMUM_READABLE_CELL_DP));
+    }
+
+    /**
      * Measures one complete compact tile using the current visual glyph size.
      * The ultra-compact path deliberately has a 48dp minimum for the hit
      * target, while the regular layouts preserve their established minimum
      * tile rhythm.
      */
     private int measuredLauncherTileHeightPx() {
-        int labelHeight = measuredLauncherLabelHeightPx();
+        return measuredLauncherTileHeightPx(appsGrid);
+    }
+
+    private int measuredLauncherTileHeightPx(GridView grid) {
+        int labelHeight = measuredLauncherLabelHeightPx(grid);
         int verticalPadding = dp(ultraCompactLauncher() ? 1 : 3) * 2;
         int labelTopMargin = dp(ultraCompactLauncher() ? 1 : 3);
         int measured = dp(launcherIconDp()) + labelTopMargin
@@ -1549,7 +1642,7 @@ public final class MainActivity extends Activity {
     /**
      * Chooses an icon size from the measured compact viewport. Search and the
      * Home-only dock are already outside this viewport, so the remaining
-     * height is the real budget for one complete five-column tile row. The
+     * height is the real budget for one complete adaptive tile row. The
      * visual glyph can shrink to 24dp, but its LinearLayout cell remains a
      * native 48dp-or-larger target.
      */
@@ -1788,14 +1881,13 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Five columns is the product default. Reduce the count only when the
-     * actual inset-adjusted viewport cannot hold five native 48dp touch
-     * targets plus their spacing. Text remains an independent measured child:
-     * a two-line label is measured by TextView at the user's real SP scale,
-     * while the full app name remains available through the tile's content
-     * description. This keeps the landscape 400dp workspace at five columns
-     * instead of silently changing the Home contract because a scaled label
-     * is wider than a tile.
+     * Five columns is the product default. Reduce the count when the actual
+     * inset-adjusted viewport cannot give the stable localized Settings
+     * reference caption a bounded readable cell. The 48dp target remains a
+     * hard floor, and the helper retains three target-sized columns whenever
+     * that is physically possible. The full app name remains available
+     * through the tile's content description; the longest installed label is
+     * never allowed to reflow the whole launcher.
      *
      * The calculation uses the laid-out window rather than physical display
      * metrics, so a resizable guest and RTL window follow the same target-size
@@ -1808,24 +1900,16 @@ public final class MainActivity extends Activity {
         }
         int availableWidth = Math.max(0,
                 grid.getWidth() - grid.getPaddingLeft() - grid.getPaddingRight());
-        int minimumTileWidth = minimumTileWidthPx();
-        int spacing = dp(8);
-        int columns = maximumColumns;
-        while (columns > 1
-                && availableWidth < columns * minimumTileWidth + (columns - 1) * spacing) {
-            columns--;
-        }
+        int columns = adaptiveColumnsForAvailableWidth(availableWidth, maximumColumns);
         if (grid.getNumColumns() != columns) {
             grid.setNumColumns(columns);
         }
     }
 
     private int minimumTileWidthPx() {
-        // Labels are measured by TextView itself. Do not make a scaled string
-        // width an implicit column-count policy: that turned the real
-        // 400dp/font2 matrix into three columns even though five 48dp targets
-        // fit comfortably. The 48dp target is the only column invariant.
-        return dp(48);
+        // The accessibility target is independent from the readable caption
+        // reference used by adaptiveColumnsForAvailableWidth().
+        return dp(MINIMUM_TILE_TARGET_DP);
     }
 
     private int imeBottomInset(WindowInsets insets) {
@@ -2206,7 +2290,7 @@ public final class MainActivity extends Activity {
             return 92;
         }
         int rowHeightDp = Math.max(1, (int) Math.ceil(
-                measuredLauncherTileHeightPx() / density));
+                measuredLauncherTileHeightPx(drawerGrid) / density));
         int gridTopPaddingDp = ultraCompactLauncher() ? 4 : 18;
         int gridBottomPaddingDp = ultraCompactLauncher() ? 4 : 12;
         int measuredMinimum = 14 + 52 + gridTopPaddingDp
@@ -2720,9 +2804,13 @@ public final class MainActivity extends Activity {
         }
 
         Intent settingsIntent = new Intent(Settings.ACTION_SETTINGS);
-        if (settingsIntent.resolveActivity(packageManager) != null) {
+        ResolveInfo settingsResolve = packageManager.resolveActivity(settingsIntent, 0);
+        if (settingsResolve != null) {
+            CharSequence loadedSettingsLabel = settingsResolve.loadLabel(packageManager);
+            String settingsLabel = loadedSettingsLabel == null
+                    ? "Settings" : loadedSettingsLabel.toString();
             byPackage.put("com.android.settings", new AppEntry(
-                    "com.android.settings", "Settings", settingsIntent, 0, ICON_SETTINGS));
+                    "com.android.settings", settingsLabel, settingsIntent, 0, ICON_SETTINGS));
         }
 
         Intent rootIntent = packageManager.getLaunchIntentForPackage(ROOT_MANAGER_PACKAGE);
@@ -3134,16 +3222,19 @@ public final class MainActivity extends Activity {
 
     private boolean compactLauncher() {
         // 420dp leaves enough room for two normal rows plus the home controls.
-        // Below that, compact cells preserve the five-column contract and
-        // keep labels above the dock/search protected region.
+        // Below that, compact cells preserve the five-column default while
+        // allowing the measured reference-caption policy to use three or
+        // four columns on a narrow width and keep labels above the protected
+        // dock/search region.
         return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) < 420f;
     }
 
     /**
-     * The 400 x 225dp accessibility case still keeps five columns and 48dp
-     * touch targets, but gives the first row a shorter visual rhythm. The
-     * icon is content inside the tile; the tile itself remains the focus and
-     * touch target. This is a geometry adaptation, never a font-scale clamp.
+     * The 400 x 225dp accessibility case keeps the native 48dp touch target
+     * and the five-column default at normal text metrics. A large reference
+     * caption can move the grid to four columns; the icon remains content
+     * inside the tile and the tile itself remains the focus and touch target.
+     * This is a geometry adaptation, never a font-scale clamp.
      */
     private boolean ultraCompactLauncher() {
         return Math.min(currentWindowHeightDp(), currentWindowWidthDp()) <= 240f;

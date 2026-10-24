@@ -25,7 +25,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         cls.manifest = HOME_MANIFEST.read_text(encoding="utf-8")
         cls.budget_source = HOME_BUDGET.read_text(encoding="utf-8")
 
-    def test_home_and_drawer_keep_five_columns_until_native_targets_do_not_fit(self) -> None:
+    def test_home_and_drawer_use_native_reference_caption_for_adaptive_columns(self) -> None:
         self.assertRegex(
             self.source,
             r"HOME_GRID_COLUMNS\s*=\s*5",
@@ -38,14 +38,22 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
             self.source.count("drawerGrid.setNumColumns(HOME_GRID_COLUMNS)"),
             1,
         )
-        self.assertIn("return dp(48);", self.source)
-        self.assertIn("actual inset-adjusted viewport", self.source)
+        self.assertIn("return dp(MINIMUM_TILE_TARGET_DP);", self.source)
+        self.assertIn("inset-adjusted viewport", self.source)
+        self.assertIn("measuredLauncherReferenceLabelWidthPx()", self.source)
+        self.assertIn("localizedSettingsCaption()", self.source)
+        self.assertIn("GuestHomeBudget.adaptiveColumnCount", self.source)
+        self.assertIn("MAXIMUM_READABLE_CELL_DP", self.source)
+        self.assertIn("longest installed label", self.source)
 
         # The matrix's 400dp landscape width has 48dp side insets and four
-        # 8dp gaps. Five 48dp targets therefore fit without shrinking.
+        # 8dp gaps. Five 48dp targets fit normally; the bounded 80dp
+        # reference cell fits four columns at the large accessibility scale.
         required = 2 * 24 + 5 * 48 + 4 * 8
         self.assertEqual(required, 320)
         self.assertGreaterEqual(400, required)
+        self.assertEqual(4 * 80 + 3 * 8, 344)
+        self.assertLessEqual(344, 400 - 2 * 24)
 
     def test_accessibility_labels_are_measured_multiline_text_views(self) -> None:
         self.assertRegex(self.source, r"LAUNCHER_LABEL_MAX_LINES\s*=\s*2")
@@ -129,7 +137,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
 
     def test_short_drawer_reserves_a_measured_first_result_row(self) -> None:
         self.assertIn("drawerMinimumPanelHeightDp()", self.source)
-        self.assertIn("measuredLauncherTileHeightPx() / density", self.source)
+        self.assertIn("measuredLauncherTileHeightPx(drawerGrid) / density", self.source)
         self.assertIn("statusBarInsetEstimateDp()", self.source)
         self.assertIn("drawerGridTopPadding = ultraCompactLauncher() ? 4 : 18", self.source)
 
@@ -168,8 +176,8 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.21"', self.manifest)
-        self.assertIn('android:versionCode="2026102502"', self.manifest)
+        self.assertIn('android:versionName="0.9.22"', self.manifest)
+        self.assertIn('android:versionCode="2026102503"', self.manifest)
 
     def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
         self.assertIn("homeGridVisibilityBeforeDrawer", self.source)

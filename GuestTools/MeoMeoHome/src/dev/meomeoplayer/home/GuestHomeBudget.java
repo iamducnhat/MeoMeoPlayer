@@ -47,4 +47,80 @@ public final class GuestHomeBudget {
                 - Math.max(0, tileVerticalPaddingDp);
         return Math.max(minimum, Math.min(baseline, available));
     }
+
+    /**
+     * Returns the minimum cell width that the launcher should try to give a
+     * native label.  The measured value comes from one stable launcher
+     * caption, not from the longest installed application name.  The upper
+     * bound is intentional: two-line labels are still allowed to wrap, and a
+     * single unusually wide caption must not turn a normal five-column Home
+     * into a two-column grid.
+     *
+     * <p>The touch target remains an independent lower bound.  This helper is
+     * pure so the Android TextView measurement policy can be regression-tested
+     * without an emulator.</p>
+     */
+    public static int boundedReadableCellWidthPx(
+            int measuredLabelWidthPx,
+            int labelHorizontalPaddingPx,
+            int minimumTileWidthPx,
+            int maximumReadableCellWidthPx) {
+        int minimum = Math.max(1, minimumTileWidthPx);
+        int maximum = Math.max(minimum, maximumReadableCellWidthPx);
+        int label = Math.max(0, measuredLabelWidthPx);
+        int padding = Math.max(0, labelHorizontalPaddingPx);
+        long measuredCell = (long) label + (long) padding * 2L;
+        int desired = measuredCell > Integer.MAX_VALUE
+                ? Integer.MAX_VALUE : (int) measuredCell;
+        return Math.max(minimum, Math.min(maximum, desired));
+    }
+
+    /**
+     * Chooses a bounded column count from the actual laid-out width.
+     * Readability is preferred while the 48dp target remains a hard floor.
+     * When a readable reference cell would otherwise leave only one or two
+     * columns, three target-sized cells are retained whenever they fit; this
+     * is the narrow-screen 5 -> 4 -> 3 policy used by MeoMeoHome.
+     */
+    public static int adaptiveColumnCount(
+            int availableWidthPx,
+            int maximumColumns,
+            int spacingPx,
+            int minimumTileWidthPx,
+            int measuredLabelWidthPx,
+            int labelHorizontalPaddingPx,
+            int maximumReadableCellWidthPx) {
+        int maximum = Math.max(1, maximumColumns);
+        int available = Math.max(0, availableWidthPx);
+        int spacing = Math.max(0, spacingPx);
+        int minimumTarget = Math.max(1, minimumTileWidthPx);
+        int readable = boundedReadableCellWidthPx(
+                measuredLabelWidthPx,
+                labelHorizontalPaddingPx,
+                minimumTarget,
+                maximumReadableCellWidthPx);
+
+        int columns = maximum;
+        while (columns > 1
+                && requiredWidth(columns, readable, spacing) > available) {
+            columns--;
+        }
+
+        int preferredMinimum = Math.min(maximum, 3);
+        int twoTargetMinimum = Math.min(maximum, 2);
+        if (columns < twoTargetMinimum
+                && requiredWidth(twoTargetMinimum, minimumTarget, spacing) <= available) {
+            columns = twoTargetMinimum;
+        }
+        if (columns < preferredMinimum
+                && requiredWidth(preferredMinimum, minimumTarget, spacing) <= available) {
+            columns = preferredMinimum;
+        }
+        return columns;
+    }
+
+    private static long requiredWidth(int columns, int tileWidth, int spacing) {
+        return (long) columns * (long) tileWidth
+                + (long) Math.max(0, columns - 1) * (long) spacing;
+    }
 }
