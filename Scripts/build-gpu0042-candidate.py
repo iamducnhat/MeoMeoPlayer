@@ -52,6 +52,9 @@ EXPECTED_AFFECTED_COUNT = 14
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SCHEMA_PLAN = "meomeoplayer.android-engine.gpu0042-candidate-plan.v1"
 SCHEMA_RECEIPT = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
+SCHEMA_SUPPORT_ARCHIVE = (
+    "meomeoplayer.android-engine.gpu0042-support-archive-manifest.v1"
+)
 CODESIGN_TOOL = Path("/usr/bin/codesign")
 OTOOL_TOOL = Path("/usr/bin/otool")
 NM_TOOL = Path("/usr/bin/nm")
@@ -72,6 +75,40 @@ EXPECTED_AFFECTED_MEMBERS = {
     "virtio_gpu_frontend.cpp.o",
     "virtio_gpu_resource.cpp.o",
 }
+
+# These are the two linker inputs that were deliberately removed when the
+# historical candidate-only build material was reclaimed.  They are kept as
+# immutable, reviewable facts here so a support recipe can never silently
+# turn into a general linker-input substitution mechanism.
+HISTORICAL_SUPPORT_ARCHIVES: dict[str, dict[str, Any]] = {
+    "gl_server": {
+        "historical_path": (
+            "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/"
+            "candidates/new0021-gpu-compose-blit-diagnostics-20261022/build/"
+            "libgfxstream-gl-server.a"
+        ),
+        "historical_sha256": (
+            "441b2321bbfb21e200ca49b61a488e7e7a4a85166de2a9dbb16b23e103c673dd"
+        ),
+        "historical_size_bytes": 11495968,
+        "receipt_schema": "meomeoplayer.gfxstream-gl-server-fresh-rebuild.v1",
+        "receipt_status": "fresh-rebuild-verified",
+    },
+    "gles_v2": {
+        "historical_path": (
+            "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/"
+            "candidates/new0029-final-gl-error-probe-20261022/build/archives/"
+            "libGLES_V2_translator_static.a"
+        ),
+        "historical_sha256": (
+            "4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075"
+        ),
+        "historical_size_bytes": 12756768,
+        "receipt_schema": "meomeoplayer.gpu0042.gles2-rebuild.v1",
+        "receipt_status": "built_fresh_gpu0042_candidate_validated",
+    },
+}
+SUPPORT_ARCHIVE_ROLES = tuple(HISTORICAL_SUPPORT_ARCHIVES)
 
 
 class CandidateBuildError(RuntimeError):
@@ -603,6 +640,669 @@ def dependency_identity(path: Path, label: str = "dependency") -> dict[str, Any]
     }
 
 
+def _support_absolute_path(value: Any, label: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise CandidateBuildError(f"{label} must be a non-empty absolute path")
+    path = Path(value)
+    if not path.is_absolute():
+        raise CandidateBuildError(f"{label} must be absolute: {value}")
+    return path
+
+
+def _support_record_path(
+    path: Path, *, label: str, role: str | None = None
+) -> dict[str, Any]:
+    """Record a fresh support input with its regular/symlink identity.
+
+    Replacement archives and receipts are fenced separately as non-symlink
+    regular files.  Dependency inputs may be SDK symlinks, so their link target
+    and resolved digest are retained here.  Directory toolchain roots are
+    represented by receipt metadata and the normal GPU0042 linker SDK fence.
+    """
+    # Dependency inputs may be SDK symlinks.  Preserve the symlink identity
+    # while keeping replacement archives and receipts separately fenced as
+    # non-symlink regular files by their callers.
+    result = dependency_identity(path, label)
+    if role is not None:
+        result["role"] = role
+    return result
+
+
+def _support_path_values(value: Any, *, key: str = "") -> Iterable[Path]:
+    """Yield existing regular path values from a fresh receipt.
+
+    The two rebuild receipts intentionally use different schemas.  This small
+    structural walker avoids depending on either schema's incidental field
+    order while retaining source, depfile, dependency, toolchain and
+    provenance files.  Output directories and absent historical paths are not
+    treated as fresh inputs.
+    """
+    if isinstance(value, dict):
+        if key.startswith("/"):
+            candidate = Path(key)
+            if lexists(candidate) and not candidate.is_dir():
+                yield candidate
+        for child_key, child in value.items():
+            yield from _support_path_values(child, key=str(child_key))
+        return
+    if isinstance(value, list):
+        for child in value:
+            yield from _support_path_values(child, key=key)
+        return
+    if not isinstance(value, str) or not value.startswith("/"):
+        return
+    path = Path(value)
+    if not lexists(path) or path.is_dir():
+        return
+    if path.is_file() or path.is_symlink():
+        # Commands frequently contain absolute paths as strings.  Keep only
+        # paths which are evidence/input-bearing fields; the archive and
+        # receipt are added explicitly by the caller.
+        input_keys = {
+            "path",
+            "physical_path",
+            "canonical_source",
+            "source",
+            "depfile",
+            "depfile_path",
+            "dependency",
+            "log_path",
+            "patch",
+            "normalizer",
+            "private_ninja",
+            "rebuild_script",
+            "accepted_recovery_script",
+            "cmake",
+            "object",
+            "output",
+            "file",
+            "paths",
+        }
+        if key in input_keys or key == "" or key.startswith("/"):
+            yield path
+
+
+def _support_input_records(
+    receipt_path: Path, receipt: dict[str, Any], archive_path: Path
+) -> list[dict[str, Any]]:
+    paths: dict[str, Path] = {
+        str(archive_path): archive_path,
+        str(receipt_path): receipt_path,
+    }
+    for candidate in _support_path_values(receipt):
+        paths.setdefault(str(candidate), candidate)
+    # The GL receipt records depfile identities but keeps the dependency list
+    # in the depfiles themselves.  Fold those dependencies into the same
+    # fresh-input fence so a header/toolchain drift cannot hide behind an
+    # unchanged depfile hash.
+    compile_results = receipt.get("compile_results")
+    if isinstance(compile_results, list):
+        for item in compile_results:
+            if not isinstance(item, dict):
+                continue
+            depfile_item = item.get("depfile")
+            if not isinstance(depfile_item, dict):
+                continue
+            depfile_value = depfile_item.get("physical_path", depfile_item.get("path"))
+            if not isinstance(depfile_value, str):
+                continue
+            depfile = Path(depfile_value)
+            if not lexists(depfile) or depfile.is_dir():
+                continue
+            for dependency in parse_depfile(depfile):
+                if lexists(dependency) and not dependency.is_dir():
+                    paths.setdefault(str(dependency), dependency)
+    records: list[dict[str, Any]] = []
+    for path_string in sorted(paths):
+        path = paths[path_string]
+        # Historical paths are intentionally absent.  Only current fresh
+        # evidence is part of the replacement fingerprint.
+        if not lexists(path) or path.is_dir():
+            continue
+        records.append(_support_record_path(path, label=f"fresh support input {path}"))
+    return records
+
+
+def _support_expected_members(receipt: dict[str, Any], role: str) -> list[str]:
+    archive = receipt.get("archive")
+    if not isinstance(archive, dict):
+        raise CandidateBuildError(f"{role} fresh receipt has no archive record")
+    if role == "gl_server":
+        members = archive.get("members")
+    else:
+        members = archive.get("member_order")
+    if not isinstance(members, list) or not members or not all(
+        isinstance(item, str) and item for item in members
+    ):
+        raise CandidateBuildError(f"{role} fresh receipt has no exact archive member list")
+    return [item for item in members if item != "__.SYMDEF"]
+
+
+def _validate_support_identity(
+    path: Path,
+    expected_sha256: Any,
+    expected_size: Any,
+    label: str,
+) -> dict[str, Any]:
+    regular(path, label)
+    actual_sha = sha256_file(path, label)
+    if actual_sha != ensure_hex(expected_sha256, f"{label}.sha256"):
+        raise CandidateBuildError(
+            f"{label} hash mismatch: expected {expected_sha256}, got {actual_sha}"
+        )
+    try:
+        expected_size_int = int(expected_size)
+    except (TypeError, ValueError) as exc:
+        raise CandidateBuildError(f"{label}.size_bytes is invalid") from exc
+    if path.stat().st_size != expected_size_int:
+        raise CandidateBuildError(
+            f"{label} size mismatch: expected {expected_size_int}, got {path.stat().st_size}"
+        )
+    return {"path": str(path), "sha256": actual_sha, "size_bytes": path.stat().st_size}
+
+
+def _validate_support_file_record(record: Any, *, label: str) -> dict[str, Any]:
+    if not isinstance(record, dict):
+        raise CandidateBuildError(f"{label} is malformed")
+    path = _support_absolute_path(record.get("path"), f"{label}.path")
+    actual = dependency_identity(path, label)
+    if actual.get("sha256") != ensure_hex(record.get("sha256"), f"{label}.sha256"):
+        raise CandidateBuildError(f"{label} hash mismatch")
+    if actual.get("size_bytes") != int(record.get("size_bytes")):
+        raise CandidateBuildError(f"{label} size mismatch")
+    if record.get("kind", "regular") != actual.get("kind"):
+        raise CandidateBuildError(f"{label} kind mismatch")
+    for key in ("link_target", "resolved_path"):
+        if key in actual and record.get(key) != actual[key]:
+            raise CandidateBuildError(f"{label} {key} drifted")
+    return actual
+
+
+def _validate_receipt_path_record(record: Any, *, label: str) -> None:
+    """Validate a receipt's path/SHA/size tuple when it supplies one."""
+    if not isinstance(record, dict):
+        raise CandidateBuildError(f"{label} is malformed")
+    path_value = record.get("physical_path", record.get("path"))
+    path = _support_absolute_path(path_value, f"{label}.path")
+    expected_sha = record.get("sha256", record.get("sha256_after"))
+    expected_size = record.get("size_bytes", record.get("size"))
+    if expected_sha is None or expected_size is None:
+        raise CandidateBuildError(f"{label} lacks its hash/size fence")
+    _validate_support_identity(path, expected_sha, expected_size, label)
+
+
+def _validate_support_receipt(
+    role: str, receipt_path: Path
+) -> tuple[dict[str, Any], Path, list[str], list[dict[str, Any]], dict[str, Any]]:
+    """Validate one fresh archive receipt and return its complete gate set."""
+    if role not in HISTORICAL_SUPPORT_ARCHIVES:
+        raise CandidateBuildError(f"unsupported fresh support role: {role}")
+    expected = HISTORICAL_SUPPORT_ARCHIVES[role]
+    historical_path = Path(expected["historical_path"])
+    if lexists(historical_path):
+        raise CandidateBuildError(
+            f"historical {role} linker input unexpectedly exists; refusing replacement"
+        )
+    receipt = json_read(receipt_path, f"fresh {role} receipt")
+    if receipt.get("schema") != expected["receipt_schema"]:
+        raise CandidateBuildError(
+            f"fresh {role} receipt schema is not {expected['receipt_schema']}"
+        )
+    if receipt.get("status") != expected["receipt_status"]:
+        raise CandidateBuildError(f"fresh {role} receipt is not in its verified status")
+    archive = receipt.get("archive")
+    if not isinstance(archive, dict):
+        raise CandidateBuildError(f"fresh {role} receipt has no archive object")
+    archive_path = _support_absolute_path(archive.get("path"), f"fresh {role} archive.path")
+    _validate_support_identity(
+        archive_path,
+        archive.get("sha256"),
+        archive.get("size_bytes", archive.get("size")),
+        f"fresh {role} archive",
+    )
+    members = _support_expected_members(receipt, role)
+    observed_members = verify_member_order(
+        archive_members(archive_path), members, f"fresh {role} archive"
+    )
+    if role == "gl_server":
+        declared_members = archive.get("members")
+    else:
+        declared_members = archive.get("member_order")
+    if not isinstance(declared_members, list):
+        raise CandidateBuildError(f"fresh {role} archive member list is malformed")
+    if [item for item in declared_members if item != "__.SYMDEF"] != observed_members:
+        raise CandidateBuildError(f"fresh {role} archive member list drifted")
+
+    source_gate: dict[str, Any]
+    dependency_gate: dict[str, Any]
+    toolchain_gate: dict[str, Any]
+    provenance_gate: dict[str, Any]
+    if role == "gl_server":
+        source = receipt.get("source")
+        source_after = source.get("after") if isinstance(source, dict) else None
+        if not isinstance(source_after, list) or not source_after:
+            raise CandidateBuildError("fresh gl_server receipt lacks source.after")
+        source_records: list[dict[str, Any]] = []
+        for index, item in enumerate(source_after):
+            if not isinstance(item, dict):
+                raise CandidateBuildError("fresh gl_server source.after entry is malformed")
+            _validate_receipt_path_record(item, label=f"fresh gl_server source.after[{index}]")
+            source_records.append(
+                {
+                    "path": item.get("physical_path", item.get("path")),
+                    "sha256": item.get("sha256"),
+                    "size_bytes": item.get("size_bytes"),
+                }
+            )
+        source_gate = {
+            "kind": "source.after",
+            "count": len(source_records),
+            "sha256": canonical_sha256(source_records),
+        }
+        compile_results = receipt.get("compile_results")
+        if not isinstance(compile_results, list) or len(compile_results) != len(members):
+            raise CandidateBuildError("fresh gl_server compile_results/member count mismatch")
+        dependency_records: list[dict[str, Any]] = []
+        for index, item in enumerate(compile_results):
+            if not isinstance(item, dict) or item.get("status") != 0:
+                raise CandidateBuildError(
+                    f"fresh gl_server compile result {index} is not successful"
+                )
+            source_item = item.get("source")
+            source_path = _support_absolute_path(
+                source_item.get("physical_path", source_item.get("path"))
+                if isinstance(source_item, dict)
+                else source_item,
+                f"fresh gl_server compile_results[{index}].source",
+            )
+            if isinstance(source_item, dict):
+                _validate_receipt_path_record(
+                    source_item, label=f"fresh gl_server compile_results[{index}].source"
+                )
+            depfile = item.get("depfile")
+            if not isinstance(depfile, dict):
+                raise CandidateBuildError("fresh gl_server compile result lacks depfile fence")
+            _validate_receipt_path_record(
+                depfile, label=f"fresh gl_server compile_results[{index}].depfile"
+            )
+            object_item = item.get("object")
+            if not isinstance(object_item, dict):
+                raise CandidateBuildError("fresh gl_server compile result lacks object fence")
+            _validate_receipt_path_record(
+                object_item, label=f"fresh gl_server compile_results[{index}].object"
+            )
+            dependencies = parse_depfile(
+                _support_absolute_path(
+                    depfile.get("physical_path", depfile.get("path")),
+                    f"fresh gl_server compile_results[{index}].depfile.path",
+                )
+            )
+            for dependency in dependencies:
+                dependency_identity(dependency, f"fresh gl_server dependency {dependency}")
+            dependency_records.append(
+                {
+                    "member": item.get("member"),
+                    "depfile": depfile.get("physical_path", depfile.get("path")),
+                    "dependency_count": len(dependencies),
+                }
+            )
+        dependency_gate = {
+            "kind": "compile_results.depfiles",
+            "count": len(dependency_records),
+            "sha256": canonical_sha256(dependency_records),
+        }
+        recipe = receipt.get("recipe")
+        if not isinstance(recipe, dict):
+            raise CandidateBuildError("fresh gl_server receipt lacks recipe/toolchain gate")
+        for key in ("archive_tool", "ranlib_tool", "compiler", "sdk_path", "cmake", "normalizer", "private_ninja"):
+            if key not in recipe:
+                raise CandidateBuildError(f"fresh gl_server recipe lacks {key}")
+        for key in ("cmake", "normalizer", "private_ninja"):
+            _validate_receipt_path_record(recipe[key], label=f"fresh gl_server recipe.{key}")
+        sdk = _support_absolute_path(recipe["sdk_path"], "fresh gl_server recipe.sdk_path")
+        if not sdk.is_dir():
+            raise CandidateBuildError("fresh gl_server recipe SDK must resolve to a directory")
+        for tool_key in ("archive_tool", "ranlib_tool"):
+            tool = _support_absolute_path(recipe[tool_key], f"fresh gl_server recipe.{tool_key}")
+            regular(tool, f"fresh gl_server {tool_key}")
+        toolchain_gate = {
+            "kind": "recipe",
+            "compiler": recipe["compiler"],
+            "sdk_path": str(sdk),
+            "archive_tool": recipe["archive_tool"],
+            "ranlib_tool": recipe["ranlib_tool"],
+            "sha256": canonical_sha256(recipe),
+        }
+        patch = receipt.get("patch")
+        if not isinstance(patch, dict):
+            raise CandidateBuildError("fresh gl_server receipt lacks provenance patch")
+        _validate_receipt_path_record(patch, label="fresh gl_server patch")
+        historical = receipt.get("historical_input")
+        restoration = receipt.get("historical_restoration")
+        if not isinstance(historical, dict) or historical.get("available") is not False:
+            raise CandidateBuildError("fresh gl_server historical input gate is not absent")
+        if historical.get("path") != expected["historical_path"] or historical.get("sha256") != expected["historical_sha256"]:
+            raise CandidateBuildError("fresh gl_server historical digest/path gate drifted")
+        if not isinstance(restoration, dict) or restoration.get("possible") is not False:
+            raise CandidateBuildError("fresh gl_server receipt claims historical restoration")
+        scope = receipt.get("scope")
+        if not isinstance(scope, dict) or scope.get("accepted_receipts_modified") is not False or scope.get("old_candidate_modified") is not False or scope.get("full_engine_build") is not False or scope.get("software_rendering_fallback") is not False:
+            raise CandidateBuildError("fresh gl_server scope/provenance gate is unsafe")
+        provenance_gate = {
+            "kind": "patch_and_historical_input",
+            "patch_sha256": patch.get("sha256"),
+            "historical_sha256": historical.get("sha256"),
+            "historical_restoration_possible": restoration.get("possible"),
+            "sha256": canonical_sha256({"patch": patch, "historical": historical, "restoration": restoration, "scope": scope}),
+        }
+    else:
+        source = receipt.get("source")
+        if not isinstance(source, dict):
+            raise CandidateBuildError("fresh gles_v2 receipt lacks source gate")
+        canonical_root = _support_absolute_path(source.get("canonical_root"), "fresh gles_v2 source.canonical_root")
+        target_root = canonical_root / str(source.get("target_relative_root", ""))
+        if not target_root.is_dir() or target_root.is_symlink():
+            raise CandidateBuildError("fresh gles_v2 source target root is not a real directory")
+        inventory = source.get("canonical_inventory_after")
+        if not isinstance(inventory, dict) or not inventory:
+            raise CandidateBuildError("fresh gles_v2 source inventory is empty")
+        source_records = []
+        for relative, item in sorted(inventory.items()):
+            if not isinstance(item, dict):
+                raise CandidateBuildError("fresh gles_v2 source inventory entry is malformed")
+            source_path = target_root / relative
+            _validate_support_identity(
+                source_path, item.get("sha256"), item.get("size"),
+                f"fresh gles_v2 source {relative}"
+            )
+            source_records.append({"path": relative, "sha256": item.get("sha256"), "size": item.get("size")})
+        source_gate = {
+            "kind": "source.canonical_inventory_after",
+            "count": len(source_records),
+            "sha256": canonical_sha256(source_records),
+        }
+        compiled = receipt.get("compiled")
+        if not isinstance(compiled, list) or len(compiled) != len(members):
+            raise CandidateBuildError("fresh gles_v2 compiled/member count mismatch")
+        dependency_records = []
+        for index, item in enumerate(compiled):
+            if not isinstance(item, dict) or item.get("compile_status") != 0:
+                raise CandidateBuildError(f"fresh gles_v2 compile result {index} is not successful")
+            for key in ("canonical_source", "depfile", "object"):
+                value = item.get(key)
+                if isinstance(value, dict):
+                    _validate_receipt_path_record(value, label=f"fresh gles_v2 compiled[{index}].{key}")
+                else:
+                    path = _support_absolute_path(value, f"fresh gles_v2 compiled[{index}].{key}")
+                    regular(path, f"fresh gles_v2 compiled[{index}].{key}")
+            deps = item.get("dependency_after_compile")
+            if not isinstance(deps, dict) or not isinstance(deps.get("paths"), list) or not deps["paths"]:
+                raise CandidateBuildError("fresh gles_v2 compile result lacks dependency gate")
+            for dependency in deps["paths"]:
+                dependency_identity(
+                    _support_absolute_path(dependency, "fresh gles_v2 dependency"),
+                    f"fresh gles_v2 dependency {dependency}",
+                )
+            dependency_records.append({"member": item.get("member"), "path_count": len(deps["paths"])})
+        dependencies = receipt.get("dependencies")
+        if not isinstance(dependencies, dict) or not isinstance(dependencies.get("after"), dict) or not dependencies["after"]:
+            raise CandidateBuildError("fresh gles_v2 receipt lacks dependencies.after")
+        for path_string, item in dependencies["after"].items():
+            path = _support_absolute_path(path_string, "fresh gles_v2 dependencies.after path")
+            if not isinstance(item, dict):
+                raise CandidateBuildError("fresh gles_v2 dependency record is malformed")
+            actual_dependency = dependency_identity(
+                path, f"fresh gles_v2 dependency {path}"
+            )
+            if actual_dependency["sha256"] != ensure_hex(
+                item.get("sha256"), f"fresh gles_v2 dependency {path}.sha256"
+            ) or actual_dependency["size_bytes"] != int(item.get("size")):
+                raise CandidateBuildError(
+                    f"fresh gles_v2 dependency identity drifted: {path}"
+                )
+        dependency_gate = {
+            "kind": "compiled_dependency_after_and_inventory",
+            "compiled_count": len(dependency_records),
+            "dependency_count": len(dependencies["after"]),
+            "sha256": canonical_sha256({"compiled": dependency_records, "after": dependencies["after"]}),
+        }
+        recipe = receipt.get("recipe")
+        provenance = receipt.get("provenance")
+        if not isinstance(recipe, dict) or not isinstance(provenance, dict):
+            raise CandidateBuildError("fresh gles_v2 receipt lacks toolchain/provenance gates")
+        sdk = _support_absolute_path(recipe.get("sdk"), "fresh gles_v2 recipe.sdk")
+        if not sdk.is_dir():
+            raise CandidateBuildError("fresh gles_v2 recipe SDK must resolve to a directory")
+        for key in ("accepted_recovery_script", "private_ninja", "rebuild_script"):
+            _validate_receipt_path_record(provenance.get(key), label=f"fresh gles_v2 provenance.{key}")
+        for key in ("ar", "ranlib"):
+            tool = _support_absolute_path(provenance.get(key), f"fresh gles_v2 provenance.{key}")
+            regular(tool, f"fresh gles_v2 {key}")
+        if recipe.get("private_ninja_sha256") != provenance.get("private_ninja", {}).get("sha256_after"):
+            raise CandidateBuildError("fresh gles_v2 private ninja toolchain digest is inconsistent")
+        toolchain_gate = {
+            "kind": "recipe_and_provenance_toolchain",
+            "sdk_path": str(sdk),
+            "private_ninja_sha256": recipe.get("private_ninja_sha256"),
+            "sha256": canonical_sha256(recipe),
+        }
+        patch = source.get("patch")
+        historical = receipt.get("historical_artifact")
+        validation = receipt.get("validation")
+        runtime_policy = receipt.get("runtime_policy")
+        if not isinstance(patch, dict) or not isinstance(historical, dict) or not isinstance(validation, dict) or not isinstance(runtime_policy, dict):
+            raise CandidateBuildError("fresh gles_v2 provenance gate is incomplete")
+        _validate_receipt_path_record(patch, label="fresh gles_v2 source.patch")
+        if historical.get("available") is not False or historical.get("path") != expected["historical_path"] or historical.get("sha256") != expected["historical_sha256"] or historical.get("used") is not False:
+            raise CandidateBuildError("fresh gles_v2 historical replacement gate drifted")
+        if any(runtime_policy.get(key) is not False for key in ("adb", "gui", "launch", "vm")):
+            raise CandidateBuildError("fresh gles_v2 receipt allows runtime side effects")
+        required_validation = ("dependency_inputs_unchanged", "historical_archive_hash_not_used", "historical_archive_path_still_absent", "no_vm_adb_gui_launch", "source_inventory_unchanged")
+        if any(validation.get(key) is not True for key in required_validation):
+            raise CandidateBuildError("fresh gles_v2 validation gate is incomplete")
+        provenance_gate = {
+            "kind": "patch_historical_validation_runtime_policy",
+            "patch_sha256": patch.get("sha256"),
+            "historical_sha256": historical.get("sha256"),
+            "sha256": canonical_sha256({"patch": patch, "historical": historical, "validation": validation, "runtime_policy": runtime_policy}),
+        }
+
+    # The receipt itself is an input, as is every source/dependency/toolchain
+    # evidence file reachable through the receipt.  The manifest stores the
+    # resulting identities so a before/after fingerprint can re-read them.
+    fresh_inputs = _support_input_records(receipt_path, receipt, archive_path)
+    gates = {
+        "source": source_gate,
+        "dependencies": dependency_gate,
+        "toolchain": toolchain_gate,
+        "provenance": provenance_gate,
+    }
+    return receipt, archive_path, members, fresh_inputs, gates
+
+
+def create_support_archive_manifest(
+    output: Path, *, gl_server_receipt: Path, gles2_receipt: Path
+) -> dict[str, Any]:
+    """Create a fresh replacement recipe without replacing an existing file."""
+    gl_receipt = gl_server_receipt.expanduser().resolve()
+    gles_receipt = gles2_receipt.expanduser().resolve()
+    gl, gl_archive, gl_members, gl_inputs, gl_gates = _validate_support_receipt("gl_server", gl_receipt)
+    gles, gles_archive, gles_members, gles_inputs, gles_gates = _validate_support_receipt("gles_v2", gles_receipt)
+    replacements = []
+    for role, receipt_path, receipt, archive_path, members, inputs, gates in (
+        ("gl_server", gl_receipt, gl, gl_archive, gl_members, gl_inputs, gl_gates),
+        ("gles_v2", gles_receipt, gles, gles_archive, gles_members, gles_inputs, gles_gates),
+    ):
+        historical = HISTORICAL_SUPPORT_ARCHIVES[role]
+        replacements.append(
+            {
+                "role": role,
+                "historical_path": historical["historical_path"],
+                "historical_sha256": historical["historical_sha256"],
+                "historical_size_bytes": historical["historical_size_bytes"],
+                "fresh_path": str(archive_path),
+                "fresh_sha256": sha256_file(archive_path, f"fresh {role} archive"),
+                "fresh_size_bytes": archive_path.stat().st_size,
+                "fresh_receipt_path": str(receipt_path),
+                "fresh_receipt_sha256": sha256_file(receipt_path, f"fresh {role} receipt"),
+                "fresh_receipt_schema": receipt["schema"],
+                "fresh_receipt_status": receipt["status"],
+                "archive_member_order": members,
+                "gates": gates,
+                "fresh_inputs": inputs,
+            }
+        )
+    record = {
+        "schema": SCHEMA_SUPPORT_ARCHIVE,
+        "status": "fresh_support_recipe_verified",
+        "candidate": "GPU0042",
+        "replacement_not_historical_restoration": True,
+        "historical_baseline": {
+            "candidate": "GPU0041",
+            "purpose": "explicit_replacement_of_two_reclaimed_link_inputs",
+        },
+        "replacements": replacements,
+    }
+    atomic_create_json(output.expanduser().resolve(), record)
+    return record
+
+
+def load_support_archive_manifest(path: Path | dict[str, Any]) -> dict[str, Any]:
+    """Load and fully revalidate a support recipe for one build boundary."""
+    if isinstance(path, dict):
+        document = path
+        manifest_path = None
+        manifest_identity = None
+    else:
+        manifest_path = path.expanduser().resolve()
+        document = json_read(manifest_path, "GPU0042 support archive manifest")
+        regular(manifest_path, "GPU0042 support archive manifest")
+        manifest_identity = _support_record_path(
+            manifest_path, label="GPU0042 support archive manifest", role="manifest"
+        )
+    if document.get("schema") != SCHEMA_SUPPORT_ARCHIVE:
+        raise CandidateBuildError("unexpected GPU0042 support archive manifest schema")
+    if document.get("status") != "fresh_support_recipe_verified":
+        raise CandidateBuildError("GPU0042 support archive manifest is not verified")
+    if document.get("candidate") != "GPU0042":
+        raise CandidateBuildError("GPU0042 support archive manifest targets another candidate")
+    if document.get("replacement_not_historical_restoration") is not True:
+        raise CandidateBuildError("support recipe must explicitly mark replacement_not_historical_restoration")
+    replacements = document.get("replacements")
+    if not isinstance(replacements, list) or len(replacements) != len(SUPPORT_ARCHIVE_ROLES):
+        raise CandidateBuildError("support recipe must contain exactly two replacements")
+    by_role: dict[str, dict[str, Any]] = {}
+    for index, replacement in enumerate(replacements):
+        if not isinstance(replacement, dict):
+            raise CandidateBuildError(f"support replacement {index} is malformed")
+        role = replacement.get("role")
+        if role not in HISTORICAL_SUPPORT_ARCHIVES or role in by_role:
+            raise CandidateBuildError("support recipe roles must be exactly gl_server and gles_v2")
+        expected = HISTORICAL_SUPPORT_ARCHIVES[role]
+        if replacement.get("historical_path") != expected["historical_path"] or replacement.get("historical_sha256") != expected["historical_sha256"] or int(replacement.get("historical_size_bytes", -1)) != expected["historical_size_bytes"]:
+            raise CandidateBuildError(f"{role} historical replacement identity drifted")
+        fresh_path = _support_absolute_path(replacement.get("fresh_path"), f"{role}.fresh_path")
+        if fresh_path == Path(expected["historical_path"]):
+            raise CandidateBuildError(f"{role} fresh path reuses the historical path")
+        _validate_support_identity(fresh_path, replacement.get("fresh_sha256"), replacement.get("fresh_size_bytes"), f"fresh {role} archive")
+        if sha256_file(fresh_path, f"fresh {role} archive") == expected["historical_sha256"]:
+            raise CandidateBuildError(f"fresh {role} archive still has the historical digest")
+        receipt_path = _support_absolute_path(replacement.get("fresh_receipt_path"), f"{role}.fresh_receipt_path")
+        receipt, receipt_archive, members, fresh_inputs, gates = _validate_support_receipt(role, receipt_path)
+        if receipt_archive != fresh_path:
+            raise CandidateBuildError(f"{role} fresh archive does not match its receipt")
+        actual_receipt_sha = sha256_file(receipt_path, f"fresh {role} receipt")
+        if actual_receipt_sha != ensure_hex(replacement.get("fresh_receipt_sha256"), f"{role}.fresh_receipt_sha256"):
+            raise CandidateBuildError(f"{role} fresh receipt hash drifted")
+        if replacement.get("fresh_receipt_schema") != receipt.get("schema") or replacement.get("fresh_receipt_status") != receipt.get("status"):
+            raise CandidateBuildError(f"{role} fresh receipt metadata drifted")
+        if replacement.get("archive_member_order") != members:
+            raise CandidateBuildError(f"{role} fresh archive member contract drifted")
+        declared_inputs = replacement.get("fresh_inputs")
+        if not isinstance(declared_inputs, list) or not declared_inputs:
+            raise CandidateBuildError(f"{role} fresh input identity list is missing")
+        declared_by_path: dict[str, dict[str, Any]] = {}
+        for input_index, item in enumerate(declared_inputs):
+            actual = _validate_support_file_record(item, label=f"{role}.fresh_inputs[{input_index}]")
+            path_string = actual["path"]
+            if path_string in declared_by_path:
+                raise CandidateBuildError(f"{role} fresh input list contains a duplicate path")
+            declared_by_path[path_string] = actual
+        expected_by_path = {item["path"]: item for item in fresh_inputs}
+        if set(declared_by_path) != set(expected_by_path):
+            missing = sorted(set(expected_by_path) - set(declared_by_path))
+            extra = sorted(set(declared_by_path) - set(expected_by_path))
+            raise CandidateBuildError(f"{role} fresh input list differs: missing={missing!r} extra={extra!r}")
+        for path_string, expected_input in expected_by_path.items():
+            if declared_by_path[path_string] != expected_input:
+                raise CandidateBuildError(f"{role} fresh input identity drifted: {path_string}")
+        if replacement.get("gates") != gates:
+            raise CandidateBuildError(f"{role} source/dependency/toolchain/provenance gates drifted")
+        by_role[role] = {
+            "role": role,
+            "historical_path": expected["historical_path"],
+            "historical_sha256": expected["historical_sha256"],
+            "fresh_path": str(fresh_path),
+            "fresh_sha256": sha256_file(fresh_path, f"fresh {role} archive"),
+            "fresh_size_bytes": fresh_path.stat().st_size,
+            "fresh_receipt_path": str(receipt_path),
+            "fresh_receipt_sha256": actual_receipt_sha,
+            "fresh_receipt_schema": receipt["schema"],
+            "fresh_receipt_status": receipt["status"],
+            "archive_member_order": members,
+            "gates": gates,
+            "fresh_inputs": [declared_by_path[p] for p in sorted(declared_by_path)],
+        }
+    if set(by_role) != set(SUPPORT_ARCHIVE_ROLES):
+        raise CandidateBuildError("support recipe is missing one of the two required roles")
+    fresh_paths = [item["fresh_path"] for item in by_role.values()]
+    if len(set(fresh_paths)) != len(fresh_paths):
+        raise CandidateBuildError("support replacements must use two distinct fresh archives")
+    return {
+        "manifest_path": str(manifest_path) if manifest_path is not None else None,
+        "manifest_identity": manifest_identity,
+        "document": document,
+        "replacements": by_role,
+    }
+
+
+def support_archive_fingerprint(support: dict[str, Any]) -> dict[str, Any]:
+    """Re-read every support artifact used by the link replacement."""
+    manifest_identity = support.get("manifest_identity")
+    manifest_path_value = support.get("manifest_path")
+    if isinstance(manifest_path_value, str):
+        current_manifest = _support_record_path(
+            Path(manifest_path_value), label="GPU0042 support archive manifest", role="manifest"
+        )
+        if not isinstance(manifest_identity, dict) or current_manifest != manifest_identity:
+            raise CandidateBuildError("GPU0042 support archive manifest changed after validation")
+    if not isinstance(manifest_identity, dict):
+        manifest_identity = {"kind": "inline", "sha256": canonical_sha256(support["document"])}
+    replacements: list[dict[str, Any]] = []
+    for role in SUPPORT_ARCHIVE_ROLES:
+        item = support["replacements"][role]
+        archive = _support_record_path(Path(item["fresh_path"]), label=f"fresh {role} archive", role="fresh_archive")
+        receipt = _support_record_path(Path(item["fresh_receipt_path"]), label=f"fresh {role} receipt", role="fresh_receipt")
+        inputs = []
+        for input_record in item["fresh_inputs"]:
+            inputs.append(_validate_support_file_record(input_record, label=f"fresh {role} input"))
+        replacements.append({
+            "role": role,
+            "historical_path": item["historical_path"],
+            "historical_sha256": item["historical_sha256"],
+            "fresh_archive": archive,
+            "fresh_receipt": receipt,
+            "fresh_inputs": inputs,
+            "gates": item["gates"],
+        })
+    return {
+        "schema": "meomeoplayer.android-engine.gpu0042-support-archive-fingerprint.v1",
+        "replacement_not_historical_restoration": True,
+        "manifest": manifest_identity,
+        "replacements": replacements,
+    }
+
+
 def directory_content_manifest(path: Path, label: str = "directory") -> dict[str, Any]:
     """Create a deterministic content fence for a linker directory input.
 
@@ -1131,12 +1831,13 @@ def capture_input_fingerprint(
     patch_paths: set[str],
     preimage_root: Path,
     source_root: Path,
+    support_archive: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Capture every source/dependency/link input used by the incremental build."""
     placeholder_archive = Path("<candidate-static-archive>")
     placeholder_output = Path("<candidate-dylib>")
     link_command, runtime_inputs = build_link_command(
-        baseline, placeholder_archive, placeholder_output
+        baseline, placeholder_archive, placeholder_output, support_archive
     )
     member_inputs: list[dict[str, Any]] = []
     for member in baseline["expected_members"]:
@@ -1195,6 +1896,8 @@ def capture_input_fingerprint(
             "receipt": receipt,
         },
     }
+    if support_archive is not None:
+        contract["support_archive"] = support_archive_fingerprint(support_archive)
     return {"sha256": canonical_sha256(contract), "contract": contract}
 
 
@@ -1530,9 +2233,44 @@ def exported_symbols_list_paths(link_command: Iterable[str]) -> list[tuple[int, 
 
 
 def build_link_command(
-    baseline: dict[str, Any], static_archive: Path, output: Path
+    baseline: dict[str, Any],
+    static_archive: Path,
+    output: Path,
+    support_archive: dict[str, Any] | Path | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
+    """Create the retained link command and its fenced runtime inputs.
+
+    Without an explicit support recipe, the historical command is preserved
+    exactly and a missing linker input is rejected.  With one, only the two
+    immutable historical paths in ``HISTORICAL_SUPPORT_ARCHIVES`` may be
+    replaced; every other disappeared input remains a hard failure.
+    """
+    support = None
+    if support_archive is not None:
+        support = (
+            load_support_archive_manifest(support_archive)
+            if isinstance(support_archive, Path)
+            else support_archive
+        )
+        if not isinstance(support, dict) or set(support.get("replacements", {})) != set(SUPPORT_ARCHIVE_ROLES):
+            raise CandidateBuildError("GPU0042 support archive replacement set is incomplete")
+    replacement_by_historical = (
+        {
+            item["historical_path"]: item
+            for item in support["replacements"].values()
+        }
+        if support is not None
+        else {}
+    )
     tokens = list(baseline["link_command"])
+    if support is not None:
+        for historical_path in replacement_by_historical:
+            count = sum(1 for token in tokens if token == historical_path)
+            if count != 1:
+                raise CandidateBuildError(
+                    f"support recipe historical linker input must occur exactly once: "
+                    f"{historical_path} (got {count})"
+                )
     old_archive = str(baseline["archive"])
     occurrences = [index for index, token in enumerate(tokens) if token == old_archive]
     if len(occurrences) != 1:
@@ -1540,6 +2278,10 @@ def build_link_command(
             f"GPU0041 link command must contain exactly one current static archive, got {len(occurrences)}"
         )
     tokens[occurrences[0]] = str(static_archive)
+    for index, token in enumerate(tokens):
+        replacement = replacement_by_historical.get(token)
+        if replacement is not None:
+            tokens[index] = str(replacement["fresh_path"])
     try:
         output_index = tokens.index("-o")
     except ValueError as exc:
@@ -1558,6 +2300,21 @@ def build_link_command(
     runtime_inputs.append(exported_list_identity)
     exported_list_tokens = {str(exported_list_path)}
     for token in baseline["link_command"]:
+        replacement = replacement_by_historical.get(token)
+        if replacement is not None:
+            replacement_path = Path(str(replacement["fresh_path"]))
+            regular(replacement_path, f"fresh {replacement['role']} linker input")
+            runtime_inputs.append(
+                {
+                    "path": str(replacement_path),
+                    "kind": "regular",
+                    "sha256": sha256_file(
+                        replacement_path, f"fresh {replacement['role']} linker input"
+                    ),
+                    "role": f"fresh_support_archive:{replacement['role']}",
+                }
+            )
+            continue
         if (
             not token.startswith("/")
             or token in {old_archive, old_output}
@@ -1729,6 +2486,11 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
     source_root = args.source_root.expanduser().resolve()
     baseline_candidate = args.baseline_candidate.expanduser().resolve()
     candidate_root = args.candidate_root.expanduser().resolve()
+    support_archive = (
+        load_support_archive_manifest(args.support_archive_manifest)
+        if args.support_archive_manifest is not None
+        else None
+    )
     provenance, entries, patch_paths = load_contract(source_root, patch, provenance_path)
     baseline = load_baseline(
         baseline_candidate, source_root=source_root, patch_paths=patch_paths
@@ -1744,6 +2506,7 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
         patch_paths=patch_paths,
         preimage_root=args.preimage_root.expanduser().resolve(),
         source_root=source_root,
+        support_archive=support_archive,
     )
     with tempfile.TemporaryDirectory(prefix="meomeo-gpu0042-plan-") as temporary:
         overlay = stage_overlay(
@@ -1769,7 +2532,9 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
     resource_binding = resource_plan_binding(resource, reuse)
     link_preview_output = candidate_root / "build/backend-preserved-lineage-0042/lib64/libgfxstream_backend.dylib"
     preview_archive = candidate_root / "build/backend-static-current-0042/archives/libgfxstream_backend_static.current0042.a"
-    link_command, runtime_inputs = build_link_command(baseline, preview_archive, link_preview_output)
+    link_command, runtime_inputs = build_link_command(
+        baseline, preview_archive, link_preview_output, support_archive
+    )
     build_command = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -1785,6 +2550,10 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
         "--jobs",
         str(args.jobs),
     ]
+    if args.support_archive_manifest is not None:
+        build_command.extend(
+            ["--support-archive-manifest", str(args.support_archive_manifest)]
+        )
     return {
         "schema": SCHEMA_PLAN,
         "status": "plan_ready",
@@ -1822,6 +2591,11 @@ def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
         },
         "reuse_proof": reuse,
         "input_fingerprint": input_fingerprint,
+        "support_archive": (
+            support_archive_fingerprint(support_archive)
+            if support_archive is not None
+            else None
+        ),
         "resource_binding": resource_binding,
         "resource_plan": resource,
         "link_preview": {
@@ -1888,6 +2662,11 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
     source_root = args.source_root.expanduser().resolve()
     baseline_candidate = args.baseline_candidate.expanduser().resolve()
     candidate_root = args.candidate_root.expanduser().resolve()
+    support_archive = (
+        load_support_archive_manifest(args.support_archive_manifest)
+        if args.support_archive_manifest is not None
+        else None
+    )
     if lexists(candidate_root):
         raise CandidateBuildError(
             f"candidate root already exists; create-only build refuses to replace it: {candidate_root}"
@@ -1912,6 +2691,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
         patch_paths=patch_paths,
         preimage_root=args.preimage_root.expanduser().resolve(),
         source_root=source_root,
+        support_archive=support_archive,
     )
     if input_fingerprint_before["sha256"] != reviewed_fingerprint["sha256"]:
         raise CandidateBuildError(
@@ -1965,6 +2745,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             patch_paths=patch_paths,
             preimage_root=args.preimage_root.expanduser().resolve(),
             source_root=source_root,
+            support_archive=support_archive,
         )
         if input_fingerprint_staged["sha256"] != input_fingerprint_before["sha256"]:
             raise CandidateBuildError(
@@ -2038,6 +2819,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             patch_paths=patch_paths,
             preimage_root=args.preimage_root.expanduser().resolve(),
             source_root=source_root,
+            support_archive=support_archive,
         )
         if input_fingerprint_after_compile["sha256"] != input_fingerprint_before["sha256"]:
             raise CandidateBuildError(
@@ -2077,6 +2859,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             patch_paths=patch_paths,
             preimage_root=args.preimage_root.expanduser().resolve(),
             source_root=source_root,
+            support_archive=support_archive,
         )
         if input_fingerprint_before_link["sha256"] != input_fingerprint_before["sha256"]:
             raise CandidateBuildError(
@@ -2088,7 +2871,9 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
         preserved_root = stage / "build/backend-preserved-lineage-0042/lib64"
         preserved_root.mkdir(parents=True, exist_ok=True)
         dylib = preserved_root / "libgfxstream_backend.dylib"
-        link_command, runtime_inputs = build_link_command(baseline, archive, dylib)
+        link_command, runtime_inputs = build_link_command(
+            baseline, archive, dylib, support_archive
+        )
         link_result = run_logged(
             link_command,
             cwd=baseline["link_path"].parent,
@@ -2123,6 +2908,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             patch_paths=patch_paths,
             preimage_root=args.preimage_root.expanduser().resolve(),
             source_root=source_root,
+            support_archive=support_archive,
         )
         if input_fingerprint_postlink["sha256"] != input_fingerprint_before["sha256"]:
             raise CandidateBuildError(
@@ -2169,6 +2955,12 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
                 "baseline_candidate": str(baseline_candidate),
                 "preimage_snapshot": str(args.preimage_root.expanduser().resolve()),
             },
+            "support_archive": (
+                support_archive_fingerprint(support_archive)
+                if support_archive is not None
+                else None
+            ),
+            "replacement_not_historical_restoration": support_archive is not None,
             "dependency_closure": closure,
             "reuse_proof": reuse,
             "input_fence": input_fence,
@@ -2254,6 +3046,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--patch", type=Path, default=repo_root() / PATCH_RELATIVE)
     parser.add_argument("--provenance", type=Path, default=repo_root() / PROVENANCE_RELATIVE)
     parser.add_argument("--receipt", type=Path, default=None, help="optional external create-only receipt path (build mode)")
+    parser.add_argument(
+        "--support-archive-manifest",
+        type=Path,
+        default=None,
+        help="validated create-only fresh support recipe for the two reclaimed linker archives",
+    )
+    parser.add_argument(
+        "--create-support-archive-manifest",
+        type=Path,
+        default=None,
+        help="create a fresh support recipe and refuse to replace an existing path",
+    )
+    parser.add_argument("--gl-server-receipt", type=Path, default=None)
+    parser.add_argument("--gles2-receipt", type=Path, default=None)
     parser.add_argument("--plan-output", type=Path, default=None, help="write the read-only plan to this path")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv)
@@ -2267,6 +3073,35 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.candidate_root is None:
         args.candidate_root = args.engine_root / "candidates" / DEFAULT_CANDIDATE_NAME
     args.candidate_root = args.candidate_root.expanduser().resolve()
+    if args.support_archive_manifest is not None:
+        args.support_archive_manifest = args.support_archive_manifest.expanduser().resolve()
+    if args.create_support_archive_manifest is not None:
+        args.create_support_archive_manifest = args.create_support_archive_manifest.expanduser().resolve()
+    if args.gl_server_receipt is not None:
+        args.gl_server_receipt = args.gl_server_receipt.expanduser().resolve()
+    if args.gles2_receipt is not None:
+        args.gles2_receipt = args.gles2_receipt.expanduser().resolve()
+    # Keep the requested ``--support-archive-manifest`` spelling useful for a
+    # one-shot create-only recipe as well.  With both fresh receipts present,
+    # the path is unambiguously an output; without them it is a read-only
+    # manifest consumed by plan/build mode.
+    if (
+        args.create_support_archive_manifest is None
+        and args.support_archive_manifest is not None
+        and args.gl_server_receipt is not None
+        and args.gles2_receipt is not None
+    ):
+        args.create_support_archive_manifest = args.support_archive_manifest
+        args.support_archive_manifest = None
+    if args.create_support_archive_manifest is not None:
+        if args.build:
+            parser.error("--create-support-archive-manifest cannot be combined with --build")
+        if args.support_archive_manifest is not None:
+            parser.error("--create-support-archive-manifest cannot be combined with --support-archive-manifest")
+        if args.gl_server_receipt is None or args.gles2_receipt is None:
+            parser.error("manifest creation requires --gl-server-receipt and --gles2-receipt")
+    elif args.gl_server_receipt is not None or args.gles2_receipt is not None:
+        parser.error("receipt inputs require --create-support-archive-manifest")
     if args.jobs < 1 or args.jobs > 64:
         parser.error("--jobs must be between 1 and 64")
     return args
@@ -2275,6 +3110,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
+        if args.create_support_archive_manifest is not None:
+            record = create_support_archive_manifest(
+                args.create_support_archive_manifest,
+                gl_server_receipt=args.gl_server_receipt,
+                gles2_receipt=args.gles2_receipt,
+            )
+            sys.stdout.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+            return 0
         plan = prepare_plan(args)
         if not args.build:
             output = json.dumps(plan, indent=2, sort_keys=True) + "\n"

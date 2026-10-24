@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -318,6 +319,129 @@ Load command 15
                         runtime_inputs=[],
                         work_root=root,
                     )
+
+    def _support_runtime_fixture(self, root: Path) -> dict[str, object]:
+        """Build a loaded support object without depending on external receipts."""
+        export_list = root / "exports.list"
+        export_list.write_text("_entry\n", encoding="utf-8")
+        old_archive = root / "old-backend.a"
+        old_archive.write_bytes(b"old")
+        fresh: dict[str, dict[str, object]] = {}
+        for role in MODULE.SUPPORT_ARCHIVE_ROLES:
+            archive = root / f"fresh-{role}.a"
+            receipt = root / f"fresh-{role}.json"
+            archive.write_bytes(f"fresh-{role}".encode())
+            receipt.write_text(json.dumps({"role": role}) + "\n", encoding="utf-8")
+            fresh[role] = {
+                "role": role,
+                "historical_path": MODULE.HISTORICAL_SUPPORT_ARCHIVES[role]["historical_path"],
+                "historical_sha256": MODULE.HISTORICAL_SUPPORT_ARCHIVES[role]["historical_sha256"],
+                "fresh_path": str(archive),
+                "fresh_receipt_path": str(receipt),
+                "fresh_inputs": [
+                    MODULE._support_record_path(archive, label=f"{role} archive"),
+                    MODULE._support_record_path(receipt, label=f"{role} receipt"),
+                ],
+                "gates": {"source": {}, "dependencies": {}, "toolchain": {}, "provenance": {}},
+            }
+        return {
+            "manifest_path": None,
+            "manifest_identity": {"kind": "regular", "path": str(root / "manifest.json"), "sha256": "0" * 64, "size_bytes": 0},
+            "document": {"schema": MODULE.SCHEMA_SUPPORT_ARCHIVE},
+            "replacements": fresh,
+            "baseline": {
+                "archive": str(old_archive),
+                "link_command": [
+                    "ld",
+                    "-dynamiclib",
+                    f"-Wl,-exported_symbols_list,{export_list}",
+                    "-o",
+                    str(root / "old.dylib"),
+                    str(old_archive),
+                    MODULE.HISTORICAL_SUPPORT_ARCHIVES["gl_server"]["historical_path"],
+                    MODULE.HISTORICAL_SUPPORT_ARCHIVES["gles_v2"]["historical_path"],
+                ],
+            },
+        }
+
+    def test_support_recipe_replaces_only_the_two_explicit_historical_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            support = self._support_runtime_fixture(root)
+            baseline = support["baseline"]
+            command, runtime_inputs = MODULE.build_link_command(
+                baseline,
+                root / "candidate.a",
+                root / "candidate.dylib",
+                support,
+            )
+            self.assertNotIn(MODULE.HISTORICAL_SUPPORT_ARCHIVES["gl_server"]["historical_path"], command)
+            self.assertNotIn(MODULE.HISTORICAL_SUPPORT_ARCHIVES["gles_v2"]["historical_path"], command)
+            self.assertIn(str(root / "fresh-gl_server.a"), command)
+            self.assertIn(str(root / "fresh-gles_v2.a"), command)
+            roles = [item.get("role") for item in runtime_inputs]
+            self.assertIn("fresh_support_archive:gl_server", roles)
+            self.assertIn("fresh_support_archive:gles_v2", roles)
+
+    def test_support_recipe_does_not_mask_an_unrelated_missing_link_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            support = self._support_runtime_fixture(root)
+            baseline = support["baseline"]
+            baseline["link_command"].append(str(root / "unrelated-missing-input.a"))
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "unrelated linker input disappeared"):
+                MODULE.build_link_command(
+                    baseline,
+                    root / "candidate.a",
+                    root / "candidate.dylib",
+                    support,
+                )
+
+    def test_support_fingerprint_rejects_fresh_input_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            support = self._support_runtime_fixture(root)
+            first = MODULE.support_archive_fingerprint(support)
+            archive = root / "fresh-gl_server.a"
+            archive.write_bytes(b"changed")
+            with self.assertRaises(MODULE.CandidateBuildError):
+                MODULE.support_archive_fingerprint(support)
+            self.assertNotEqual(first["replacements"][0]["fresh_archive"]["sha256"], hashlib.sha256(b"changed").hexdigest())
+
+    def test_support_manifest_rejects_unknown_schema_and_nonexact_replacement_set(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            unknown = root / "unknown.json"
+            unknown.write_text(json.dumps({"schema": "legacy"}), encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "unexpected GPU0042 support archive manifest schema"):
+                MODULE.load_support_archive_manifest(unknown)
+            malformed = root / "malformed.json"
+            malformed.write_text(
+                json.dumps(
+                    {
+                        "schema": MODULE.SCHEMA_SUPPORT_ARCHIVE,
+                        "status": "fresh_support_recipe_verified",
+                        "candidate": "GPU0042",
+                        "replacement_not_historical_restoration": True,
+                        "replacements": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "exactly two replacements"):
+                MODULE.load_support_archive_manifest(malformed)
+
+    def test_create_only_support_receipt_refuses_existing_and_dangling_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            existing = root / "existing.json"
+            existing.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "refusing to overwrite"):
+                MODULE.atomic_create_json(existing, {"schema": MODULE.SCHEMA_SUPPORT_ARCHIVE})
+            dangling = root / "dangling.json"
+            dangling.symlink_to(root / "missing.json")
+            with self.assertRaisesRegex(MODULE.CandidateBuildError, "refusing to overwrite"):
+                MODULE.atomic_create_json(dangling, {"schema": MODULE.SCHEMA_SUPPORT_ARCHIVE})
 
 
 if __name__ == "__main__":
