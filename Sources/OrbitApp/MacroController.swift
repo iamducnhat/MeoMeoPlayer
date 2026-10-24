@@ -660,6 +660,31 @@ private struct MacroSessionAwareClock: MacroClock {
     }
 }
 
+/// Admits a complete macro touch transition before it reaches RuntimeBridge.
+///
+/// Macro playback owns only the contacts it has acquired through
+/// `ControlContactCoordinator`, so every positive frame must contain that
+/// complete macro-owned active set.  A release is sent in a separate bounded
+/// frame before the next active set.  Keeping this adapter separate from the
+/// playback sink makes the all-contacts invariant testable without starting a
+/// VM or constructing a DisplayBridge.
+internal enum MacroTouchFrameAdmission {
+    static func batches(
+        active: [TouchPoint],
+        released: [TouchPoint] = [],
+        maximumPointsPerFrame: Int = ControlContactAllocator.defaultMaximumActiveContacts
+    ) -> [[TouchPoint]]? {
+        guard active.allSatisfy({ $0.pressure > 0 }),
+              released.allSatisfy({ $0.pressure == 0 }) else { return nil }
+        return AndroidTouchFrameAdmission.batches(
+            manual: [],
+            planner: active,
+            released: released,
+            maximumPointsPerFrame: maximumPointsPerFrame
+        )
+    }
+}
+
 @MainActor
 private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     weak var model: AppModel?
@@ -731,55 +756,70 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
 
     func tap(at point: MacroPoint) async throws {
         try ensureSession()
-        guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: point)
-        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)]) else {
+        var pressed = activeTouches
+        pressed[logicalID] = (physicalID, point)
+        guard sendMacroTouchFrames(active: pressed) else {
             releaseTouch(logicalID: logicalID)
             throw MacroScriptError.staleSession
         }
-        releaseTouch(logicalID: logicalID)
-        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)]) else {
+
+        activeTouches = pressed
+        var released = activeTouches
+        released.removeValue(forKey: logicalID)
+        guard sendMacroTouchFrames(
+            active: released,
+            released: [TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 0)]
+        ) else {
             throw MacroScriptError.staleSession
         }
+        activeTouches = released
+        contactCoordinator.releaseMacro(logicalID: logicalID)
     }
 
     func swipe(from: MacroPoint, to: MacroPoint, duration: TimeInterval) async throws {
         try ensureSession()
-        guard let bridge else { throw MacroScriptError.staleSession }
-        let start = pixelPoint(from)
         let finish = pixelPoint(to)
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: from)
-        activeTouches[logicalID] = (physicalID, from)
-        guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: start.x, y: start.y, pressure: 1)]) else {
-            activeTouches[logicalID] = nil
+        var pressed = activeTouches
+        pressed[logicalID] = (physicalID, from)
+        guard sendMacroTouchFrames(active: pressed) else {
             contactCoordinator.releaseMacro(logicalID: logicalID)
             throw MacroScriptError.staleSession
         }
+        activeTouches = pressed
         do {
             if duration > 0 { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
             try ensureSession()
-            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 1)]) else {
+
+            var moved = activeTouches
+            moved[logicalID] = (physicalID, to)
+            guard sendMacroTouchFrames(active: moved) else {
                 throw MacroScriptError.staleSession
             }
-            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)]) else {
+
+            var released = moved
+            released.removeValue(forKey: logicalID)
+            guard sendMacroTouchFrames(
+                active: released,
+                released: [TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)]
+            ) else {
                 throw MacroScriptError.staleSession
             }
-            activeTouches[logicalID] = nil
+            activeTouches = released
             contactCoordinator.releaseMacro(logicalID: logicalID)
         } catch {
-            if sessionIsValidNow() {
-                _ = bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: finish.x, y: finish.y, pressure: 0)])
-            }
-            activeTouches[logicalID] = nil
-            contactCoordinator.releaseMacro(logicalID: logicalID)
+            // The sink may have other macro contacts held by the same
+            // script.  Release the complete committed set so a cancelled or
+            // stale swipe cannot strand a second finger.
+            releaseActiveInputsIfSessionValid()
             throw error
         }
     }
 
     func touch(id: Int, at point: MacroPoint, pressure: Double) async throws {
         try ensureSession()
-        guard let bridge else { throw MacroScriptError.staleSession }
         let pixel = pixelPoint(point)
         guard ControlContactID.macroLogicalRange.contains(id) else {
             throw MacroScriptError.invalidValue(
@@ -790,20 +830,26 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             )
         }
         if pressure > 0 {
-            let physicalID = try activeTouches[id]?.physicalID ?? acquireTouch(logicalID: id, point: point)
-            activeTouches[id] = (physicalID, point)
-            guard bridge.sendLogicalTouch([TouchPoint(identifier: physicalID, x: pixel.x, y: pixel.y, pressure: 1)]) else {
-                if activeTouches[id]?.physicalID == physicalID {
-                    activeTouches[id] = nil
-                    contactCoordinator.releaseMacro(logicalID: id)
-                }
+            let existing = activeTouches[id]
+            let physicalID = try existing?.physicalID ?? acquireTouch(logicalID: id, point: point)
+            var updated = activeTouches
+            updated[id] = (physicalID, point)
+            guard sendMacroTouchFrames(active: updated) else {
+                if existing == nil { contactCoordinator.releaseMacro(logicalID: id) }
                 throw MacroScriptError.staleSession
             }
-        } else if let active = activeTouches.removeValue(forKey: id) {
+            activeTouches = updated
+        } else if let active = activeTouches[id] {
+            var remaining = activeTouches
+            remaining.removeValue(forKey: id)
+            guard sendMacroTouchFrames(
+                active: remaining,
+                released: [TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)]
+            ) else {
+                throw MacroScriptError.staleSession
+            }
+            activeTouches = remaining
             contactCoordinator.releaseMacro(logicalID: id)
-            guard bridge.sendLogicalTouch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)]) else {
-                throw MacroScriptError.staleSession
-            }
         }
     }
 
@@ -879,9 +925,15 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             activeKeys.removeAll()
             return
         }
-        for (logicalID, active) in activeTouches {
+        let releases = activeTouches.values.map { active in
             let pixel = pixelPoint(active.point, using: transformOverride)
-            _ = bridge.sendLogicalTouch([TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)])
+            return TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 0)
+        }
+        // Send all macro-owned releases as one bounded transition.  The
+        // coordinator is cleared even when the bridge rejects the frame;
+        // there is no valid guest session left to retry against in that case.
+        _ = sendMacroTouchFrames(active: [:], released: releases)
+        for logicalID in activeTouches.keys {
             contactCoordinator.releaseMacro(logicalID: logicalID)
         }
         for key in activeKeys {
@@ -891,6 +943,26 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         }
         activeTouches.removeAll()
         activeKeys.removeAll()
+    }
+
+    /// Sends a complete macro-owned active set, optionally followed by
+    /// explicit releases.  `AndroidTouchFrameAdmission` keeps the wire limit
+    /// at ten points and emits release-only batches before the next active
+    /// batch, so omitted macro contacts are never interpreted as accidental
+    /// releases by the guest input path.
+    private func sendMacroTouchFrames(
+        active source: [Int: (physicalID: Int, point: MacroPoint)],
+        released: [TouchPoint] = []
+    ) -> Bool {
+        guard let bridge else { return false }
+        let activePoints = source.values.map { active in
+            let pixel = pixelPoint(active.point)
+            return TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 1)
+        }
+        guard let frames = MacroTouchFrameAdmission.batches(active: activePoints, released: released) else {
+            return false
+        }
+        return frames.allSatisfy { bridge.sendLogicalTouch($0) }
     }
 
     private func acquireTouch(logicalID: Int, point: MacroPoint) throws -> Int {
