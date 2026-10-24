@@ -38,7 +38,10 @@ ACTIVITY = f"{PACKAGE}/.MainActivity"
 REMOTE_ROOT = "/data/local/tmp/meomeo-systemui-surface-qa"
 PRIVATE_ADB_PORT_MIN = 5038
 MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
-MAX_PROBE_SCROLL_ATTEMPTS = 4
+# Large text at the 200% accessibility scale makes a full-viewport gesture
+# skip over a button-sized interval. Use a smaller bounded page step and
+# enough attempts to cover the probe form without an unbounded input loop.
+MAX_PROBE_SCROLL_ATTEMPTS = 8
 MAX_PERMISSION_SCROLL_ATTEMPTS = 4
 FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -1008,18 +1011,153 @@ def find_probe_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] |
     return max(candidates, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
 
 
-def probe_scroll_swipe(xml_bytes: bytes) -> tuple[int, int, int, int, int] | None:
-    """Derive one bounded vertical scroll gesture from a fresh hierarchy."""
+def _rect_with_empty_edges(value: str) -> tuple[int, int, int, int] | None:
+    """Parse a WMS rectangle, allowing zero-width/height inset rectangles."""
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", value.strip())
+    if match is None:
+        return None
+    left, top, right, bottom = (int(item) for item in match.groups())
+    if right < left or bottom < top:
+        return None
+    return left, top, right, bottom
+
+
+def _xml_rotation_degrees(xml_bytes: bytes) -> int:
+    """Read UiAutomator's quarter-turn rotation marker."""
+    value = xml_root(xml_bytes).attrib.get("rotation", "0")
+    try:
+        return (int(value) % 4) * 90
+    except ValueError as exc:
+        raise SurfaceError(
+            f"UiAutomator returned an invalid rotation marker: {value!r}"
+        ) from exc
+
+
+def focused_window_content_viewport(
+    window_dump: str, viewport: tuple[int, int, int, int], rotation_degrees: int,
+) -> tuple[int, int, int, int] | None:
+    """Return the focused probe window's inset-safe content frame.
+
+    Android 16's ``mDecorInsetsInfo`` reports the app frame separately from
+    the producer hierarchy. The hierarchy can still expose a ScrollView at
+    ``[0,0][1600,900]`` while the focused app's safe frame starts at y=96.
+    Input derived from the former can finish in the status bar and controls
+    partially covered by that bar can look valid to UiAutomator. Bind the
+    frame to the exact focused probe component and fail closed when WMS does
+    not expose a matching rotation record.
+    """
+    focus = focused_component(window_dump)
+    if focus is None or _normalized_component(focus) != _normalized_component(ACTIVITY):
+        return None
+    # Older/trimmed WMS diagnostics used by compatibility harnesses can omit
+    # the optional decor-insets section entirely. Preserve their existing
+    # producer viewport; a present but unparsable section remains fail-closed.
+    if "mDecorInsetsInfo:" not in window_dump:
+        return viewport
+    wanted = rotation_degrees % 360
+    rotation_pattern = re.compile(
+        rf"^\s*ROTATION_{wanted}=\{{(?P<body>[^\n}}]*)\}}\s*$"
+    )
+    line = next(
+        (match.group("body") for raw in window_dump.splitlines()
+         if (match := rotation_pattern.match(raw))),
+        None,
+    )
+    if line is None:
+        return None
+
+    frame_match = re.search(
+        r"\boverrideConfigFrame=(\[\d+,\d+\]\[\d+,\d+\])", line,
+    )
+    frame = _rect_with_empty_edges(frame_match.group(1)) if frame_match else None
+    if frame is None:
+        insets_match = re.search(
+            r"\boverrideConfigInsets=(\[\d+,\d+\]\[\d+,\d+\])", line,
+        )
+        insets = _rect_with_empty_edges(insets_match.group(1)) if insets_match else None
+        if insets is None:
+            return None
+        frame = (
+            viewport[0] + insets[0], viewport[1] + insets[1],
+            viewport[2] - insets[2], viewport[3] - insets[3],
+        )
+
+    left = max(viewport[0], frame[0])
+    top = max(viewport[1], frame[1])
+    right = min(viewport[2], frame[2])
+    bottom = min(viewport[3], frame[3])
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right, bottom
+
+
+def probe_content_viewport(
+    xml_bytes: bytes, window_dump: str | None = None,
+) -> tuple[int, int, int, int] | None:
+    """Return the producer viewport narrowed to the focused probe safe frame."""
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        return None
+    if window_dump is None:
+        return viewport
+    return focused_window_content_viewport(
+        window_dump, viewport, _xml_rotation_degrees(xml_bytes),
+    )
+
+
+def probe_scroll_lane_x(
+    xml_bytes: bytes, container: tuple[int, int, int, int],
+    safe_viewport: tuple[int, int, int, int] | None = None,
+) -> int:
+    """Choose a horizontal lane outside the probe's padded controls.
+
+    The probe buttons span most of the form width. Starting every gesture at
+    the center can therefore put ACTION_DOWN on a clickable child. Prefer
+    the native horizontal content gutter when the fresh hierarchy exposes it;
+    otherwise use a small inset from the ScrollView edge.
+    """
+    left, _, right, _ = container
+    content_lefts: list[int] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_intersect(bounds, container):
+            continue
+        if node_label(node) or node.attrib.get("clickable", "false").casefold() == "true":
+            if left < bounds[0] < right:
+                content_lefts.append(bounds[0])
+    content_left = min(content_lefts, default=left + 32)
+    gutter = max(8, content_left - left)
+    x = left + min(24, max(8, gutter // 2))
+    if safe_viewport is not None:
+        x = max(safe_viewport[0] + 8, min(x, safe_viewport[2] - 8))
+    return x
+
+
+def probe_scroll_swipe(
+    xml_bytes: bytes, window_dump: str | None = None,
+) -> tuple[int, int, int, int, int] | None:
+    """Derive one bounded safe-lane, half-page vertical scroll gesture."""
     bounds = find_probe_scroll_container(xml_bytes)
     if bounds is None:
         return None
-    left, top, right, bottom = bounds
+    safe_viewport = probe_content_viewport(xml_bytes, window_dump)
+    if safe_viewport is None:
+        return None
+    top = max(bounds[1], safe_viewport[1])
+    bottom = min(bounds[3], safe_viewport[3])
+    if bottom <= top:
+        return None
     height = bottom - top
     margin = max(24, min(64, height // 8))
-    start_y, end_y = bottom - margin, top + margin
+    start_y = bottom - margin
+    distance = min(height // 2, height - 2 * margin)
+    end_y = start_y - distance
     if start_y <= end_y:
         return None
-    return (left + right) // 2, start_y, (left + right) // 2, end_y, 250
+    x = probe_scroll_lane_x(xml_bytes, bounds, safe_viewport)
+    return x, start_y, x, end_y, 250
 
 
 def probe_scroll_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int, int, int], str], ...]:
@@ -1437,7 +1575,9 @@ def probe_main_activity_acceptance(
     ScrollView recovery path when every action is initially below the viewport.
     """
     probe_main_activity_identity(window_dump, activity_dump, expected_uid)
-    viewport = xml_viewport(xml_bytes)
+    viewport = probe_content_viewport(xml_bytes, window_dump)
+    if viewport is None:
+        raise SurfaceError("owned probe hierarchy has no inset-safe content viewport")
     match = find_visible_semantic_node(
         xml_bytes, packages={PACKAGE}, labels=PROBE_CONTROL_LABELS,
         require_clickable=True, viewport=viewport,
@@ -2444,8 +2584,9 @@ class GuestQA:
         At high density and font scale the probe's native ``ScrollView`` can
         legitimately place every action below the first viewport.  In that
         state readiness is established by the exact Activity/UID fence plus a
-        package-owned native scroll container, then at most four gestures are
-        derived from that fresh container until a real action anchor appears.
+        package-owned native scroll container, then at most
+        ``MAX_PROBE_SCROLL_ATTEMPTS`` gestures are derived from that fresh
+        container until a real action anchor appears.
         The gesture is re-fenced after every hierarchy update; a headline or a
         synthetic container match alone never satisfies readiness.
         """
@@ -2475,7 +2616,7 @@ class GuestQA:
                             "probe readiness scroll budget exhausted before a known action anchor"
                         )
                     before_signature = probe_scroll_signature(xml)
-                    swipe = probe_scroll_swipe(xml)
+                    swipe = probe_scroll_swipe(xml, window)
                     if swipe is None or not before_signature:
                         raise SurfaceError(
                             "owned ProbeScrollView is unavailable before bounded readiness scroll"
@@ -2501,9 +2642,14 @@ class GuestQA:
                         raise SurfaceError(
                             "owned ProbeScrollView did not expose geometry progress after readiness scroll"
                         )
+                    after_viewport = probe_content_viewport(after_xml, after_window)
+                    if after_viewport is None:
+                        raise SurfaceError(
+                            "owned probe hierarchy has no inset-safe viewport after readiness scroll"
+                        )
                     match = find_visible_semantic_node(
                         after_xml, packages={PACKAGE}, labels=PROBE_CONTROL_LABELS,
-                        require_clickable=True, viewport=xml_viewport(after_xml),
+                        require_clickable=True, viewport=after_viewport,
                     )
                     if match is not None:
                         return after_xml, after_window, after_activity, match
@@ -2842,16 +2988,20 @@ class GuestQA:
     def find_probe_control_after_scroll(self, labels: Sequence[str]) -> SemanticMatch:
         """Find an owned probe action, scrolling only its fresh native ScrollView."""
         current = self.ui_dump(f"probe-control-{uuid.uuid4().hex}")
+        current_window = self.shell("dumpsys", "window", label="probe-scroll-read-window")
         for attempt in range(MAX_PROBE_SCROLL_ATTEMPTS + 1):
+            viewport = probe_content_viewport(current, current_window)
+            if viewport is None:
+                raise SurfaceError("owned probe hierarchy has no inset-safe content viewport")
             match = find_visible_semantic_node(
                 current, packages={PACKAGE}, labels=labels, require_clickable=True,
-                viewport=xml_viewport(current),
+                viewport=viewport,
             )
             if match is not None:
                 return match
             if attempt == MAX_PROBE_SCROLL_ATTEMPTS:
                 break
-            swipe = probe_scroll_swipe(current)
+            swipe = probe_scroll_swipe(current, current_window)
             before_signature = probe_scroll_signature(current)
             if swipe is None or not before_signature:
                 raise SurfaceError(
@@ -2862,6 +3012,7 @@ class GuestQA:
                 label=f"scroll-probe:{'|'.join(labels)}", mutate=True,
             )
             current = self.ui_dump(f"probe-control-after-scroll-{uuid.uuid4().hex}")
+            current_window = self.shell("dumpsys", "window", label="probe-scroll-after-window")
             after_signature = probe_scroll_signature(current)
             if not after_signature or after_signature == before_signature:
                 raise SurfaceError(
@@ -2958,6 +3109,7 @@ class GuestQA:
     def tap_permission_or_probe(self, xml: bytes, *, labels: Sequence[str],
                                 packages: Iterable[str], label: str) -> str:
         package_set = set(packages)
+        probe_window: str | None = None
         is_permission = any(
             item.casefold() in {value.casefold() for value in PERMISSION_PACKAGES}
             for item in package_set
@@ -2973,11 +3125,21 @@ class GuestQA:
             # launch_probe()'s readiness dump can be one frame old by the time
             # the tap is dispatched, especially after a density/font change.
             # Reacquire the owned hierarchy immediately before deriving input.
+            probe_window = self.shell(
+                "dumpsys", "window", label="probe-tap-read-window",
+            )
             xml = self.ui_dump(f"probe-tap-{uuid.uuid4().hex}")
         if match is None:
+            viewport = (
+                probe_content_viewport(xml, probe_window)
+                if PACKAGE.casefold() in {item.casefold() for item in package_set}
+                else xml_viewport(xml)
+            )
+            if viewport is None:
+                raise SurfaceError("owned probe has no inset-safe viewport before tap")
             match = find_visible_semantic_node(
                 xml, packages=package_set, labels=labels, require_clickable=True,
-                viewport=xml_viewport(xml),
+                viewport=viewport,
             )
         if match is None and PACKAGE.casefold() in {item.casefold() for item in package_set}:
             match = self.find_probe_control_after_scroll(labels)

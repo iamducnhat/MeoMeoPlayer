@@ -836,6 +836,67 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                 activity_dump(MODULE.ACTIVITY, 10153), hierarchy, 10152,
             )
 
+    def test_probe_scroll_geometry_uses_r11_safe_inset_and_empty_lane(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][1600,900]">'
+            + node(
+                MODULE.PACKAGE, text="Apply external-files wallpaper",
+                content_desc="Apply the provided image as the system wallpaper",
+                bounds="[80,3][1520,195]", clickable="true",
+            )
+            + '</node>'
+        )
+        window = (
+            f"mCurrentFocus=Window{{aa u0 {MODULE.ACTIVITY}}}\n"
+            "mDecorInsetsInfo:\n"
+            "  ROTATION_0={nonDecorInsets=[0,0][0,0], "
+            "overrideConfigInsets=[0,96][0,0], "
+            "overrideConfigFrame=[0,96][1600,900]}\n"
+        )
+        self.assertEqual(MODULE.probe_content_viewport(hierarchy, window), (0, 96, 1600, 900))
+        self.assertEqual(
+            MODULE.probe_scroll_swipe(hierarchy, window),
+            (24, 836, 24, 434, 250),
+        )
+        # The layout bounds overlap the status-bar inset even though the
+        # producer hierarchy reports them inside the full display viewport.
+        self.assertIsNone(MODULE.find_visible_semantic_node(
+            hierarchy,
+            packages={MODULE.PACKAGE},
+            labels=("Apply external-files wallpaper",),
+            require_clickable=True,
+            viewport=MODULE.probe_content_viewport(hierarchy, window),
+        ))
+
+    def test_actual_r11_high_font2_hierarchy_uses_safe_frame(self) -> None:
+        """Keep the R11 no-progress capture bound to its real WMS safe frame."""
+        fixture = ROOT / "Tests/GuestOS/fixtures/systemui-probe-r11-high-font2.xml"
+        window_fixture = ROOT / "Tests/GuestOS/fixtures/systemui-probe-r11-high-window.txt"
+        hierarchy = fixture.read_bytes()
+        window = window_fixture.read_text(encoding="utf-8")
+        self.assertEqual(MODULE.probe_content_viewport(hierarchy, window), (0, 96, 1600, 900))
+        self.assertEqual(MODULE.probe_scroll_swipe(hierarchy, window), (24, 836, 24, 434, 250))
+        self.assertIsNone(MODULE.probe_content_viewport(
+            hierarchy, window.replace(
+                "dev.meomeoplayer.systemuiprobe/dev.meomeoplayer.systemuiprobe.MainActivity",
+                "dev.meomeoplayer.home/.MainActivity",
+            ),
+        ))
+        self.assertIsNone(MODULE.probe_content_viewport(
+            hierarchy, window.replace("ROTATION_0", "ROTATION_90"),
+        ))
+        wallpaper = MODULE.find_visible_semantic_node(
+            hierarchy,
+            packages={MODULE.PACKAGE},
+            labels=("Apply external-files wallpaper",),
+            require_clickable=True,
+            viewport=MODULE.probe_content_viewport(hierarchy, window),
+        )
+        self.assertIsNone(wallpaper)
+        self.assertTrue(MODULE.probe_scroll_signature(hierarchy))
+
     def test_probe_readiness_scrolls_native_container_when_actions_start_below_fold(self) -> None:
         initial = xml(
             '<node package="dev.meomeoplayer.systemuiprobe" '
@@ -883,7 +944,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
 
         self.assertEqual(match.label, "Request camera access Request camera permission")
         self.assertEqual(runner.swipes, [[
-            "shell", "input", "swipe", "160", "350", "160", "50", "250",
+            "shell", "input", "swipe", "10", "350", "10", "150", "250",
         ]])
 
     def test_probe_readiness_scroll_fallback_rejects_context_change_after_gesture(self) -> None:
@@ -937,7 +998,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         with self.assertRaises(MODULE.SurfaceError):
             runner.wait_for_probe_surface(seconds=1)
         self.assertEqual(runner.swipes, [[
-            "shell", "input", "swipe", "160", "350", "160", "50", "250",
+            "shell", "input", "swipe", "10", "350", "10", "150", "250",
         ]])
 
     def test_recents_acceptance_requires_quickstep_activity_and_native_anchors(self) -> None:
@@ -1029,7 +1090,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             '</node>'
         )
         self.assertEqual(MODULE.find_probe_scroll_container(hierarchy), (0, 0, 320, 400))
-        self.assertEqual(MODULE.probe_scroll_swipe(hierarchy), (160, 350, 160, 50, 250))
+        self.assertEqual(MODULE.probe_scroll_swipe(hierarchy), (10, 350, 10, 150, 250))
         self.assertTrue(MODULE.probe_scroll_signature(hierarchy))
         not_scrollable = hierarchy.replace(b'scrollable="true"', b'scrollable="false"')
         self.assertIsNone(MODULE.find_probe_scroll_container(not_scrollable))
