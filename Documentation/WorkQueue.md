@@ -2803,12 +2803,37 @@ Home, but matching-app activation failed: the target was topResumedActivity
 and three physical Q presses produced no touch receipt. Actual events used
 wm_set_resumed_activity, which the old classifier ignored. Commit 63123a9
 adds that canonical Android 16 event while preserving malformed-event and
-epoch/generation fences. Host055 packaged app-switching acceptance is pending.
-The owned TouchReceiptProbe remains installed in the isolated QA store for
-that bounded regression and must be hash/UID-checked before cleanup.
+epoch/generation fences. The packaged Host055 check below records the actual
+app-switching result and remaining host-focus defect.
 
 The first 10be6f8 AOSP finalizer attempt exited before compilation because
 its migration validator rejected the historical predecessor patch filename,
 although its SHA matched. Commit 030d27a accepts that one exact historical
 path with the unchanged revision/source/hash checks. The failed job and old
 receipt remain preserved; a new immutable retry is authorized.
+
+
+### Host055 actual app scope and remaining keyboard focus
+
+Host055 (`63123a9`) booted the same preserved QA userdata with engine PID
+26524, epoch `29715521-8257-4FF9-9415-3E1F0B4D4F39`, boot
+`55b6ab7f-9d6a-49b4-b6b7-8ebb5269af7e`. The exact owned TouchReceiptProbe
+APK and UID 10150 were verified across the restart. Home had no Pinch hint;
+resuming the exact target package activated the saved Pinch hint. Three rapid
+physical Q presses produced two complete two-contact sequences; the third
+was cancelled for both contacts when Home was activated. No contact remained
+active. A Q press on Home did not add touch records to the old target.
+
+After the Home toolbar action and a target hot resume, the hint returned but
+a held Q produced no touch until the Android canvas was clicked. That click
+produced its own single-contact down/up, followed by a complete mapped
+two-contact Q sequence. App identity selection is therefore observed working,
+while native keyboard-focus restoration remains an open defect. No physical
+trackpad pinch, transport fault, or live-resize smoothness acceptance is
+inferred from this check.
+
+Actual Home/target/keyboard-state captures, MotionEvent JSONL and the
+boot-bound `scope-runtime-receipt.json` are retained under
+`QA/host036-normal-v2-20261024/host055-profile-scope-runtime-20261025`. The
+owned probe was hash/UID-checked again, uninstalled successfully, and its
+absence verified. Earlier Host054 negative evidence remains unchanged.
