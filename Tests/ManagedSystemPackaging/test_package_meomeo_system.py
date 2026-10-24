@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -465,6 +466,15 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             command.extend(["--google-bundle", str(self.google_bundle)])
         return subprocess.run(command, text=True, capture_output=True, check=False)
 
+    @staticmethod
+    def load_packager_module():
+        spec = importlib.util.spec_from_file_location("package_meomeo_copy_mode_test", SCRIPT)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"could not load {SCRIPT}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
     def update_app_resource_proof(self, mutate) -> None:
         """Rewrite the synthetic proof and keep its provenance hash in sync."""
         value = json.loads(self.app_resources.read_text(encoding="utf-8"))
@@ -626,6 +636,9 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertEqual((image_root / "data" / "seed.bin").read_bytes(), b"synthetic userdata seed")
         manifest = json.loads((output / "system.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schema"], "meomeoplayer.managed-android-system.v1")
+        self.assertEqual(manifest["copy_strategy"]["requested"], "byte-copy")
+        self.assertEqual(manifest["copy_strategy"]["actual"]["large_regular_files"], "byte-copy")
+        self.assertGreater(manifest["copy_strategy"]["regular_files"]["total"], 0)
         paths = {entry["path"] for entry in manifest["files"]}
         self.assertIn("emulator/libalias", paths)
         self.assertIn("system-images/android-36/meomeo/arm64-v8a/data/seed.bin", paths)
@@ -633,6 +646,74 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         symlink = next(entry for entry in manifest["files"] if entry["path"] == "emulator/libalias")
         self.assertEqual(symlink["kind"], "symlink")
         self.assertEqual(symlink["target"], "libhelper")
+
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile(2) is Darwin-only")
+    def test_required_clone_is_write_isolated(self) -> None:
+        module = self.load_packager_module()
+        source = self.root / "large-source.bin"
+        original = (b"immutable-clone-input\x00" * 100_000)
+        self.assertGreaterEqual(len(original), module.CLONE_THRESHOLD_BYTES)
+        source.write_bytes(original)
+        source.chmod(0o640)
+        destination = self.root / "clone-output.bin"
+        report = module.new_copy_strategy_report(module.COPY_MODE_REQUIRED_CLONE)
+
+        module.copy_one(
+            source,
+            destination,
+            "synthetic large clone input",
+            module.COPY_MODE_REQUIRED_CLONE,
+            report,
+        )
+
+        self.assertEqual(destination.read_bytes(), original)
+        self.assertNotEqual(destination.stat().st_ino, source.stat().st_ino)
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o640)
+        with destination.open("r+b") as output:
+            output.seek(4096)
+            output.write(b"changed-only-in-clone")
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(report["regular_files"]["clonefile"], 1)
+        self.assertEqual(report["regular_files"]["byte_copy"], 0)
+
+    def test_required_clone_mode_propagates_through_packager_for_small_files(self) -> None:
+        output = self.root / "required-clone-package"
+        result = self.run_packager(output, "--copy-mode", "required-clone")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((output / "system.json").read_text(encoding="utf-8"))
+        strategy = manifest["copy_strategy"]
+        self.assertEqual(strategy["requested"], "required-clone")
+        self.assertEqual(strategy["actual"]["large_regular_files"], "clonefile(2)")
+        self.assertEqual(strategy["regular_files"]["clonefile"], 0)
+        self.assertGreater(strategy["regular_files"]["byte_copy"], 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile(2) is Darwin-only")
+    def test_required_clone_rejects_unsupported_or_cross_device_without_fallback(self) -> None:
+        module = self.load_packager_module()
+        source = self.root / "large-source.bin"
+        source.write_bytes(b"clone-required-source\x00" * 100_000)
+
+        for suffix, reason in (("unsupported", "errno=95 (Operation not supported)"), ("cross-device", "errno=18 (Invalid cross-device link)")):
+            destination = self.root / f"clone-output-{suffix}.bin"
+            report = module.new_copy_strategy_report(module.COPY_MODE_REQUIRED_CLONE)
+            with mock.patch.object(
+                module,
+                "invoke_clonefile",
+                side_effect=module.PackagingError(
+                    f"synthetic clonefile(2) failed: {reason}; required-clone does not fall back to byte-copy"
+                ),
+            ):
+                with self.assertRaisesRegex(module.PackagingError, "does not fall back to byte-copy"):
+                    module.copy_one(
+                        source,
+                        destination,
+                        "synthetic required clone input",
+                        module.COPY_MODE_REQUIRED_CLONE,
+                        report,
+                    )
+            self.assertFalse(destination.exists())
+            self.assertEqual(report["regular_files"]["clonefile"], 0)
+            self.assertEqual(report["regular_files"]["byte_copy"], 0)
 
     def test_relocates_absolute_linux_guest_inputs_without_rewriting_raw_provenance(self) -> None:
         relocated, raw_bytes, remote_root = self.relocate_guest_inputs()

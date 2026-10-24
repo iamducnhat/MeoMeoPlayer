@@ -18,6 +18,7 @@ directory.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import datetime as dt
 import hashlib
 import json
@@ -229,6 +230,11 @@ SAFE_RELEASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,255}$")
 CHUNK_BYTES = 1024 * 1024
 MAX_INVENTORY = 100_000
 MAX_JSON_BYTES = 4 * 1024 * 1024
+COPY_MODE_BYTE_COPY = "byte-copy"
+COPY_MODE_REQUIRED_CLONE = "required-clone"
+COPY_MODES = (COPY_MODE_BYTE_COPY, COPY_MODE_REQUIRED_CLONE)
+CLONE_THRESHOLD_BYTES = 1024 * 1024
+COPY_STRATEGY_SCHEMA = "meomeoplayer.package-copy-strategy.v1"
 
 
 class PackagingError(RuntimeError):
@@ -2459,7 +2465,140 @@ def ensure_relative_target(source: Path, root: Path, label: str) -> str:
     return target
 
 
-def copy_entry(source: Path, target: Path, source_root: Path, label: str) -> None:
+def validate_copy_mode(value: str) -> str:
+    if value not in COPY_MODES:
+        fail(f"unsupported copy mode: {value!r}; choose one of {', '.join(COPY_MODES)}")
+    return value
+
+
+def new_copy_strategy_report(copy_mode: str) -> dict[str, Any]:
+    """Create the package copy-strategy receipt without claiming disk savings."""
+
+    copy_mode = validate_copy_mode(copy_mode)
+    return {
+        "schema": COPY_STRATEGY_SCHEMA,
+        "requested": copy_mode,
+        "regular_file_threshold_bytes": CLONE_THRESHOLD_BYTES,
+        "regular_files": {
+            "total": 0,
+            "byte_copy": 0,
+            "clonefile": 0,
+        },
+        "actual": {
+            "large_regular_files": (
+                "byte-copy"
+                if copy_mode == COPY_MODE_BYTE_COPY
+                else "clonefile(2)"
+            ),
+            "small_regular_files": "byte-copy",
+            "fallback": "none",
+        },
+    }
+
+
+def record_regular_copy(copy_report: dict[str, Any] | None, strategy: str) -> None:
+    if copy_report is None:
+        return
+    if strategy not in {"byte_copy", "clonefile"}:
+        fail(f"unsupported regular-file copy strategy: {strategy!r}")
+    regular_files = copy_report["regular_files"]
+    regular_files["total"] += 1
+    regular_files[strategy] += 1
+
+
+def ensure_same_filesystem(source: Path, destination: Path, label: str) -> None:
+    """Require source and destination parent to be on one filesystem."""
+
+    try:
+        source_device = source.stat().st_dev
+        destination_device = destination.parent.stat().st_dev
+    except OSError as exc:
+        fail(f"{label} could not inspect source/destination filesystems: {exc}")
+    if source_device != destination_device:
+        fail(
+            f"{label} required-clone needs source and destination on the same "
+            f"filesystem (source st_dev={source_device}, "
+            f"destination st_dev={destination_device})"
+        )
+
+
+def invoke_clonefile(source: Path, destination: Path, label: str) -> None:
+    """Invoke Darwin's clonefile(2) without cp's silent byte-copy fallback."""
+
+    if sys.platform != "darwin":
+        fail(f"{label} required-clone mode needs Darwin clonefile(2); current platform is {sys.platform}")
+    try:
+        library = ctypes.CDLL(None, use_errno=True)
+        clonefile = library.clonefile
+    except (AttributeError, OSError) as exc:
+        fail(f"{label} could not load Darwin clonefile(2): {exc}")
+    clonefile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    clonefile.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = clonefile(os.fsencode(source), os.fsencode(destination), 0)
+    if result != 0:
+        error_number = ctypes.get_errno()
+        detail = os.strerror(error_number) if error_number else "unknown clonefile(2) error"
+        fail(
+            f"{label} clonefile(2) failed for {source} -> {destination}: "
+            f"errno={error_number or 'unknown'} ({detail}); required-clone "
+            "does not fall back to byte-copy"
+        )
+
+
+def clone_regular_file(source: Path, destination: Path, label: str) -> None:
+    """Create one COW clone and clean only an invocation-owned destination."""
+
+    if lexists(destination):
+        fail(f"{label} clone destination already exists: {destination}")
+    ensure_same_filesystem(source, destination, label)
+    try:
+        invoke_clonefile(source, destination, label)
+        if destination.is_symlink() or not destination.is_file():
+            fail(f"{label} clonefile(2) did not create a regular destination: {destination}")
+    except PackagingError:
+        # clonefile(2) is atomic, but remove a partial target defensively if a
+        # platform implementation ever leaves one.  The caller only passes
+        # paths below this invocation's private staging tree.
+        if lexists(destination):
+            try:
+                destination.unlink()
+            except OSError as cleanup_error:
+                fail(
+                    f"{label} clone failed and its staging destination could not "
+                    f"be removed: {destination}: {cleanup_error}"
+                )
+        raise
+
+
+def copy_regular_file(
+    source: Path,
+    destination: Path,
+    label: str,
+    copy_mode: str,
+    copy_report: dict[str, Any] | None,
+) -> None:
+    copy_mode = validate_copy_mode(copy_mode)
+    source_stat = source.stat()
+    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if copy_mode == COPY_MODE_REQUIRED_CLONE and source_stat.st_size >= CLONE_THRESHOLD_BYTES:
+        clone_regular_file(source, destination, label)
+        record_regular_copy(copy_report, "clonefile")
+    else:
+        shutil.copyfile(source, destination)
+        record_regular_copy(copy_report, "byte_copy")
+    os.chmod(destination, stat.S_IMODE(source_stat.st_mode) & 0o777 or 0o644)
+
+
+def copy_entry(
+    source: Path,
+    target: Path,
+    source_root: Path,
+    label: str,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
+    copy_mode = validate_copy_mode(copy_mode)
     if source.is_symlink():
         target_text = ensure_relative_target(source, source_root, label)
         target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -2469,17 +2608,22 @@ def copy_entry(source: Path, target: Path, source_root: Path, label: str) -> Non
     if stat.S_ISDIR(mode):
         target.mkdir(mode=0o755, parents=False, exist_ok=False)
         for child in sorted(source.iterdir(), key=lambda item: item.name):
-            copy_entry(child, target / child.name, source_root, label)
+            copy_entry(child, target / child.name, source_root, label, copy_mode, copy_report)
         os.chmod(target, 0o755)
         return
     if not stat.S_ISREG(mode):
         fail(f"{label} contains an unsupported special file: {source}")
-    target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
-    os.chmod(target, stat.S_IMODE(mode) & 0o777 or 0o644)
+    copy_regular_file(source, target, label, copy_mode, copy_report)
 
 
-def copy_tree_contents(source: Path, destination: Path, label: str) -> None:
+def copy_tree_contents(
+    source: Path,
+    destination: Path,
+    label: str,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
+    copy_mode = validate_copy_mode(copy_mode)
     source = directory(source, label)
     if lexists(destination):
         if destination.is_symlink() or not destination.is_dir():
@@ -2487,18 +2631,29 @@ def copy_tree_contents(source: Path, destination: Path, label: str) -> None:
     else:
         destination.mkdir(mode=0o755, parents=True, exist_ok=False)
     for child in sorted(source.iterdir(), key=lambda item: item.name):
-        copy_entry(child, destination / child.name, source, label)
+        copy_entry(child, destination / child.name, source, label, copy_mode, copy_report)
 
 
-def copy_one(source: Path, destination: Path, label: str) -> None:
+def copy_one(
+    source: Path,
+    destination: Path,
+    label: str,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> None:
+    copy_mode = validate_copy_mode(copy_mode)
     source = regular_file(source, label)
-    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
-    os.chmod(destination, stat.S_IMODE(source.stat().st_mode) & 0o777 or 0o644)
+    copy_regular_file(source, destination, label, copy_mode, copy_report)
 
 
-def add_provenance_file(source: Path, destination: Path, label: str) -> str:
-    copy_one(source, destination, label)
+def add_provenance_file(
+    source: Path,
+    destination: Path,
+    label: str,
+    copy_mode: str = COPY_MODE_BYTE_COPY,
+    copy_report: dict[str, Any] | None = None,
+) -> str:
+    copy_one(source, destination, label, copy_mode, copy_report)
     return sha256_file(destination)
 
 
@@ -2818,6 +2973,7 @@ def make_release_id(value: str | None) -> str:
 
 def package(args: argparse.Namespace) -> Path:
     release_id = make_release_id(args.release_id)
+    copy_mode = validate_copy_mode(getattr(args, "copy_mode", COPY_MODE_BYTE_COPY))
     output = absolute(args.output or default_output(release_id), "package output")
     if under_documents(output):
         fail(f"package output must be outside Documents: {output}")
@@ -2825,6 +2981,7 @@ def package(args: argparse.Namespace) -> Path:
         fail(f"package output already exists; creation is create-only: {output}")
     lock = acquire_output_lock(output)
     staging: Path | None = None
+    copy_report = new_copy_strategy_report(copy_mode)
     try:
         engine_receipt_path = absolute(args.engine_receipt, "Android engine receipt")
         guest_product = directory(absolute(args.guest_product_out, "guest product output"), "guest product output")
@@ -2986,14 +3143,26 @@ def package(args: argparse.Namespace) -> Path:
 
         # Copy the full source-built host archive.  Its internal relative
         # symlinks are preserved; no host binary is selected from the SDK.
-        copy_tree_contents(Path(host_receipt["_archive_root_path"]), staging, "source-built host engine archive")
+        copy_tree_contents(
+            Path(host_receipt["_archive_root_path"]),
+            staging,
+            "source-built host engine archive",
+            copy_mode,
+            copy_report,
+        )
         for reserved in ("system.json", "platform-tools", "system-images", "provenance", "google-bundle"):
             if lexists(staging / reserved):
                 fail(f"source-built host archive contains reserved managed-system path: {reserved}")
 
         # The managed loader requires the adb executable and all of its
         # sibling files to come from one tool directory.
-        copy_tree_contents(platform_tools, staging / "platform-tools", "platform-tools")
+        copy_tree_contents(
+            platform_tools,
+            staging / "platform-tools",
+            "platform-tools",
+            copy_mode,
+            copy_report,
+        )
         adb = staging / "platform-tools" / "adb"
         regular_file(adb, "packaged adb")
         if not os.access(adb, os.X_OK):
@@ -3003,12 +3172,30 @@ def package(args: argparse.Namespace) -> Path:
         image_root.mkdir(mode=0o755, parents=True, exist_ok=False)
         for role, filename in (("kernel", "kernel-ranchu"), ("ramdisk", "ramdisk.img"), ("system", "system.img"), ("vendor", "vendor.img"), ("userdata", "userdata.img")):
             source, digest, _ = images[role]
-            copy_one(source, image_root / filename, f"guest image {role}")
+            copy_one(
+                source,
+                image_root / filename,
+                f"guest image {role}",
+                copy_mode,
+                copy_report,
+            )
         for role, relative, destination in HARD_BOOT_FILE_SPECS:
             source, _digest, _source_kind, _entry_count = boot_inputs[role]
-            copy_one(source, image_root / destination, f"guest hard boot input {role}")
+            copy_one(
+                source,
+                image_root / destination,
+                f"guest hard boot input {role}",
+                copy_mode,
+                copy_report,
+            )
         data_source, _data_digest, _data_source_kind, _data_entry_count = boot_inputs["data"]
-        copy_tree_contents(data_source, image_root / "data", "guest hard boot data directory")
+        copy_tree_contents(
+            data_source,
+            image_root / "data",
+            "guest hard boot data directory",
+            copy_mode,
+            copy_report,
+        )
         source_properties_source: Path | None = None
         if emulator_root is not None:
             source_properties_source = emulator_root / "source.properties"
@@ -3090,12 +3277,20 @@ def package(args: argparse.Namespace) -> Path:
                 ),
             )
         for source, dest, label in provenance_copies:
-            copied_hashes[dest] = add_provenance_file(source, dest, label)
+            copied_hashes[dest] = add_provenance_file(
+                source,
+                dest,
+                label,
+                copy_mode,
+                copy_report,
+            )
         if emulator_inputs_path is not None:
             copied_hashes[guest_emulator_inputs_dest] = add_provenance_file(
                 emulator_inputs_path,
                 guest_emulator_inputs_dest,
                 "emulator input hashes",
+                copy_mode,
+                copy_report,
             )
 
         package_input_paths = {
@@ -3227,6 +3422,7 @@ def package(args: argparse.Namespace) -> Path:
                 "path": "provenance/host/managed-host-provenance.json",
                 "sha256": sha256_file(host_wrapper_dest),
             },
+            "copy_strategy": copy_report,
             "files": inventory_entries,
         }
         write_json_atomic(staging / "system.json", manifest)
@@ -3268,6 +3464,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--emulator-format-root", type=Path, help="optional prevalidated emulator-format image root")
     parser.add_argument("--google-bundle", type=Path, help="Google build input; required for a normal package, must be prebaked by the same Linux guest build and is recorded by hash only")
     parser.add_argument("--development-without-google", action="store_true", help="explicit engineering export only; produces NOT_PROVIDED Google provenance and is not an installable MeoMeo Android system")
+    parser.add_argument(
+        "--copy-mode",
+        choices=COPY_MODES,
+        default=COPY_MODE_BYTE_COPY,
+        help=(
+            "regular-file copy policy: byte-copy preserves the historical "
+            "pipeline; required-clone uses Darwin clonefile(2) for files "
+            f"of at least {CLONE_THRESHOLD_BYTES} bytes and fails without "
+            "a COW clone"
+        ),
+    )
     parser.add_argument("--output", type=Path, help="new private package directory outside Documents")
     parser.add_argument("--release-id", help="safe immutable release ID")
     parser.add_argument("--json", action="store_true", help="print a JSON result")
@@ -3279,7 +3486,13 @@ def main(argv: list[str] | None = None) -> int:
         effective_argv = sys.argv[1:] if argv is None else argv
         arguments = parse_args(effective_argv)
         output = package(arguments)
-        result = {"status": "packaged", "package": str(output), "manifest": str(output / "system.json")}
+        manifest = load_json(output / "system.json", "written managed-system manifest")
+        result = {
+            "status": "packaged",
+            "package": str(output),
+            "manifest": str(output / "system.json"),
+            "copy_strategy": manifest.get("copy_strategy"),
+        }
         print(json.dumps(result, sort_keys=True) if arguments.json else output)
         return 0
     except PackagingError as exc:
