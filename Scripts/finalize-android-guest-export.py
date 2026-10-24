@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Finalize a previously built Linux guest without reusing stale provenance.
+
+The normal AOSP builder writes its provenance after ``emu_img_zip``.  An
+incremental build that invokes ``m`` directly can therefore produce valid
+images while leaving the metadata from the previous source tree in
+``PRODUCT_OUT``.  This command repairs that boundary in a new, immutable run
+directory:
+
+* copy a previously frozen source staging tree;
+* validate and apply the exact source-delta archive under a private run lock;
+* run the existing ``build-android-guest.sh`` pipeline (which owns all
+  metadata generation and resource validators); and
+* copy and hash the selected guest files into a fresh export directory.
+
+It never edits a published export.  The AOSP product output is the builder's
+existing working output and is updated only by the reviewed builder invoked by
+this command.  A failed run leaves its log and receipt for diagnosis and does
+not claim an export.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import uuid
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterable
+
+
+SCHEMA = "meomeoplayer.home0920.remote-finalization.v1"
+SOURCE_DELTA_SCHEMA = "meomeoplayer.home0920.remote-source-delta.v1"
+INVENTORY_SCHEMA = "meomeoplayer.selected-guest-remote-inventory.v1"
+PRODUCT_REL = Path("out/target/product/emu64a")
+OLD_RUN_MARKERS = ("adcdda1b-4c14-4765-8d7e-56dbb39c7871",)
+
+# This is the existing selected export contract.  Keep it explicit: silently
+# walking PRODUCT_OUT would export unrelated build outputs and make the
+# package boundary depend on cache contents.
+SELECTED_FILES = (
+    "data/empty_data_disk",
+    "data/local.prop",
+    "data/misc/GoldfishSkinConfig",
+    "data/misc/emulator/config/radioconfig.xml",
+    "data/misc/emulator/version.txt",
+    "data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml",
+    "data/misc/modem_simulator/iccprofile_for_carrierapitests.xml",
+    "data/misc/modem_simulator/iccprofile_for_sim0.xml",
+    "data/misc/modem_simulator/iccprofile_for_sim_tel_alaska.xml",
+    "data/nativetest64/librenderengine_test/librenderengine_test",
+    "emulator/arm64-v8a/NOTICE.txt",
+    "emulator/arm64-v8a/VerifiedBootParams.textproto",
+    "emulator/arm64-v8a/advancedFeatures.ini",
+    "emulator/arm64-v8a/build.prop",
+    "emulator/arm64-v8a/encryptionkey.img",
+    "emulator/arm64-v8a/kernel-ranchu",
+    "emulator/arm64-v8a/kernel_cmdline.txt",
+    "emulator/arm64-v8a/ramdisk.img",
+    "emulator/arm64-v8a/source.properties",
+    "emulator/arm64-v8a/system.img",
+    "emulator/arm64-v8a/vendor.img",
+    "meomeoplayer-app-resources.json",
+    "meomeoplayer-artifacts.sha256",
+    "meomeoplayer-emulator-inputs.sha256",
+    "meomeoplayer-gfxstream-bind-sync-patch.json",
+    "meomeoplayer-manifest.lock.xml",
+    "meomeoplayer-provenance.txt",
+    "meomeoplayer-quickstep-hidden-navigation-patch.json",
+    "meomeoplayer-safety-center-patch.json",
+    "meomeoplayer-source.sha256",
+    "meomeoplayer-systemui-compact-qs-patch.json",
+    "meomeoplayer-wallpaper-resources.json",
+    "userdata.img",
+)
+
+# The remote delta receipt uses AOSP paths, while the archive carries the
+# separately-owned source paths.  Refuse any other mapping rather than
+# allowing an archive to write an arbitrary source file.
+SOURCE_DELTA_MAP = {
+    "device/meomeo/meomeo_arm64/MeoMeoHome/AndroidManifest.xml": "GuestTools/MeoMeoHome/AndroidManifest.xml",
+    "device/meomeo/meomeo_arm64/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java": "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java",
+}
+
+
+class FinalizationError(RuntimeError):
+    """A source, build, metadata, or export invariant failed."""
+
+
+def fail(message: str) -> None:
+    raise FinalizationError(message)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def regular_file(path: Path, label: str) -> Path:
+    if path.is_symlink():
+        fail(f"{label} is a symlink: {path}")
+    if not path.is_file():
+        fail(f"{label} is not a regular file: {path}")
+    return path
+
+
+def directory(path: Path, label: str) -> Path:
+    if path.is_symlink():
+        fail(f"{label} is a symlink: {path}")
+    if not path.is_dir():
+        fail(f"{label} is not a directory: {path}")
+    return path
+
+
+def reject_symlinks(root: Path, label: str) -> None:
+    directory(root, label)
+    for item in root.rglob("*"):
+        if item.is_symlink():
+            fail(f"{label} contains a symlink: {item}")
+        if not item.is_dir() and not item.is_file():
+            fail(f"{label} contains a special file: {item}")
+
+
+def write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+def canonical_digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def load_json(path: Path, label: str) -> dict[str, Any]:
+    regular_file(path, label)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        fail(f"could not read {label}: {exc}")
+    if not isinstance(value, dict):
+        fail(f"{label} is not a JSON object")
+    return value
+
+
+def normalized_archive_name(name: str) -> str:
+    candidate = PurePosixPath(name)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        fail(f"source archive contains an unsafe path: {name!r}")
+    normalized = candidate.as_posix()
+    if normalized == ".":
+        return ""
+    return normalized
+
+
+def load_source_delta(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    delta = load_json(path, "source delta")
+    if delta.get("schema") != SOURCE_DELTA_SCHEMA:
+        fail(f"unexpected source delta schema: {delta.get('schema')!r}")
+    commit = delta.get("source_commit")
+    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+        fail("source delta has no valid source commit")
+    records = delta.get("paths")
+    if not isinstance(records, list) or not records:
+        fail("source delta has no target paths")
+    if len(records) != len(SOURCE_DELTA_MAP):
+        fail(f"source delta target count changed: expected {len(SOURCE_DELTA_MAP)}, got {len(records)}")
+    seen: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            fail("source delta contains a non-object target")
+        path_value = record.get("path")
+        if path_value not in SOURCE_DELTA_MAP or path_value in seen:
+            fail(f"source delta contains an unexpected or duplicate target: {path_value!r}")
+        seen.add(path_value)
+        for key in ("before_sha256", "after_sha256"):
+            digest = record.get(key)
+            if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                fail(f"source delta target {path_value!r} has invalid {key}")
+    return delta, records
+
+
+def extract_delta_archive(archive: Path, destination: Path) -> dict[str, Path]:
+    regular_file(archive, "source delta archive")
+    destination.mkdir(parents=True, exist_ok=False)
+    expected = set(SOURCE_DELTA_MAP.values())
+    extracted: dict[str, Path] = {}
+    with tarfile.open(archive, "r") as stream:
+        members = stream.getmembers()
+        regular_members = []
+        for member in members:
+            name = normalized_archive_name(member.name)
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                fail(f"source archive contains an unsupported member: {member.name!r}")
+            if member.isdir():
+                continue
+            if not member.isfile() or name not in expected:
+                fail(f"source archive contains an unexpected member: {member.name!r}")
+            regular_members.append((name, member))
+        if {name for name, _ in regular_members} != expected or len(regular_members) != len(expected):
+            fail("source archive does not contain exactly the two expected regular files")
+        for name, member in regular_members:
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = stream.extractfile(member)
+            if source is None:
+                fail(f"could not read source archive member: {name}")
+            with target.open("wb") as output:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+            os.chmod(target, member.mode & 0o7777 or 0o600)
+            extracted[name] = target
+    return extracted
+
+
+def apply_delta(source_root: Path, records: Iterable[dict[str, Any]], extracted: dict[str, Path]) -> list[dict[str, Any]]:
+    applied: list[dict[str, Any]] = []
+    for record in records:
+        aosp_path = str(record["path"])
+        source_rel = SOURCE_DELTA_MAP[aosp_path]
+        target = source_root / source_rel
+        regular_file(target, f"source delta baseline {source_rel}")
+        before = sha256_file(target)
+        if before != record["before_sha256"]:
+            fail(f"source delta baseline mismatch for {source_rel}: {before} != {record['before_sha256']}")
+        source = regular_file(extracted[source_rel], f"source delta member {source_rel}")
+        after_archive = sha256_file(source)
+        if after_archive != record["after_sha256"]:
+            fail(f"source delta archive mismatch for {source_rel}: {after_archive} != {record['after_sha256']}")
+        temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+        shutil.copyfile(source, temporary)
+        os.chmod(temporary, int(str(record.get("mode", "0600")), 8))
+        os.replace(temporary, target)
+        after = sha256_file(target)
+        if after != record["after_sha256"]:
+            fail(f"source delta apply mismatch for {source_rel}: {after} != {record['after_sha256']}")
+        applied.append({"aosp_path": aosp_path, "source_path": source_rel, "before_sha256": before, "after_sha256": after, "size": target.stat().st_size})
+    return applied
+
+
+def acquire_lock(path: Path) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        fail(f"another finalization owns the lock: {path}")
+    os.write(descriptor, f"pid={os.getpid()}\nutc={utc_now()}\n".encode())
+    return descriptor
+
+
+def utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def copy_regular(source: Path, destination: Path, label: str) -> None:
+    regular_file(source, label)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        fail(f"refusing to replace {label}: {destination}")
+    shutil.copy2(source, destination)
+
+
+def parse_hash_lines(path: Path, label: str) -> list[tuple[str, str]]:
+    regular_file(path, label)
+    entries: list[tuple[str, str]] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2 or len(pieces[0]) != 64 or any(c not in "0123456789abcdef" for c in pieces[0]):
+            fail(f"invalid hash entry in {label} at line {number}")
+        entries.append((pieces[0], pieces[1].lstrip(" *")))
+    if not entries:
+        fail(f"{label} is empty")
+    return entries
+
+
+def parse_provenance(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = value
+    return values
+
+
+def verify_product_metadata(product: Path, source_root: Path, delta_records: list[dict[str, Any]]) -> dict[str, Any]:
+    provenance_path = regular_file(product / "meomeoplayer-provenance.txt", "guest provenance")
+    provenance_text = provenance_path.read_text(encoding="utf-8")
+    for marker in OLD_RUN_MARKERS:
+        if marker in provenance_text:
+            fail(f"guest provenance still references old source staging run {marker}")
+    provenance = parse_provenance(provenance_path)
+    if provenance.get("status") != "BUILT_NOT_BOOT_VERIFIED":
+        fail(f"unexpected guest provenance status: {provenance.get('status')!r}")
+    for key in ("manifest_lock", "app_resources", "wallpaper_resources", "artifact_hashes", "source_hashes", "emulator_inputs"):
+        value = provenance.get(key)
+        if not value:
+            fail(f"guest provenance does not record {key}")
+        regular_file(Path(value), f"provenance {key}")
+    source_hashes = Path(provenance["source_hashes"])
+    if source_root.as_posix() not in source_hashes.read_text(encoding="utf-8"):
+        fail("source hash inventory is not bound to the fresh source clone")
+    expected_after = {str(record["path"]): str(record["after_sha256"]) for record in delta_records}
+    app_proof = load_json(Path(provenance["app_resources"]), "APK resource proof")
+    home = app_proof.get("apps", {}).get("home", {})
+    root = app_proof.get("apps", {}).get("root", {})
+    for name, record in (("home", home), ("root", root)):
+        apk = regular_file(Path(record.get("apk_path", "")), f"{name} APK")
+        if sha256_file(apk) != record.get("apk_sha256"):
+            fail(f"{name} APK resource proof does not match the installed APK")
+    home_contract = app_proof.get("source_contracts", {}).get("home", {})
+    root_contract = app_proof.get("source_contracts", {}).get("root", {})
+    home_manifest = source_root / "GuestTools/MeoMeoHome/AndroidManifest.xml"
+    root_manifest = source_root / "GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager/AndroidManifest.xml"
+    if home_contract.get("manifest_sha256") != sha256_file(home_manifest):
+        fail("Home manifest proof does not match the fresh source clone")
+    if root_contract.get("manifest_sha256") != sha256_file(root_manifest):
+        fail("Root manifest proof does not match the fresh source clone")
+    for aosp_path, source_relative in SOURCE_DELTA_MAP.items():
+        actual_source = regular_file(source_root / source_relative, f"fresh source target {source_relative}")
+        if sha256_file(actual_source) != expected_after.get(aosp_path):
+            fail(f"fresh source target does not match source delta after hash: {source_relative}")
+    for digest, raw_path in parse_hash_lines(Path(provenance["emulator_inputs"]), "emulator input inventory"):
+        relative = raw_path[2:] if raw_path.startswith("./") else raw_path
+        actual = regular_file(product / "emulator" / relative, f"emulator input {relative}")
+        if sha256_file(actual) != digest:
+            fail(f"emulator input hash mismatch: {relative}")
+    for digest, raw_path in parse_hash_lines(Path(provenance["artifact_hashes"]), "artifact inventory"):
+        actual = regular_file(Path(raw_path), f"artifact {raw_path}")
+        if sha256_file(actual) != digest:
+            fail(f"artifact hash mismatch: {raw_path}")
+    wallpaper = load_json(Path(provenance["wallpaper_resources"]), "wallpaper resource proof")
+    overlay = wallpaper.get("overlay", {})
+    wallpaper_source = overlay.get("source")
+    if not isinstance(wallpaper_source, str):
+        fail("wallpaper proof has no source bound to the fresh source clone")
+    regular_file(
+        source_root / "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/drawable-nodpi/meomeo_default_wallpaper.jpg",
+        "wallpaper source",
+    )
+    return {
+        "provenance_sha256": sha256_file(provenance_path),
+        "app_resources_sha256": sha256_file(Path(provenance["app_resources"])),
+        "wallpaper_resources_sha256": sha256_file(Path(provenance["wallpaper_resources"])),
+        "source_hashes_sha256": sha256_file(source_hashes),
+        "artifact_hashes_sha256": sha256_file(Path(provenance["artifact_hashes"])),
+        "emulator_inputs_sha256": sha256_file(Path(provenance["emulator_inputs"])),
+        "home_apk_sha256": home.get("apk_sha256"),
+        "root_apk_sha256": root.get("apk_sha256"),
+    }
+
+
+def selected_inventory(product: Path) -> dict[str, Any]:
+    files: list[dict[str, Any]] = []
+    for relative in SELECTED_FILES:
+        source = product / relative
+        if source.is_dir():
+            for child in sorted(source.rglob("*")):
+                if child.is_symlink():
+                    fail(f"selected directory contains a symlink: {child}")
+                if child.is_file():
+                    rel = child.relative_to(product).as_posix()
+                    files.append({"path": rel, "size": child.stat().st_size, "sha256": sha256_file(child)})
+                elif not child.is_dir():
+                    fail(f"selected directory contains a special file: {child}")
+        else:
+            regular_file(source, f"selected guest file {relative}")
+            files.append({"path": relative, "size": source.stat().st_size, "sha256": sha256_file(source)})
+    files.sort(key=lambda value: value["path"])
+    payload = {"schema": INVENTORY_SCHEMA, "product_root": str(product), "files": files, "missing": []}
+    return {"payload": payload, "inventory_sha256": canonical_digest(payload)}
+
+
+def copy_selected(product: Path, export: Path, inventory: dict[str, Any]) -> None:
+    export.mkdir(parents=True, exist_ok=False)
+    for item in inventory["payload"]["files"]:
+        source = product / item["path"]
+        destination = export / item["path"]
+        copy_regular(source, destination, f"selected guest file {item['path']}")
+        if destination.stat().st_size != item["size"] or sha256_file(destination) != item["sha256"]:
+            fail(f"selected export verification failed: {item['path']}")
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-template", required=True, type=Path)
+    parser.add_argument("--source-delta", required=True, type=Path)
+    parser.add_argument("--source-archive", required=True, type=Path)
+    parser.add_argument("--aosp-root", required=True, type=Path)
+    parser.add_argument("--gms-bundle", required=True, type=Path)
+    parser.add_argument("--output-root", required=True, type=Path)
+    parser.add_argument("--jobs", type=int, default=28)
+    parser.add_argument("--sync-jobs", type=int, default=4)
+    parser.add_argument("--min-free-gib", type=int, default=400)
+    parser.add_argument("--min-ram-gib", type=int, default=48)
+    parser.add_argument("--json", action="store_true")
+    return parser.parse_args(argv)
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    source_template = directory(args.source_template.resolve(), "source template")
+    source_delta_path = regular_file(args.source_delta.resolve(), "source delta")
+    source_archive = regular_file(args.source_archive.resolve(), "source delta archive")
+    aosp_root = directory(args.aosp_root.resolve(), "AOSP checkout")
+    gms_bundle = directory(args.gms_bundle.resolve(), "Google bundle")
+    output_root = args.output_root.resolve()
+    if output_root.exists() or output_root.is_symlink():
+        fail(f"finalization output already exists; creation is create-only: {output_root}")
+    if args.jobs <= 0 or args.sync_jobs <= 0 or args.min_free_gib < 0 or args.min_ram_gib < 0:
+        fail("jobs and resource floors must be non-negative, with jobs greater than zero")
+    delta, records = load_source_delta(source_delta_path)
+    reject_symlinks(source_template, "source template")
+    output_root.mkdir(parents=True, exist_ok=False)
+    os.chmod(output_root, 0o700)
+    lock_path = output_root.parent / ".meomeoplayer-android-guest-finalization.lock"
+    lock_descriptor = acquire_lock(lock_path)
+    try:
+        input_root = output_root / "input"
+        source_copy = output_root / "source"
+        archive_root = input_root / "delta-files"
+        shutil.copytree(source_template, source_copy, symlinks=False)
+        extracted = extract_delta_archive(source_archive, archive_root)
+        applied = apply_delta(source_copy, records, extracted)
+        source_receipt = {
+            "schema": "meomeoplayer.home0920.source-finalization-input.v1",
+            "source_commit": delta["source_commit"],
+            "source_delta_sha256": sha256_file(source_delta_path),
+            "source_archive_sha256": sha256_file(source_archive),
+            "source_template": str(source_template),
+            "source_copy": str(source_copy),
+            "targets": applied,
+            "created_utc": utc_now(),
+        }
+        write_json(input_root / "source-finalization-input.json", source_receipt)
+        build_log = output_root / "build.log"
+        command = [
+            "/bin/bash",
+            str(source_copy / "Scripts/build-android-guest.sh"),
+            "--aosp-root",
+            str(aosp_root),
+            "--jobs",
+            str(args.jobs),
+            "--sync-jobs",
+            str(args.sync_jobs),
+            "--min-free-gib",
+            str(args.min_free_gib),
+            "--min-ram-gib",
+            str(args.min_ram_gib),
+            "--gms-bundle",
+            str(gms_bundle),
+            "--no-sync",
+        ]
+        env = os.environ.copy()
+        env["MEOMEOPLAYER_GMS_BUNDLE"] = str(gms_bundle)
+        with build_log.open("wb") as stream:
+            process = subprocess.run(command, cwd=source_copy, env=env, stdout=stream, stderr=subprocess.STDOUT, check=False)
+        if process.returncode != 0:
+            fail(f"AOSP finalization build failed with exit {process.returncode}; see {build_log}")
+        product = aosp_root / PRODUCT_REL
+        directory(product, "final AOSP product output")
+        metadata = verify_product_metadata(product, source_copy, records)
+        inventory = selected_inventory(product)
+        if len(inventory["payload"]["files"]) != 33:
+            fail(f"selected guest inventory must contain 33 files, got {len(inventory['payload']['files'])}")
+        export = output_root / "export" / "product"
+        copy_selected(product, export, inventory)
+        export_inventory = selected_inventory(export)
+        if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
+            fail("selected export inventory changed after copy")
+        receipt = {
+            "schema": SCHEMA,
+            "status": "BUILT_NOT_BOOT_VERIFIED_EXPORT_READY",
+            "created_utc": utc_now(),
+            "source_commit": delta["source_commit"],
+            "source_delta_sha256": source_receipt["source_delta_sha256"],
+            "source_archive_sha256": source_receipt["source_archive_sha256"],
+            "source_finalization_input": str(input_root / "source-finalization-input.json"),
+            "source_copy": str(source_copy),
+            "aosp_root": str(aosp_root),
+            "product_root": str(product),
+            "build_command": command,
+            "build_log": str(build_log),
+            "metadata": metadata,
+            "inventory": inventory,
+            "export_root": str(export),
+            "source_delta_targets": applied,
+        }
+        write_json(output_root / "finalization-receipt.json", receipt)
+        return receipt
+    finally:
+        os.close(lock_descriptor)
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        result = run(parse_args(sys.argv[1:] if argv is None else argv))
+        print(json.dumps({"status": result["status"], "output_root": result["export_root"], "file_count": len(result["inventory"]["payload"]["files"]), "inventory_sha256": result["inventory"]["inventory_sha256"]}, sort_keys=True))
+        return 0
+    except FinalizationError as exc:
+        print(f"finalize-android-guest-export: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
