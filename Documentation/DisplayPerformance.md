@@ -499,3 +499,52 @@ Apple's
 refreshes pacing when the window's screen changes. This implementation keeps
 its existing event-driven Metal view and measures the periodic IOSurface
 request path before considering a different presentation loop.
+
+## Host048 first native cadence measurement, 25 October 2026
+
+The frozen Host048 application at `e64e01bb` ran in the disposable B36
+instance, using the accepted GPU0041 backend and the platform-signed Home
+0.9.21 update. The old QA engine and player were stopped before this launch.
+The new engine PID was 32316 and player PID 32287, with session epoch
+`D85E0839-B77C-4BDA-891E-31CBDA28B3B6`. The primary user instance was unchanged.
+
+The actual window reported a screen maximum of 120 FPS. Telemetry retained
+the Android target of 240, selected a native request target of 120 and kept
+the compatibility-capture ceiling at 60. A GPU-async workload with 128 shader
+iterations completed its 60-second measurement at 1600 by 900, recording
+14,311 draw submissions (238.52 per requested measurement second) and zero
+GL errors. Submissions do not establish completed GPU frames or game FPS.
+
+A separate 25-snapshot host observation fell inside that workload. Counter
+deltas over approximately 23.835 seconds measured:
+
+| Observation | Rate or value |
+| --- | ---: |
+| Periodic native request starts | 113.07 per second |
+| Native frame responses | 108.87 per second |
+| Metal unique-content presentation callbacks | 105.64 per second |
+| All Metal presentation callbacks, including repeated content | 118.77 per second |
+| CPU pixel bytes copied / staging bytes | 0 / 0 |
+| Three IOSurface bindings | 17,280,000 bytes |
+
+The window was visible at both measurement boundaries. The segment added no
+transport or Metal errors. The surface report already contained two startup
+request errors, which remain recorded; this is not a zero-error lifetime
+claim. These callback rates do not establish physical panel scanout, resize
+smoothness, multi-screen behavior or 240 FPS gameplay. A longer nine-workload
+campaign was started separately and is not accepted by this short result.
+
+Raw receipts and the derived counter calculation are under
+`QA/host036-normal-v2-20261024/Metrics-host048-native-cadence-20261025/`:
+`performance-async128-60s`, `surface-metal-workload-samples-25s.jsonl` and
+`first-workload-derived-receipt.json`. The first observer attempt failed
+before sampling because it only searched the canonical instance directory;
+its failure receipt is retained. Commit `9fdf099` adds an explicit, fenced
+player-bundle argument for the isolated fixture rather than changing its
+canonical default.
+
+The clean-restart idle point measured current physical footprint of
+6,286,465,840 bytes for the engine and 145,543,584 bytes for the player.
+Their simultaneous RSS values were 873,552 KiB and 54,432 KiB. This is a
+single accounting sample, not a peak, a resident-RAM total or a matched RAM
+reduction comparison with the previous long-lived session.
