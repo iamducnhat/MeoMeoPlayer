@@ -33,6 +33,62 @@ final class InstanceAppArchitectureTests: XCTestCase {
         XCTAssertTrue(channel.readCommands().isEmpty)
     }
 
+    func testInstanceCommandPollerSerializesConcurrentPollsAndPreservesOrder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("meomeo-command-poller-order-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID()
+        let channel = try InstanceControlChannel(storeBase: root, instanceID: id, nonce: "nonce")
+        let now = Date()
+        try channel.write(.open, issuedAt: now.addingTimeInterval(-3))
+        try channel.write(.settings, issuedAt: now.addingTimeInterval(-2))
+        try channel.write(.controls, issuedAt: now.addingTimeInterval(-1))
+        let poller = InstanceCommandPoller(channel: channel)
+
+        // Several scheduled ticks must still produce one serialized drain:
+        // one caller consumes the batch and all later callers observe the
+        // empty queue. The batch itself keeps the channel's issuedAt order.
+        let batches = await withTaskGroup(of: [InstanceCommandEnvelope].self, returning: [[InstanceCommandEnvelope]].self) { group in
+            for _ in 0..<4 {
+                group.addTask { await poller.poll() }
+            }
+            var result: [[InstanceCommandEnvelope]] = []
+            for await batch in group { result.append(batch) }
+            return result
+        }
+
+        let nonEmpty = batches.filter { !$0.isEmpty }
+        XCTAssertEqual(nonEmpty.count, 1)
+        XCTAssertEqual(nonEmpty[0].map(\.command), [.open, .settings, .controls])
+        XCTAssertTrue(channel.readCommands().isEmpty)
+    }
+
+    func testCancelledInstanceCommandPollerDoesNotConsumeAQueuedCommand() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("meomeo-command-poller-cancel-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID()
+        let channel = try InstanceControlChannel(storeBase: root, instanceID: id, nonce: "nonce")
+        try channel.write(.settings)
+        let poller = InstanceCommandPoller(channel: channel)
+        let gate = AsyncStream<Void>.makeStream()
+        let task = Task {
+            var iterator = gate.stream.makeAsyncIterator()
+            _ = await iterator.next()
+            return await poller.poll()
+        }
+
+        // Yielding after cancellation releases a task that is guaranteed to
+        // enter poll() with its cancellation flag set. The actor must leave
+        // the command for a replacement monitor rather than consuming it.
+        task.cancel()
+        gate.continuation.yield(())
+        gate.continuation.finish()
+        let cancelledBatch = await task.value
+        XCTAssertTrue(cancelledBatch.isEmpty)
+        XCTAssertEqual(channel.readCommands().map(\.command), [.settings])
+    }
+
     func testRuntimeControlsRequireAnEpoch() {
         XCTAssertTrue(InstanceCommand.stop.requiresRuntimeEpoch)
         XCTAssertTrue(InstanceCommand.pause.requiresRuntimeEpoch)

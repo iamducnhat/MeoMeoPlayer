@@ -96,6 +96,12 @@ final class AppModel: ObservableObject {
     private var instanceStatusMonitor: Task<Void, Never>?
     private var instanceCommandMonitor: Task<Void, Never>?
     private var instanceChannel: InstanceControlChannel?
+    /// The poller owns command-directory I/O on a serialized utility actor.
+    /// The monitor task remains main-actor isolated so nonce/epoch decisions
+    /// and the resulting lifecycle/UI actions cannot race model state.
+    private var instanceCommandPoller: InstanceCommandPoller?
+    private var instanceCommandMonitorToken: UUID?
+    private var instanceCommandMonitorReady = false
     /// Child heartbeat snapshots are sampled on the main actor, then written
     /// by this serial coalescing writer so filesystem replacement cannot stall
     /// SwiftUI/AppKit presentation.
@@ -1098,6 +1104,10 @@ final class AppModel: ObservableObject {
 
     func startInstanceIfNeeded() {
         guard case .instance(let id) = role else { return }
+        // The first command poll must settle before auto-start. A manager can
+        // queue Settings or Controls immediately before opening this app; the
+        // old synchronous drain guaranteed those commands won over startup.
+        guard instanceCommandMonitorReady else { return }
         guard !instanceAutoStartSuppressed,
               !phase(id).isActive,
               !instanceAutoStartRequested else { return }
@@ -1121,24 +1131,58 @@ final class AppModel: ObservableObject {
 
     private func startInstanceCommandMonitor() {
         guard case .instance(let id) = role else { return }
-        // Settings is queued before the manager launches a stopped child.
-        // Drain that command synchronously so InstanceAppView cannot start
-        // Android before it has observed the requested launch intent.
-        if let channel = instanceChannel {
-            processInstanceCommands(channel, id: id)
-        }
         instanceCommandMonitor?.cancel()
-        instanceCommandMonitor = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard let self, let channel = self.instanceChannel else { return }
-                self.processInstanceCommands(channel, id: id)
-                try? await Task.sleep(for: .milliseconds(250))
+        instanceCommandMonitorToken = UUID()
+        instanceCommandMonitorReady = false
+
+        guard let channel = instanceChannel,
+              let token = instanceCommandMonitorToken else {
+            // Preserve the previous no-channel behavior: the view may still
+            // start the device, but there is no command stream to monitor.
+            instanceCommandPoller = nil
+            instanceCommandMonitorReady = true
+            return
+        }
+
+        let poller = InstanceCommandPoller(channel: channel)
+        instanceCommandPoller = poller
+        instanceCommandMonitor = Task { @MainActor [weak self, poller, id, token] in
+            var initialPoll = true
+            do {
+                while !Task.isCancelled {
+                    // This await is the only command-directory read. The
+                    // actor serializes it off the main actor and returns an
+                    // immutable, ordered batch for main-actor validation.
+                    let commands = await poller.poll()
+                    guard !Task.isCancelled else { return }
+                    guard let self, self.instanceCommandMonitorToken == token else { return }
+                    self.processInstanceCommands(commands, id: id)
+
+                    if initialPoll {
+                        initialPoll = false
+                        self.instanceCommandMonitorReady = true
+                        // Reproduce the former synchronous-drain ordering:
+                        // only after the initial batch has been applied may
+                        // the view request its normal auto-start.
+                        self.startInstanceIfNeeded()
+                    }
+
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+            } catch is CancellationError {
+                // Cancellation is expected when the monitor is replaced or
+                // the instance app is torn down. A late poll result is fenced
+                // by the token and is never applied to model state.
+            } catch {
+                // The monitor currently only awaits cancellation-aware
+                // sleeps, but keep the task non-throwing if that wait gains
+                // another failure mode later.
             }
         }
     }
 
-    private func processInstanceCommands(_ channel: InstanceControlChannel, id: UUID) {
-        for command in channel.readCommands() {
+    private func processInstanceCommands(_ commands: [InstanceCommandEnvelope], id: UUID) {
+        for command in commands {
             if command.command.requiresRuntimeEpoch {
                 guard let commandEpoch = command.runtimeEpoch,
                       self.sessions[id]?.epoch == commandEpoch else {

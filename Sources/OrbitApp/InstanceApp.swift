@@ -191,6 +191,24 @@ struct InstanceControlChannel: Sendable {
     }
 }
 
+/// Serializes command-directory I/O away from the instance app's main actor.
+///
+/// The channel still owns message validation and ordering. This actor only
+/// schedules one filesystem drain at a time; command epoch checks and all
+/// resulting UI/runtime actions remain on `AppModel`'s main actor.
+actor InstanceCommandPoller {
+    private let channel: InstanceControlChannel
+
+    init(channel: InstanceControlChannel) {
+        self.channel = channel
+    }
+
+    func poll() -> [InstanceCommandEnvelope] {
+        guard !Task.isCancelled else { return [] }
+        return channel.readCommands()
+    }
+}
+
 /// Serializes child heartbeat writes away from the main actor.
 ///
 /// The instance UI samples its state on `@MainActor`, but replacing the
