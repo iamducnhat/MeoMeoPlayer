@@ -383,3 +383,49 @@ and comparison context:
 - [cold backup verification](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/canonical-before-native-production-receipt.json)
 - [native correctness verification](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/measurement-01/native-held-01/iosurface-correctness-verification.json)
 - [candidate-09 startup exclusion](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-09/startup-exclusion.json), [candidate-10 disk-capacity exclusion](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-10/startup-exclusion.json), and [disposable-overlay cleanup receipt](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/retired-private-test-disks-20261020T1642.json)
+# Host046 / Home0919 bounded workloads — 25 October 2026
+
+The fresh disposable `35DFB36D-40D6-498A-BA16-C2CFC6D0AA85` session ran
+five workloads at 1600 × 900 with 4 guest CPU cores, 4096 MB guest memory,
+Host GPU and a requested Android target of 240 Hz. Each workload had a
+5-second warmup and a 30-second measurement. Other user applications were
+left running. These are observations under that background load, not a
+controlled comparison with another emulator or native macOS.
+
+| Workload | Measured count in 30 seconds | Measurement meaning |
+| --- | ---: | --- |
+| Scroll | 1,792 / 59.73 per second | Android Window FrameMetrics callbacks |
+| GLES async, 0 iterations | 7,184 / 239.47 per second | Draw entries and asynchronous submissions |
+| GLES async, 128 iterations | 7,161 / 238.70 per second | Draw entries and asynchronous submissions |
+| GLES async, 512 iterations | 4,047 / 134.90 per second | Draw entries and asynchronous submissions |
+| GLES sync, 128 iterations | 7,175 / 239.17 per second | Draw entries and wall completions through glFinish |
+
+The four GLES workloads reported zero GL errors. The active renderer was
+ANGLE Metal on Apple M3 Pro. Host samples covering the workloads reported
+IOSurface transport, visible player windows, zero CPU pixel-copy bytes,
+zero staging bytes, zero Metal errors and no observed transport/software
+fallback. The sampled engine RSS ranged from 311,360 to 1,703,456 KiB;
+the player ranged from 26,272 to 50,512 KiB. RSS is not a private-footprint
+or peak-memory measurement.
+
+Guest throughput and host presentation remain separate measurements. Host
+unique-content presentation counter rates were about 96–98 per second in
+the lighter GLES runs, about 61 in the 512-iteration run, and about 56 in the
+scroll run. Those rates use one-second sampler boundaries around each
+whole run, including warmup and launcher/teardown gaps. They are not the
+probe's exact 30-second measurement window or physical panel scanout FPS.
+Repeated Metal presentations are counted separately from unique content.
+Neither the approximately 239/s guest result nor the host counters establish
+240 FPS gameplay or native-macOS equivalence.
+
+The immutable aggregate is
+`QA/host036-normal-v2-20261024/Metrics-home0919-host046/performance-probe-five-workloads-20261025/final-runtime-report-v2-20261025.json`
+with SHA-256
+`79e7757737ce337136766aa915c53f84a936e49fab7aad653bc1af00dac26945`.
+Its completed host-sampler snapshot has 1,187 valid rows and SHA-256
+`607484db6d8461eb3247f1d8b2c63fc16fc489ce8369a0433ebf73a38de39faf`.
+The report binds the host process, engine, boot, session, APK, raw samples
+and renderer. Home was the explicit host-provisioned 0.9.19 APK on the full
+Home0919 system image; this does not certify the different APK bytes embedded
+in the AOSP image. Home 0.9.20 first-touch repair is a subsequent candidate
+and was not part of these measurements.
