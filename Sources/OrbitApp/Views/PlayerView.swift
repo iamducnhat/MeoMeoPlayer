@@ -189,13 +189,7 @@ struct PlayerView: View {
             Divider()
             HStack(spacing: 10) {
                 PhaseIndicator(phase: model.phase(id))
-                if let session = model.sessions[id] {
-                    Text(session.adbSerial)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .help("ADB serial for this Android session")
-                }
+                    .fixedSize(horizontal: true, vertical: false)
                 if let filename = model.apkInstallFilename[id], let status = model.apkInstallStatus[id] {
                     HStack(spacing: 6) {
                         if model.isAPKInstallInProgress(id) {
@@ -219,13 +213,64 @@ struct PlayerView: View {
                         }
                     }
                 }
-                Spacer()
-                if let bridge = model.bridges[id] { FrameRateLabel(bridge: bridge) }
-                if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
-                    if let bridge = model.bridges[id] {
-                        DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
-                    } else {
-                        Text("\(configuration.displayWidth) × \(configuration.displayHeight)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        if let session = model.sessions[id] {
+                            Text(session.adbSerial)
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .help("ADB serial for this Android session")
+                        }
+                        Spacer(minLength: 0)
+                        if let bridge = model.bridges[id] {
+                            FrameRateLabel(bridge: bridge)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
+                            if let bridge = model.bridges[id] {
+                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            } else {
+                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Spacer(minLength: 0)
+                        if let bridge = model.bridges[id] {
+                            FrameRateLabel(bridge: bridge)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
+                            if let bridge = model.bridges[id] {
+                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            } else {
+                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                    }
+                    HStack {
+                        Spacer(minLength: 0)
+                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
+                            if let bridge = model.bridges[id] {
+                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            } else {
+                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
                     }
                 }
             }

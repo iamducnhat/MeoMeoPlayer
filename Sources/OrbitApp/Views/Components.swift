@@ -8,6 +8,7 @@ struct PhaseIndicator: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(phase.title)
+                .lineLimit(1)
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(color)
