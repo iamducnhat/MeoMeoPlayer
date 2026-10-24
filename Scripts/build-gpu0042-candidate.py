@@ -603,6 +603,68 @@ def dependency_identity(path: Path, label: str = "dependency") -> dict[str, Any]
     }
 
 
+def directory_content_manifest(path: Path, label: str = "directory") -> dict[str, Any]:
+    """Create a deterministic content fence for a linker directory input.
+
+    The SDK is passed to clang as a directory, so hashing only the symlink
+    target would allow a changed SDK file to pass the input fence.  Walk the
+    resolved directory without following children symlinks, hash every regular
+    file, and include directory/symlink topology in the canonical manifest.
+    """
+    try:
+        root = path.resolve(strict=True)
+    except OSError as exc:
+        raise CandidateBuildError(f"{label} has a broken directory link: {path}") from exc
+    if not root.is_dir():
+        raise CandidateBuildError(f"resolved {label} is not a directory: {path}")
+    records: list[dict[str, Any]] = []
+    pending = [root]
+    while pending:
+        current = pending.pop()
+        try:
+            entries = sorted(os.scandir(current), key=lambda entry: entry.name)
+        except OSError as exc:
+            raise CandidateBuildError(f"could not enumerate {label}: {current}") from exc
+        for entry in entries:
+            child = Path(entry.path)
+            relative = child.relative_to(root).as_posix()
+            try:
+                if entry.is_symlink():
+                    records.append(
+                        {
+                            "path": relative,
+                            "kind": "symlink",
+                            "target": os.readlink(child),
+                        }
+                    )
+                elif entry.is_dir(follow_symlinks=False):
+                    records.append({"path": relative, "kind": "directory"})
+                    pending.append(child)
+                elif entry.is_file(follow_symlinks=False):
+                    records.append(
+                        {
+                            "path": relative,
+                            "kind": "regular",
+                            "mode": entry.stat(follow_symlinks=False).st_mode & 0o7777,
+                            "size_bytes": child.stat().st_size,
+                            "sha256": sha256_file(child, f"{label} entry {relative}"),
+                        }
+                    )
+                else:
+                    raise CandidateBuildError(
+                        f"{label} contains an unsupported special entry: {child}"
+                    )
+            except OSError as exc:
+                raise CandidateBuildError(f"could not inspect {label} entry: {child}") from exc
+    records.sort(key=lambda item: (str(item["path"]), str(item["kind"])))
+    return {
+        "algorithm": "sha256(canonical_json(relative_path,kind,target,mode,size,sha256))",
+        "root": str(root),
+        "entry_count": len(records),
+        "sha256": canonical_sha256(records),
+    }
+
+
 def source_relative(
     path: Path, source_root: Path, baseline_candidate: Path
 ) -> Path:
@@ -1018,7 +1080,7 @@ def overlay_resource_summary(
 
 
 def directory_identity(path: Path, label: str = "directory") -> dict[str, Any]:
-    """Record a directory linker input without pretending to hash its contents."""
+    """Record a directory linker input and its deterministic content fence."""
     if not lexists(path):
         raise CandidateBuildError(f"{label} is missing: {path}")
     if path.is_symlink():
@@ -1033,10 +1095,15 @@ def directory_identity(path: Path, label: str = "directory") -> dict[str, Any]:
             "kind": "symlink_directory",
             "link_target": os.readlink(path),
             "resolved_path": str(resolved),
+            "content_manifest": directory_content_manifest(path, label),
         }
     if not path.is_dir():
         raise CandidateBuildError(f"{label} is not a directory: {path}")
-    return {"path": str(path), "kind": "directory"}
+    return {
+        "path": str(path),
+        "kind": "directory",
+        "content_manifest": directory_content_manifest(path, label),
+    }
 
 
 def link_input_identities(runtime_inputs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1045,9 +1112,12 @@ def link_input_identities(runtime_inputs: Iterable[dict[str, Any]]) -> list[dict
     for item in runtime_inputs:
         path = Path(str(item["path"]))
         if item.get("kind") in {"directory", "symlink_directory"}:
-            current.append(directory_identity(path, f"linker input {path}"))
+            identity = directory_identity(path, f"linker input {path}")
         else:
-            current.append(dependency_identity(path, f"linker input {path}"))
+            identity = dependency_identity(path, f"linker input {path}")
+        if item.get("role") is not None:
+            identity["role"] = item["role"]
+        current.append(identity)
     return current
 
 
@@ -1413,6 +1483,52 @@ def resource_plan_binding(
     return {"sha256": canonical_sha256(contract), "contract": contract}
 
 
+def exported_symbols_list_paths(link_command: Iterable[str]) -> list[tuple[int, Path]]:
+    """Extract the exact exported-symbols list arguments from a linker command.
+
+    Clang accepts the Darwin linker option either as one ``-Wl`` token or as
+    the option token followed by its path.  Keep this parser deliberately
+    narrow: the candidate must bind exactly one absolute, regular list file
+    and the original command tokens remain unchanged for relinking.
+    """
+    tokens = list(link_command)
+    found: list[tuple[int, Path]] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-Wl,-exported_symbols_list":
+            if index + 1 >= len(tokens):
+                raise CandidateBuildError(
+                    "GPU0041 link command has a dangling exported-symbols list option"
+                )
+            found.append((index + 1, Path(tokens[index + 1])))
+            index += 2
+            continue
+        if token.startswith("-Wl,"):
+            options = token[4:].split(",")
+            for option_index, option in enumerate(options):
+                if option != "-exported_symbols_list":
+                    continue
+                if option_index + 1 >= len(options) or not options[option_index + 1]:
+                    raise CandidateBuildError(
+                        "GPU0041 link command has an inline exported-symbols list option "
+                        "without a path"
+                    )
+                found.append((index, Path(options[option_index + 1])))
+        index += 1
+    if len(found) != 1:
+        raise CandidateBuildError(
+            "GPU0041 link command must contain exactly one exported-symbols list, "
+            f"got {len(found)}"
+        )
+    path = found[0][1]
+    if not path.is_absolute():
+        raise CandidateBuildError(
+            f"GPU0041 exported-symbols list must be an absolute path: {path}"
+        )
+    return found
+
+
 def build_link_command(
     baseline: dict[str, Any], static_archive: Path, output: Path
 ) -> tuple[list[str], list[dict[str, Any]]]:
@@ -1433,8 +1549,20 @@ def build_link_command(
     old_output = tokens[output_index + 1]
     tokens[output_index + 1] = str(output)
     runtime_inputs: list[dict[str, Any]] = []
+    exported_list_entries = exported_symbols_list_paths(baseline["link_command"])
+    exported_list_path = exported_list_entries[0][1]
+    exported_list_identity = dependency_identity(
+        exported_list_path, "GPU0041 exported-symbols list"
+    )
+    exported_list_identity["role"] = "exported_symbols_list"
+    runtime_inputs.append(exported_list_identity)
+    exported_list_tokens = {str(exported_list_path)}
     for token in baseline["link_command"]:
-        if not token.startswith("/") or token in {old_archive, old_output}:
+        if (
+            not token.startswith("/")
+            or token in {old_archive, old_output}
+            or token in exported_list_tokens
+        ):
             continue
         path = Path(token)
         if not lexists(path):

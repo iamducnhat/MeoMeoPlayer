@@ -214,6 +214,93 @@ Load command 15
             MODULE.resource_plan_binding(fallback_plan, fallback)["sha256"],
         )
 
+    def test_link_command_binds_exported_symbols_list_and_preserves_token(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "libgfxstream_backend.a"
+            export_list = root / "libgfxstream_backend.supported.exports"
+            old_output = root / "libgfxstream_backend.dylib"
+            archive.write_bytes(b"archive fixture")
+            export_list.write_text("_entry\n", encoding="utf-8")
+            baseline = {
+                "archive": str(archive),
+                "link_command": [
+                    "ld",
+                    "-dynamiclib",
+                    f"-Wl,-exported_symbols_list,{export_list}",
+                    "-o",
+                    str(old_output),
+                    str(archive),
+                ],
+            }
+            command, runtime_inputs = MODULE.build_link_command(
+                baseline, root / "candidate.a", root / "candidate.dylib"
+            )
+            self.assertIn(f"-Wl,-exported_symbols_list,{export_list}", command)
+            self.assertEqual(len(runtime_inputs), 1)
+            self.assertEqual(runtime_inputs[0]["path"], str(export_list))
+            self.assertEqual(runtime_inputs[0]["role"], "exported_symbols_list")
+            identities = MODULE.link_input_identities(runtime_inputs)
+            self.assertEqual(identities[0]["role"], "exported_symbols_list")
+            self.assertEqual(
+                identities[0]["sha256"], hashlib.sha256(b"_entry\n").hexdigest()
+            )
+
+    def test_link_command_supports_split_exported_symbols_list_form(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "backend.a"
+            export_list = root / "backend.exports"
+            output = root / "backend.dylib"
+            archive.write_bytes(b"archive")
+            export_list.write_text("_entry\n", encoding="utf-8")
+            baseline = {
+                "archive": str(archive),
+                "link_command": [
+                    "ld",
+                    "-dynamiclib",
+                    "-Wl,-exported_symbols_list",
+                    str(export_list),
+                    "-o",
+                    str(output),
+                    str(archive),
+                ],
+            }
+            command, runtime_inputs = MODULE.build_link_command(
+                baseline, root / "candidate.a", root / "candidate.dylib"
+            )
+            self.assertEqual(command[2:4], ["-Wl,-exported_symbols_list", str(export_list)])
+            self.assertEqual([item["path"] for item in runtime_inputs], [str(export_list)])
+
+    def test_sdk_directory_identity_fences_content_and_root_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "SDK-target"
+            nested = target / "nested"
+            nested.mkdir(parents=True)
+            (target / "a.txt").write_text("one", encoding="utf-8")
+            (nested / "b.txt").write_text("two", encoding="utf-8")
+            (nested / "alias").symlink_to("b.txt")
+            sdk = root / "MacOSX27.0.sdk"
+            sdk.symlink_to("SDK-target", target_is_directory=True)
+
+            first = MODULE.directory_identity(sdk, "test SDK")
+            second = MODULE.directory_identity(sdk, "test SDK")
+            self.assertEqual(first["kind"], "symlink_directory")
+            self.assertEqual(first["link_target"], "SDK-target")
+            self.assertEqual(first["content_manifest"]["entry_count"], 4)
+            self.assertEqual(
+                first["content_manifest"]["sha256"],
+                second["content_manifest"]["sha256"],
+            )
+
+            (target / "a.txt").write_text("changed", encoding="utf-8")
+            changed = MODULE.directory_identity(sdk, "test SDK")
+            self.assertNotEqual(
+                first["content_manifest"]["sha256"],
+                changed["content_manifest"]["sha256"],
+            )
+
     def test_rtld_probe_rejects_missing_export_report(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
