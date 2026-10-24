@@ -646,7 +646,7 @@ struct MeoMeoRuntimeCLI {
         }
         let lingeringSessionCount = (try await runtime.discoverLingeringSessionsAsync()).count
         guard lingeringSessionCount == 0 else {
-            throw RuntimeFailure(message: "Stop all MeoMeoPlayer Android devices before installing a managed Android system (\(lingeringSessionCount) lingering session(s) found).")
+            throw RuntimeFailure(message: "Stop Android devices in the selected data directory before installing a managed Android system (\(lingeringSessionCount) lingering session(s) found).")
         }
 
         let previousBefore = previousSystemBackups(in: systemsDirectory)

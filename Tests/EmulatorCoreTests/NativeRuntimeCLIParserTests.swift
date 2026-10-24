@@ -131,27 +131,23 @@ final class NativeRuntimeCLIParserTests: XCTestCase {
     }
 
     private func runtimeExecutable() throws -> URL {
-        let candidates = [
-            ProcessInfo.processInfo.environment["MEOMEO_RUNTIME_BINARY"].map(URL.init(fileURLWithPath:)),
-            URL(fileURLWithPath: CommandLine.arguments[0])
-                .deletingLastPathComponent()
-                .appendingPathComponent("MeoMeoRuntime"),
-            URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent(".build/arm64-apple-macosx/debug/MeoMeoRuntime"),
-            URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent(".build/debug/MeoMeoRuntime")
-        ].compactMap { $0 }
-
-        if let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-            return executable
+        guard let configuredPath = ProcessInfo.processInfo.environment["MEOMEO_RUNTIME_BINARY"],
+              !configuredPath.isEmpty else {
+            throw XCTSkip("Set MEOMEO_RUNTIME_BINARY to the current MeoMeoRuntime product.")
         }
-        throw XCTSkip("MeoMeoRuntime is not built; set MEOMEO_RUNTIME_BINARY to run CLI parser tests.")
+        guard configuredPath.hasPrefix("/") else {
+            throw RuntimeBinaryError(message: "MEOMEO_RUNTIME_BINARY must be an absolute path: \(configuredPath)")
+        }
+        let executable = URL(fileURLWithPath: configuredPath).standardizedFileURL
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw RuntimeBinaryError(message: "MEOMEO_RUNTIME_BINARY is missing or not executable: \(executable.path)")
+        }
+        return executable
+    }
+
+    private struct RuntimeBinaryError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     private func makeValidStoreRoot() throws -> URL {
