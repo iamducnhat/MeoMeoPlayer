@@ -124,6 +124,92 @@ final class ControlsEditorWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.draft, saved)
     }
 
+    func testIDBoundInspectorProjectionSurvivesReorderDeletionAndCancel() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let workspace = ControlsEditorWorkspace(deviceID: UUID(), baseURL: root)
+        workspace.begin()
+        let first = try XCTUnwrap(workspace.add(tool: .tap, at: CGPoint(x: 0.2, y: 0.2)))
+        workspace.draft.bindings[0].label = "First"
+        workspace.draft.bindings[0].triggerValue = "a"
+        let second = try XCTUnwrap(workspace.add(tool: .tap, at: CGPoint(x: 0.8, y: 0.8)))
+        workspace.draft.bindings[1].label = "Second"
+        workspace.draft.bindings[1].triggerValue = "b"
+        _ = try workspace.save()
+
+        let firstID = first.id
+        let firstLabel = "First"
+        let secondID = second.id
+        let projection = workspace.binding(
+            for: firstID,
+            keyPath: \.label,
+            fallback: firstLabel
+        )
+
+        // A retained SwiftUI binding must follow the control identity rather
+        // than the array slot captured when the inspector was built.
+        workspace.draft.bindings.reverse()
+        XCTAssertEqual(projection.wrappedValue, firstLabel)
+        projection.wrappedValue = "First edited"
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == firstID })?.label,
+            "First edited"
+        )
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == secondID })?.label,
+            "Second"
+        )
+
+        // Removing the selected control leaves a stale Binding alive. Its
+        // getter uses the captured fallback and its setter cannot touch the
+        // remaining control.
+        workspace.draft.bindings.removeAll(where: { $0.id == firstID })
+        XCTAssertEqual(projection.wrappedValue, firstLabel)
+        projection.wrappedValue = "Must not update another control"
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == secondID })?.label,
+            "Second"
+        )
+
+        // Cancel replaces the whole draft, which is the lifecycle that
+        // previously left the native Slider/TextField closures indexing stale
+        // array positions.
+        workspace.cancel()
+        XCTAssertEqual(workspace.draft.bindings.count, 2)
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == firstID })?.label,
+            firstLabel
+        )
+        XCTAssertEqual(projection.wrappedValue, firstLabel)
+        // The original control is restored by Cancel, so an ID-bound
+        // projection may safely address that restored control again.
+        projection.wrappedValue = "First after cancel"
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == firstID })?.label,
+            "First after cancel"
+        )
+
+        // A projection for an unsaved control must instead become a safe
+        // fallback/no-op when Cancel removes that control from the draft.
+        workspace.begin()
+        let transient = try XCTUnwrap(workspace.add(tool: .pinch, at: CGPoint(x: 0.5, y: 0.5)))
+        workspace.draft.bindings[2].label = "Transient"
+        let transientProjection = workspace.binding(
+            for: transient.id,
+            keyPath: \.label,
+            fallback: "Transient"
+        )
+        workspace.cancel()
+        XCTAssertEqual(transientProjection.wrappedValue, "Transient")
+        transientProjection.wrappedValue = "Must remain a no-op after cancel"
+        XCTAssertNil(workspace.draft.bindings.first(where: { $0.id == transient.id }))
+        XCTAssertEqual(
+            workspace.draft.bindings.first(where: { $0.id == firstID })?.label,
+            firstLabel
+        )
+    }
+
     func testDirtyDraftBlocksSwitchingToAnotherProfile() throws {
         let root = try makeTemporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

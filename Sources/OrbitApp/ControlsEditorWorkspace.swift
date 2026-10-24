@@ -391,6 +391,32 @@ final class ControlsEditorWorkspace: ObservableObject {
         return draft.bindings[selectedBindingIndex]
     }
 
+    /// Returns an ID-bound projection for an inspector control.
+    ///
+    /// SwiftUI may retain a `Binding` while the draft is replaced by Cancel,
+    /// profile switching, or a reorder.  Looking up the binding by its stable
+    /// UUID on every access keeps that retained projection safe: reads fall
+    /// back to the value that existed when the projection was created, and a
+    /// write becomes a no-op when that control no longer exists.
+    func binding<Value>(
+        for bindingID: UUID,
+        keyPath: WritableKeyPath<HostControlBinding, Value>,
+        fallback: Value
+    ) -> Binding<Value> {
+        Binding(
+            get: {
+                self.draft.bindings.first(where: { $0.id == bindingID })?[keyPath: keyPath] ?? fallback
+            },
+            set: { newValue in
+                guard let index = self.draft.bindings.firstIndex(where: { $0.id == bindingID }) else {
+                    return
+                }
+                self.draft.bindings[index][keyPath: keyPath] = newValue
+                self.selectedTool = ControlTool(binding: self.draft.bindings[index])
+            }
+        )
+    }
+
     /// Starts or resumes this workspace. An editor session gets a fresh drag
     /// fence each time it is opened after a close.
     func begin() {

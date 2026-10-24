@@ -300,52 +300,100 @@ struct GameControlsEditorView: View {
 
     @ViewBuilder
     private var selectedControlSection: some View {
-        if let index = workspace.selectedBindingIndex {
+        if let bindingID = workspace.selectedBindingID,
+           let selected = workspace.draft.bindings.first(where: { $0.id == bindingID }) {
+            let action = selected.action
             Section("Selected control") {
-                TextField("Label", text: binding(at: index, keyPath: \.label))
-                Picker("Trigger", selection: binding(at: index, keyPath: \.trigger)) {
+                TextField(
+                    "Label",
+                    text: binding(for: bindingID, keyPath: \.label, fallback: selected.label)
+                )
+                Picker(
+                    "Trigger",
+                    selection: binding(for: bindingID, keyPath: \.trigger, fallback: selected.trigger)
+                ) {
                     ForEach(HostControlTrigger.allCases) { trigger in
                         Text(trigger.title).tag(trigger)
                     }
                 }
-                triggerEditor(index: index)
-                Picker("Action", selection: actionBinding(at: index)) {
+                triggerEditor(bindingID: bindingID)
+                Picker("Action", selection: actionBinding(for: bindingID, fallback: selected.action)) {
                     ForEach(HostControlAction.allCases) { action in
                         Text(action.title).tag(action)
                     }
                 }
-                actionDetails(index: index)
+                actionDetails(bindingID: bindingID)
             }
 
             Section("Placement") {
-                normalizedField("X", value: binding(at: index, keyPath: \.x))
-                normalizedField("Y", value: binding(at: index, keyPath: \.y))
-                if [.swipe, .analogStick, .dpad].contains(workspace.draft.bindings[index].action) {
-                    normalizedField("End X", value: binding(at: index, keyPath: \.x2))
-                    normalizedField("End Y", value: binding(at: index, keyPath: \.y2))
+                normalizedField(
+                    "X",
+                    value: binding(for: bindingID, keyPath: \.x, fallback: selected.x)
+                )
+                normalizedField(
+                    "Y",
+                    value: binding(for: bindingID, keyPath: \.y, fallback: selected.y)
+                )
+                if [.swipe, .analogStick, .dpad].contains(action) {
+                    normalizedField(
+                        "End X",
+                        value: binding(for: bindingID, keyPath: \.x2, fallback: selected.x2)
+                    )
+                    normalizedField(
+                        "End Y",
+                        value: binding(for: bindingID, keyPath: \.y2, fallback: selected.y2)
+                    )
                 }
-                if workspace.draft.bindings[index].action == .scroll {
-                    decimalField("Delta X", value: binding(at: index, keyPath: \.x2), rangeText: "−2048 to 2048")
-                    decimalField("Delta Y", value: binding(at: index, keyPath: \.y2), rangeText: "−2048 to 2048")
+                if action == .scroll {
+                    decimalField(
+                        "Delta X",
+                        value: binding(for: bindingID, keyPath: \.x2, fallback: selected.x2),
+                        rangeText: "−2048 to 2048"
+                    )
+                    decimalField(
+                        "Delta Y",
+                        value: binding(for: bindingID, keyPath: \.y2, fallback: selected.y2),
+                        rangeText: "−2048 to 2048"
+                    )
                 }
-                if [.analogStick, .dpad, .aim, .pinch, .skill].contains(workspace.draft.bindings[index].action) {
-                    normalizedField("Radius", value: binding(at: index, keyPath: \.radius), range: 0.01...0.25)
+                if [.analogStick, .dpad, .aim, .pinch, .skill].contains(action) {
+                    normalizedField(
+                        "Radius",
+                        value: binding(for: bindingID, keyPath: \.radius, fallback: selected.radius),
+                        range: 0.01...0.25
+                    )
                 }
-                if workspace.draft.bindings[index].action == .pinch {
-                    decimalField("Scale", value: binding(at: index, keyPath: \.value), rangeText: "0.1 to 4")
+                if action == .pinch {
+                    decimalField(
+                        "Scale",
+                        value: binding(for: bindingID, keyPath: \.value, fallback: selected.value),
+                        rangeText: "0.1 to 4"
+                    )
                 }
-                if [.aim, .skill].contains(workspace.draft.bindings[index].action) {
-                    decimalField("Sensitivity", value: binding(at: index, keyPath: \.value), rangeText: "0.01 to 8")
+                if [.aim, .skill].contains(action) {
+                    decimalField(
+                        "Sensitivity",
+                        value: binding(for: bindingID, keyPath: \.value, fallback: selected.value),
+                        rangeText: "0.01 to 8"
+                    )
                 }
-                if [.swipe, .pinch].contains(workspace.draft.bindings[index].action) {
-                    decimalField("Duration", value: binding(at: index, keyPath: \.duration), rangeText: "0.01 to 10 sec")
+                if [.swipe, .pinch].contains(action) {
+                    decimalField(
+                        "Duration",
+                        value: binding(for: bindingID, keyPath: \.duration, fallback: selected.duration),
+                        rangeText: "0.01 to 10 sec"
+                    )
                 }
-                if workspace.draft.bindings[index].action == .touch {
-                    Stepper("Repeat count", value: binding(at: index, keyPath: \.repeatCount), in: 1...32)
+                if action == .touch {
+                    Stepper(
+                        "Repeat count",
+                        value: binding(for: bindingID, keyPath: \.repeatCount, fallback: selected.repeatCount),
+                        in: 1...32
+                    )
                 }
             }
 
-            if let validation = workspace.draft.bindings[index].validationMessage {
+            if let validation = selected.validationMessage {
                 Section {
                     Label { Text(validation) } icon: { MeoIcon("warning", size: 15) }
                         .foregroundStyle(.orange)
@@ -362,34 +410,50 @@ struct GameControlsEditorView: View {
     }
 
     @ViewBuilder
-    private func triggerEditor(index: Int) -> some View {
-        switch workspace.draft.bindings[index].trigger {
-        case .keyboard:
-            LabeledContent("Physical key") {
-                KeyCaptureField(value: binding(at: index, keyPath: \.triggerValue), allowNamedKeys: true)
-                    .frame(minHeight: 28)
+    private func triggerEditor(bindingID: UUID) -> some View {
+        if let selected = workspace.draft.bindings.first(where: { $0.id == bindingID }) {
+            switch selected.trigger {
+            case .keyboard:
+                LabeledContent("Physical key") {
+                    KeyCaptureField(
+                        value: binding(
+                            for: bindingID,
+                            keyPath: \.triggerValue,
+                            fallback: selected.triggerValue
+                        ),
+                        allowNamedKeys: true
+                    )
+                        .frame(minHeight: 28)
+                }
+                Text("Record the key that activates this control. Command shortcuts stay with macOS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .scroll:
+                Label { Text("Native scroll gesture") } icon: {
+                    MeoIcon("arrow-line-down", size: 15)
+                }
+                    .foregroundStyle(.secondary)
+                Text("Trackpad or wheel motion uses this marker as its Android anchor.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .pinch:
+                Label { Text("Native pinch gesture") } icon: {
+                    MeoIcon("arrows-in", size: 15)
+                }
+                    .foregroundStyle(.secondary)
+                Text("Trackpad magnification uses this marker and keeps two stable contacts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            default:
+                TextField(
+                    "Trigger detail",
+                    text: binding(
+                        for: bindingID,
+                        keyPath: \.triggerValue,
+                        fallback: selected.triggerValue
+                    )
+                )
             }
-            Text("Record the key that activates this control. Command shortcuts stay with macOS.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .scroll:
-            Label { Text("Native scroll gesture") } icon: {
-                MeoIcon("arrow-line-down", size: 15)
-            }
-                .foregroundStyle(.secondary)
-            Text("Trackpad or wheel motion uses this marker as its Android anchor.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .pinch:
-            Label { Text("Native pinch gesture") } icon: {
-                MeoIcon("arrows-in", size: 15)
-            }
-                .foregroundStyle(.secondary)
-            Text("Trackpad magnification uses this marker and keeps two stable contacts.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        default:
-            TextField("Trigger detail", text: binding(at: index, keyPath: \.triggerValue))
         }
     }
 
@@ -405,39 +469,76 @@ struct GameControlsEditorView: View {
     }
 
     @ViewBuilder
-    private func actionDetails(index: Int) -> some View {
-        let action = workspace.draft.bindings[index].action
-        if [.analogStick, .dpad].contains(action) {
-            GroupBox("Directional keys") {
-                VStack(alignment: .leading, spacing: 8) {
-                    directionalKeyField("Up", index: index, keyPath: \.up)
-                    directionalKeyField("Down", index: index, keyPath: \.down)
-                    directionalKeyField("Left", index: index, keyPath: \.left)
-                    directionalKeyField("Right", index: index, keyPath: \.right)
-                    Text("The four keys stay on one continuous contact, including diagonal movement.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private func actionDetails(bindingID: UUID) -> some View {
+        if let selected = workspace.draft.bindings.first(where: { $0.id == bindingID }) {
+            let action = selected.action
+            if [.analogStick, .dpad].contains(action) {
+                GroupBox("Directional keys") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        directionalKeyField(
+                            "Up",
+                            bindingID: bindingID,
+                            keyPath: \.up,
+                            fallback: selected.directionalKeys?.up ?? ""
+                        )
+                        directionalKeyField(
+                            "Down",
+                            bindingID: bindingID,
+                            keyPath: \.down,
+                            fallback: selected.directionalKeys?.down ?? ""
+                        )
+                        directionalKeyField(
+                            "Left",
+                            bindingID: bindingID,
+                            keyPath: \.left,
+                            fallback: selected.directionalKeys?.left ?? ""
+                        )
+                        directionalKeyField(
+                            "Right",
+                            bindingID: bindingID,
+                            keyPath: \.right,
+                            fallback: selected.directionalKeys?.right ?? ""
+                        )
+                        Text("The four keys stay on one continuous contact, including diagonal movement.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
-        }
-        if [.key, .systemKey].contains(action) {
-            LabeledContent("Android key") {
-                KeyCaptureField(value: binding(at: index, keyPath: \.targetKey), allowNamedKeys: true)
-                    .frame(minHeight: 28)
+            if [.key, .systemKey].contains(action) {
+                LabeledContent("Android key") {
+                    KeyCaptureField(
+                        value: binding(
+                            for: bindingID,
+                            keyPath: \.targetKey,
+                            fallback: selected.targetKey
+                        ),
+                        allowNamedKeys: true
+                    )
+                        .frame(minHeight: 28)
+                }
+                Text("This is the key sent to Android. It can differ from the physical trigger.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("This is the key sent to Android. It can differ from the physical trigger.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
     private func directionalKeyField(
         _ title: String,
-        index: Int,
-        keyPath: WritableKeyPath<HostDirectionalKeys, String>
+        bindingID: UUID,
+        keyPath: WritableKeyPath<HostDirectionalKeys, String>,
+        fallback: String
     ) -> some View {
         LabeledContent(title) {
-            KeyCaptureField(value: directionalKeyBinding(index: index, keyPath: keyPath), allowNamedKeys: true)
+            KeyCaptureField(
+                value: directionalKeyBinding(
+                    bindingID: bindingID,
+                    keyPath: keyPath,
+                    fallback: fallback
+                ),
+                allowNamedKeys: true
+            )
                 .frame(height: 28)
         }
     }
@@ -509,11 +610,15 @@ struct GameControlsEditorView: View {
         Binding(get: { workspace.draft.overlay.opacity }, set: { workspace.draft.overlay.opacity = $0 })
     }
 
-    private func actionBinding(at index: Int) -> Binding<HostControlAction> {
+    private func actionBinding(for bindingID: UUID, fallback: HostControlAction) -> Binding<HostControlAction> {
         Binding(
-            get: { workspace.draft.bindings[index].action },
+            get: {
+                workspace.draft.bindings.first(where: { $0.id == bindingID })?.action ?? fallback
+            },
             set: { action in
-                guard workspace.draft.bindings.indices.contains(index) else { return }
+                guard let index = workspace.draft.bindings.firstIndex(where: { $0.id == bindingID }) else {
+                    return
+                }
                 workspace.draft.bindings[index].action = action
                 if [.analogStick, .dpad].contains(action) {
                     workspace.draft.bindings[index].trigger = .keyboard
@@ -527,25 +632,34 @@ struct GameControlsEditorView: View {
         )
     }
 
-    private func binding<Value>(at index: Int, keyPath: WritableKeyPath<HostControlBinding, Value>) -> Binding<Value> {
-        Binding(
-            get: { workspace.draft.bindings[index][keyPath: keyPath] },
-            set: { newValue in
-                guard workspace.draft.bindings.indices.contains(index) else { return }
-                workspace.draft.bindings[index][keyPath: keyPath] = newValue
-                workspace.selectedTool = ControlTool(binding: workspace.draft.bindings[index])
-            }
+    private func binding<Value>(
+        for bindingID: UUID,
+        keyPath: WritableKeyPath<HostControlBinding, Value>,
+        fallback: Value
+    ) -> Binding<Value> {
+        workspace.binding(
+            for: bindingID,
+            keyPath: keyPath,
+            fallback: fallback
         )
     }
 
     private func directionalKeyBinding(
-        index: Int,
-        keyPath: WritableKeyPath<HostDirectionalKeys, String>
+        bindingID: UUID,
+        keyPath: WritableKeyPath<HostDirectionalKeys, String>,
+        fallback: String
     ) -> Binding<String> {
         Binding(
-            get: { workspace.draft.bindings[index].directionalKeys?[keyPath: keyPath] ?? "" },
+            get: {
+                guard let binding = workspace.draft.bindings.first(where: { $0.id == bindingID }) else {
+                    return fallback
+                }
+                return binding.directionalKeys?[keyPath: keyPath] ?? fallback
+            },
             set: { value in
-                guard workspace.draft.bindings.indices.contains(index) else { return }
+                guard let index = workspace.draft.bindings.firstIndex(where: { $0.id == bindingID }) else {
+                    return
+                }
                 if workspace.draft.bindings[index].directionalKeys == nil {
                     workspace.draft.bindings[index].directionalKeys = .wasd
                 }
