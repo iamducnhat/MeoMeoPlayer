@@ -79,4 +79,36 @@ final class ForegroundPackageWatcherTests: XCTestCase {
         )
         XCTAssertEqual(watcher.packageIdentifier, "com.example.new")
     }
+
+    func testInterleavedEventStreamIgnoresUnrelatedLinesAndClearsMalformedResume() {
+        let watcher = ForegroundPackageWatcher()
+        let epoch = UUID()
+        let token = watcher.beginTracking(for: epoch)
+
+        watcher.consume(
+            Data(
+                """
+                I/wm_resume_activity( 123): [0,0,com.example.game/.MainActivity]
+                I/boot_progress_start( 123): 0
+                """.utf8
+            ),
+            token: token,
+            expectedEpoch: epoch
+        )
+
+        XCTAssertEqual(watcher.packageIdentifier, "com.example.game")
+        XCTAssertEqual(
+            watcher.componentIdentifier,
+            "com.example.game/com.example.game.MainActivity"
+        )
+
+        watcher.consume(
+            Data("I/wm_resume_activity( 123): [0,0,not-a-component]\n".utf8),
+            token: token,
+            expectedEpoch: epoch
+        )
+
+        XCTAssertNil(watcher.packageIdentifier)
+        XCTAssertNil(watcher.componentIdentifier)
+    }
 }

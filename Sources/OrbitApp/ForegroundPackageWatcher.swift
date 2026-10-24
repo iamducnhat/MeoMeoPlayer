@@ -182,7 +182,7 @@ final class ForegroundPackageWatcher: ObservableObject {
         status = "Watching the current Android app."
     }
 
-    private func consume(_ data: Data, token: UUID, expectedEpoch: UUID) {
+    func consume(_ data: Data, token: UUID, expectedEpoch: UUID) {
         guard acceptsTracking(token: token, expectedEpoch: expectedEpoch) else { return }
         guard data.count <= 256 * 1_024 else {
             lineBuffer.removeAll(keepingCapacity: true)
@@ -201,11 +201,18 @@ final class ForegroundPackageWatcher: ObservableObject {
         while let newline = lineBuffer.firstIndex(of: 0x0A) {
             let line = Data(lineBuffer[..<newline])
             lineBuffer.removeSubrange(...newline)
-            applyIfCurrent(
-                Self.parse(String(decoding: line, as: UTF8.self)),
-                token: token,
-                expectedEpoch: expectedEpoch
-            )
+            switch Self.classifyStreamLine(String(decoding: line, as: UTF8.self)) {
+            case .unrelated:
+                continue
+            case let .identity(package, component):
+                applyIfCurrent(
+                    (package: package, component: component),
+                    token: token,
+                    expectedEpoch: expectedEpoch
+                )
+            case .malformedForeground:
+                applyIfCurrent(nil, token: token, expectedEpoch: expectedEpoch)
+            }
         }
     }
 
@@ -226,6 +233,21 @@ final class ForegroundPackageWatcher: ObservableObject {
         guard packageIdentifier != identity.package || componentIdentifier != identity.component else { return }
         packageIdentifier = identity.package
         componentIdentifier = identity.component
+    }
+
+    enum StreamObservation {
+        case unrelated
+        case identity(package: String, component: String)
+        case malformedForeground
+    }
+
+    static func classifyStreamLine(_ text: String) -> StreamObservation {
+        let lowercased = text.lowercased()
+        let isForegroundEvent = lowercased.contains("wm_resume_activity") ||
+            lowercased.contains("am_resume_activity")
+        guard isForegroundEvent else { return .unrelated }
+        guard let identity = parse(text) else { return .malformedForeground }
+        return .identity(package: identity.package, component: identity.component)
     }
 
     static func parse(_ text: String) -> (package: String, component: String)? {
