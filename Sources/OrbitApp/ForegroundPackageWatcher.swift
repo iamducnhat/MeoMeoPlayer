@@ -28,19 +28,16 @@ final class ForegroundPackageWatcher: ObservableObject {
             status = "Foreground tracking is waiting for Android boot identity."
             return
         }
-        let token = UUID()
-        generation = token
-        sessionEpoch = expectedEpoch
+        let token = beginTracking(for: expectedEpoch)
         status = "Reading the current Android app…"
         Task { @MainActor [weak self] in
             do {
                 guard let self,
-                      self.generation == token,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else { return }
                 let beforeBoot = try await client.bootID()
                 guard beforeBoot == expectedBootID,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else {
                     throw ADBClientError.sessionChanged
                 }
@@ -49,23 +46,24 @@ final class ForegroundPackageWatcher: ObservableObject {
                     maxOutputBytes: 2 * 1_048_576
                 )
                 guard self.generation == token,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else { return }
                 let afterBoot = try await client.bootID()
                 guard afterBoot == expectedBootID,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else {
                     throw ADBClientError.sessionChanged
                 }
-                self.apply(Self.parse(snapshot))
+                self.applyIfCurrent(
+                    Self.parse(snapshot), token: token, expectedEpoch: expectedEpoch
+                )
 
                 let adb = await client.adb
                 let serial = await client.serial
                 let serverPort = await client.serverPort
                 guard !serial.isEmpty,
                       !serial.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }),
-                      self.generation == token,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else { return }
                 self.launchStream(
                     adb: adb,
@@ -78,21 +76,50 @@ final class ForegroundPackageWatcher: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, self.generation == token else { return }
+                guard let self, self.acceptsTracking(token: token, expectedEpoch: expectedEpoch) else { return }
+                self.clearIdentity()
                 self.status = "Foreground tracking unavailable: \(error.localizedDescription)"
             }
         }
     }
 
     func stop() {
-        generation = UUID()
-        sessionEpoch = nil
+        invalidateTracking()
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         outputPipe = nil
         if let process, process.isRunning { process.terminate() }
         self.process = nil
         lineBuffer.removeAll(keepingCapacity: false)
+        clearIdentity()
         status = ""
+    }
+
+    /// Starts a new fenced observation generation. `start` calls `stop` first,
+    /// so an old asynchronous snapshot or logcat callback cannot publish an
+    /// identity into the replacement session.
+    @discardableResult
+    func beginTracking(for expectedEpoch: UUID) -> UUID {
+        let token = UUID()
+        generation = token
+        sessionEpoch = expectedEpoch
+        return token
+    }
+
+    /// The generation and session epoch are checked together at every async
+    /// callback boundary. Keeping the check in one method also makes the
+    /// replacement-session behavior directly testable without starting ADB.
+    func acceptsTracking(token: UUID, expectedEpoch: UUID) -> Bool {
+        generation == token && sessionEpoch == expectedEpoch
+    }
+
+    private func invalidateTracking() {
+        generation = UUID()
+        sessionEpoch = nil
+    }
+
+    private func clearIdentity() {
+        packageIdentifier = nil
+        componentIdentifier = nil
     }
 
     private func launchStream(
@@ -124,20 +151,19 @@ final class ForegroundPackageWatcher: ObservableObject {
             guard !data.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self,
-                      self.generation == token,
-                      self.sessionEpoch == expectedEpoch,
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch),
                       sessionIsCurrent() else { return }
-                self.consume(data)
+                self.consume(data, token: token, expectedEpoch: expectedEpoch)
             }
         }
         process.terminationHandler = { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self,
-                      self.generation == token,
-                      self.sessionEpoch == expectedEpoch else { return }
+                      self.acceptsTracking(token: token, expectedEpoch: expectedEpoch) else { return }
                 self.outputPipe?.fileHandleForReading.readabilityHandler = nil
                 self.outputPipe = nil
                 self.process = nil
+                self.clearIdentity()
                 if sessionIsCurrent() {
                     self.status = "Foreground tracking stopped; the Android session changed."
                 }
@@ -147,6 +173,7 @@ final class ForegroundPackageWatcher: ObservableObject {
             try process.run()
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
+            clearIdentity()
             status = "Foreground tracking unavailable: \(error.localizedDescription)"
             return
         }
@@ -155,13 +182,16 @@ final class ForegroundPackageWatcher: ObservableObject {
         status = "Watching the current Android app."
     }
 
-    private func consume(_ data: Data) {
+    private func consume(_ data: Data, token: UUID, expectedEpoch: UUID) {
+        guard acceptsTracking(token: token, expectedEpoch: expectedEpoch) else { return }
         guard data.count <= 256 * 1_024 else {
             lineBuffer.removeAll(keepingCapacity: true)
+            clearIdentity()
             return
         }
         lineBuffer.append(data)
         if lineBuffer.count > 256 * 1_024 {
+            clearIdentity()
             if let newline = lineBuffer.lastIndex(of: 0x0A) {
                 lineBuffer.removeSubrange(..<lineBuffer.index(after: newline))
             } else {
@@ -171,12 +201,28 @@ final class ForegroundPackageWatcher: ObservableObject {
         while let newline = lineBuffer.firstIndex(of: 0x0A) {
             let line = Data(lineBuffer[..<newline])
             lineBuffer.removeSubrange(...newline)
-            apply(Self.parse(String(decoding: line, as: UTF8.self)))
+            applyIfCurrent(
+                Self.parse(String(decoding: line, as: UTF8.self)),
+                token: token,
+                expectedEpoch: expectedEpoch
+            )
         }
     }
 
-    private func apply(_ identity: (package: String, component: String)?) {
-        guard let identity else { return }
+    func applyIfCurrent(
+        _ identity: (package: String, component: String)?,
+        token: UUID,
+        expectedEpoch: UUID
+    ) {
+        guard acceptsTracking(token: token, expectedEpoch: expectedEpoch) else { return }
+        apply(identity)
+    }
+
+    func apply(_ identity: (package: String, component: String)?) {
+        guard let identity else {
+            clearIdentity()
+            return
+        }
         guard packageIdentifier != identity.package || componentIdentifier != identity.component else { return }
         packageIdentifier = identity.package
         componentIdentifier = identity.component

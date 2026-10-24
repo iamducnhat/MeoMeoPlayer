@@ -25,4 +25,58 @@ final class ForegroundPackageWatcherTests: XCTestCase {
     func testUnrelatedOutputDoesNotInventForegroundPackage() {
         XCTAssertNil(ForegroundPackageWatcher.parse("display ready; no activity identity"))
     }
+
+    func testUnparsableObservationClearsPreviouslyPublishedIdentity() {
+        let watcher = ForegroundPackageWatcher()
+        watcher.apply((package: "com.example.game", component: "com.example.game/com.example.game.MainActivity"))
+        XCTAssertEqual(watcher.packageIdentifier, "com.example.game")
+
+        watcher.apply(nil)
+
+        XCTAssertNil(watcher.packageIdentifier)
+        XCTAssertNil(watcher.componentIdentifier)
+    }
+
+    func testStopClearsIdentityBeforeReplacementSession() {
+        let watcher = ForegroundPackageWatcher()
+        watcher.apply((package: "com.example.game", component: "com.example.game/com.example.game.MainActivity"))
+
+        watcher.stop()
+
+        XCTAssertNil(watcher.packageIdentifier)
+        XCTAssertNil(watcher.componentIdentifier)
+        XCTAssertEqual(watcher.status, "")
+    }
+
+    func testOldCallbackCannotPublishAfterNewTrackingGeneration() {
+        let watcher = ForegroundPackageWatcher()
+        let oldEpoch = UUID()
+        let oldToken = watcher.beginTracking(for: oldEpoch)
+        watcher.applyIfCurrent(
+            (package: "com.example.old", component: "com.example.old/com.example.old.MainActivity"),
+            token: oldToken,
+            expectedEpoch: oldEpoch
+        )
+        XCTAssertEqual(watcher.packageIdentifier, "com.example.old")
+
+        watcher.stop()
+        let newEpoch = UUID()
+        let newToken = watcher.beginTracking(for: newEpoch)
+
+        XCTAssertFalse(watcher.acceptsTracking(token: oldToken, expectedEpoch: oldEpoch))
+        watcher.applyIfCurrent(
+            (package: "com.example.old", component: "com.example.old/com.example.old.MainActivity"),
+            token: oldToken,
+            expectedEpoch: oldEpoch
+        )
+        XCTAssertNil(watcher.packageIdentifier)
+
+        XCTAssertTrue(watcher.acceptsTracking(token: newToken, expectedEpoch: newEpoch))
+        watcher.applyIfCurrent(
+            (package: "com.example.new", component: "com.example.new/com.example.new.MainActivity"),
+            token: newToken,
+            expectedEpoch: newEpoch
+        )
+        XCTAssertEqual(watcher.packageIdentifier, "com.example.new")
+    }
 }
