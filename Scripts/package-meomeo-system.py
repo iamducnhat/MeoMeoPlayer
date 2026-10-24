@@ -166,6 +166,31 @@ SYSTEMUI_COMPACT_QS_SOURCE_INVENTORY_ROLES = {
     "checkout_report": "systemui-compact-qs-patch-report",
     "exported_report": "systemui-compact-qs-patch-report-export",
 }
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME = "meomeoplayer-systemui-statusbar-battery-patch.json"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA = "meomeoplayer.android16-systemui-statusbar-battery-patch.v1"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_RELATIVE = (
+    "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
+)
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/apply-statusbar-battery-patch.py"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_RELATIVE = ".meomeoplayer-systemui-statusbar-battery-patch.json"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_EXPORT_RELATIVE = SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256 = "fe66deae49e6696ffe2ef3c5202fbd711ccf1fb8eb9cf68c1ea1b21e2f91c6c5"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256 = "7de62cddd9c6f40721f70f03728dbb8f8abb70c8c39d8d2c57e7ee57bb3abea1"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT = "frameworks/base"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_FILE = (
+    "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/"
+    "viewmodel/BatteryViewModel.kt"
+)
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_BLOB_SHA1 = "06040fa8971613f0f4a4e037bc7b5731db99304b"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_BEFORE_SHA256 = "9e31c70b48f82b4067bac16addfad6dd615741e13fa283ab8349bc841c93d749"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_AFTER_SHA256 = "5da544aaf54c56cd1681b8c9d81ca3beb1ecf6d2fbbeefa4cefd7b28bfb1d974"
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_INVENTORY_ROLES = {
+    "patch": "systemui-statusbar-battery-patch",
+    "helper": "systemui-statusbar-battery-patch-script",
+    "checkout_report": "systemui-statusbar-battery-patch-report",
+    "exported_report": "systemui-statusbar-battery-patch-report-export",
+}
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -200,6 +225,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "systemui_compact_qs_patch_report_export",
         "systemui_compact_qs_patch_report_export",
         SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "systemui_statusbar_battery_patch_report_export",
+        "systemui_statusbar_battery_patch_report_export",
+        SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1259,6 +1289,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-compact-qs-patch-script": SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-qs-patch-report": SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE,
     "systemui-compact-qs-patch-report-export": SYSTEMUI_COMPACT_QS_PATCH_REPORT_EXPORT_RELATIVE,
+    "systemui-statusbar-battery-patch": SYSTEMUI_STATUSBAR_BATTERY_PATCH_RELATIVE,
+    "systemui-statusbar-battery-patch-script": SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_RELATIVE,
+    "systemui-statusbar-battery-patch-report": SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_RELATIVE,
+    "systemui-statusbar-battery-patch-report-export": SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_EXPORT_RELATIVE,
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
@@ -1276,6 +1310,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-compact-qs-patch-script",
     "systemui-compact-qs-patch-report",
     "systemui-compact-qs-patch-report-export",
+    "systemui-statusbar-battery-patch",
+    "systemui-statusbar-battery-patch-script",
+    "systemui-statusbar-battery-patch-report",
+    "systemui-statusbar-battery-patch-report-export",
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
@@ -1295,6 +1333,14 @@ SYSTEMUI_COMPACT_QS_SOURCE_ROLES = frozenset(
         "systemui-compact-qs-patch-script",
         "systemui-compact-qs-patch-report",
         "systemui-compact-qs-patch-report-export",
+    }
+)
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES = frozenset(
+    {
+        "systemui-statusbar-battery-patch",
+        "systemui-statusbar-battery-patch-script",
+        "systemui-statusbar-battery-patch-report",
+        "systemui-statusbar-battery-patch-report-export",
     }
 )
 
@@ -1370,6 +1416,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI compact QS records must be complete; "
             f"missing {missing_systemui[0]}"
+        )
+    battery_present = SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES & set(result)
+    if battery_present and battery_present != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES:
+        missing_battery = sorted(SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES - battery_present)
+        fail(
+            "guest source hashes SystemUI status-bar battery records must be complete; "
+            f"missing {missing_battery[0]}"
         )
     return result
 
@@ -1844,6 +1897,109 @@ def validate_systemui_compact_qs_patch_receipt(
     return value
 
 
+def validate_systemui_statusbar_battery_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional high-DPI status-bar battery source receipt."""
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+        "SystemUI status-bar battery patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    expected_export_sha = required_hash(
+        guest_fields.get("systemui_statusbar_battery_patch_report_export_sha256"),
+        "guest provenance systemui_statusbar_battery_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != expected_export_sha:
+        fail(
+            "SystemUI status-bar battery patch receipt export SHA-256 mismatch: "
+            f"expected {expected_export_sha}, got {actual_receipt_sha}"
+        )
+    for role, field in (
+        ("systemui-statusbar-battery-patch", "systemui_statusbar_battery_patch_sha256"),
+        ("systemui-statusbar-battery-patch-script", "systemui_statusbar_battery_patch_script_sha256"),
+        ("systemui-statusbar-battery-patch-report", "systemui_statusbar_battery_patch_report_sha256"),
+        (
+            "systemui-statusbar-battery-patch-report-export",
+            "systemui_statusbar_battery_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(guest_fields.get(field), f"guest provenance {field}")
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        expected = {
+            "systemui-statusbar-battery-patch": SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256,
+            "systemui-statusbar-battery-patch-script": SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256,
+        }.get(role)
+        if expected is not None and source_hash != expected:
+            fail(
+                f"guest source hashes {role} does not match the reviewed SystemUI battery source: "
+                f"expected {expected}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+    artifact_sha = artifact_hashes.get(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail(
+            "SystemUI status-bar battery patch receipt does not match the artifact inventory"
+        )
+    if actual_receipt_sha != required_hash(
+        source_records.get("systemui-statusbar-battery-patch-report-export"),
+        "guest source hashes systemui-statusbar-battery-patch-report-export",
+    ):
+        fail("SystemUI status-bar battery patch receipt does not match the source inventory")
+    value = load_json(receipt, "SystemUI status-bar battery patch receipt")
+    if value.get("schema") != SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA:
+        fail("SystemUI status-bar battery patch receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("SystemUI status-bar battery patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI status-bar battery patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT:
+        fail("SystemUI status-bar battery patch receipt has an unexpected source project")
+    if value.get("source_project_revision") != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT_REVISION:
+        fail("SystemUI status-bar battery patch receipt has an unexpected source revision")
+    if guest_fields.get("systemui_statusbar_battery_source_revision") != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT_REVISION:
+        fail("guest provenance SystemUI status-bar battery source revision does not match the reviewed revision")
+    if guest_fields.get("systemui_statusbar_battery_patch_status") not in {"applied", "already_applied"}:
+        fail("guest provenance SystemUI status-bar battery patch status is not applied")
+    if guest_fields.get("systemui_statusbar_battery_runtime_verified") != "false":
+        fail("guest provenance SystemUI status-bar battery runtime_verified must be false")
+    source_file = value.get("source_file")
+    expected_source_file = {
+        "path": SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT + "/" + SYSTEMUI_STATUSBAR_BATTERY_SOURCE_FILE.removeprefix("frameworks/base/"),
+        "blob_sha1": SYSTEMUI_STATUSBAR_BATTERY_SOURCE_BLOB_SHA1,
+        "before_sha256": SYSTEMUI_STATUSBAR_BATTERY_SOURCE_BEFORE_SHA256,
+        "after_sha256": SYSTEMUI_STATUSBAR_BATTERY_SOURCE_AFTER_SHA256,
+    }
+    if source_file != expected_source_file:
+        fail("SystemUI status-bar battery patch receipt source_file does not match the reviewed contract")
+    patch = value.get("patch")
+    if not isinstance(patch, dict) or patch.get("path") != SYSTEMUI_STATUSBAR_BATTERY_PATCH_RELATIVE:
+        fail("SystemUI status-bar battery patch receipt has an unexpected patch path")
+    if required_hash(patch.get("sha256"), "SystemUI status-bar battery patch receipt patch.sha256") != SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256:
+        fail("SystemUI status-bar battery patch receipt patch hash does not match the reviewed patch")
+    if value.get("contract") != {
+        "consumer": "BatteryViewModel.getStatusBarBatteryHeight",
+        "resource": "status_bar_battery_unified_icon_height",
+        "phone_path": "fixed_dp_slot_independent_of_fontScale",
+        "connected_displays_path": "status_bar_icon_scale_factor_sp",
+        "renderer_changed": False,
+    }:
+        fail("SystemUI status-bar battery patch receipt contract does not match the reviewed contract")
+    if value.get("source_inventory_roles") != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_INVENTORY_ROLES:
+        fail("SystemUI status-bar battery patch receipt source_inventory_roles does not match the reviewed producer contract")
+    if value.get("runtime_verified") is not False:
+        fail("SystemUI status-bar battery patch receipt runtime_verified must be false")
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -2019,6 +2175,68 @@ def require_guest_provenance(
                 "guest provenance systemui_compact_qs_runtime_verified must be false "
                 "for the not-boot-verified guest export"
             )
+    battery_fields = (
+        "systemui_statusbar_battery_patch_script",
+        "systemui_statusbar_battery_patch_script_sha256",
+        "systemui_statusbar_battery_patch",
+        "systemui_statusbar_battery_patch_sha256",
+        "systemui_statusbar_battery_patch_status",
+        "systemui_statusbar_battery_source_revision",
+        "systemui_statusbar_battery_patch_report",
+        "systemui_statusbar_battery_patch_report_sha256",
+        "systemui_statusbar_battery_patch_report_export",
+        "systemui_statusbar_battery_patch_report_export_sha256",
+        "systemui_statusbar_battery_runtime_verified",
+    )
+    battery_present = [fields.get(field) is not None for field in battery_fields]
+    if any(battery_present) and not all(battery_present):
+        fail(
+            "guest provenance SystemUI status-bar battery patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(battery_present):
+        recorded_guest_path(
+            fields.get("systemui_statusbar_battery_patch_script"),
+            "systemui_statusbar_battery_patch_script",
+            SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_statusbar_battery_patch_script_sha256"),
+            "guest provenance systemui_statusbar_battery_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_statusbar_battery_patch"),
+            "systemui_statusbar_battery_patch",
+            SYSTEMUI_STATUSBAR_BATTERY_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_statusbar_battery_patch_sha256"),
+            "guest provenance systemui_statusbar_battery_patch_sha256",
+        )
+        if fields.get("systemui_statusbar_battery_patch_status") not in {"applied", "already_applied"}:
+            fail("guest provenance systemui_statusbar_battery_patch_status must be applied or already_applied")
+        if fields.get("systemui_statusbar_battery_source_revision") != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT_REVISION:
+            fail("guest provenance systemui_statusbar_battery_source_revision does not match the reviewed revision")
+        recorded_guest_path(
+            fields.get("systemui_statusbar_battery_patch_report"),
+            "systemui_statusbar_battery_patch_report",
+            SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_statusbar_battery_patch_report_sha256"),
+            "guest provenance systemui_statusbar_battery_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_statusbar_battery_patch_report_export"),
+            "systemui_statusbar_battery_patch_report_export",
+            SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("systemui_statusbar_battery_patch_report_export_sha256"),
+            "guest provenance systemui_statusbar_battery_patch_report_export_sha256",
+        )
+        if fields.get("systemui_statusbar_battery_runtime_verified") != "false":
+            fail("guest provenance systemui_statusbar_battery_runtime_verified must be false for the not-boot-verified guest export")
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -2805,6 +3023,9 @@ def write_guest_wrapper(
     input_bindings: dict[str, dict[str, str]],
     google: dict[str, Any] | None,
     development_without_google: bool,
+    statusbar_battery_receipt_path: str | None = None,
+    statusbar_battery_receipt_sha256: str | None = None,
+    statusbar_battery_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -2898,6 +3119,16 @@ def write_guest_wrapper(
         }
     elif systemui_receipt_sha256 is not None or systemui_source_hashes is not None:
         fail("SystemUI compact QS patch hash bindings require a receipt path")
+    if statusbar_battery_receipt_path is not None:
+        if statusbar_battery_receipt_sha256 is None or statusbar_battery_source_hashes is None:
+            fail("SystemUI status-bar battery patch receipt is missing its hash bindings")
+        wrapper["systemui_statusbar_battery_patch"] = {
+            "receipt_path": statusbar_battery_receipt_path,
+            "receipt_sha256": statusbar_battery_receipt_sha256,
+            "source_hashes": statusbar_battery_source_hashes,
+        }
+    elif statusbar_battery_receipt_sha256 is not None or statusbar_battery_source_hashes is not None:
+        fail("SystemUI status-bar battery patch hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -3083,6 +3314,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest SystemUI compact QS source inventory and provenance "
                 "records must be present together"
             )
+        battery_source_recorded = bool(
+            SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES & set(guest_source_records)
+        )
+        battery_provenance_recorded = (
+            "systemui_statusbar_battery_patch_report_export" in guest_fields
+        )
+        if battery_source_recorded != battery_provenance_recorded:
+            fail(
+                "guest SystemUI status-bar battery source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -3151,6 +3393,34 @@ def package(args: argparse.Namespace) -> Path:
                     "systemui-compact-qs-patch-report-export"
                 ],
             }
+        statusbar_battery_receipt_path: Path | None = None
+        statusbar_battery_source_hashes: dict[str, str] | None = None
+        if "systemui_statusbar_battery_patch_report_export" in guest_fields:
+            statusbar_battery_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+                "SystemUI status-bar battery patch receipt",
+            )
+            validate_systemui_statusbar_battery_patch_receipt(
+                statusbar_battery_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            statusbar_battery_source_hashes = {
+                "systemui-statusbar-battery-patch": guest_source_records[
+                    "systemui-statusbar-battery-patch"
+                ],
+                "systemui-statusbar-battery-patch-script": guest_source_records[
+                    "systemui-statusbar-battery-patch-script"
+                ],
+                "systemui-statusbar-battery-patch-report": guest_source_records[
+                    "systemui-statusbar-battery-patch-report"
+                ],
+                "systemui-statusbar-battery-patch-report-export": guest_source_records[
+                    "systemui-statusbar-battery-patch-report-export"
+                ],
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -3181,6 +3451,8 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths["quickstep_navigation_patch_report_export"] = quickstep_receipt_path
         if systemui_receipt_path is not None:
             guest_input_paths["systemui_compact_qs_patch_report_export"] = systemui_receipt_path
+        if statusbar_battery_receipt_path is not None:
+            guest_input_paths["systemui_statusbar_battery_patch_report_export"] = statusbar_battery_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -3280,6 +3552,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
         guest_quickstep_dest = staging / "provenance" / "guest" / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
         guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
+        guest_statusbar_battery_dest = staging / "provenance" / "guest" / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -3326,6 +3599,15 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI compact QS patch receipt",
                 ),
             )
+        if statusbar_battery_receipt_path is not None:
+            provenance_copies.insert(
+                8,
+                (
+                    statusbar_battery_receipt_path,
+                    guest_statusbar_battery_dest,
+                    "SystemUI status-bar battery patch receipt",
+                ),
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -3359,6 +3641,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "systemui_compact_qs_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME}"
+        if statusbar_battery_receipt_path is not None:
+            package_input_paths[
+                "systemui_statusbar_battery_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -3375,6 +3661,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "systemui_compact_qs_patch_report_export"
             ] = guest_systemui_dest
+        if statusbar_battery_receipt_path is not None:
+            package_input_destinations[
+                "systemui_statusbar_battery_patch_report_export"
+            ] = guest_statusbar_battery_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -3435,6 +3725,13 @@ def package(args: argparse.Namespace) -> Path:
             packaged_input_bindings,
             google,
             args.development_without_google,
+            (
+                f"provenance/guest/{SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME}"
+                if statusbar_battery_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_statusbar_battery_dest),
+            statusbar_battery_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(
