@@ -10,6 +10,12 @@ import Foundation
 /// eligible for a later adoption transaction.
 public enum ManagedHostPromotion {
     public static let schema = "meomeoplayer.managed-host-promotion.v1"
+    /// Acceptance receipts for the immutable CURRENT host package use a
+    /// separate schema.  Keeping this beside the legacy v1 schema is
+    /// intentional: v1 describes the historical 0016 -> 0020 chain and must
+    /// continue to load unchanged.
+    public static let currentSchema = "meomeoplayer.managed-host-current-promotion.v2"
+    public static let currentPromotionSchema = currentSchema
     private static let nativeLifecycleSchema = "meomeoplayer.managed-android-long-lifecycle.v1"
     private static let imagePrefix = "system-images/"
     private static let imageDirectoryPath = "system-images/android-36/meomeo/arm64-v8a"
@@ -49,6 +55,17 @@ public enum ManagedHostPromotion {
 
     private static let compositionPath = "provenance/guest/managed-guest-composition.json"
     private static let compositionSchema = "meomeoplayer.managed-android-guest-composition.v1"
+    private static let currentBackendPath = "emulator/lib64/libgfxstream_backend.dylib"
+    private static let currentBackendRevisionKey = "current_backend_revision"
+    private static let currentGPUModelLayerKey = "derived_gpu_model_0041_layer"
+    private static let currentGPUModelLayerSchema = "meomeoplayer.gpu-model-candidate-reference.v1"
+    private static let currentGPUModelReceiptPath = "provenance/host/new0041-gpu-model-candidate-receipt.json"
+    private static let currentGPUModelReceiptSchema = "meomeoplayer.gpu-model-linked-candidate.v1"
+    private static let currentGPUModelDeltaPath = "provenance/host/new0041-gpu-model-candidate-delta.json"
+    private static let currentGPUModelDeltaSchema = "meomeoplayer.gpu-model-candidate-delta.v1"
+    private static let historicalIOSurfaceLayerKey = "derived_iosurface_transport_layer"
+    private static let historicalIOSurfaceLayerSchema = "meomeoplayer.managed-android-host-iosurface-reference.v1"
+    private static let historicalIOSurfaceDeltaPath = "provenance/host/iosurface-transport-delta-provenance.json"
 
     /// A loader-verified package snapshot.  The inventory is copied from the
     /// loader result so later comparisons do not reread multi-gigabyte images.
@@ -214,6 +231,51 @@ public enum ManagedHostPromotion {
             self.edgeReviews = edgeReviews
             self.runtime = runtime
             self.eligible = runtime != nil
+        }
+    }
+
+    /// External review for the exact CURRENT host package.  This is kept
+    /// intentionally small: the package and host provenance carry the
+    /// implementation lineage, while this receipt binds the immutable
+    /// package, the CURRENT backend, and (when present) the independently
+    /// produced lifecycle proof.
+    public struct CurrentReview: Codable, Equatable, Sendable {
+        public let schema: String
+        public let candidateManifestSHA256: String
+        public let hostProvenanceSHA256: String
+        public let backendSHA256: String
+        public let backendReceiptSHA256: String
+        public let backendDeltaSHA256: String
+        public let runtime: RuntimeReview?
+        public let eligible: Bool
+
+        fileprivate init(
+            candidateManifestSHA256: String,
+            hostProvenanceSHA256: String,
+            backendSHA256: String,
+            backendReceiptSHA256: String,
+            backendDeltaSHA256: String,
+            runtime: RuntimeReview?
+        ) {
+            self.schema = ManagedHostPromotion.currentSchema
+            self.candidateManifestSHA256 = candidateManifestSHA256
+            self.hostProvenanceSHA256 = hostProvenanceSHA256
+            self.backendSHA256 = backendSHA256
+            self.backendReceiptSHA256 = backendReceiptSHA256
+            self.backendDeltaSHA256 = backendDeltaSHA256
+            self.runtime = runtime
+            self.eligible = runtime != nil
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case schema
+            case candidateManifestSHA256 = "candidate_manifest_sha256"
+            case hostProvenanceSHA256 = "host_provenance_sha256"
+            case backendSHA256 = "backend_sha256"
+            case backendReceiptSHA256 = "backend_receipt_sha256"
+            case backendDeltaSHA256 = "backend_delta_sha256"
+            case runtime
+            case eligible
         }
     }
 
@@ -480,6 +542,331 @@ public enum ManagedHostPromotion {
             throw Error.runtimeProof("native lifecycle proof no longer matches the acceptance receipt")
         }
         return review
+    }
+
+    /// Review the exact CURRENT host package that is shipped in the current
+    /// 0041 distribution.  The CURRENT receipt/delta are deliberately
+    /// checked directly against the package inventory; the historical
+    /// IOSurface layer is checked only as lineage and its old backend digest
+    /// is never compared with the CURRENT backend.
+    ///
+    /// A package review without the independently produced native lifecycle
+    /// proof is useful for inspection but is never eligible for promotion.
+    /// No host marker, environment variable, or receipt boolean can make it
+    /// eligible in the absence of that proof.
+    public static func reviewCurrent(
+        candidate: PackageSnapshot,
+        runtimeProof: URL? = nil
+    ) throws -> CurrentReview {
+        let hostPath = candidate.manifest.hostSourceProvenance.path
+        try requireRelativePath(
+            hostPath,
+            equals: "provenance/host/managed-host-provenance.json",
+            field: "manifest.host_source_provenance.path"
+        )
+        let hostEntry = try requireRegularInventoryEntry(
+            hostPath,
+            in: candidate,
+            field: "host_provenance"
+        )
+        let hostData = try candidate.data(at: hostPath)
+        try requireDigest(
+            digest(hostData),
+            equals: hostEntry.sha256,
+            field: "\(hostPath).sha256"
+        )
+        try requireDigest(
+            digest(hostData),
+            equals: candidate.manifest.hostSourceProvenance.sha256,
+            field: "manifest.host_source_provenance.sha256"
+        )
+        let host = try candidate.jsonObject(at: hostPath)
+
+        try validateHistoricalIOSurfaceLineage(host, candidate: candidate)
+
+        guard let rawCurrentLayer = host[currentGPUModelLayerKey] as? [String: Any] else {
+            throw Error.invalidLayer(edge: "current", reason: "missing \(currentGPUModelLayerKey)")
+        }
+        try requireString(
+            rawCurrentLayer,
+            key: "schema",
+            equals: currentGPUModelLayerSchema,
+            path: "host.\(currentGPUModelLayerKey).schema"
+        )
+        try requireBool(
+            rawCurrentLayer,
+            key: "runtime_verified",
+            equals: false,
+            path: "host.\(currentGPUModelLayerKey).runtime_verified"
+        )
+        try requireBool(
+            rawCurrentLayer,
+            key: "production_rollout_accepted",
+            equals: false,
+            path: "host.\(currentGPUModelLayerKey).production_rollout_accepted"
+        )
+
+        let backendEntry = try requireRegularInventoryEntry(
+            currentBackendPath,
+            in: candidate,
+            field: "current_backend"
+        )
+        let backendData = try candidate.data(at: currentBackendPath)
+        guard UInt64(backendData.count) == backendEntry.size else {
+            throw Error.invalidField(
+                path: "current_backend.bytes",
+                reason: "backend bytes do not match the package inventory"
+            )
+        }
+        try requireDigest(
+            digest(backendData),
+            equals: backendEntry.sha256,
+            field: "current_backend.sha256"
+        )
+        let backendSHA256 = backendEntry.sha256.lowercased()
+        try requireDigest(
+            try string(rawCurrentLayer, key: "backend_sha256", path: "host.\(currentGPUModelLayerKey).backend_sha256"),
+            equals: backendSHA256,
+            field: "host.\(currentGPUModelLayerKey).backend_sha256"
+        )
+        try requireRelativePath(
+            try string(rawCurrentLayer, key: "receipt_path", path: "host.\(currentGPUModelLayerKey).receipt_path"),
+            equals: currentGPUModelReceiptPath,
+            field: "host.\(currentGPUModelLayerKey).receipt_path"
+        )
+        try requireRelativePath(
+            try string(rawCurrentLayer, key: "delta_path", path: "host.\(currentGPUModelLayerKey).delta_path"),
+            equals: currentGPUModelDeltaPath,
+            field: "host.\(currentGPUModelLayerKey).delta_path"
+        )
+
+        let receiptEntry = try requireRegularInventoryEntry(
+            currentGPUModelReceiptPath,
+            in: candidate,
+            field: "current_backend_receipt"
+        )
+        let deltaEntry = try requireRegularInventoryEntry(
+            currentGPUModelDeltaPath,
+            in: candidate,
+            field: "current_backend_delta"
+        )
+        let receiptData = try candidate.data(at: currentGPUModelReceiptPath)
+        let deltaData = try candidate.data(at: currentGPUModelDeltaPath)
+        try requireDigest(
+            digest(receiptData),
+            equals: receiptEntry.sha256,
+            field: "\(currentGPUModelReceiptPath).sha256"
+        )
+        try requireDigest(
+            digest(deltaData),
+            equals: deltaEntry.sha256,
+            field: "\(currentGPUModelDeltaPath).sha256"
+        )
+        try requireDigest(
+            try string(rawCurrentLayer, key: "receipt_sha256", path: "host.\(currentGPUModelLayerKey).receipt_sha256"),
+            equals: receiptEntry.sha256,
+            field: "host.\(currentGPUModelLayerKey).receipt_sha256"
+        )
+        try requireDigest(
+            try string(rawCurrentLayer, key: "delta_sha256", path: "host.\(currentGPUModelLayerKey).delta_sha256"),
+            equals: deltaEntry.sha256,
+            field: "host.\(currentGPUModelLayerKey).delta_sha256"
+        )
+
+        let receipt = try candidate.jsonObject(at: currentGPUModelReceiptPath)
+        try requireString(receipt, key: "schema", equals: currentGPUModelReceiptSchema, path: "\(currentGPUModelReceiptPath).schema")
+        try requireString(receipt, key: "status", equals: "strict_link_signed_guest_unverified", path: "\(currentGPUModelReceiptPath).status")
+        try requireString(receipt, key: "asg_provider", equals: "gfxstream::host::AddressSpaceGraphicsContext", path: "\(currentGPUModelReceiptPath).asg_provider")
+        try requireBool(receipt, key: "rtld_now_all_exports", equals: true, path: "\(currentGPUModelReceiptPath).rtld_now_all_exports")
+        try requireBool(receipt, key: "runtime_verified", equals: false, path: "\(currentGPUModelReceiptPath).runtime_verified")
+        _ = try string(receipt, key: "backend", path: "\(currentGPUModelReceiptPath).backend")
+        try requireDigest(
+            try string(receipt, key: "backend_sha256", path: "\(currentGPUModelReceiptPath).backend_sha256"),
+            equals: backendSHA256,
+            field: "\(currentGPUModelReceiptPath).backend_sha256"
+        )
+        try requireInteger(
+            receipt,
+            key: "backend_bytes",
+            equals: Int(backendEntry.size),
+            path: "\(currentGPUModelReceiptPath).backend_bytes"
+        )
+
+        let currentRevision = try object(host, key: currentBackendRevisionKey, path: "host.\(currentBackendRevisionKey)")
+        try requireString(currentRevision, key: "status", equals: "guest_unverified", path: "host.\(currentBackendRevisionKey).status")
+        try requireRelativePath(
+            try string(currentRevision, key: "receipt_path", path: "host.\(currentBackendRevisionKey).receipt_path"),
+            equals: currentGPUModelReceiptPath,
+            field: "host.\(currentBackendRevisionKey).receipt_path"
+        )
+        try requireDigest(
+            try string(currentRevision, key: "sha256", path: "host.\(currentBackendRevisionKey).sha256"),
+            equals: backendSHA256,
+            field: "host.\(currentBackendRevisionKey).sha256"
+        )
+        try requireInteger(
+            currentRevision,
+            key: "bytes",
+            equals: Int(backendEntry.size),
+            path: "host.\(currentBackendRevisionKey).bytes"
+        )
+        let requiredExports = try integer(
+            currentRevision,
+            key: "required_backend_exports",
+            path: "host.\(currentBackendRevisionKey).required_backend_exports"
+        )
+        guard requiredExports > 0 else {
+            throw Error.invalidField(path: "host.\(currentBackendRevisionKey).required_backend_exports", reason: "must be positive")
+        }
+        let exports = try stringArray(receipt, key: "exports", path: "\(currentGPUModelReceiptPath).exports")
+        guard exports.count == requiredExports, Set(exports).count == exports.count else {
+            throw Error.invalidField(
+                path: "\(currentGPUModelReceiptPath).exports",
+                reason: "export set does not match current_backend_revision.required_backend_exports"
+            )
+        }
+
+        let donorGL = try object(receipt, key: "donor_GL_server", path: "\(currentGPUModelReceiptPath).donor_GL_server")
+        let donorGLES = try object(receipt, key: "donor_GLES_V2", path: "\(currentGPUModelReceiptPath).donor_GLES_V2")
+        let donorGLPath = try string(donorGL, key: "path", path: "\(currentGPUModelReceiptPath).donor_GL_server.path")
+        let donorGLESPath = try string(donorGLES, key: "path", path: "\(currentGPUModelReceiptPath).donor_GLES_V2.path")
+        let donorGLSHA = try string(donorGL, key: "sha256", path: "\(currentGPUModelReceiptPath).donor_GL_server.sha256")
+        let donorGLESSHA = try string(donorGLES, key: "sha256", path: "\(currentGPUModelReceiptPath).donor_GLES_V2.sha256")
+        try requireDigest(donorGLSHA, equals: donorGLSHA, field: "\(currentGPUModelReceiptPath).donor_GL_server.sha256")
+        try requireDigest(donorGLESSHA, equals: donorGLESSHA, field: "\(currentGPUModelReceiptPath).donor_GLES_V2.sha256")
+
+        let delta = try candidate.jsonObject(at: currentGPUModelDeltaPath)
+        try requireString(delta, key: "schema", equals: currentGPUModelDeltaSchema, path: "\(currentGPUModelDeltaPath).schema")
+        try requireDigest(
+            try string(delta, key: "backend_sha256", path: "\(currentGPUModelDeltaPath).backend_sha256"),
+            equals: backendSHA256,
+            field: "\(currentGPUModelDeltaPath).backend_sha256"
+        )
+        try requireBool(delta, key: "angle_unchanged", equals: true, path: "\(currentGPUModelDeltaPath).angle_unchanged")
+        try requireBool(delta, key: "release_qualified", equals: false, path: "\(currentGPUModelDeltaPath).release_qualified")
+        try requireBool(delta, key: "runtime_verified", equals: false, path: "\(currentGPUModelDeltaPath).runtime_verified")
+        let sourceBackendSHA = try string(delta, key: "source_backend_sha256", path: "\(currentGPUModelDeltaPath).source_backend_sha256")
+        try requireDigest(sourceBackendSHA, equals: sourceBackendSHA, field: "\(currentGPUModelDeltaPath).source_backend_sha256")
+        let changes = try stringArray(delta, key: "changes", path: "\(currentGPUModelDeltaPath).changes")
+        guard !changes.isEmpty else {
+            throw Error.invalidDelta(edge: "current", reason: "changes must not be empty")
+        }
+
+        let retainedGL = try object(delta, key: "retained_GL_server", path: "\(currentGPUModelDeltaPath).retained_GL_server")
+        let retainedGLES = try object(delta, key: "retained_GLES_V2", path: "\(currentGPUModelDeltaPath).retained_GLES_V2")
+        try requireString(retainedGL, key: "path", equals: donorGLPath, path: "\(currentGPUModelDeltaPath).retained_GL_server.path")
+        try requireString(retainedGLES, key: "path", equals: donorGLESPath, path: "\(currentGPUModelDeltaPath).retained_GLES_V2.path")
+        try requireDigest(
+            try string(retainedGL, key: "sha256", path: "\(currentGPUModelDeltaPath).retained_GL_server.sha256"),
+            equals: donorGLSHA,
+            field: "\(currentGPUModelDeltaPath).retained_GL_server.sha256"
+        )
+        try requireDigest(
+            try string(retainedGLES, key: "sha256", path: "\(currentGPUModelDeltaPath).retained_GLES_V2.sha256"),
+            equals: donorGLESSHA,
+            field: "\(currentGPUModelDeltaPath).retained_GLES_V2.sha256"
+        )
+
+        // The lifecycle runner may have produced the proof in a staging copy
+        // before the immutable package was installed.  The proof validator
+        // therefore binds path relationships to the proof's observed package
+        // root while still comparing every manifest/inventory digest against
+        // this fully verified candidate.
+        let runtime = try runtimeProof.map {
+            try reviewNativeLifecycleProof(
+                at: $0,
+                candidate: candidate,
+                allowIdenticalPackageRelocation: true
+            )
+        }
+        return CurrentReview(
+            candidateManifestSHA256: candidate.manifestSHA256,
+            hostProvenanceSHA256: candidate.manifest.hostSourceProvenance.sha256,
+            backendSHA256: backendSHA256,
+            backendReceiptSHA256: receiptEntry.sha256.lowercased(),
+            backendDeltaSHA256: deltaEntry.sha256.lowercased(),
+            runtime: runtime
+        )
+    }
+
+    /// Load a v2 CURRENT receipt when the external file is one.  A receipt
+    /// for the historical v1 schema returns nil so the caller can preserve
+    /// the legacy loader path.  A recognized v2 receipt is fail-closed: the
+    /// package and proof are re-reviewed and the complete receipt must match
+    /// the fresh result.
+    public static func loadAcceptedCurrentReviewIfApplicable(
+        at url: URL,
+        for candidate: PackageSnapshot
+    ) throws -> CurrentReview? {
+        let receiptURL = try validatedExternalReceiptURL(url, candidate: candidate)
+        let data = try boundedData(at: receiptURL, label: "current acceptance receipt")
+        let object: [String: Any]
+        do {
+            guard let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any] else {
+                throw Error.runtimeProof("current acceptance receipt top-level value is not an object")
+            }
+            object = value
+        } catch let error as Error {
+            throw error
+        } catch {
+            throw Error.runtimeProof("current acceptance receipt JSON is invalid: \(error.localizedDescription)")
+        }
+        guard let receiptSchema = object["schema"] as? String, receiptSchema == currentSchema else {
+            return nil
+        }
+
+        let review: CurrentReview
+        do {
+            review = try JSONDecoder().decode(CurrentReview.self, from: data)
+        } catch {
+            throw Error.runtimeProof("current acceptance receipt is not a valid v2 review: \(error.localizedDescription)")
+        }
+        guard review.schema == currentSchema else {
+            throw Error.runtimeProof("current acceptance receipt has an unsupported v2 schema")
+        }
+        guard review.eligible, let runtime = review.runtime else {
+            throw Error.runtimeProof("current acceptance receipt is not eligible")
+        }
+        try requireDigest(
+            review.candidateManifestSHA256,
+            equals: candidate.manifestSHA256,
+            field: "candidate_manifest_sha256"
+        )
+        try requireDigest(
+            review.hostProvenanceSHA256,
+            equals: candidate.manifest.hostSourceProvenance.sha256,
+            field: "host_provenance_sha256"
+        )
+        try requireAbsoluteExternalProofURL(runtime.proofPath, candidate: candidate)
+        let fresh = try reviewCurrent(
+            candidate: candidate,
+            runtimeProof: URL(fileURLWithPath: runtime.proofPath)
+        )
+        guard fresh == review else {
+            throw Error.runtimeProof("current acceptance receipt no longer matches the package or lifecycle proof")
+        }
+        return fresh
+    }
+
+    /// Write a create-only external receipt for the CURRENT package review.
+    public static func writeCurrentPromotionReceipt(_ review: CurrentReview, to url: URL) throws {
+        guard review.schema == currentSchema, review.eligible, review.runtime != nil else {
+            throw Error.runtimeProof("a passed native lifecycle proof is required before current promotion")
+        }
+        let destination = url.standardizedFileURL
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw Error.outputExists(destination)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            // `.withoutOverwriting` is deliberately used without `.atomic`:
+            // Foundation maps it to O_EXCL, so even a dangling symlink or a
+            // concurrent creator cannot be silently replaced by this receipt.
+            try encoder.encode(review).write(to: destination, options: [.withoutOverwriting])
+        } catch {
+            throw Error.outputWriteFailed(destination, error.localizedDescription)
+        }
     }
 
     /// Write a create-only proof outside the managed package.  This helper
@@ -756,7 +1143,8 @@ public enum ManagedHostPromotion {
 
     private static func reviewNativeLifecycleProof(
         at url: URL,
-        candidate: PackageSnapshot
+        candidate: PackageSnapshot,
+        allowIdenticalPackageRelocation: Bool = false
     ) throws -> RuntimeReview {
         let proofURL = url.standardizedFileURL
         guard FileManager.default.fileExists(atPath: proofURL.path) else {
@@ -793,15 +1181,24 @@ public enum ManagedHostPromotion {
             throw Error.runtimeProof("native lifecycle proof contains errors")
         }
 
-        let expectedRoot = candidate.root.standardizedFileURL.path
         guard let packagePath = proof["package_path"] as? String,
-              URL(fileURLWithPath: packagePath).standardizedFileURL.path == expectedRoot else {
+              packagePath.hasPrefix("/") else {
+            throw Error.runtimeProof("package_path must be an absolute package root")
+        }
+        let expectedRoot = candidate.root.standardizedFileURL.path
+        let observedRoot = URL(fileURLWithPath: packagePath).standardizedFileURL.path
+        if !allowIdenticalPackageRelocation, observedRoot != expectedRoot {
             throw Error.runtimeProof("package_path is not bound to the composed candidate")
         }
+        // A relocated proof is accepted only as an observation of the exact
+        // same immutable package contents.  All digest and inventory checks
+        // below continue to use `candidate`; this root exists only for the
+        // absolute path relationships emitted by the runner.
+        let proofRoot = allowIdenticalPackageRelocation ? observedRoot : expectedRoot
         let managed = try object(proof, key: "managed_system", path: "managed_system")
-        try requirePath(managed, key: "engine_path", equals: candidate.root.appendingPathComponent("emulator/emulator").path, path: "managed_system.engine_path")
-        try requirePath(managed, key: "image_path", equals: candidate.root.appendingPathComponent("system-images/android-36/meomeo/arm64-v8a").path, path: "managed_system.image_path")
-        try requireOptionalPath(managed, key: "adb_path", equals: candidate.root.appendingPathComponent("platform-tools/adb").path, path: "managed_system.adb_path")
+        try requirePath(managed, key: "engine_path", equals: URL(fileURLWithPath: proofRoot).appendingPathComponent("emulator/emulator").path, path: "managed_system.engine_path")
+        try requirePath(managed, key: "image_path", equals: URL(fileURLWithPath: proofRoot).appendingPathComponent("system-images/android-36/meomeo/arm64-v8a").path, path: "managed_system.image_path")
+        try requireOptionalPath(managed, key: "adb_path", equals: URL(fileURLWithPath: proofRoot).appendingPathComponent("platform-tools/adb").path, path: "managed_system.adb_path")
         try requireString(managed, key: "release_id", equals: candidate.manifest.releaseID, path: "managed_system.release_id")
         try requireDigest(try string(managed, key: "manifest_sha256", path: "managed_system.manifest_sha256"), equals: candidate.manifestSHA256, field: "managed_system.manifest_sha256")
         try requireDigest(try string(managed, key: "engine_sha256", path: "managed_system.engine_sha256"), equals: try candidate.entry(for: "emulator/emulator").sha256, field: "managed_system.engine_sha256")
@@ -829,8 +1226,8 @@ public enum ManagedHostPromotion {
 
         let before = try object(proof, key: "canonical_before", path: "canonical_before")
         let after = try object(proof, key: "canonical_after", path: "canonical_after")
-        try requirePath(before, key: "root", equals: expectedRoot, path: "canonical_before.root")
-        try requirePath(after, key: "root", equals: expectedRoot, path: "canonical_after.root")
+        try requirePath(before, key: "root", equals: proofRoot, path: "canonical_before.root")
+        try requirePath(after, key: "root", equals: proofRoot, path: "canonical_after.root")
         guard NSDictionary(dictionary: before).isEqual(to: after) else {
             throw Error.runtimeProof("canonical before/after fingerprints differ")
         }
@@ -1276,5 +1673,185 @@ public enum ManagedHostPromotion {
             throw Error.invalidField(path: path, reason: "expected a SHA-256 digest")
         }
         try requireDigest(string, equals: expected, field: path)
+    }
+
+    private static func requireRelativePath(
+        _ value: String,
+        equals expected: String,
+        field: String
+    ) throws {
+        guard isSafeRelativePath(value), value == expected else {
+            throw Error.invalidPath(value)
+        }
+    }
+
+    private static func requireRegularInventoryEntry(
+        _ path: String,
+        in candidate: PackageSnapshot,
+        field: String
+    ) throws -> ManagedAndroidSystemFile {
+        guard isSafeRelativePath(path) else {
+            throw Error.invalidPath(path)
+        }
+        guard let entry = candidate.inventory[path], entry.kind == .regular else {
+            throw Error.missingPath(package: candidate.root.path, path: path)
+        }
+        let url = candidate.root.appendingPathComponent(path, isDirectory: false).standardizedFileURL
+        guard isWithin(url, root: candidate.root), !isSymbolicLink(url), isRegularFile(url) else {
+            throw Error.invalidField(path: field, reason: "expected a regular non-symlink inventory entry")
+        }
+        try requireDigest(entry.sha256, equals: entry.sha256, field: "\(field).sha256")
+        let data: Data
+        do {
+            data = try Data(contentsOf: url, options: [.mappedIfSafe])
+        } catch {
+            throw Error.unreadablePath(path, error.localizedDescription)
+        }
+        guard UInt64(data.count) == entry.size else {
+            throw Error.invalidField(path: field, reason: "inventory size does not match the regular file")
+        }
+        try requireDigest(digest(data), equals: entry.sha256, field: "\(field).sha256")
+        return entry
+    }
+
+    private static func validateHistoricalIOSurfaceLineage(
+        _ host: [String: Any],
+        candidate: PackageSnapshot
+    ) throws {
+        guard let ancestor = host[historicalIOSurfaceLayerKey] as? [String: Any] else {
+            throw Error.invalidLayer(edge: "current", reason: "missing historical IOSurface ancestor")
+        }
+        try requireString(
+            ancestor,
+            key: "schema",
+            equals: historicalIOSurfaceLayerSchema,
+            path: "host.\(historicalIOSurfaceLayerKey).schema"
+        )
+        try requireRelativePath(
+            try string(ancestor, key: "base_backend_path", path: "host.\(historicalIOSurfaceLayerKey).base_backend_path"),
+            equals: currentBackendPath,
+            field: "host.\(historicalIOSurfaceLayerKey).base_backend_path"
+        )
+        try requireRelativePath(
+            try string(ancestor, key: "derived_backend_path", path: "host.\(historicalIOSurfaceLayerKey).derived_backend_path"),
+            equals: currentBackendPath,
+            field: "host.\(historicalIOSurfaceLayerKey).derived_backend_path"
+        )
+        try requireDigest(
+            try string(ancestor, key: "base_backend_sha256", path: "host.\(historicalIOSurfaceLayerKey).base_backend_sha256"),
+            equals: try string(ancestor, key: "base_backend_sha256", path: "host.\(historicalIOSurfaceLayerKey).base_backend_sha256"),
+            field: "host.\(historicalIOSurfaceLayerKey).base_backend_sha256"
+        )
+        try requireDigest(
+            try string(ancestor, key: "derived_backend_sha256", path: "host.\(historicalIOSurfaceLayerKey).derived_backend_sha256"),
+            equals: try string(ancestor, key: "derived_backend_sha256", path: "host.\(historicalIOSurfaceLayerKey).derived_backend_sha256"),
+            field: "host.\(historicalIOSurfaceLayerKey).derived_backend_sha256"
+        )
+        try requireBool(
+            ancestor,
+            key: "base_engine_lineage_preserved",
+            equals: true,
+            path: "host.\(historicalIOSurfaceLayerKey).base_engine_lineage_preserved"
+        )
+        try requireBool(
+            ancestor,
+            key: "base_guest_preserved",
+            equals: true,
+            path: "host.\(historicalIOSurfaceLayerKey).base_guest_preserved"
+        )
+        try requireBool(
+            ancestor,
+            key: "host_gpu_required",
+            equals: true,
+            path: "host.\(historicalIOSurfaceLayerKey).host_gpu_required"
+        )
+        try requireBool(
+            ancestor,
+            key: "zero_copy_candidate",
+            equals: true,
+            path: "host.\(historicalIOSurfaceLayerKey).zero_copy_candidate"
+        )
+        try requireBool(
+            ancestor,
+            key: "production_rollout_accepted",
+            equals: false,
+            path: "host.\(historicalIOSurfaceLayerKey).production_rollout_accepted"
+        )
+        let deltaPath = try string(
+            ancestor,
+            key: "delta_provenance_path",
+            path: "host.\(historicalIOSurfaceLayerKey).delta_provenance_path"
+        )
+        try requireRelativePath(
+            deltaPath,
+            equals: historicalIOSurfaceDeltaPath,
+            field: "host.\(historicalIOSurfaceLayerKey).delta_provenance_path"
+        )
+        let deltaEntry = try requireRegularInventoryEntry(
+            deltaPath,
+            in: candidate,
+            field: "historical_iosurface_delta"
+        )
+        let deltaData = try candidate.data(at: deltaPath)
+        try requireDigest(
+            digest(deltaData),
+            equals: deltaEntry.sha256,
+            field: "\(deltaPath).sha256"
+        )
+        let delta = try candidate.jsonObject(at: deltaPath)
+        try requireString(
+            delta,
+            key: "schema",
+            equals: "meomeoplayer.iosurface-transport-host-delta-provenance.v1",
+            path: "\(deltaPath).schema"
+        )
+    }
+
+    private static func validatedExternalReceiptURL(
+        _ url: URL,
+        candidate: PackageSnapshot
+    ) throws -> URL {
+        let receiptURL = url.standardizedFileURL
+        let resolvedReceiptURL = receiptURL.resolvingSymlinksInPath().standardizedFileURL
+        guard !isWithin(resolvedReceiptURL, root: candidate.root) else {
+            throw Error.runtimeProof("acceptance receipt must live outside the managed package")
+        }
+        guard !isSymbolicLink(receiptURL), isRegularFile(receiptURL) else {
+            throw Error.runtimeProof("acceptance receipt must be a regular non-symlink file")
+        }
+        return receiptURL
+    }
+
+    private static func boundedData(at url: URL, label: String) throws -> Data {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+            guard size <= 16 * 1024 * 1024 else {
+                throw Error.runtimeProof("\(label) exceeds the 16 MiB bound")
+            }
+            return try Data(contentsOf: url, options: [.mappedIfSafe])
+        } catch let error as Error {
+            throw error
+        } catch {
+            throw Error.runtimeProof("\(label) could not be read: \(error.localizedDescription)")
+        }
+    }
+
+    private static func requireAbsoluteExternalProofURL(
+        _ path: String,
+        candidate: PackageSnapshot
+    ) throws {
+        guard path.hasPrefix("/") else {
+            throw Error.runtimeProof("current lifecycle proof path must be absolute")
+        }
+        let proofURL = URL(fileURLWithPath: path).standardizedFileURL
+        let resolved = proofURL.resolvingSymlinksInPath().standardizedFileURL
+        guard !isWithin(resolved, root: candidate.root) else {
+            throw Error.runtimeProof("current lifecycle proof must live outside the managed package")
+        }
+        guard !isSymbolicLink(proofURL), isRegularFile(proofURL) else {
+            throw Error.runtimeProof("current lifecycle proof must be a regular non-symlink file")
+        }
+        _ = try boundedData(at: proofURL, label: "current lifecycle proof")
     }
 }

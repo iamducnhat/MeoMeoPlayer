@@ -18,8 +18,8 @@ struct MeoMeoRuntimeCLI {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
-                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
+            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "current-host-promotion-review", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
+                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE [--promotion-receipt RECEIPT] | current-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
             }
             if args[0] == "surface-snapshot" {
                 guard args.count == 4 else {
@@ -115,8 +115,25 @@ struct MeoMeoRuntimeCLI {
                 return
             }
             if args[0] == "system-install" {
-                guard args.count == 2 else { throw RuntimeFailure(message: "system-install requires one absolute local .meomeosystem package") }
-                try await installSystemPackage(from: args[1])
+                guard args.count == 2 || args.count == 4,
+                      args.count != 4 || args[2] == "--promotion-receipt" else {
+                    throw RuntimeFailure(message: "system-install requires an absolute local .meomeosystem package, optionally followed by --promotion-receipt RECEIPT")
+                }
+                try await installSystemPackage(
+                    from: args[1],
+                    promotionReceipt: args.count == 4 ? args[3] : nil
+                )
+                return
+            }
+            if args[0] == "current-host-promotion-review" {
+                guard args.count == 4 else {
+                    throw RuntimeFailure(message: "current-host-promotion-review requires candidate system, runtime proof, and new output receipt paths")
+                }
+                try await reviewCurrentHostPromotion(
+                    candidate: args[1],
+                    runtimeProof: args[2],
+                    outputReceipt: args[3]
+                )
                 return
             }
             if args[0] == "system-verify" {
@@ -416,12 +433,16 @@ struct MeoMeoRuntimeCLI {
         ])
     }
 
-    private static func localPath(_ argument: String) throws -> URL {
+    private static func absoluteLocalPath(_ argument: String, label: String) throws -> URL {
         let url = URL(fileURLWithPath: argument).standardizedFileURL
-        guard url.isFileURL, url.host == nil, url.path.hasPrefix("/") else {
-            throw RuntimeFailure(message: "guest-upgrade-adopt accepts only absolute local filesystem paths")
+        guard argument.hasPrefix("/"), url.isFileURL, url.host == nil, url.path.hasPrefix("/") else {
+            throw RuntimeFailure(message: "\(label) accepts only absolute local filesystem paths")
         }
         return url
+    }
+
+    private static func localPath(_ argument: String) throws -> URL {
+        try absoluteLocalPath(argument, label: "guest-upgrade-adopt")
     }
 
     private static func writeTransactionDescriptor(
@@ -483,11 +504,48 @@ struct MeoMeoRuntimeCLI {
         return candidatePath == rootPath || candidatePath.hasPrefix(prefix)
     }
 
+    /// Review the current host promotion chain against one fully verified
+    /// candidate package and one explicit native runtime proof.  The receipt
+    /// is written only after an eligible review and immediately reloaded
+    /// through the same acceptance boundary before success is reported.
+    private static func reviewCurrentHostPromotion(
+        candidate candidateArgument: String,
+        runtimeProof runtimeProofArgument: String,
+        outputReceipt outputReceiptArgument: String
+    ) async throws {
+        let candidateURL = try absoluteLocalPath(candidateArgument, label: "current-host-promotion-review candidate")
+        let runtimeProofURL = try absoluteLocalPath(runtimeProofArgument, label: "current-host-promotion-review runtime proof")
+        let outputReceiptURL = try absoluteLocalPath(outputReceiptArgument, label: "current-host-promotion-review output receipt")
+        let candidate = try ManagedHostPromotion.PackageSnapshot.load(from: candidateURL)
+        let review = try ManagedHostPromotion.reviewCurrent(
+            candidate: candidate,
+            runtimeProof: runtimeProofURL
+        )
+        guard review.eligible else {
+            throw RuntimeFailure(message: "The current host promotion review is not eligible; no acceptance receipt was written.")
+        }
+        try ManagedHostPromotion.writeCurrentPromotionReceipt(review, to: outputReceiptURL)
+        guard (try ManagedHostPromotion.loadAcceptedCurrentReviewIfApplicable(
+            at: outputReceiptURL,
+            for: candidate
+        )) != nil else {
+            throw RuntimeFailure(message: "The current host promotion receipt could not be revalidated after writing.")
+        }
+        try emit([
+            "status": "accepted",
+            "candidate": candidate.root.path,
+            "candidate_manifest_sha256": candidate.manifestSHA256,
+            "runtime_proof": runtimeProofURL.path,
+            "receipt": outputReceiptURL.path,
+            "scope": "Current host promotion review and create-only receipt publication; no package installation, guest boot, or service acceptance claim."
+        ])
+    }
+
     /// Install one complete, locally verified managed system without opening
     /// the GUI or starting an Android process.  The installer owns all
     /// validation, staging, replacement and rollback behavior; this command
     /// only supplies the canonical destination and lifecycle guards.
-    private static func installSystemPackage(from argument: String) async throws {
+    private static func installSystemPackage(from argument: String, promotionReceipt receiptArgument: String?) async throws {
         guard argument.hasPrefix("/") else {
             throw RuntimeFailure(message: "system-install requires an absolute local .meomeosystem package path")
         }
@@ -504,6 +562,13 @@ struct MeoMeoRuntimeCLI {
         var sourceIsDirectory = ObjCBool(false)
         guard FileManager.default.fileExists(atPath: source.path, isDirectory: &sourceIsDirectory), sourceIsDirectory.boolValue else {
             throw RuntimeFailure(message: "The system package is missing or is not a directory: \(source.path)")
+        }
+        let promotionReceipt: URL?
+        if let receiptArgument {
+            let receiptURL = try absoluteLocalPath(receiptArgument, label: "system-install promotion receipt")
+            promotionReceipt = receiptURL
+        } else {
+            promotionReceipt = nil
         }
 
         let base = canonicalApplicationSupportBase()
@@ -529,12 +594,16 @@ struct MeoMeoRuntimeCLI {
 
         let previousBefore = previousSystemBackups(in: systemsDirectory)
         let destinationExisted = FileManager.default.fileExists(atPath: destination.path)
-        let installed = try ManagedAndroidSystemInstaller.install(from: source, to: destination)
+        let installed = try ManagedAndroidSystemInstaller.install(
+            from: source,
+            to: destination,
+            acceptedPromotionReceipt: promotionReceipt
+        )
         let previousAfter = previousSystemBackups(in: systemsDirectory)
         let createdPrevious = previousAfter.subtracting(previousBefore).sorted()
         let previousReleasePreserved = !destinationExisted || !createdPrevious.isEmpty
 
-        try emit([
+        var result: [String: Any] = [
             "schema": "meomeoplayer.managed-system-install.v1",
             "status": "installed",
             "install_result": "verified_and_installed",
@@ -548,7 +617,11 @@ struct MeoMeoRuntimeCLI {
             "previous_release_paths": createdPrevious,
             "device_userdata": "untouched",
             "scope": "Managed package integrity and installation only; no guest boot, root, Google Play, Play Integrity, sign-in or service acceptance claim."
-        ])
+        ]
+        if let promotionReceipt {
+            result["promotion_receipt"] = promotionReceipt.path
+        }
+        try emit(result)
     }
 
     private static func canonicalApplicationSupportBase() -> URL {

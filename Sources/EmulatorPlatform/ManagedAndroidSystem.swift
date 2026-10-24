@@ -472,6 +472,31 @@ private enum ManagedAndroidSystemLoader {
         }
 
         let candidate = ManagedHostPromotion.PackageSnapshot(verified: unpromoted)
+        if let currentReview = try ManagedHostPromotion.loadAcceptedCurrentReviewIfApplicable(
+            at: acceptedPromotionReceipt,
+            for: candidate
+        ) {
+            guard currentReview.eligible else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: hostProvenance.path,
+                    reason: "an accepted CURRENT promotion receipt must include a passed native lifecycle proof"
+                )
+            }
+            // CURRENT 0041 owns the backend revision.  Its external review
+            // already validates the historical IOSurface layer as lineage,
+            // but it must not route through the legacy 5b330f backend
+            // comparison below.
+            return VerifiedManagedAndroidSystem(
+                releaseID: unpromoted.releaseID,
+                sdk: unpromoted.sdk,
+                image: unpromoted.image,
+                root: unpromoted.root,
+                engineSHA256: unpromoted.engineSHA256,
+                manifestSHA256: unpromoted.manifestSHA256,
+                manifest: unpromoted.manifest,
+                nativeIOSurfaceTransportVerified: true
+            )
+        }
         _ = try ManagedHostPromotion.loadAcceptedReview(
             at: acceptedPromotionReceipt,
             for: candidate
