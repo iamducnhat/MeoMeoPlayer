@@ -733,3 +733,54 @@ validation. It built with SDK/minimum macOS 27.0 and verified Home 0.9.23,
 Root 0.5.10, Python resources, authored icons and ad-hoc signing. Actual
 old-userdata upgrade, startup-footprint and repaired input acceptance remain
 separate runtime checks; a successful product build alone does not close them.
+
+### 25 October: Host053 preserved-data boot and cross-UID root acceptance
+
+Host053 (`b17d64c`) regenerated the stopped per-instance app through the native
+manager's Settings route, preserving device UUID
+`35DFB36D-40D6-498A-BA16-C2CFC6D0AA85`. The existing userdata image and writable
+qcow2 kept their inodes; normal boot rewrote the generated config.ini. The
+old QA device booted GPU0042 without resetting its data. Engine PID 99582
+mapped backend `df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94`,
+and the installed Home APK matched the platform-signed 0.9.23 input.
+Shift-Command-A opened the native Controls Editor, and Down changed the
+selected tool from Tap to Repeated tap with updated guidance. Actual empty,
+normal and keyboard captures are retained. Live border-drag attempts did not
+produce a measurable resize, so live-resize acceptance remains unverified.
+
+The first 120 seconds of player sampling contained 473 measurements with a
+maximum observed footprint of 212,190,264 bytes. A later vmmap summary reported
+217.1M current and lifetime peak, compared with the earlier Host049's separately
+recorded 4.5G lifetime peak. These are different runs and userdata histories,
+not a matched startup A/B. Engine footprint on reused userdata was later
+6,738,484,280 bytes; this further prevents attributing the fresh-AVD 8.4 GB
+observation to the GPU backend alone. Receipts are under
+`QA/host036-normal-v2-20261024/host053-upgrade-runtime-20261025`.
+
+The owned cross-UID root fixture then passed on boot
+`108df69f-7ce4-4ee2-b82e-2c89dfc66d90`, epoch
+`DEFDF61F-AB52-486B-B58E-795F40FA033B`. A real MeoMeoRoot consent dialog
+appeared and Allow once was activated. Requester UID 10155/PID 7964 obtained
+su UID 0 and read exactly 32 authenticated canary bytes from target UID
+10154/PID 7985. The returned marker digest matched, target identity remained
+stable, streams closed and marker release was confirmed. Both exact run-owned
+APK identities were then uninstalled and cleanup passed. The receipt is
+`root-crossuid-host053-r5-20261025/run.json`, SHA-256
+`94fcdae8f724abfc8a0057784bebf3aee54e094725369a446ec42d36d5c817c1`.
+Earlier fixture failures remain preserved: omitted dumpsys signer metadata
+blocked R3, and incorrect target JNI symbols prevented R4 from reaching su.
+Neither failure was reported as a production root denial.
+
+In that same boot, Google Play's unauthenticated sign-in screen rendered and
+WindowManager focus belonged to com.android.vending. Actual host screenshots
+of consent, result and Store are retained, with the boot-bound verification
+receipt in `host053-root-store-sameboot-20261025`. This verifies the observed
+root-consent/cross-UID canary path and Store launch in one session. Google
+login, downloading, Play certification, Play Integrity and third-party or
+game memory access were not tested by this fixture.
+
+The captures also exposed a separate controls bug: the selected app-scoped
+Pinch profile appeared on Home and unrelated apps. Source inspection traced
+this to the arbitrary selected-profile fallback in ControlProfilesStore.
+The fix and packaged app-switching regression remain active work; the root
+and Store observations do not close that controls gate.
