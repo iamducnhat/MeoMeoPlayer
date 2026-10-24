@@ -1,7 +1,7 @@
 import CryptoKit
-import EmulatorPlatform
 import Foundation
 import XCTest
+@testable import EmulatorPlatform
 
 final class ManagedAndroidSystemTests: XCTestCase {
     func testLoadsOnlyTheFixedMeoMeoPackage() throws {
@@ -260,6 +260,166 @@ final class ManagedAndroidSystemTests: XCTestCase {
             try String(contentsOf: backup.appendingPathComponent("previous-release.txt"), encoding: .utf8),
             "previous-release"
         )
+    }
+
+    func testInstallerInvalidatesAnOldPromotionSidecarWhenInstallingWithoutReceipt() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let oldReceipt = ManagedAndroidSystemInstaller.promotionReceiptURL(for: destination)
+        try Data("stale receipt from the previous release".utf8).write(to: oldReceipt, options: [.atomic])
+
+        let installed = try ManagedAndroidSystemInstaller.install(from: fixture.root, to: destination)
+
+        XCTAssertFalse(installed.nativeIOSurfaceTransportVerified)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: oldReceipt.path),
+            "A receipt for the replaced package must not stay active for a new package."
+        )
+        let backup = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(
+                at: fixture.parent,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ).first(where: {
+                $0.lastPathComponent.hasPrefix("InstalledMeoMeo.previous-") &&
+                $0.lastPathComponent.hasSuffix(".promotion.json")
+            })
+        )
+        XCTAssertEqual(
+            try String(contentsOf: backup, encoding: .utf8),
+            "stale receipt from the previous release"
+        )
+    }
+
+    func testInstallerRejectsMissingExternalPromotionReceiptBeforeMovingExistingSystem() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let marker = destination.appendingPathComponent("current-release.txt")
+        try Data("old-release".utf8).write(to: marker, options: [.atomic])
+        let missingReceipt = fixture.parent.appendingPathComponent("missing-promotion.json")
+
+        XCTAssertThrowsError(
+            try ManagedAndroidSystemInstaller.install(
+                from: fixture.root,
+                to: destination,
+                acceptedPromotionReceipt: missingReceipt
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.runtimeProof = error else {
+                return XCTFail("Expected missing external receipt rejection, got \(error)")
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "old-release")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testInstallerRejectsDanglingCanonicalPromotionSidecarBeforeMovingExistingSystem() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let marker = destination.appendingPathComponent("current-release.txt")
+        try Data("old-release".utf8).write(to: marker, options: [.atomic])
+        let sidecar = ManagedAndroidSystemInstaller.promotionReceiptURL(for: destination)
+        let missingTarget = fixture.parent.appendingPathComponent("receipt-target-does-not-exist.json")
+        try FileManager.default.createSymbolicLink(at: sidecar, withDestinationURL: missingTarget)
+
+        XCTAssertThrowsError(try ManagedAndroidSystemInstaller.install(from: fixture.root, to: destination)) { error in
+            let reason = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            XCTAssertTrue(reason.contains("must not be redirected"), "Unexpected dangling-sidecar error: \(reason)")
+        }
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "old-release")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sidecar.path) == false)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: sidecar.path), missingTarget.path)
+    }
+
+    func testInstallerRollsBackPackageAndPromotionSidecarAfterPublicationFailure() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let marker = destination.appendingPathComponent("current-release.txt")
+        try Data("old-release".utf8).write(to: marker, options: [.atomic])
+        let sidecar = ManagedAndroidSystemInstaller.promotionReceiptURL(for: destination)
+        try Data("old accepted receipt".utf8).write(to: sidecar, options: [.atomic])
+
+        XCTAssertThrowsError(
+            try ManagedAndroidSystemInstaller.installForTesting(
+                from: fixture.root,
+                to: destination,
+                failurePoint: .afterPackageMove
+            )
+        ) { error in
+            let reason = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            XCTAssertTrue(reason.contains("publication failure"), "Unexpected injected failure: \(reason)")
+        }
+
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "old-release")
+        XCTAssertEqual(try String(contentsOf: sidecar, encoding: .utf8), "old accepted receipt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        let remainingEntries = try FileManager.default.contentsOfDirectory(
+            at: fixture.parent,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+        XCTAssertFalse(
+            remainingEntries.contains(where: { $0.lastPathComponent.hasPrefix("MeoMeoAndroid.previous-") })
+        )
+    }
+
+    func testInstallerRejectsWrongManifestReceiptBeforeMovingExistingSystem() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let marker = destination.appendingPathComponent("current-release.txt")
+        try Data("old-release".utf8).write(to: marker, options: [.atomic])
+        let receipt = fixture.parent.appendingPathComponent("wrong-manifest-promotion.json")
+        let wrongDigest = String(repeating: "0", count: 64)
+        let receiptObject: [String: Any] = [
+            "schema": ManagedHostPromotion.schema,
+            "baseManifestSHA256": wrongDigest,
+            "iosurfaceCandidateManifestSHA256": wrongDigest,
+            "angleCandidateManifestSHA256": wrongDigest,
+            "composedCandidateManifestSHA256": wrongDigest,
+            "edgeReviews": [],
+            "runtime": [
+                "proofPath": fixture.parent.appendingPathComponent("proof.json").path,
+                "proofSHA256": wrongDigest,
+                "manifestSHA256": wrongDigest,
+                "requestedSeconds": 900.0,
+                "workloadSeconds": 900.0,
+                "displayTransport": "iosurface",
+            ],
+            "eligible": true,
+        ]
+        try JSONSerialization.data(withJSONObject: receiptObject, options: [.sortedKeys])
+            .write(to: receipt, options: [.atomic])
+
+        XCTAssertThrowsError(
+            try ManagedAndroidSystemInstaller.install(
+                from: fixture.root,
+                to: destination,
+                acceptedPromotionReceipt: receipt
+            )
+        ) { error in
+            guard case ManagedHostPromotion.Error.identityMismatch(let field, _, _) = error else {
+                return XCTFail("Expected exact manifest binding rejection, got \(error)")
+            }
+            XCTAssertEqual(field, "composed_candidate_manifest_sha256")
+        }
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "old-release")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
     }
 }
 
