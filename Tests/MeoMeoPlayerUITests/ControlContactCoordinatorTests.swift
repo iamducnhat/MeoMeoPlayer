@@ -556,4 +556,31 @@ final class ControlContactCoordinatorTests: XCTestCase {
         XCTAssertTrue(profileKeyDowns.isEmpty)
         XCTAssertFalse(didReportKeyDeliveryFailure)
     }
+
+    func testCommandEditingShortcutPolicyLeavesModifiedCommandsToHostMenus() {
+        XCTAssertTrue(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut(.command),
+            "plain Command-A/C/V/X stays available to the guest editing path"
+        )
+        XCTAssertTrue(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut([.command, .capsLock]),
+            "Caps Lock changes letter casing but does not create a host shortcut variant"
+        )
+        XCTAssertFalse(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut([.command, .shift]),
+            "Shift-Command-A must remain available to the native host menu"
+        )
+        XCTAssertFalse(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut([.command, .option]),
+            "Option-Command-V must remain available to the native host menu"
+        )
+        XCTAssertFalse(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut([.command, .control]),
+            "Control-Command-C must remain available to the native host menu"
+        )
+        XCTAssertFalse(
+            AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut([]),
+            "a key without Command must continue through the guest input path"
+        )
+    }
 }

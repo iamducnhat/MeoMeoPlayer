@@ -543,6 +543,20 @@ internal enum AndroidKeyDeliveryState {
     }
 }
 
+/// Command editing chords belong to the guest only when Command is the sole
+/// active command modifier. Modified Command combinations remain available to
+/// native host menus and window commands. Caps Lock changes letter casing but
+/// is not treated as an additional shortcut modifier.
+internal enum AndroidCommandShortcutPolicy {
+    static func shouldInterceptEditingShortcut(_ flags: NSEvent.ModifierFlags) -> Bool {
+        guard flags.contains(.command) else { return false }
+        return !flags.contains(.shift)
+            && !flags.contains(.option)
+            && !flags.contains(.control)
+            && !flags.contains(.function)
+    }
+}
+
 @MainActor
 private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient {
     private var bridge: DisplayBridge
@@ -1310,7 +1324,9 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard keyboardCapture else { return super.performKeyEquivalent(with: event) }
-        guard event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
+        guard AndroidCommandShortcutPolicy.shouldInterceptEditingShortcut(event.modifierFlags) else {
+            return super.performKeyEquivalent(with: event)
+        }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "v": paste(nil); return true
         case "c": copy(nil); return true
