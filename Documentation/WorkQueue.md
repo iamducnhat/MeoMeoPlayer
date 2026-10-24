@@ -2647,8 +2647,53 @@ The owned receiver was then uninstalled after installed-APK hash checking.
 See `Documentation/DisplayPerformance.md` and the isolated
 `host049-controls-runtime-20261025` receipts for the exact scope and limits.
 
-Source review still rejects production promotion until failed terminal
-input transitions trigger bounded recovery and key delivery reports enqueue
-failure. Native physical trackpad pinch, live drag placement and the full
-window/gesture matrix remain separate runtime gates. The queued work is not
-closed by the normal-operation observations.
+Later source repairs add bounded terminal touch/key recovery, report local
+enqueue failure, retain unresolved macro input, and clear old input ownership
+at a runtime-session boundary. Modified Command shortcuts defer to native
+host handling, while key-up still releases a tracked guest key or contact.
+Those repairs have focused tests; Host049 does not contain all of them.
+Packaged runtime acceptance, native physical trackpad pinch, live drag
+placement and the full window/gesture matrix remain separate gates. The
+queued work is not closed by the normal-operation observations.
+
+### 25 October: adaptive Home, native SystemUI and GPU0042 checkpoint
+
+Home 0.9.22 was installed and captured in eight selected guest configurations:
+light/dark appearance, 120–640 DPI, font scales 1–2, and a 225dp-wide portrait
+viewport. The capture worker restored the original display size, density,
+font scale and night mode. These are selected guest captures, not complete
+host presentation or accessibility acceptance. The 400dp/font-scale-2 capture
+still ellipsized Settings because an 80dp reference-cell cap selected four
+columns. Home 0.9.23 replaces that cap with a font-aware geometry budget;
+its platform-signed APK was built and installed in the fresh GPU0042 QA
+guest, but the new rendered comparison is still pending. Narrow layouts
+retain three columns where 48dp targets fit; complete long captions cannot
+be promised at a 225dp width with 200% text.
+
+SystemUI surface runs R8 and R9 verified native notification, media-carousel,
+volume and Quickstep Recents surfaces at the baseline metrics. R9 also
+scrolled the native high-density camera permission dialog twice and activated
+its Deny button. The retained high-density notification-shade capture is
+blank despite existing notifications: this remains a production SystemUI
+layout defect, not a completed visual check. A separate probe-app inset bug
+allowed its own action to scroll under the status bar; probe 0.2.0 fixes that
+test-app problem and has not yet had a live rerun. Existing Root and serial
+console notifications make an empty-stack assertion inapplicable. Keyguard
+is disabled in the observed guest, and long-press Power is configured for
+Assistant; neither an off-screen black capture nor Home is accepted as a
+lock-screen or power-menu result.
+
+GPU0042 was compiled, signed, dependency-checked and packaged with the exact
+two-file change and two added provenance records. The explicit QA-store CLI
+install preserved the previous GPU0041 package and left the device catalog
+and canonical package hashes unchanged. Host049 then refused the old QA
+userdata upgrade because the historical IOSurface layer did not match its
+bounded upgrade validator. That failure is retained; compatibility support
+is being implemented without rewriting userdata. A separate fresh device,
+created through the native manager, booted GPU0042. The engine mapped the
+expected backend SHA-256
+`df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94`.
+The 30-second lightweight GPU probe completed at 7,134 submissions, with ANGLE
+Metal on the M3 Pro. Zero CPU pixel copies and zero Metal errors were
+observed. The nine-workload/900-second observation is running; no long-soak,
+primary-rollout, game-FPS or physical-scanout acceptance is claimed here.

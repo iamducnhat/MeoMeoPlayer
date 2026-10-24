@@ -648,3 +648,48 @@ continuous pinch trajectories (the probe omits moves), injected transport
 failures, or a deterministic Stop/Start race. Independent source review
 found terminal touch/key delivery gaps that remain separate repair and
 acceptance work; Host049 is not a production-promotion verdict.
+
+### GPU0042 first boot and bounded request-lifecycle check
+
+The new backend compiled from the preserved gfxstream baseline, 14 rebuilt
+translation units, nine verified reused objects, and newly fingerprinted
+support archives. Old missing archive identities were not claimed to have
+been restored. The candidate receipt is SHA-256
+`c74816c7064ee6db778fcaa4b3632ddaf81b483b5f6cec7879eb5cdf5b53d6db`;
+the signed backend is
+`df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94`.
+Signature, load-command, 27-export, dependency and local dynamic-load checks
+passed before packaging. These checks alone were not guest acceptance.
+
+The isolated managed-system install preserved GPU0041 as
+`MeoMeoAndroid.previous-83092A36-E5FE-4076-B5CF-9ECA3A4925F6.meomeosystem`.
+The old QA userdata was not silently rebased: Host049 refused the update
+because its compatibility validator did not accept a successor package
+containing the historical IOSurface delta. This is retained as a failed
+upgrade attempt. Strict successor compatibility is separate source work.
+
+A fresh device was then created with the native manager's **Create Device
+from These Settings** action. Device UUID
+`803164A9-18AC-4112-8853-2F6EACAE47DE` booted with engine PID 11223 and player
+PID 8896. The engine's actual mapped backend path was checked against the
+expected GPU0042 hash. Home 0.9.23 was installed and its installed APK bytes
+were verified. The boot receipt is
+`QA/host036-normal-v2-20261024/Metrics-fresh-gpu0042-host049-20261025/first-boot-and-home0923.json`.
+
+PerformanceProbe APK SHA-256
+`02941bc42a9b47863d9db2d30c457d1a15fec226d1a0771b918e70fe8bcc3e18`
+contains the bounded display-change reapply policy. The lightweight
+GPU-async check completed 7,134 measured submissions over 30 requested
+seconds after five seconds of warmup, approximately 237.8 submissions/s.
+The probe reported ANGLE Metal on Apple M3 Pro. The host Metal metrics
+remained visible with zero errors, zero CPU pixel copies and zero staging
+bytes during this bounded check. The raw receipt is
+`cadence-smoke-30s.json` in the same directory. An unavailable optional
+received-FPS status snapshot points at the canonical store; it is not used
+as a substitute for the explicitly bound QA player and Metal metrics.
+
+The nine-workload/900-second observation started at
+`2026-10-24T22:42:57Z`. Its results remain pending here. This is a fresh QA
+guest with Host049; later input-only source repairs are not in that binary.
+No 240 FPS gameplay, physical 240 Hz scanout, primary rollout or blanket
+RAM reduction is inferred from the lightweight draw-submission result.
