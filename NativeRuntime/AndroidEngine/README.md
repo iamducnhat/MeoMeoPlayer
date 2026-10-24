@@ -132,6 +132,34 @@ requires the explicit `--apply` flag and an exact preimage; an already applied
 postimage is checked with Git's reverse patch check. It does not create a
 candidate build, copy an engine, install an image, or start a VM.
 
+The bounded GPU0042 candidate driver is a separate explicit step. Start with
+the read-only plan, which applies the ten-file patch to a temporary sparse
+overlay, computes the fourteen-member dependency closure, checks the source,
+depfile, object, and complete dependency hashes for the nine unaffected
+members, and measures available space:
+
+```sh
+python3 Scripts/build-gpu0042-candidate.py --jobs 2
+```
+
+Only after reviewing that plan may a caller request the external candidate
+build:
+
+```sh
+python3 Scripts/build-gpu0042-candidate.py --build --jobs 2
+```
+
+The driver mirrors every affected translation unit into the overlay so quoted
+includes cannot silently fall through to the shared checkout. If reuse cannot
+be proven for all nine unaffected members, it rebuilds all twenty-three before
+archiving them and relinking the backend; unrelated runtime libraries are
+only hashed and reused. The default output is
+`AndroidEngine/candidates/new0042-iosurface-request-current-20261025/` and is
+candidate-only: the script never installs it, starts a VM, uses ADB, changes
+the normal engine builder, or enables software rendering. A create-only JSON
+receipt records the patch inventory, dependency decision, object/archive
+membership, link inputs, and the unrun runtime gates.
+
 The v3 transport keeps the existing normal request path intact while allowing
 one current-frame request to proceed when one normal request is blocked in a
 Mach receive. Current requests serialize with one another, and normal

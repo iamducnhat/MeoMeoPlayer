@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+"""Plan and build the isolated GPU0042 gfxstream candidate.
+
+This driver is deliberately separate from ``build-android-engine.sh``.  It
+uses the accepted GPU0041 archive as an auditable baseline, materialises an
+isolated gfxstream source overlay, applies the hash-pinned GPU0042 patch, and
+then compiles or reuses exactly the translation units justified by the
+baseline dependency graph.  The shared Android Engine checkout and the
+accepted GPU0041 artifacts are never modified.
+
+The default operation is a read-only plan.  Compilation, archive creation and
+relinking require the explicit ``--build`` flag.  The resulting dylib is a
+candidate artifact only; installing it, starting a VM, using ADB, and runtime
+validation are separate steps.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any, Iterable
+
+
+BASELINE_GFXSTREAM_COMMIT = "04d0287b04f72d908c621a919fa2ea5c563b1a66"
+PATCH_SHA256 = "ed1b0b3ea43de0ae14f83a1010ec69e173a8f0c4df3decf127affae8479c2359"
+PROJECT = Path("hardware/google/gfxstream")
+PATCH_RELATIVE = Path(
+    "NativeRuntime/AndroidEngine/patches/new0042-iosurface-request-current.patch"
+)
+PROVENANCE_RELATIVE = Path(
+    "NativeRuntime/AndroidEngine/patches/new0042-iosurface-request-current.provenance.json"
+)
+BASELINE_CANDIDATE_NAME = "new0041-guest-gpu-model-20261023"
+DEFAULT_ENGINE_ROOT = (
+    Path.home() / "Library/Developer/MeoMeoPlayer/AndroidEngine"
+)
+DEFAULT_CANDIDATE_NAME = "new0042-iosurface-request-current-20261025"
+DEFAULT_PREIMAGE_ROOT = Path("/private/tmp/meomeo-gpu0042-base-1792865887")
+EXPECTED_MEMBER_COUNT = 23
+EXPECTED_AFFECTED_COUNT = 14
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+SCHEMA_PLAN = "meomeoplayer.android-engine.gpu0042-candidate-plan.v1"
+SCHEMA_RECEIPT = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
+
+EXPECTED_AFFECTED_MEMBERS = {
+    "channel_stream.cpp.o",
+    "color_buffer.cpp.o",
+    "frame_buffer.cpp.o",
+    "meomeo_iosurface_capture.cpp.o",
+    "meomeo_surface_transport.c.o",
+    "render_channel_impl.cpp.o",
+    "render_control.cpp.o",
+    "render_lib_impl.cpp.o",
+    "render_thread.cpp.o",
+    "render_thread_info.cpp.o",
+    "render_window.cpp.o",
+    "renderer_impl.cpp.o",
+    "virtio_gpu_frontend.cpp.o",
+    "virtio_gpu_resource.cpp.o",
+}
+
+
+class CandidateBuildError(RuntimeError):
+    """The candidate contract or isolated build inputs are invalid."""
+
+
+def regular(path: Path, label: str) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise CandidateBuildError(
+            f"{label} must be a non-symlink regular file: {path}"
+        )
+
+
+def sha256_file(path: Path, label: str = "file") -> str:
+    regular(path, label)
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def lexists(path: Path) -> bool:
+    return os.path.lexists(path)
+
+
+def ensure_hex(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not HEX64.fullmatch(value):
+        raise CandidateBuildError(f"{label} is not a SHA-256 digest")
+    return value
+
+
+def json_read_any(path: Path, label: str) -> Any:
+    regular(path, label)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CandidateBuildError(f"could not read {label}: {path}") from exc
+    return value
+
+
+def json_read(path: Path, label: str) -> dict[str, Any]:
+    value = json_read_any(path, label)
+    if not isinstance(value, dict):
+        raise CandidateBuildError(f"{label} is not a JSON object: {path}")
+    return value
+
+
+def run_capture(argv: list[str], *, cwd: Path | None = None) -> str:
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise CandidateBuildError(
+            f"command failed ({result.returncode}): {shlex.join(argv)}\n{detail}"
+        )
+    return result.stdout
+
+
+def run_logged(
+    argv: list[str], *, cwd: Path, log: Path
+) -> subprocess.CompletedProcess[str]:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write(f"$ {shlex.join(argv)}\n")
+        stream.flush()
+        result = subprocess.run(
+            argv,
+            cwd=cwd,
+            text=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        stream.write(f"# exit {result.returncode}\n")
+    return result
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def parse_patch_paths(patch: Path) -> set[str]:
+    regular(patch, "GPU0042 patch")
+    lines = patch.read_text(encoding="utf-8").splitlines()
+    paths: set[str] = set()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("--- a/"):
+            index += 1
+            continue
+        if index + 1 >= len(lines) or not lines[index + 1].startswith("+++ b/"):
+            raise CandidateBuildError("GPU0042 patch has a malformed file header")
+        old = line[6:].split("\t", 1)[0]
+        new = lines[index + 1][6:].split("\t", 1)[0]
+        if old != new:
+            raise CandidateBuildError(
+                f"GPU0042 patch changes a path: {old} -> {new}"
+            )
+        paths.add(old)
+        index += 2
+    if not paths:
+        raise CandidateBuildError("GPU0042 patch has no file headers")
+    return paths
+
+
+def load_contract(
+    repository: Path, patch: Path, provenance_path: Path
+) -> tuple[dict[str, Any], list[dict[str, Any]], set[str]]:
+    provenance = json_read(provenance_path, "GPU0042 provenance")
+    if provenance.get("schema") != "meomeoplayer.android-engine.gfxstream-current-frame.v1":
+        raise CandidateBuildError("unexpected GPU0042 provenance schema")
+    if provenance.get("candidate") != "GPU0042":
+        raise CandidateBuildError("provenance candidate is not GPU0042")
+    if provenance.get("scope_status") != "prepared_not_applied":
+        raise CandidateBuildError(
+            "GPU0042 provenance must remain prepared_not_applied; "
+            f"got {provenance.get('scope_status')!r}"
+        )
+    if provenance.get("target_project") != str(PROJECT):
+        raise CandidateBuildError("provenance target project is not hardware/google/gfxstream")
+    checkout = provenance.get("source_checkout")
+    if not isinstance(checkout, dict) or checkout.get("baseline_commit") != BASELINE_GFXSTREAM_COMMIT:
+        raise CandidateBuildError("provenance baseline commit is outside the pinned revision")
+    if sha256_file(patch, "GPU0042 patch") != PATCH_SHA256:
+        raise CandidateBuildError("GPU0042 patch SHA-256 does not match the frozen contract")
+    ensure_hex(provenance.get("patch_sha256"), "provenance.patch_sha256")
+    if provenance["patch_sha256"] != PATCH_SHA256:
+        raise CandidateBuildError("provenance patch_sha256 does not match the frozen patch")
+
+    entries = provenance.get("files")
+    if not isinstance(entries, list) or len(entries) != 10:
+        raise CandidateBuildError(
+            f"GPU0042 must have exactly 10 patch inventory files, got {len(entries) if isinstance(entries, list) else 'invalid'}"
+        )
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise CandidateBuildError("GPU0042 inventory entry is not an object")
+        relative = entry.get("path")
+        if (
+            not isinstance(relative, str)
+            or not relative.startswith("host/")
+            or relative in seen
+            or Path(relative).is_absolute()
+            or ".." in Path(relative).parts
+        ):
+            raise CandidateBuildError(f"invalid or duplicate GPU0042 inventory path: {relative!r}")
+        for key in ("preimage_sha256", "postimage_sha256"):
+            ensure_hex(entry.get(key), f"{relative}.{key}")
+        if not isinstance(entry.get("preimage_present"), bool):
+            raise CandidateBuildError(f"{relative}.preimage_present is not boolean")
+        seen.add(relative)
+    patch_paths = parse_patch_paths(patch)
+    if patch_paths != seen:
+        raise CandidateBuildError(
+            "patch path inventory mismatch: "
+            f"patch={sorted(patch_paths)} inventory={sorted(seen)}"
+        )
+
+    # ``repository`` is the external AOSP source root for this driver.  The
+    # patch/provenance files live in the recovery repository, but the source
+    # contract is checked against the caller-supplied AOSP checkout.
+    gfxstream_root = repository / PROJECT
+    if not gfxstream_root.is_dir() or gfxstream_root.is_symlink():
+        raise CandidateBuildError(f"gfxstream root is not a directory: {gfxstream_root}")
+    actual_commit = run_capture(["/usr/bin/git", "-C", str(gfxstream_root), "rev-parse", "HEAD"]).strip()
+    if actual_commit != BASELINE_GFXSTREAM_COMMIT:
+        raise CandidateBuildError(
+            f"gfxstream checkout commit mismatch: expected {BASELINE_GFXSTREAM_COMMIT}, got {actual_commit}"
+        )
+    return provenance, entries, seen
+
+
+def archive_members(path: Path) -> list[str]:
+    output = run_capture(["/usr/bin/ar", "-t", str(path)])
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def verify_member_order(
+    actual: Iterable[str], expected: Iterable[str], label: str = "archive"
+) -> list[str]:
+    """Return members without Darwin's symbol table, requiring exact order."""
+    normalized = [member for member in actual if member != "__.SYMDEF"]
+    expected_list = list(expected)
+    if normalized != expected_list:
+        raise CandidateBuildError(
+            f"{label} member order/count mismatch: expected {len(expected_list)} "
+            f"members, got {len(normalized)}; expected={expected_list!r} actual={normalized!r}"
+        )
+    return normalized
+
+
+def verify_overlay_inventory(
+    overlay_project: Path, entries: Iterable[dict[str, Any]], label: str = "GPU0042 overlay"
+) -> list[dict[str, Any]]:
+    """Require every postimage inventory file to be present and exact."""
+    verified: list[dict[str, Any]] = []
+    for entry in entries:
+        relative = Path(str(entry["path"]))
+        target = overlay_project / relative
+        regular(target, f"{label} target {relative}")
+        actual = sha256_file(target, f"{label} target {relative}")
+        expected = str(entry["postimage_sha256"])
+        if actual != expected:
+            raise CandidateBuildError(
+                f"{label} hash mismatch for {relative}: expected {expected}, got {actual}"
+            )
+        if target.stat().st_size != int(entry.get("postimage_size_bytes", target.stat().st_size)):
+            raise CandidateBuildError(f"{label} size mismatch for {relative}")
+        verified.append(
+            {"path": str(relative), "sha256": actual, "size_bytes": target.stat().st_size}
+        )
+    return verified
+
+
+def parse_depfile(path: Path) -> list[Path]:
+    regular(path, "dependency file")
+    text = path.read_text(encoding="utf-8")
+    # The baseline uses make's continuation form and absolute paths.  Keep
+    # escaped spaces meaningful through shlex rather than splitting blindly.
+    flattened = text.replace("\\\n", " ")
+    if ":" not in flattened:
+        raise CandidateBuildError(f"dependency file has no target separator: {path}")
+    _, body = flattened.split(":", 1)
+    try:
+        tokens = shlex.split(body)
+    except ValueError as exc:
+        raise CandidateBuildError(f"could not parse dependency file {path}: {exc}") from exc
+    result: list[Path] = []
+    seen: set[str] = set()
+    for token in tokens:
+        candidate = Path(token)
+        if not candidate.is_absolute():
+            candidate = (path.parent / candidate).resolve()
+        key = str(candidate)
+        if key not in seen:
+            seen.add(key)
+            result.append(candidate)
+    return result
+
+
+def dependency_identity(path: Path, label: str = "dependency") -> dict[str, Any]:
+    """Hash a dependency while preserving symlink identity for SDK headers."""
+    if not lexists(path):
+        raise CandidateBuildError(f"{label} is missing: {path}")
+    if path.is_symlink():
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError as exc:
+            raise CandidateBuildError(f"{label} has a broken symlink: {path}") from exc
+        regular(resolved, f"resolved {label}")
+        return {
+            "path": str(path),
+            "kind": "symlink",
+            "link_target": os.readlink(path),
+            "resolved_path": str(resolved),
+            "sha256": sha256_file(resolved, f"resolved {label}"),
+            "size_bytes": resolved.stat().st_size,
+        }
+    regular(path, label)
+    return {
+        "path": str(path),
+        "kind": "regular",
+        "sha256": sha256_file(path, label),
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def source_relative(
+    path: Path, source_root: Path, baseline_candidate: Path
+) -> Path:
+    candidates = (
+        source_root / PROJECT,
+        baseline_candidate / "source" / PROJECT,
+    )
+    resolved = path.resolve()
+    for root in candidates:
+        try:
+            return resolved.relative_to(root.resolve())
+        except ValueError:
+            continue
+    raise CandidateBuildError(
+        f"source path is outside the pinned gfxstream projects: {path}"
+    )
+
+
+def path_is_patch_target(
+    path: Path,
+    patch_paths: set[str],
+    source_root: Path,
+    baseline_candidate: Path,
+) -> bool:
+    try:
+        return source_relative(path, source_root, baseline_candidate).as_posix() in patch_paths
+    except CandidateBuildError:
+        return False
+
+
+def load_baseline(
+    baseline_candidate: Path,
+    *,
+    source_root: Path | None = None,
+    patch_paths: set[str] | None = None,
+) -> dict[str, Any]:
+    owned = baseline_candidate / "build/backend-static-current-0041"
+    receipt_path = owned / "receipt.json"
+    normalized_path = owned / "normalized-commands.json"
+    receipt = json_read(receipt_path, "GPU0041 receipt")
+    if receipt.get("status") != "verified":
+        raise CandidateBuildError("GPU0041 receipt is not verified")
+    expected = receipt.get("expected_members")
+    if (
+        not isinstance(expected, list)
+        or len(expected) != EXPECTED_MEMBER_COUNT
+        or len(set(expected)) != EXPECTED_MEMBER_COUNT
+    ):
+        raise CandidateBuildError("GPU0041 receipt does not contain exactly 23 unique members")
+    archive_info = receipt.get("archive")
+    if not isinstance(archive_info, dict):
+        raise CandidateBuildError("GPU0041 receipt has no archive record")
+    archive = Path(str(archive_info.get("path", "")))
+    regular(archive, "GPU0041 static archive")
+    if sha256_file(archive, "GPU0041 static archive") != archive_info.get("sha256"):
+        raise CandidateBuildError("GPU0041 archive hash drifted from its receipt")
+    if archive.stat().st_size != archive_info.get("size_bytes"):
+        raise CandidateBuildError("GPU0041 archive size drifted from its receipt")
+    listed = verify_member_order(archive_members(archive), expected, "GPU0041 archive")
+    if listed != archive_info.get("listed_members"):
+        raise CandidateBuildError("GPU0041 archive listing drifted from its receipt")
+
+    normalized = json_read_any(normalized_path, "GPU0041 normalized commands")
+    normalized_entries = normalized if isinstance(normalized, list) else None
+    if normalized_entries is None:
+        raise CandidateBuildError("GPU0041 normalized commands are not a list")
+    normalized_by_member: dict[str, dict[str, Any]] = {}
+    for item in normalized_entries:
+        if not isinstance(item, dict) or not isinstance(item.get("member"), str):
+            raise CandidateBuildError("GPU0041 normalized command entry is malformed")
+        normalized_by_member[item["member"]] = item
+
+    compile_results = receipt.get("compile_results")
+    recipes = receipt.get("recipes")
+    if not isinstance(compile_results, list) or not isinstance(recipes, list):
+        raise CandidateBuildError("GPU0041 receipt is missing compile results or recipes")
+    compile_by_member = {
+        item.get("member"): item
+        for item in compile_results
+        if isinstance(item, dict) and isinstance(item.get("member"), str)
+    }
+    recipe_by_member = {
+        item.get("member"): item
+        for item in recipes
+        if isinstance(item, dict) and isinstance(item.get("member"), str)
+    }
+    if set(compile_by_member) != set(expected) or set(recipe_by_member) != set(expected):
+        raise CandidateBuildError("GPU0041 receipt command/member sets are incomplete")
+
+    records: dict[str, dict[str, Any]] = {}
+    for member in expected:
+        result = compile_by_member[member]
+        recipe = recipe_by_member[member]
+        normalized_entry = normalized_by_member.get(member)
+        if normalized_entry is None:
+            raise CandidateBuildError(f"GPU0041 normalized command missing {member}")
+        if result.get("status") != 0:
+            raise CandidateBuildError(f"GPU0041 compile result is not successful: {member}")
+        source = Path(str(result.get("source", "")))
+        depfile = Path(str(result.get("depfile", "")))
+        object_path = Path(str(result.get("object", "")))
+        regular(source, f"GPU0041 source for {member}")
+        regular(depfile, f"GPU0041 depfile for {member}")
+        regular(object_path, f"GPU0041 object for {member}")
+        source_sha = sha256_file(source, f"GPU0041 source for {member}")
+        dep_sha = sha256_file(depfile, f"GPU0041 depfile for {member}")
+        object_sha = sha256_file(object_path, f"GPU0041 object for {member}")
+        source_is_patched = False
+        if source_root is not None and patch_paths is not None:
+            try:
+                source_is_patched = (
+                    source_relative(source, source_root, baseline_candidate).as_posix()
+                    in patch_paths
+                )
+            except CandidateBuildError:
+                source_is_patched = False
+        values = ((dep_sha, "depfile_sha256"), (object_sha, "object_sha256"))
+        if not source_is_patched:
+            values = ((source_sha, "source_sha256"),) + values
+        for value, key in values:
+            expected_hash = result.get(key)
+            if value != expected_hash:
+                raise CandidateBuildError(
+                    f"GPU0041 {member} {key} drifted: expected {expected_hash}, got {value}"
+                )
+        command = result.get("command")
+        if not isinstance(command, list) or not all(isinstance(token, str) for token in command):
+            command = shlex.split(str(recipe.get("command_string", "")))
+        if "-c" not in command:
+            raise CandidateBuildError(f"GPU0041 command has no -c source option: {member}")
+        records[member] = {
+            "member": member,
+            "source": source,
+            "depfile": depfile,
+            "object": object_path,
+            "source_sha256": source_sha,
+            "depfile_sha256": dep_sha,
+            "object_sha256": object_sha,
+            "source_size_bytes": source.stat().st_size,
+            "depfile_size_bytes": depfile.stat().st_size,
+            "object_size_bytes": object_path.stat().st_size,
+            "command": command,
+            "command_string": str(recipe.get("command_string", shlex.join(command))),
+        }
+    link_path = baseline_candidate / "build/backend-preserved-lineage-0041/link.command"
+    regular(link_path, "GPU0041 preserved-lineage link command")
+    link_command = shlex.split(link_path.read_text(encoding="utf-8").strip())
+    if "-dynamiclib" not in link_command or "-o" not in link_command:
+        raise CandidateBuildError("GPU0041 link command is not a dynamic-library command")
+    return {
+        "candidate": baseline_candidate,
+        "owned": owned,
+        "receipt_path": receipt_path,
+        "receipt": receipt,
+        "expected_members": list(expected),
+        "archive": archive,
+        "records": records,
+        "link_path": link_path,
+        "link_command": link_command,
+    }
+
+
+def dependency_closure(
+    baseline: dict[str, Any],
+    patch_paths: set[str],
+    source_root: Path,
+) -> dict[str, Any]:
+    affected: set[str] = set()
+    dependency_records: dict[str, list[dict[str, Any]]] = {}
+    source_rels: dict[str, str] = {}
+    for member in baseline["expected_members"]:
+        record = baseline["records"][member]
+        source_rel = source_relative(record["source"], source_root, baseline["candidate"])
+        source_rels[member] = source_rel.as_posix()
+        dependencies = parse_depfile(record["depfile"])
+        dependency_records[member] = []
+        if source_rels[member] in patch_paths:
+            affected.add(member)
+        for dependency in dependencies:
+            dependency_records[member].append(
+                dependency_identity(dependency, f"{member} dependency")
+            )
+            if path_is_patch_target(
+                dependency,
+                patch_paths,
+                source_root,
+                baseline["candidate"],
+            ):
+                affected.add(member)
+    expected = sorted(EXPECTED_AFFECTED_MEMBERS)
+    actual = sorted(affected)
+    if actual != expected:
+        raise CandidateBuildError(
+            "GPU0042 dependency closure drifted from the reviewed 14-member contract: "
+            f"expected={expected!r} actual={actual!r}"
+        )
+    return {
+        "affected_members": actual,
+        "affected_count": len(actual),
+        "reused_members": [m for m in baseline["expected_members"] if m not in affected],
+        "source_relative_paths": source_rels,
+        "dependency_records": dependency_records,
+    }
+
+
+def reuse_proof(
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    patch_paths: set[str],
+    source_root: Path,
+) -> dict[str, Any]:
+    """Prove the nine unaffected members are still byte-valid to reuse."""
+    failures: list[dict[str, Any]] = []
+    checks: dict[str, Any] = {}
+    reused = set(closure["reused_members"])
+    for member in baseline["expected_members"]:
+        if member not in reused:
+            continue
+        record = baseline["records"][member]
+        member_failures: list[str] = []
+        current_source = sha256_file(record["source"], f"{member} source")
+        if current_source != record["source_sha256"]:
+            member_failures.append("source_sha256")
+        current_dep = sha256_file(record["depfile"], f"{member} depfile")
+        if current_dep != record["depfile_sha256"]:
+            member_failures.append("depfile_sha256")
+        current_object = sha256_file(record["object"], f"{member} object")
+        if current_object != record["object_sha256"]:
+            member_failures.append("object_sha256")
+        deps = parse_depfile(record["depfile"])
+        dep_hashes: list[dict[str, Any]] = []
+        recorded_dependencies = {
+            item["path"]: item
+            for item in closure["dependency_records"].get(member, [])
+        }
+        for dependency in deps:
+            try:
+                identity = dependency_identity(dependency, f"{member} dependency")
+                dep_hashes.append(identity)
+            except CandidateBuildError as exc:
+                member_failures.append(str(exc))
+                continue
+            recorded = recorded_dependencies.get(identity["path"])
+            if recorded is None or recorded != identity:
+                member_failures.append(
+                    f"dependency hash drifted since closure capture: {identity['path']}"
+                )
+            if path_is_patch_target(
+                dependency, patch_paths, source_root, baseline["candidate"]
+            ):
+                member_failures.append(
+                    f"dependency graph reaches patched path: {source_relative(dependency, source_root, baseline['candidate'])}"
+                )
+        checks[member] = {
+            "source_sha256": current_source,
+            "depfile_sha256": current_dep,
+            "object_sha256": current_object,
+            "dependency_count": len(dep_hashes),
+            "dependency_hashes": dep_hashes,
+            "dependency_hashes_rechecked_against_closure": True,
+            "passed": not member_failures,
+            "failures": member_failures,
+        }
+        if member_failures:
+            failures.append({"member": member, "failures": member_failures})
+    eligible = not failures and len(checks) == len(reused)
+    return {
+        "eligible": eligible,
+        "reused_members": sorted(reused) if eligible else [],
+        "failures": failures,
+        "checks": checks,
+        "fallback": "rebuild_all_23" if not eligible else "compile_14_reuse_9",
+    }
+
+
+def copy_regular(source: Path, destination: Path, label: str) -> None:
+    regular(source, label)
+    if destination.exists() or destination.is_symlink():
+        raise CandidateBuildError(f"refusing to overwrite staged file: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    regular(destination, f"staged {label}")
+
+
+def stage_overlay(
+    stage_root: Path,
+    *,
+    entries: list[dict[str, Any]],
+    patch: Path,
+    preimage_root: Path,
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    source_root: Path,
+) -> dict[str, Any]:
+    overlay_project = stage_root / "overlay" / PROJECT
+    overlay_project.mkdir(parents=True, exist_ok=True)
+    if not preimage_root.is_dir() or preimage_root.is_symlink():
+        raise CandidateBuildError(f"GPU0042 preimage snapshot is not a directory: {preimage_root}")
+    entry_by_path = {str(entry["path"]): entry for entry in entries}
+    for relative, entry in entry_by_path.items():
+        target = overlay_project / relative
+        if entry["preimage_present"]:
+            preimage = preimage_root / Path(relative).name
+            regular(preimage, f"GPU0042 preimage {relative}")
+            expected_preimage = ensure_hex(entry["preimage_sha256"], f"{relative}.preimage_sha256")
+            actual_preimage = sha256_file(preimage, f"GPU0042 preimage {relative}")
+            if actual_preimage != expected_preimage:
+                raise CandidateBuildError(
+                    f"GPU0042 preimage mismatch for {relative}: expected {expected_preimage}, got {actual_preimage}"
+                )
+            copy_regular(preimage, target, f"GPU0042 preimage {relative}")
+        elif lexists(target):
+            raise CandidateBuildError(f"new GPU0042 target unexpectedly exists before apply: {target}")
+
+    check = subprocess.run(
+        ["/usr/bin/git", "apply", "--check", "--whitespace=error", "-p1", str(patch)],
+        cwd=overlay_project,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if check.returncode != 0:
+        raise CandidateBuildError(
+            "GPU0042 patch does not apply to the isolated preimage overlay:\n"
+            + (check.stderr or check.stdout)
+        )
+    applied = subprocess.run(
+        ["/usr/bin/git", "apply", "--whitespace=error", "-p1", str(patch)],
+        cwd=overlay_project,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if applied.returncode != 0:
+        raise CandidateBuildError(
+            "GPU0042 patch failed in the isolated overlay:\n"
+            + (applied.stderr or applied.stdout)
+        )
+
+    postimages = verify_overlay_inventory(overlay_project, entries)
+    patch_paths = set(entry_by_path)
+    copied_sources: list[dict[str, Any]] = []
+    for member in closure["affected_members"]:
+        record = baseline["records"][member]
+        relative = closure["source_relative_paths"][member]
+        source_target = overlay_project / relative
+        if relative in patch_paths:
+            # The patch application above is the sole source of these files.
+            expected = entry_by_path[relative]["postimage_sha256"]
+            if sha256_file(source_target, f"overlay source {relative}") != expected:
+                raise CandidateBuildError(f"overlay source is not the recorded postimage: {relative}")
+            copied_sources.append(
+                {"member": member, "path": relative, "source": "patched_postimage"}
+            )
+            continue
+        actual_source = sha256_file(record["source"], f"{member} source")
+        if actual_source != record["source_sha256"]:
+            raise CandidateBuildError(
+                f"affected translation-unit source drifted before overlay: {record['source']}"
+            )
+        copy_regular(record["source"], source_target, f"affected source {relative}")
+        copied_sources.append(
+            {
+                "member": member,
+                "path": relative,
+                "source": str(record["source"]),
+                "sha256": actual_source,
+                "size_bytes": record["source"].stat().st_size,
+            }
+        )
+    # The direct source paths for all affected TUs are now mirrored.  This is
+    # stronger than merely adding -I: quoted includes are resolved next to the
+    # mirrored TU, so a changed host header cannot fall through to the shared
+    # checkout accidentally.
+    expected_sources = sorted({closure["source_relative_paths"][m] for m in closure["affected_members"]})
+    for relative in expected_sources:
+        target = overlay_project / relative
+        regular(target, f"mirrored affected source {relative}")
+    return {
+        "project": str(overlay_project),
+        "postimages": postimages,
+        "mirrored_affected_sources": copied_sources,
+        "include_roots": [str(overlay_project), str(overlay_project / "host")],
+    }
+
+
+def replace_option(tokens: list[str], option: str, value: str, label: str) -> None:
+    try:
+        index = tokens.index(option)
+    except ValueError as exc:
+        raise CandidateBuildError(f"{label} command has no {option!r}") from exc
+    if index + 1 >= len(tokens):
+        raise CandidateBuildError(f"{label} command has a dangling {option!r}")
+    tokens[index + 1] = value
+
+
+def compile_command(
+    record: dict[str, Any],
+    *,
+    member: str,
+    overlay_project: Path,
+    output_root: Path,
+    source_root: Path,
+    closure: dict[str, Any],
+    rebuild_all: bool,
+) -> list[str]:
+    tokens = list(record["command"])
+    object_path = output_root / "objects" / member
+    depfile_path = output_root / "objects" / f"{member}.d"
+    replace_option(tokens, "-MT", str(object_path), member)
+    replace_option(tokens, "-MF", str(depfile_path), member)
+    replace_option(tokens, "-o", str(object_path), member)
+    try:
+        source_index = tokens.index("-c") + 1
+    except ValueError as exc:
+        raise CandidateBuildError(f"{member} compile command has no -c") from exc
+    if source_index >= len(tokens):
+        raise CandidateBuildError(f"{member} compile command has no source after -c")
+    affected = member in closure["affected_members"]
+    if affected:
+        relative = Path(closure["source_relative_paths"][member])
+        tokens[source_index] = str(overlay_project / relative)
+    elif not rebuild_all:
+        raise CandidateBuildError(f"unaffected member was scheduled without rebuild-all: {member}")
+    if affected:
+        insertion = next(
+            (index for index, token in enumerate(tokens) if token == "-I" or token.startswith("-I") or token == "-isystem"),
+            len(tokens),
+        )
+        tokens[insertion:insertion] = [f"-I{overlay_project}", f"-I{overlay_project / 'host'}"]
+    return tokens
+
+
+def architecture(path: Path) -> str:
+    output = run_capture(["/usr/bin/lipo", "-archs", str(path)]).strip()
+    if "arm64" not in output.split():
+        raise CandidateBuildError(f"artifact is not arm64: {path} ({output})")
+    return output
+
+
+def resource_plan(
+    baseline: dict[str, Any],
+    closure: dict[str, Any],
+    reuse: dict[str, Any],
+    overlay: dict[str, Any],
+    candidate_root: Path,
+) -> dict[str, Any]:
+    compile_members = (
+        baseline["expected_members"]
+        if not reuse["eligible"]
+        else closure["affected_members"]
+    )
+    source_bytes = sum(
+        int(item.get("size_bytes", 0)) for item in overlay["postimages"]
+    ) + sum(
+        int(item.get("source_size_bytes", 0))
+        for item in overlay["mirrored_affected_sources"]
+        if item.get("source") != "patched_postimage"
+    )
+    object_bytes = sum(
+        baseline["records"][member]["object_size_bytes"] for member in compile_members
+    )
+    reused_bytes = 0
+    if reuse["eligible"]:
+        reused_bytes = sum(
+            baseline["records"][member]["object_size_bytes"]
+            for member in closure["reused_members"]
+        )
+    archive_bytes = baseline["archive"].stat().st_size
+    dylib_path = baseline["candidate"] / "build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib"
+    dylib_bytes = dylib_path.stat().st_size if dylib_path.is_file() else archive_bytes
+    # This is a conservative workspace estimate, not a hard-coded global
+    # minimum.  It covers compiler scratch, logs, a complete archive, and the
+    # relinked dylib while keeping the normal engine builder's policy untouched.
+    estimated = source_bytes + object_bytes + reused_bytes + archive_bytes + dylib_bytes + 128 * 1024 * 1024
+    required = estimated + max(64 * 1024 * 1024, estimated // 2)
+    usage = shutil.disk_usage(candidate_root.parent)
+    return {
+        "candidate_parent": str(candidate_root.parent),
+        "free_bytes": usage.free,
+        "free_gib": round(usage.free / (1024**3), 3),
+        "compile_members": list(compile_members),
+        "compile_member_count": len(compile_members),
+        "reused_member_count": len(closure["reused_members"]) if reuse["eligible"] else 0,
+        "overlay_bytes": source_bytes,
+        "compile_object_bytes": object_bytes,
+        "reused_object_bytes": reused_bytes,
+        "baseline_archive_bytes": archive_bytes,
+        "baseline_dylib_bytes": dylib_bytes,
+        "estimated_required_bytes": estimated,
+        "required_free_bytes_with_headroom": required,
+        "sufficient_for_plan": usage.free >= required,
+    }
+
+
+def build_link_command(
+    baseline: dict[str, Any], static_archive: Path, output: Path
+) -> tuple[list[str], list[dict[str, Any]]]:
+    tokens = list(baseline["link_command"])
+    old_archive = str(baseline["archive"])
+    occurrences = [index for index, token in enumerate(tokens) if token == old_archive]
+    if len(occurrences) != 1:
+        raise CandidateBuildError(
+            f"GPU0041 link command must contain exactly one current static archive, got {len(occurrences)}"
+        )
+    tokens[occurrences[0]] = str(static_archive)
+    try:
+        output_index = tokens.index("-o")
+    except ValueError as exc:
+        raise CandidateBuildError("GPU0041 link command has no -o") from exc
+    if output_index + 1 >= len(tokens):
+        raise CandidateBuildError("GPU0041 link command has dangling -o")
+    old_output = tokens[output_index + 1]
+    tokens[output_index + 1] = str(output)
+    runtime_inputs: list[dict[str, Any]] = []
+    for token in baseline["link_command"]:
+        if not token.startswith("/") or token in {old_archive, old_output}:
+            continue
+        path = Path(token)
+        if not lexists(path):
+            raise CandidateBuildError(f"unrelated linker input disappeared: {path}")
+        if path.is_symlink():
+            resolved = path.resolve(strict=True)
+            if resolved.is_file():
+                runtime_inputs.append(
+                    {
+                        "path": token,
+                        "kind": "symlink",
+                        "link_target": os.readlink(path),
+                        "resolved_path": str(resolved),
+                        "sha256": sha256_file(resolved, f"resolved linker input {path}"),
+                    }
+                )
+            elif resolved.is_dir():
+                runtime_inputs.append(
+                    {
+                        "path": token,
+                        "kind": "symlink_directory",
+                        "link_target": os.readlink(path),
+                        "resolved_path": str(resolved),
+                    }
+                )
+            else:
+                raise CandidateBuildError(f"resolved linker input is not file or directory: {path}")
+        elif path.is_file():
+            runtime_inputs.append(
+                {"path": token, "kind": "regular", "sha256": sha256_file(path, "linker input")}
+            )
+        elif path.is_dir():
+            runtime_inputs.append({"path": token, "kind": "directory"})
+        else:
+            raise CandidateBuildError(f"special linker input is not allowed: {path}")
+    return tokens, runtime_inputs
+
+
+def atomic_create_json(path: Path, record: dict[str, Any]) -> None:
+    """Create a JSON receipt without replacing an existing path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if lexists(path):
+        raise CandidateBuildError(f"refusing to overwrite existing receipt: {path}")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    if lexists(temporary):
+        raise CandidateBuildError(f"temporary receipt path already exists: {temporary}")
+    temporary.write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    try:
+        os.link(temporary, path)
+    except FileExistsError as exc:
+        raise CandidateBuildError(f"receipt appeared during create-only write: {path}") from exc
+    finally:
+        if lexists(temporary):
+            temporary.unlink()
+
+
+def prepare_plan(args: argparse.Namespace) -> dict[str, Any]:
+    repository = repo_root()
+    patch = args.patch.expanduser().resolve()
+    provenance_path = args.provenance.expanduser().resolve()
+    source_root = args.source_root.expanduser().resolve()
+    baseline_candidate = args.baseline_candidate.expanduser().resolve()
+    candidate_root = args.candidate_root.expanduser().resolve()
+    provenance, entries, patch_paths = load_contract(source_root, patch, provenance_path)
+    baseline = load_baseline(
+        baseline_candidate, source_root=source_root, patch_paths=patch_paths
+    )
+    closure = dependency_closure(baseline, patch_paths, source_root)
+    reuse = reuse_proof(baseline, closure, patch_paths, source_root)
+    with tempfile.TemporaryDirectory(prefix="meomeo-gpu0042-plan-") as temporary:
+        overlay = stage_overlay(
+            Path(temporary),
+            entries=entries,
+            patch=patch,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            baseline=baseline,
+            closure=closure,
+            source_root=source_root,
+        )
+        # The plan overlay is intentionally deleted when this read-only
+        # operation returns.  Keep the receipt honest instead of publishing a
+        # path that looks like a durable build input.
+        plan_overlay = dict(overlay)
+        plan_overlay["project"] = "<temporary-plan-overlay>/hardware/google/gfxstream"
+        plan_overlay["include_roots"] = [
+            "<temporary-plan-overlay>/hardware/google/gfxstream",
+            "<temporary-plan-overlay>/hardware/google/gfxstream/host",
+        ]
+        plan_overlay["ephemeral"] = True
+    resource = resource_plan(baseline, closure, reuse, plan_overlay, candidate_root)
+    link_preview_output = candidate_root / "build/backend-preserved-lineage-0042/lib64/libgfxstream_backend.dylib"
+    preview_archive = candidate_root / "build/backend-static-current-0042/archives/libgfxstream_backend_static.current0042.a"
+    link_command, runtime_inputs = build_link_command(baseline, preview_archive, link_preview_output)
+    build_command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--build",
+        "--engine-root",
+        str(args.engine_root),
+        "--baseline-candidate",
+        str(baseline_candidate),
+        "--preimage-root",
+        str(args.preimage_root),
+        "--candidate-root",
+        str(candidate_root),
+        "--jobs",
+        str(args.jobs),
+    ]
+    return {
+        "schema": SCHEMA_PLAN,
+        "status": "plan_ready",
+        "candidate": "GPU0042",
+        "patch": {
+            "path": str(patch),
+            "sha256": PATCH_SHA256,
+            "provenance_path": str(provenance_path),
+            "provenance_sha256": sha256_file(provenance_path, "GPU0042 provenance"),
+            "baseline_commit": BASELINE_GFXSTREAM_COMMIT,
+            "inventory_count": len(entries),
+            "inventory_paths": sorted(patch_paths),
+        },
+        "source_inputs": {
+            "engine_root": str(args.engine_root),
+            "source_root": str(source_root),
+            "gfxstream_project": str(source_root / PROJECT),
+            "baseline_candidate": str(baseline_candidate),
+            "external_checkout_commit": BASELINE_GFXSTREAM_COMMIT,
+            "preimage_snapshot": str(args.preimage_root.expanduser().resolve()),
+            "preimage_snapshot_is_external": True,
+        },
+        "postimage_overlay": {
+            "all_10_files_verified": True,
+            "mirrored_affected_translation_units": True,
+            "include_roots": plan_overlay["include_roots"],
+            "source_resolution_policy": "all 14 affected TUs are compiled from the mirror; quoted includes cannot fall through for patched host headers",
+        },
+        "dependency_closure": {
+            "affected_count": closure["affected_count"],
+            "affected_members": closure["affected_members"],
+            "expected_affected_count": EXPECTED_AFFECTED_COUNT,
+            "reused_members": closure["reused_members"],
+            "source_relative_paths": closure["source_relative_paths"],
+        },
+        "reuse_proof": reuse,
+        "resource_plan": resource,
+        "link_preview": {
+            "output": str(link_preview_output),
+            "static_archive": str(preview_archive),
+            "unrelated_runtime_inputs": runtime_inputs,
+            "command": shlex.join(link_command),
+        },
+        "build_command": shlex.join(build_command),
+        "validation_limits": [
+            "plan mode performs no compilation, archive creation, dylib relink, VM, ADB, GUI, or installation",
+            "a reusable object is accepted only when its recorded source, depfile, object, and complete dependency hashes remain valid; otherwise all 23 members are rebuilt",
+            "candidate output is isolated and is not an installed or runtime-validated engine",
+            "this driver does not change the normal engine builder or its free-space policy",
+        ],
+    }
+
+
+def compile_one(
+    member: str,
+    command: list[str],
+    *,
+    cwd: Path,
+    log: Path,
+) -> dict[str, Any]:
+    started = dt.datetime.now(dt.timezone.utc)
+    result = run_logged(command, cwd=cwd, log=log)
+    if result.returncode != 0:
+        raise CandidateBuildError(
+            f"compile failed for {member}; inspect {log} (exit {result.returncode})"
+        )
+    output = Path(command[command.index("-o") + 1])
+    depfile = Path(command[command.index("-MF") + 1])
+    regular(output, f"compiled object {member}")
+    regular(depfile, f"compiled depfile {member}")
+    arch = architecture(output)
+    return {
+        "member": member,
+        "status": "compiled",
+        "command": command,
+        "command_string": shlex.join(command),
+        "source": command[command.index("-c") + 1],
+        "object": str(output),
+        "depfile": str(depfile),
+        "object_sha256": sha256_file(output, f"compiled object {member}"),
+        "object_size_bytes": output.stat().st_size,
+        "depfile_sha256": sha256_file(depfile, f"compiled depfile {member}"),
+        "depfile_size_bytes": depfile.stat().st_size,
+        "architecture": arch,
+        "started_at": started.isoformat(),
+        "finished_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "log": str(log),
+    }
+
+
+def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
+    repository = repo_root()
+    patch = args.patch.expanduser().resolve()
+    provenance_path = args.provenance.expanduser().resolve()
+    source_root = args.source_root.expanduser().resolve()
+    baseline_candidate = args.baseline_candidate.expanduser().resolve()
+    candidate_root = args.candidate_root.expanduser().resolve()
+    if lexists(candidate_root):
+        raise CandidateBuildError(
+            f"candidate root already exists; create-only build refuses to replace it: {candidate_root}"
+        )
+    provenance, entries, patch_paths = load_contract(source_root, patch, provenance_path)
+    baseline = load_baseline(
+        baseline_candidate, source_root=source_root, patch_paths=patch_paths
+    )
+    closure = dependency_closure(baseline, patch_paths, source_root)
+    reuse = reuse_proof(baseline, closure, patch_paths, source_root)
+    candidate_root.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{candidate_root.name}.staging-", dir=candidate_root.parent))
+    try:
+        overlay = stage_overlay(
+            stage,
+            entries=entries,
+            patch=patch,
+            preimage_root=args.preimage_root.expanduser().resolve(),
+            baseline=baseline,
+            closure=closure,
+            source_root=source_root,
+        )
+        static_root = stage / "build/backend-static-current-0042"
+        objects_root = static_root / "objects"
+        logs_root = stage / "logs"
+        objects_root.mkdir(parents=True, exist_ok=True)
+        compile_members = baseline["expected_members"] if not reuse["eligible"] else closure["affected_members"]
+        reused_records: list[dict[str, Any]] = []
+        if reuse["eligible"]:
+            for member in closure["reused_members"]:
+                record = baseline["records"][member]
+                destination = objects_root / member
+                dep_destination = objects_root / f"{member}.d"
+                copy_regular(record["object"], destination, f"reused object {member}")
+                copy_regular(record["depfile"], dep_destination, f"reused depfile {member}")
+                if sha256_file(destination, f"reused object {member}") != record["object_sha256"]:
+                    raise CandidateBuildError(f"reused object hash changed while staging: {member}")
+                reused_records.append(
+                    {
+                        "member": member,
+                        "status": "reused_verified",
+                        "object": str(destination),
+                        "depfile": str(dep_destination),
+                        "object_sha256": record["object_sha256"],
+                        "depfile_sha256": record["depfile_sha256"],
+                    }
+                )
+
+        compile_tasks: list[tuple[str, list[str]]] = []
+        for member in compile_members:
+            command = compile_command(
+                baseline["records"][member],
+                member=member,
+                overlay_project=Path(overlay["project"]),
+                output_root=static_root,
+                source_root=source_root,
+                closure=closure,
+                rebuild_all=not reuse["eligible"],
+            )
+            compile_tasks.append((member, command))
+        compile_records: list[dict[str, Any]] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as executor:
+            futures = {
+                executor.submit(
+                    compile_one,
+                    member,
+                    command,
+                    cwd=source_root,
+                    log=logs_root / f"{member}.log",
+                ): member
+                for member, command in compile_tasks
+            }
+            for future in concurrent.futures.as_completed(futures):
+                compile_records.append(future.result())
+        compile_records.sort(key=lambda item: baseline["expected_members"].index(item["member"]))
+        all_object_records = {item["member"]: item for item in reused_records + compile_records}
+        if set(all_object_records) != set(baseline["expected_members"]):
+            raise CandidateBuildError("candidate object set is not exactly the 23-member baseline")
+        for member in baseline["expected_members"]:
+            regular(objects_root / member, f"candidate object {member}")
+            architecture(objects_root / member)
+
+        archive_root = static_root / "archives"
+        archive_root.mkdir(parents=True, exist_ok=True)
+        archive = archive_root / "libgfxstream_backend_static.current0042.a"
+        object_paths = [str(objects_root / member) for member in baseline["expected_members"]]
+        ar_result = run_logged(
+            ["/usr/bin/ar", "qc", str(archive), *object_paths],
+            cwd=source_root,
+            log=logs_root / "archive.log",
+        )
+        if ar_result.returncode != 0:
+            raise CandidateBuildError("ar failed; inspect archive.log")
+        ranlib_result = run_logged(
+            ["/usr/bin/ranlib", str(archive)],
+            cwd=source_root,
+            log=logs_root / "archive.log",
+        )
+        if ranlib_result.returncode != 0:
+            raise CandidateBuildError("ranlib failed; inspect archive.log")
+        archive_listed = verify_member_order(
+            archive_members(archive), baseline["expected_members"], "GPU0042 archive"
+        )
+        preserved_root = stage / "build/backend-preserved-lineage-0042/lib64"
+        preserved_root.mkdir(parents=True, exist_ok=True)
+        dylib = preserved_root / "libgfxstream_backend.dylib"
+        link_command, runtime_inputs = build_link_command(baseline, archive, dylib)
+        link_result = run_logged(
+            link_command,
+            cwd=baseline["link_path"].parent,
+            log=logs_root / "link.log",
+        )
+        if link_result.returncode != 0:
+            raise CandidateBuildError("dylib relink failed; inspect link.log")
+        regular(dylib, "GPU0042 relinked dylib")
+        dylib_arch = architecture(dylib)
+        receipt: dict[str, Any] = {
+            "schema": SCHEMA_RECEIPT,
+            "status": "built_candidate_external_incremental",
+            "scope_status": "candidate_only_not_installed",
+            "candidate": "GPU0042",
+            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "patch": {
+                "path": str(patch),
+                "sha256": PATCH_SHA256,
+                "provenance_path": str(provenance_path),
+                "provenance_sha256": sha256_file(provenance_path, "GPU0042 provenance"),
+                "inventory": overlay["postimages"],
+            },
+            "source_inputs": {
+                "engine_root": str(args.engine_root),
+                "source_root": str(source_root),
+                "gfxstream_commit": BASELINE_GFXSTREAM_COMMIT,
+                "baseline_candidate": str(baseline_candidate),
+                "preimage_snapshot": str(args.preimage_root.expanduser().resolve()),
+            },
+            "dependency_closure": closure,
+            "reuse_proof": reuse,
+            "overlay": overlay,
+            "compile_results": reused_records + compile_records,
+            "archive": {
+                "path": str(archive),
+                "sha256": sha256_file(archive, "GPU0042 archive"),
+                "size_bytes": archive.stat().st_size,
+                "members": archive_listed,
+                "member_count": len(archive_listed),
+                "status": "verified",
+            },
+            "link": {
+                "path": str(dylib),
+                "sha256": sha256_file(dylib, "GPU0042 dylib"),
+                "size_bytes": dylib.stat().st_size,
+                "architecture": dylib_arch,
+                "command": shlex.join(link_command),
+                "unrelated_runtime_inputs": runtime_inputs,
+                "status": "verified",
+            },
+            "toolchain": {
+                "jobs": args.jobs,
+                "compiler_commands_from": str(baseline["receipt_path"]),
+                "sdk": "/Applications/Xcode-beta.app/Contents/Developer",
+            },
+            "verification": {
+                "all_10_postimages_match": True,
+                "affected_translation_units_mirrored": True,
+                "archive_member_order_match": True,
+                "archive_members": len(archive_listed),
+                "full_engine_build": False,
+                "vm_adb_gui_performed": False,
+                "installed": False,
+                "software_rendering_fallback": False,
+            },
+        }
+        staged_receipt = stage / "candidate-receipt.json"
+        staged_receipt.write_text(
+            json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if lexists(candidate_root):
+            raise CandidateBuildError("candidate root appeared before publish; refusing replacement")
+        os.replace(stage, candidate_root)
+        stage = candidate_root
+        receipt["candidate_root"] = str(candidate_root)
+        # Update the receipt in the newly published, otherwise create-only,
+        # candidate directory.  The path did not exist before this build.
+        (candidate_root / "candidate-receipt.json").write_text(
+            json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if args.receipt is not None:
+            atomic_create_json(args.receipt.expanduser().resolve(), receipt)
+        return receipt
+    except Exception:
+        # Keep the staging directory for post-mortem logs.  It is outside the
+        # accepted candidate path and is never mistaken for a release artifact.
+        raise
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="store_true", help="compile/archive/relink; plan is the default")
+    parser.add_argument("--engine-root", type=Path, default=DEFAULT_ENGINE_ROOT)
+    parser.add_argument("--source-root", type=Path, default=None, help="AOSP source root; defaults to ENGINE_ROOT/source")
+    parser.add_argument("--baseline-candidate", type=Path, default=None)
+    parser.add_argument("--candidate-root", type=Path, default=None)
+    parser.add_argument("--preimage-root", type=Path, default=DEFAULT_PREIMAGE_ROOT)
+    parser.add_argument("--patch", type=Path, default=repo_root() / PATCH_RELATIVE)
+    parser.add_argument("--provenance", type=Path, default=repo_root() / PROVENANCE_RELATIVE)
+    parser.add_argument("--receipt", type=Path, default=None, help="optional external create-only receipt path (build mode)")
+    parser.add_argument("--plan-output", type=Path, default=None, help="write the read-only plan to this path")
+    parser.add_argument("--jobs", type=int, default=2)
+    args = parser.parse_args(argv)
+    args.engine_root = args.engine_root.expanduser().resolve()
+    if args.source_root is None:
+        args.source_root = args.engine_root / "source"
+    args.source_root = args.source_root.expanduser().resolve()
+    if args.baseline_candidate is None:
+        args.baseline_candidate = args.engine_root / "candidates" / BASELINE_CANDIDATE_NAME
+    args.baseline_candidate = args.baseline_candidate.expanduser().resolve()
+    if args.candidate_root is None:
+        args.candidate_root = args.engine_root / "candidates" / DEFAULT_CANDIDATE_NAME
+    args.candidate_root = args.candidate_root.expanduser().resolve()
+    if args.jobs < 1 or args.jobs > 64:
+        parser.error("--jobs must be between 1 and 64")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        plan = prepare_plan(args)
+        if not args.build:
+            output = json.dumps(plan, indent=2, sort_keys=True) + "\n"
+            if args.plan_output is not None:
+                atomic_create_json(args.plan_output.expanduser().resolve(), plan)
+            sys.stdout.write(output)
+            return 0
+        if not plan["resource_plan"]["sufficient_for_plan"]:
+            raise CandidateBuildError(
+                "insufficient free space for the measured candidate estimate: "
+                f"free={plan['resource_plan']['free_bytes']} "
+                f"required={plan['resource_plan']['required_free_bytes_with_headroom']}"
+            )
+        receipt = build_candidate(args, plan)
+        sys.stdout.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        return 0
+    except CandidateBuildError as exc:
+        print(f"GPU0042 candidate build rejected: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"GPU0042 candidate build failed: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
