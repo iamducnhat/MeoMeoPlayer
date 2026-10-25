@@ -231,9 +231,21 @@ internal struct AndroidRuntimeStartupLogCursor: Equatable, Sendable {
 /// can be exercised without launching a VM.
 internal enum AndroidRuntimeGPUProfilePolicy {
     internal static func fingerprint(for profile: GuestGPUProfile) throws -> String {
+        // Package order is a presentation/detail difference, not a different
+        // identity scope. Validate first and hash the canonical package order
+        // so reordering an equivalent target list does not unnecessarily fence
+        // Quick Boot or rewrite the applied runtime receipt.
+        let activation = try profile.validatedActivation()
+        var canonicalProfile = profile
+        switch activation {
+        case let .targeted(packages, _):
+            canonicalProfile.targetPackages = packages
+        case .automatic, .inactiveNoTargets:
+            canonicalProfile.targetPackages = []
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(profile)
+        let data = try encoder.encode(canonicalProfile)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -245,10 +257,23 @@ internal enum AndroidRuntimeGPUProfilePolicy {
         if let appliedFingerprint {
             return appliedFingerprint != requestedFingerprint
         }
-        // Legacy receipts predate GPU profile persistence. Automatic preserves
-        // the old native Quick Boot behavior; an explicit identity must cold
-        // boot until a trusted receipt exists.
-        return profile.mode != .automatic
+        // Legacy receipts predate GPU profile persistence. Automatic and an
+        // untargeted legacy profile both preserve native Quick Boot behavior;
+        // only an actually targeted identity must cold boot until a trusted
+        // receipt exists.
+        return (try? profile.validatedActivation().isTargeted) ?? true
+    }
+
+    /// Runtime preflight diagnostics use the same validated model as launch.
+    /// In particular, a decoded legacy explicit profile is reported as
+    /// `inactive_no_targets`, rather than being mistaken for an active global
+    /// Qualcomm override. A `.targeted` result is only a requested state; it
+    /// is not native activation evidence until the scoped engine marker and
+    /// its runtime observation are verified.
+    internal static func identityStatus(
+        for profile: GuestGPUProfile
+    ) throws -> GuestGPUProfile.IdentityActivationStatus {
+        try profile.validatedActivation().status
     }
 
     internal static func snapshotArguments(
@@ -256,9 +281,11 @@ internal enum AndroidRuntimeGPUProfilePolicy {
         quickBoot: Bool,
         snapshotLoadBlocked: Bool
     ) -> [String] {
-        // Explicit guest identities never load or save a graphics snapshot.
-        // This keeps a labelled profile from contaminating Automatic state.
-        guard profile.mode == .automatic else { return ["-no-snapshot"] }
+        // Only a targeted guest identity gets its own cold-boot fence. An
+        // explicit profile with no target packages is a legacy inactive
+        // profile and must keep the native Automatic snapshot behavior.
+        let isTargeted = (try? profile.validatedActivation().isTargeted) ?? true
+        guard !isTargeted else { return ["-no-snapshot"] }
         guard quickBoot else { return ["-no-snapshot"] }
         return snapshotLoadBlocked ? ["-no-snapshot-load"] : []
     }
@@ -1161,6 +1188,9 @@ public final class AndroidRuntime: ObservableObject {
 
         let configURL = paths.avdDirectory.appendingPathComponent("config.ini")
         let appliedConfigURL = paths.runtimeDirectory.appendingPathComponent("applied-config.json")
+        let requestedGPUIdentityStatus = try AndroidRuntimeGPUProfilePolicy.identityStatus(
+            for: instance.configuration.gpuProfile
+        )
         let requestedGPUProfileFingerprint = try AndroidRuntimeGPUProfilePolicy.fingerprint(
             for: instance.configuration.gpuProfile
         )
@@ -1286,7 +1316,8 @@ public final class AndroidRuntime: ObservableObject {
                 sessionURL: paths.runtimeDirectory.appendingPathComponent("session.json"),
                 appliedConfigURL: appliedConfigURL,
                 snapshotLoadBlocked: snapshotLoadBlocked,
-                gpuProfileFingerprint: requestedGPUProfileFingerprint
+                gpuProfileFingerprint: requestedGPUProfileFingerprint,
+                gpuIdentityStatus: requestedGPUIdentityStatus
             )
             retainedLaunchLease = true
         } catch {
@@ -2935,6 +2966,10 @@ public final class AndroidRuntime: ObservableObject {
         /// is fenced.
         let snapshotLoadBlocked: Bool
         let gpuProfileFingerprint: String
+        /// Requested host activation state persisted for diagnostics. This is
+        /// not proof that native code applied a targeted identity; that claim
+        /// requires the scoped engine marker and runtime observation.
+        let gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus
 
         init(
             deviceID: UUID,
@@ -2958,7 +2993,8 @@ public final class AndroidRuntime: ObservableObject {
             sessionURL: URL,
             appliedConfigURL: URL,
             snapshotLoadBlocked: Bool,
-            gpuProfileFingerprint: String
+            gpuProfileFingerprint: String,
+            gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus
         ) {
             self.deviceID = deviceID
             self.avdName = avdName
@@ -2982,6 +3018,7 @@ public final class AndroidRuntime: ObservableObject {
             self.appliedConfigURL = appliedConfigURL
             self.snapshotLoadBlocked = snapshotLoadBlocked
             self.gpuProfileFingerprint = gpuProfileFingerprint
+            self.gpuIdentityStatus = gpuIdentityStatus
         }
 
         deinit {
@@ -3125,6 +3162,10 @@ public final class AndroidRuntime: ObservableObject {
         var sdkRoot: URL? = nil
         var adbPath: URL? = nil
         var distributionIdentity: AndroidRuntimeDistributionIdentity? = nil
+        /// Requested GPU identity state captured for diagnostics. It is
+        /// optional so session records written before scoped identity remain
+        /// readable, and it never asserts native activation by itself.
+        var gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus? = nil
         var privateValidationTemporaryDirectory: URL? = nil
         var processUID: Int32? = nil
         var processStartSignature: String? = nil
@@ -3153,6 +3194,7 @@ public final class AndroidRuntime: ObservableObject {
             case sdkRoot = "sdk_root"
             case adbPath = "adb_path"
             case distributionIdentity = "distribution_identity"
+            case gpuIdentityStatus = "gpu_identity_status"
             case privateValidationTemporaryDirectory = "private_validation_temporary_directory"
             case processUID = "process_uid"
             case processStartSignature = "process_start_signature"
@@ -3181,6 +3223,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot: URL? = nil,
             adbPath: URL? = nil,
             distributionIdentity: AndroidRuntimeDistributionIdentity? = nil,
+            gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus? = nil,
             privateValidationTemporaryDirectory: URL? = nil,
             processUID: Int32? = nil,
             processStartSignature: String? = nil,
@@ -3201,6 +3244,7 @@ public final class AndroidRuntime: ObservableObject {
             self.sdkRoot = sdkRoot
             self.adbPath = adbPath
             self.distributionIdentity = distributionIdentity
+            self.gpuIdentityStatus = gpuIdentityStatus
             self.privateValidationTemporaryDirectory = privateValidationTemporaryDirectory
             self.processUID = processUID
             self.processStartSignature = processStartSignature
@@ -3224,6 +3268,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot = try container.decodeIfPresent(URL.self, forKey: .sdkRoot)
             adbPath = try container.decodeIfPresent(URL.self, forKey: .adbPath)
             distributionIdentity = try container.decodeIfPresent(AndroidRuntimeDistributionIdentity.self, forKey: .distributionIdentity)
+            gpuIdentityStatus = try container.decodeIfPresent(GuestGPUProfile.IdentityActivationStatus.self, forKey: .gpuIdentityStatus)
             privateValidationTemporaryDirectory = try container.decodeIfPresent(URL.self, forKey: .privateValidationTemporaryDirectory)
             processUID = try container.decodeIfPresent(Int32.self, forKey: .processUID)
             processStartSignature = try container.decodeIfPresent(String.self, forKey: .processStartSignature)
@@ -3261,6 +3306,7 @@ public final class AndroidRuntime: ObservableObject {
             try container.encodeIfPresent(sdkRoot, forKey: .sdkRoot)
             try container.encodeIfPresent(adbPath, forKey: .adbPath)
             try container.encodeIfPresent(distributionIdentity, forKey: .distributionIdentity)
+            try container.encodeIfPresent(gpuIdentityStatus, forKey: .gpuIdentityStatus)
             try container.encodeIfPresent(privateValidationTemporaryDirectory, forKey: .privateValidationTemporaryDirectory)
             try container.encodeIfPresent(processUID, forKey: .processUID)
             try container.encodeIfPresent(processStartSignature, forKey: .processStartSignature)
@@ -3291,6 +3337,10 @@ public final class AndroidRuntime: ObservableObject {
         /// optional for metadata written by older builds; an explicit profile
         /// then takes a cold boot until a trusted receipt is written.
         var gpuProfileFingerprint: String? = nil
+        /// Requested profile state for diagnostics. This optional field keeps
+        /// older applied-config receipts readable and does not claim native
+        /// process-scoped activation.
+        var gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus? = nil
     }
 
     private struct HostOnlyMigrationPlan: Sendable {
@@ -3959,13 +4009,15 @@ public final class AndroidRuntime: ObservableObject {
     ) throws {
         let digest = SHA256.hash(data: Data(config.utf8)).map { String(format: "%02x", $0) }.joined()
         let gpuProfileFingerprint = try AndroidRuntimeGPUProfilePolicy.fingerprint(for: gpuProfile)
+        let gpuIdentityStatus = try AndroidRuntimeGPUProfilePolicy.identityStatus(for: gpuProfile)
         let applied = AppliedConfiguration(
             revision: digest,
             imagePackage: image.package,
             imageDirectory: image.directory,
             appliedAt: Date(),
             distributionIdentity: distribution,
-            gpuProfileFingerprint: gpuProfileFingerprint
+            gpuProfileFingerprint: gpuProfileFingerprint,
+            gpuIdentityStatus: gpuIdentityStatus
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -3990,6 +4042,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot: hasExplicitBinding ? prepared.sdk.root : nil,
             adbPath: hasExplicitBinding ? prepared.sdk.adb : nil,
             distributionIdentity: prepared.distributionIdentity,
+            gpuIdentityStatus: prepared.gpuIdentityStatus,
             privateValidationTemporaryDirectory: prepared.privateValidationTemporaryDirectory,
             processUID: ownership.uid,
             processStartSignature: ownership.startSignature,

@@ -76,6 +76,41 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
 
     public typealias Override = RendererVendorOverride
 
+    /// The only guest processes that may receive a selected identity.  The
+    /// native renderer must keep Android system and unknown processes on its
+    /// real identity; this is intentionally a package allowlist rather than a
+    /// free-form process or command-line selector.
+    public enum IdentityActivation: Equatable, Sendable {
+        case automatic
+        case inactiveNoTargets
+        case targeted(packages: [String], override: RendererVendorOverride)
+
+        public var status: IdentityActivationStatus {
+            switch self {
+            case .automatic:
+                return .automatic
+            case .inactiveNoTargets:
+                return .inactiveNoTargets
+            case .targeted:
+                return .targeted
+            }
+        }
+
+        public var isTargeted: Bool {
+            if case .targeted = self { return true }
+            return false
+        }
+    }
+
+    /// This is the requested host activation state. `targeted` does not claim
+    /// that native code applied the identity; that requires the separately
+    /// verified package-scoped engine declaration and its runtime marker.
+    public enum IdentityActivationStatus: String, Codable, Equatable, Sendable {
+        case automatic
+        case inactiveNoTargets = "inactive_no_targets"
+        case targeted
+    }
+
     public var mode: Mode
     /// The selected catalog id. It is retained even while the profile is
     /// automatic or custom, so switching modes does not erase the user's last
@@ -85,21 +120,34 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
     /// only when `mode == .custom`.
     public var customRenderer: String?
     public var customVendor: String?
+    /// Exact Android application package names allowed to receive the
+    /// selected renderer/vendor identity. An empty list is the compatibility
+    /// value used by profiles written before scoped identity existed.
+    public var targetPackages: [String]
+
+    /// Bounds are part of the host/engine environment contract. They prevent
+    /// an accidental unbounded colon-separated value from becoming a process
+    /// selector and keep the launch environment deterministic.
+    public static let maxTargetPackageCount = 32
+    public static let maxTargetPackageNameBytes = 255
+    public static let maxTargetPackageListBytes = 4_096
 
     public init(
         mode: Mode = .automatic,
         presetID: String? = nil,
         customRenderer: String? = nil,
-        customVendor: String? = nil
+        customVendor: String? = nil,
+        targetPackages: [String] = []
     ) {
         self.mode = mode
         self.presetID = presetID
         self.customRenderer = customRenderer
         self.customVendor = customVendor
+        self.targetPackages = targetPackages
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, presetID, customRenderer, customVendor
+        case mode, presetID, customRenderer, customVendor, targetPackages
     }
 
     public init(from decoder: Decoder) throws {
@@ -108,6 +156,10 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
         presetID = try container.decodeIfPresent(String.self, forKey: .presetID)
         customRenderer = try container.decodeIfPresent(String.self, forKey: .customRenderer)
         customVendor = try container.decodeIfPresent(String.self, forKey: .customVendor)
+        // Profiles written before scoped identity existed have no target list.
+        // Keep those profiles readable and, crucially, do not infer a global
+        // target from the selected legacy renderer/vendor.
+        targetPackages = try container.decodeIfPresent([String].self, forKey: .targetPackages) ?? []
     }
 
     public static let catalogAsOf = "2026-10-23"
@@ -222,6 +274,62 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
         try validatedOverride()
     }
 
+    /// Validate the package allowlist and return a canonical ordering for the
+    /// immutable launch environment. Values are rejected rather than trimmed
+    /// or silently deduplicated so a saved profile cannot target a different
+    /// process set than the one the user selected.
+    public func validatedTargetPackages() throws -> [String] {
+        guard targetPackages.count <= Self.maxTargetPackageCount else {
+            throw GuestGPUProfileValidationError.tooManyTargetPackages(
+                maximum: Self.maxTargetPackageCount
+            )
+        }
+
+        var seen = Set<String>()
+        var validated: [String] = []
+        validated.reserveCapacity(targetPackages.count)
+        for package in targetPackages {
+            guard package.utf8.count <= Self.maxTargetPackageNameBytes,
+                  Self.isValidAndroidPackageName(package) else {
+                throw GuestGPUProfileValidationError.invalidTargetPackage(package)
+            }
+            guard seen.insert(package).inserted else {
+                throw GuestGPUProfileValidationError.duplicateTargetPackage(package)
+            }
+            validated.append(package)
+        }
+
+        let canonical = validated.sorted()
+        guard canonical.joined(separator: ":").utf8.count <= Self.maxTargetPackageListBytes else {
+            throw GuestGPUProfileValidationError.targetPackageListTooLong(
+                maximumBytes: Self.maxTargetPackageListBytes
+            )
+        }
+        return canonical
+    }
+
+    /// Resolve the profile without ever treating a legacy explicit profile as
+    /// a global override. A non-empty target list is required before any
+    /// renderer/vendor string can be passed to the native scoped layer.
+    public func validatedActivation() throws -> IdentityActivation {
+        let packages = try validatedTargetPackages()
+        guard let override = try validatedOverride() else {
+            guard packages.isEmpty else {
+                throw GuestGPUProfileValidationError.targetPackagesRequireExplicitProfile
+            }
+            return .automatic
+        }
+        guard !packages.isEmpty else { return .inactiveNoTargets }
+        return .targeted(packages: packages, override: override)
+    }
+
+    private static func isValidAndroidPackageName(_ value: String) -> Bool {
+        value.range(
+            of: "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$",
+            options: .regularExpression
+        ) != nil
+    }
+
     private enum CustomField: String, Sendable {
         case renderer, vendor
     }
@@ -260,6 +368,11 @@ public enum GuestGPUProfileValidationError: Error, LocalizedError, Equatable, Se
     case missingCustomRenderer
     case customValueContainsControlCharacters(field: String)
     case customValueTooLong(field: String, maximumBytes: Int)
+    case invalidTargetPackage(String)
+    case duplicateTargetPackage(String)
+    case tooManyTargetPackages(maximum: Int)
+    case targetPackageListTooLong(maximumBytes: Int)
+    case targetPackagesRequireExplicitProfile
 
     public var errorDescription: String? {
         switch self {
@@ -275,6 +388,16 @@ public enum GuestGPUProfileValidationError: Error, LocalizedError, Equatable, Se
             return "Custom GPU \(field) cannot contain control characters, NUL, or line breaks."
         case let .customValueTooLong(field, maximumBytes):
             return "Custom GPU \(field) is too long. Keep it within \(maximumBytes) UTF-8 bytes."
+        case let .invalidTargetPackage(package):
+            return "GPU identity target \(package) is not a valid Android application package name."
+        case let .duplicateTargetPackage(package):
+            return "GPU identity target \(package) is listed more than once. Remove the duplicate target."
+        case let .tooManyTargetPackages(maximum):
+            return "GPU identity supports at most \(maximum) target application packages."
+        case let .targetPackageListTooLong(maximumBytes):
+            return "GPU identity target packages exceed the \(maximumBytes)-byte launch limit."
+        case .targetPackagesRequireExplicitProfile:
+            return "Target application packages require an explicit GPU identity profile; switch from Automatic or clear the targets."
         }
     }
 }

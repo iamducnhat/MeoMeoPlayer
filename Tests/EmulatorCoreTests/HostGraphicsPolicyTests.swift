@@ -11,7 +11,9 @@ final class HostGraphicsPolicyTests: XCTestCase {
             try HostGraphicsPolicy.environment(renderer: "host", engineDirectory: root),
             [
                 HostGraphicsPolicy.guestRendererEnvironmentKey: "",
-                HostGraphicsPolicy.guestVendorEnvironmentKey: ""
+                HostGraphicsPolicy.guestVendorEnvironmentKey: "",
+                HostGraphicsPolicy.guestTargetPackagesEnvironmentKey: "",
+                HostGraphicsPolicy.guestIdentityScopeEnvironmentKey: ""
             ]
         )
     }
@@ -26,20 +28,28 @@ final class HostGraphicsPolicyTests: XCTestCase {
         XCTAssertEqual(environment["ANDROID_EGL_LIB"], root.appendingPathComponent("lib64/gles_angle/libEGL.dylib").path)
         XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "")
         XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "")
-        XCTAssertEqual(environment.count, 6)
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestTargetPackagesEnvironmentKey], "")
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestIdentityScopeEnvironmentKey], "")
+        XCTAssertEqual(environment.count, 8)
         XCTAssertEqual(
             try HostGraphicsPolicy.environment(renderer: "swiftshader", engineDirectory: root),
             [
                 HostGraphicsPolicy.guestRendererEnvironmentKey: "",
-                HostGraphicsPolicy.guestVendorEnvironmentKey: ""
+                HostGraphicsPolicy.guestVendorEnvironmentKey: "",
+                HostGraphicsPolicy.guestTargetPackagesEnvironmentKey: "",
+                HostGraphicsPolicy.guestIdentityScopeEnvironmentKey: ""
             ]
         )
     }
 
     func testExplicitProfileSelectsOnlyValidatedGuestStrings() throws {
-        let root = try fixture()
+        let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let profile = GuestGPUProfile(mode: .ultra, presetID: "adreno_850")
+        let profile = GuestGPUProfile(
+            mode: .ultra,
+            presetID: "adreno_850",
+            targetPackages: ["com.example.game", "com.example.tools"]
+        )
         let environment = try HostGraphicsPolicy.environment(
             renderer: "host",
             gpuProfile: profile,
@@ -47,14 +57,26 @@ final class HostGraphicsPolicyTests: XCTestCase {
         )
         XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "Adreno (TM) 850")
         XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "Qualcomm")
+        XCTAssertEqual(
+            environment[HostGraphicsPolicy.guestTargetPackagesEnvironmentKey],
+            "com.example.game:com.example.tools"
+        )
+        XCTAssertEqual(
+            environment[HostGraphicsPolicy.guestIdentityScopeEnvironmentKey],
+            HostGraphicsPolicy.guestIdentityScopeValue
+        )
         XCTAssertEqual(environment["ANGLE_DEFAULT_PLATFORM"], "metal")
         XCTAssertNil(environment["MEOMEOPLAYER_GUEST_GPU_VERSION"])
     }
 
     func testExplicitProfileRequiresVerifiedEngineMarker() throws {
-        let root = try fixture(includeGPUModel: false)
+        let root = try fixture(includeGPUModel: false, includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let profile = GuestGPUProfile(mode: .high, presetID: "adreno_740")
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
         XCTAssertThrowsError(
             try HostGraphicsPolicy.environment(
                 renderer: "host",
@@ -65,9 +87,13 @@ final class HostGraphicsPolicyTests: XCTestCase {
     }
 
     func testExplicitProfileRequiresHostBackend() throws {
-        let root = try fixture()
+        let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let profile = GuestGPUProfile(mode: .high, presetID: "adreno_740")
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
         XCTAssertThrowsError(
             try HostGraphicsPolicy.environment(
                 renderer: "swiftshader",
@@ -78,13 +104,17 @@ final class HostGraphicsPolicyTests: XCTestCase {
     }
 
     func testTamperedBackendLibraryFailsHashVerification() throws {
-        let root = try fixture()
+        let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data([9, 8, 7]).write(
             to: root.appendingPathComponent("lib64/libgfxstream_backend.dylib"),
             options: [.atomic]
         )
-        let profile = GuestGPUProfile(mode: .high, presetID: "adreno_740")
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
         XCTAssertThrowsError(
             try HostGraphicsPolicy.environment(
                 renderer: "host",
@@ -95,12 +125,13 @@ final class HostGraphicsPolicyTests: XCTestCase {
     }
 
     func testCustomProfileWithEmptyVendorClearsInheritedVendor() throws {
-        let root = try fixture()
+        let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let profile = GuestGPUProfile(
             mode: .custom,
             customRenderer: "Meo Custom GLES",
-            customVendor: nil
+            customVendor: nil,
+            targetPackages: ["com.example.game"]
         )
         let environment = try HostGraphicsPolicy.environment(
             renderer: "host",
@@ -109,6 +140,38 @@ final class HostGraphicsPolicyTests: XCTestCase {
         )
         XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "Meo Custom GLES")
         XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "")
+    }
+
+    func testUntargetedLegacyProfileNeverEmitsGlobalIdentity() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = GuestGPUProfile(mode: .ultra, presetID: "adreno_850")
+        let environment = try HostGraphicsPolicy.environment(
+            renderer: "host",
+            gpuProfile: profile,
+            engineDirectory: root
+        )
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "")
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "")
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestTargetPackagesEnvironmentKey], "")
+        XCTAssertEqual(environment[HostGraphicsPolicy.guestIdentityScopeEnvironmentKey], "")
+    }
+
+    func testTargetedProfileRequiresNewScopedCapabilityMarker() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
+        XCTAssertThrowsError(
+            try HostGraphicsPolicy.environment(
+                renderer: "host",
+                gpuProfile: profile,
+                engineDirectory: root
+            )
+        )
     }
 
     func testMissingOrSymlinkedLibraryRejectsPatchedEngine() throws {
@@ -121,7 +184,10 @@ final class HostGraphicsPolicyTests: XCTestCase {
         XCTAssertThrowsError(try HostGraphicsPolicy.environment(renderer: "host", engineDirectory: root))
     }
 
-    private func fixture(includeGPUModel: Bool = true) throws -> URL {
+    private func fixture(
+        includeGPUModel: Bool = true,
+        includeScoped: Bool = false
+    ) throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let lib64 = root.appendingPathComponent("lib64")
         let directory = lib64.appendingPathComponent("gles_angle")
@@ -146,6 +212,27 @@ final class HostGraphicsPolicyTests: XCTestCase {
             }
             """
             try Data(marker.utf8).write(to: lib64.appendingPathComponent("meomeo-gpu-model.json"))
+            if includeScoped {
+                let scopedMarker = """
+                {
+                  "schema": "\(HostGraphicsPolicy.scopedGPUModelMarkerSchema)",
+                  "backend": "gfxstream",
+                  "scope": "\(HostGraphicsPolicy.guestIdentityScopeValue)",
+                  "target_packages_environment": "\(HostGraphicsPolicy.guestTargetPackagesEnvironmentKey)",
+                  "renderer_environment": "\(HostGraphicsPolicy.guestRendererEnvironmentKey)",
+                  "vendor_environment": "\(HostGraphicsPolicy.guestVendorEnvironmentKey)",
+                  "max_target_packages": \(GuestGPUProfile.maxTargetPackageCount),
+                  "max_target_package_list_bytes": \(GuestGPUProfile.maxTargetPackageListBytes),
+                  "library": {
+                    "path": "lib64/libgfxstream_backend.dylib",
+                    "sha256": "\(hash)"
+                  }
+                }
+                """
+                try Data(scopedMarker.utf8).write(
+                    to: lib64.appendingPathComponent("meomeo-gpu-model-scope.json")
+                )
+            }
         }
         return root
     }

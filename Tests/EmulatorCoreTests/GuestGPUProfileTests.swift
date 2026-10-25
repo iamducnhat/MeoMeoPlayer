@@ -12,6 +12,11 @@ final class GuestGPUProfileTests: XCTestCase {
         let decoded = try JSONDecoder().decode(DeviceConfiguration.self, from: legacyData)
         XCTAssertEqual(decoded.gpuProfile, GuestGPUProfile())
         XCTAssertEqual(try decoded.gpuProfile.validatedOverride(), nil)
+        XCTAssertEqual(try decoded.gpuProfile.validatedTargetPackages(), [])
+        XCTAssertEqual(
+            try decoded.gpuProfile.validatedActivation().status,
+            .automatic
+        )
     }
 
     func testCatalogHasRequestedFamiliesAndUsesTierDefaults() throws {
@@ -74,13 +79,15 @@ final class GuestGPUProfileTests: XCTestCase {
             mode: .high,
             presetID: "adreno_740",
             customRenderer: "  Vendor private renderer  ",
-            customVendor: "  Vendor private  "
+            customVendor: "  Vendor private  ",
+            targetPackages: ["com.example.game", "com.example.overlay"]
         )
         let decoded = try JSONDecoder().decode(
             GuestGPUProfile.self,
             from: JSONEncoder().encode(profile)
         )
         XCTAssertEqual(decoded, profile)
+        XCTAssertEqual(decoded.targetPackages, ["com.example.game", "com.example.overlay"])
         XCTAssertEqual(try decoded.validatedOverride()?.renderer, "Adreno (TM) 740")
 
         let custom = GuestGPUProfile(
@@ -102,6 +109,112 @@ final class GuestGPUProfileTests: XCTestCase {
             customVendor: "line\nvalue"
         )
         XCTAssertNil(try automatic.validatedOverride())
+    }
+
+    func testLegacyExplicitProfileWithoutTargetsIsInactiveAndKeepsNativeBoot() throws {
+        let legacy = GuestGPUProfile(mode: .ultra, presetID: "adreno_850")
+        XCTAssertEqual(try legacy.validatedTargetPackages(), [])
+        XCTAssertEqual(try legacy.validatedActivation().status, .inactiveNoTargets)
+    }
+
+    func testTargetedProfileCanonicalizesPackagesAndPreservesOneIdentity() throws {
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game", "com.example.overlay"]
+        )
+        XCTAssertEqual(
+            try profile.validatedTargetPackages(),
+            ["com.example.game", "com.example.overlay"]
+        )
+        guard case let .targeted(packages, override) = try profile.validatedActivation() else {
+            return XCTFail("Expected a targeted activation")
+        }
+        XCTAssertEqual(packages, ["com.example.game", "com.example.overlay"])
+        XCTAssertEqual(override.renderer, "Adreno (TM) 740")
+        XCTAssertEqual(override.vendor, "Qualcomm")
+    }
+
+    func testTargetPackageValidationRejectsAmbiguousOrUnsafeValues() throws {
+        for package in [
+            "com.example.game:com.example.other",
+            " com.example.game",
+            "com",
+            "com..example.game",
+            "com.example/game"
+        ] {
+            XCTAssertThrowsError(
+                try GuestGPUProfile(
+                    mode: .high,
+                    presetID: "adreno_740",
+                    targetPackages: [package]
+                ).validatedTargetPackages(),
+                "Expected invalid target \(package) to be rejected"
+            ) { error in
+                guard let typed = error as? GuestGPUProfileValidationError,
+                      case .invalidTargetPackage(package) = typed else {
+                    return XCTFail("Unexpected error for \(package): \(error)")
+                }
+            }
+        }
+
+        XCTAssertThrowsError(
+            try GuestGPUProfile(
+                mode: .high,
+                presetID: "adreno_740",
+                targetPackages: ["com.example.game", "com.example.game"]
+            ).validatedTargetPackages()
+        ) { error in
+            XCTAssertEqual(
+                error as? GuestGPUProfileValidationError,
+                .duplicateTargetPackage("com.example.game")
+            )
+        }
+    }
+
+    func testTargetPackageBoundsAndAutomaticCannotCarryTargets() throws {
+        let tooMany = (0..<GuestGPUProfile.maxTargetPackageCount + 1).map {
+            "com.example.game\($0)"
+        }
+        XCTAssertThrowsError(
+            try GuestGPUProfile(
+                mode: .high,
+                presetID: "adreno_740",
+                targetPackages: tooMany
+            ).validatedTargetPackages()
+        ) { error in
+            XCTAssertEqual(
+                error as? GuestGPUProfileValidationError,
+                .tooManyTargetPackages(maximum: GuestGPUProfile.maxTargetPackageCount)
+            )
+        }
+
+        XCTAssertThrowsError(
+            try GuestGPUProfile(
+                targetPackages: ["com.example.game"]
+            ).validatedActivation()
+        ) { error in
+            XCTAssertEqual(
+                error as? GuestGPUProfileValidationError,
+                .targetPackagesRequireExplicitProfile
+            )
+        }
+
+        let longPackages = (0..<GuestGPUProfile.maxTargetPackageCount).map {
+            "com.example.\(String(repeating: "a", count: 150))\($0)"
+        }
+        XCTAssertThrowsError(
+            try GuestGPUProfile(
+                mode: .high,
+                presetID: "adreno_740",
+                targetPackages: longPackages
+            ).validatedTargetPackages()
+        ) { error in
+            XCTAssertEqual(
+                error as? GuestGPUProfileValidationError,
+                .targetPackageListTooLong(maximumBytes: GuestGPUProfile.maxTargetPackageListBytes)
+            )
+        }
     }
 
     func testCustomValidationTrimsAndRejectsEmptyControlsAndByteLimits() throws {

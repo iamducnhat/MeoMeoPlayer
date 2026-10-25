@@ -421,12 +421,12 @@ public extension DeviceConfiguration {
         }
         check(.maxFPS, maxFPS, Self.maxFPSRange)
         do {
-            _ = try gpuProfile.validatedOverride()
+            _ = try gpuProfile.validatedActivation()
         } catch let error as GuestGPUProfileValidationError {
             errors.append(.invalidGPUProfile(error))
         } catch {
-            // `validatedOverride()` currently exposes only the typed profile
-            // error. Keep validation total if that contract grows later.
+            // `validatedActivation()` exposes the typed profile and target
+            // package errors. Keep validation total if that contract grows.
             errors.append(.invalidValue(field: .gpuProfile, value: "invalid", allowed: "a valid GPU profile"))
         }
         if Self.windowScaleRange.contains(windowScale) == false {
