@@ -57,7 +57,7 @@ def fixture(
         "+++ b/frameworks/base/NotificationStackScrollLayout.java\n"
         "@@ -1,3 +1,3 @@\n"
         " package example;\n"
-        "\n"
+        " \n"
         "-boolean skinny = true;\n"
         "+boolean skinny = false;\n",
         encoding="utf-8",
@@ -81,6 +81,20 @@ class CompactNotificationWidthPatchTests(unittest.TestCase):
         self.assertIn("mMinimumPaddings", payload)
         self.assertIn("--fuzz=0", HELPER.read_text(encoding="utf-8"))
         self.assertIn("config_skinnyNotifsInLandscape", HELPER.read_text(encoding="utf-8"))
+
+    def test_unified_hunk_counts_are_valid_for_gnu_patch(self) -> None:
+        helper = load_helper()
+        helper.validate_unified_patch_hunks(PATCH)
+        with tempfile.TemporaryDirectory(prefix="meomeo-compact-notification-width-format-") as raw:
+            malformed = Path(raw) / "malformed.patch"
+            malformed.write_text(
+                PATCH.read_text(encoding="utf-8").replace(
+                    "@@ -1030,5 +1030,10 @@", "@@ -1030,4 +1030,9 @@", 1
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(helper.PatchError):
+                helper.validate_unified_patch_hunks(malformed)
 
     def test_helper_applies_strictly_to_actual_pinned_aosp_fixture(self) -> None:
         """The zero-fuzz hunk must apply to the exact r4 source blob, not a toy fixture."""

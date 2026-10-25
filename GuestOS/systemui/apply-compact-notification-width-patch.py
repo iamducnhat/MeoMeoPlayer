@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import re
 
 
 AOSP_TAG = "android-16.0.0_r4"
@@ -31,7 +32,7 @@ SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
 )
-PATCH_SHA256 = "fe3079625e886575a79d00caa12790ba2be181f82644ecc38ff5a33ad296a24f"
+PATCH_SHA256 = "db33a18839382a23a8f24849de8e25a9996575c9f46932924086d1a3017af0ab"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-compact-notification-width-patch.v1"
 SOURCE_FILE = Path(
     "packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/"
@@ -46,6 +47,11 @@ class PatchError(RuntimeError):
     """Raised when the pinned notification-width source contract fails."""
 
 
+_HUNK_HEADER = re.compile(
+    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$"
+)
+
+
 def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -58,6 +64,60 @@ def require_regular(path: Path, description: str) -> None:
 def require_directory(path: Path, description: str) -> None:
     if path.is_symlink() or not path.is_dir():
         raise PatchError(f"{description} is missing or symlinked: {path}")
+
+
+def validate_unified_patch_hunks(patch_path: Path) -> None:
+    """Reject malformed hunk counts before platform-specific patch parsing."""
+    try:
+        lines = patch_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise PatchError(f"could not read notification-width patch for hunk validation: {error}") from error
+
+    active: tuple[int, int, int, int] | None = None
+    old_seen = new_seen = 0
+    hunk_count = 0
+
+    def finish_hunk() -> None:
+        if active is None:
+            return
+        old_expected, new_expected = active[1], active[3]
+        if (old_seen, new_seen) != (old_expected, new_expected):
+            raise PatchError(
+                "notification-width patch hunk line count mismatch: "
+                f"header expects old={old_expected}, new={new_expected}; "
+                f"body has old={old_seen}, new={new_seen}"
+            )
+
+    for line in lines:
+        if line.startswith("@@"):
+            finish_hunk()
+            match = _HUNK_HEADER.fullmatch(line)
+            if match is None:
+                raise PatchError(f"malformed notification-width patch hunk header: {line}")
+            old_start = int(match.group(1))
+            old_count = int(match.group(2) or "1")
+            new_start = int(match.group(3))
+            new_count = int(match.group(4) or "1")
+            active = (old_start, old_count, new_start, new_count)
+            old_seen = new_seen = 0
+            hunk_count += 1
+            continue
+        if active is None:
+            continue
+        if line.startswith(" "):
+            old_seen += 1
+            new_seen += 1
+        elif line.startswith("-"):
+            old_seen += 1
+        elif line.startswith("+"):
+            new_seen += 1
+        elif line.startswith("\\"):
+            continue
+        else:
+            raise PatchError(f"malformed notification-width patch hunk body line: {line!r}")
+    finish_hunk()
+    if hunk_count == 0:
+        raise PatchError("notification-width patch contains no unified-diff hunk")
 
 
 def run_git(project: Path, *arguments: str) -> str:
@@ -147,6 +207,7 @@ def apply_patch(
     ):
         patch_path = Path(__file__).resolve().parents[2] / PATCH_RELATIVE
     require_regular(patch_path, "SystemUI compact notification-width source patch")
+    validate_unified_patch_hunks(patch_path)
     observed_patch = sha256_bytes(patch_path.read_bytes())
     if observed_patch != PATCH_SHA256:
         raise PatchError(

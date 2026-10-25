@@ -84,6 +84,16 @@ class SystemUISourceContractHashTests(unittest.TestCase):
             hashlib.sha256(legacy_patch.read_bytes()).hexdigest(),
             assignment("SYSTEMUI_STATUSBAR_BATTERY_LEGACY_PATCH_EXPECTED_SHA256"),
         )
+        width_patch = REPO / "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
+        width_helper = REPO / "GuestOS/systemui/apply-compact-notification-width-patch.py"
+        self.assertEqual(
+            hashlib.sha256(width_patch.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPECTED_SHA256"),
+        )
+        self.assertEqual(
+            hashlib.sha256(width_helper.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_EXPECTED_SHA256"),
+        )
         self.assertIn("--legacy-patch \"$SYSTEMUI_STATUSBAR_BATTERY_LEGACY_PATCH\"", text)
         self.assertIn('== "migrated_from_legacy"', text)
 
