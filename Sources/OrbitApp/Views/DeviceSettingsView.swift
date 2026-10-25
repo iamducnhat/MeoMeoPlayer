@@ -156,81 +156,81 @@ struct DeviceSettingsView: View {
     }
 
     private var gpuModelForm: some View {
-        Section {
-            Picker("GPU profile", selection: gpuModeBinding) {
-                Text("Actual Host GPU").tag(GuestGPUProfile.Mode.automatic.rawValue)
-                Text("Low").tag(GuestGPUProfile.Mode.low.rawValue)
-                Text("Medium").tag(GuestGPUProfile.Mode.medium.rawValue)
-                Text("High").tag(GuestGPUProfile.Mode.high.rawValue)
-                Text("Ultra").tag(GuestGPUProfile.Mode.ultra.rawValue)
-                Text("Custom").tag(GuestGPUProfile.Mode.custom.rawValue)
-            }
-            .accessibilityHint("Controls the GPU identity reported to OpenGL ES applications. It does not change the Mac rendering backend.")
-
-            if draft.configuration.gpuProfile.mode.requiresPreset {
-                Picker("Model", selection: gpuPresetBinding) {
-                    ForEach(GuestGPUProfile.presets(in: draft.configuration.gpuProfile.mode)) { preset in
-                        Text(preset.name).tag(preset.id)
-                    }
+        Group {
+            Section {
+                Picker("GPU profile", selection: gpuModeBinding) {
+                    Text("Actual Host GPU").tag(GuestGPUProfile.Mode.automatic.rawValue)
+                    Text("Low").tag(GuestGPUProfile.Mode.low.rawValue)
+                    Text("Medium").tag(GuestGPUProfile.Mode.medium.rawValue)
+                    Text("High").tag(GuestGPUProfile.Mode.high.rawValue)
+                    Text("Ultra").tag(GuestGPUProfile.Mode.ultra.rawValue)
+                    Text("Custom").tag(GuestGPUProfile.Mode.custom.rawValue)
                 }
-                if let preset = selectedGPUProfilePreset {
+                .accessibilityHint("Controls the GPU identity reported to OpenGL ES applications. It does not change the Mac rendering backend.")
+
+                if draft.configuration.gpuProfile.mode.requiresPreset {
+                    Picker("Model", selection: gpuPresetBinding) {
+                        ForEach(GuestGPUProfile.presets(in: draft.configuration.gpuProfile.mode)) { preset in
+                            Text(preset.name).tag(preset.id)
+                        }
+                    }
+                    if let preset = selectedGPUProfilePreset {
+                        LabeledContent("GPU name") {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(preset.renderer)
+                                Text(preset.vendor)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                        }
+                    }
+                } else if draft.configuration.gpuProfile.mode == .custom {
+                    LabeledContent("Model") {
+                        TextField("Required", text: gpuCustomRendererBinding)
+                            .labelsHidden()
+                            .accessibilityLabel("Custom GPU model")
+                            .frame(maxWidth: 360)
+                    }
+                    LabeledContent("Vendor (optional)") {
+                        TextField("Use actual host vendor", text: gpuCustomVendorBinding)
+                            .labelsHidden()
+                            .accessibilityLabel("Custom GPU vendor")
+                            .frame(maxWidth: 360)
+                    }
                     LabeledContent("GPU name") {
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(preset.renderer)
-                            Text(preset.vendor)
+                            Text(customGPUModelDisplay)
+                            Text(customGPUVendorDisplay)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                     }
+                } else {
+                    InfoRow(title: "GPU name", value: "Actual host GPU")
                 }
-            } else if draft.configuration.gpuProfile.mode == .custom {
-                LabeledContent("Model") {
-                    TextField("Required", text: gpuCustomRendererBinding)
-                        .labelsHidden()
-                        .accessibilityLabel("Custom GPU model")
-                        .frame(maxWidth: 360)
-                }
-                LabeledContent("Vendor (optional)") {
-                    TextField("Use actual host vendor", text: gpuCustomVendorBinding)
-                        .labelsHidden()
-                        .accessibilityLabel("Custom GPU vendor")
-                        .frame(maxWidth: 360)
-                }
-                LabeledContent("GPU name") {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(customGPUModelDisplay)
-                        Text(customGPUVendorDisplay)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .multilineTextAlignment(.trailing)
-                    .textSelection(.enabled)
-                }
-            } else {
-                InfoRow(title: "GPU name", value: "Actual host GPU")
+
+            } header: {
+                Text("GPU Model")
+            } footer: {
+                Text(gpuModelFooter)
             }
 
-            LabeledContent("Apps") {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Button("Choose Apps…") {
-                        showGPUApplicationChooser = true
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Choose Android applications that may receive the selected guest GPU identity.")
-
-                    Text(gpuTargetSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
+            Section("Apps") {
+                Button("Choose Apps…") {
+                    showGPUApplicationChooser = true
                 }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Choose Android applications that may receive the selected guest GPU identity.")
+
+                Text(gpuTargetSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        } header: {
-            Text("GPU Model")
-        } footer: {
-            Text(gpuModelFooter)
         }
     }
 
@@ -647,103 +647,137 @@ private struct GPUApplicationTargetChooser: View {
 
     @ViewBuilder
     private var content: some View {
-        switch inventoryState {
-        case .idle, .loading:
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Loading installed apps…")
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        case .offline:
-            VStack(spacing: 14) {
-                EmptyState(
-                    symbol: "wifi-slash",
-                    title: "Android is stopped",
-                    message: "Start Android to load its apps, or add a package ID."
-                )
-                .frame(maxHeight: 190)
-                if !selectedPackages.isEmpty {
-                    targetList(packages: filteredSelectedPackages)
-                        .frame(maxHeight: 220)
-                }
+        Form {
+            inventoryStatusSection
+            savedTargetsSection
+            installedAppsSection
+            if showsManualPackageSection {
                 manualPackageForm
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 24)
+        }
+        .formStyle(.grouped)
+    }
 
-        case .failed(let message):
-            VStack(spacing: 10) {
-                EmptyState(symbol: "warning-circle", title: "Could not load installed apps", message: message)
-                    .frame(maxHeight: 220)
-                if !selectedPackages.isEmpty {
-                    targetList(packages: filteredSelectedPackages)
-                        .frame(maxHeight: 220)
+    @ViewBuilder
+    private var inventoryStatusSection: some View {
+        switch inventoryState {
+        case .idle, .loading:
+            Section("Installed apps") {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading installed apps…")
+                        .foregroundStyle(.secondary)
                 }
+            }
+        case .offline:
+            Section("Android is stopped") {
+                Text("Start Android to load its apps, or add a package ID.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .failed(let message):
+            Section("Installed apps") {
+                Text("Could not load installed apps")
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("Retry") { refreshID = UUID() }
                     .buttonStyle(.bordered)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        case .empty, .loaded:
-            if filteredPackages.isEmpty {
-                VStack(spacing: 8) {
-                    EmptyState(
-                        symbol: "stack",
-                        title: packages.isEmpty ? "No installed apps found" : "No matching apps",
-                        message: packages.isEmpty ? "Refresh after installing an Android application." : "Try a different package search."
-                    )
-                    .frame(maxHeight: 190)
-                    if case .empty = inventoryState {
-                        manualPackageForm
-                    }
+        case .empty:
+            if packages.isEmpty {
+                Section("Installed apps") {
+                    Text(search.isEmpty ? "No installed apps found" : "No matching saved apps")
+                    Text(search.isEmpty
+                         ? "Refresh after installing an Android application, or add a package ID below."
+                         : "Try a different package search.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 24)
-            } else {
-                targetList(packages: filteredPackages)
             }
+        case .loaded:
+            if filteredPackages.isEmpty {
+                Section("Installed apps") {
+                    Text("No matching apps")
+                    Text("Try a different package search.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var savedTargetsSection: some View {
+        switch inventoryState {
+        case .offline, .failed:
+            if !selectedPackages.isEmpty {
+                Section {
+                    if filteredSelectedPackages.isEmpty {
+                        Text("No matching saved apps")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(filteredSelectedPackages, id: \.self) { package in
+                            packageRow(package)
+                        }
+                    }
+                } header: {
+                    Text("Saved apps · \(selectionSummary)")
+                } footer: {
+                    Text(targetExplanation)
+                }
+            }
+        case .idle, .loading, .empty, .loaded:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var installedAppsSection: some View {
+        switch inventoryState {
+        case .empty, .loaded:
+            if !filteredPackages.isEmpty {
+                Section {
+                    ForEach(filteredPackages, id: \.self) { package in
+                        packageRow(package)
+                    }
+                } header: {
+                    Text(selectedPackages.isEmpty ? "Installed apps" : "Installed apps · \(selectionSummary)")
+                } footer: {
+                    Text(targetExplanation)
+                }
+            }
+        case .idle, .loading, .offline, .failed:
+            EmptyView()
+        }
+    }
+
+    private var showsManualPackageSection: Bool {
+        switch inventoryState {
+        case .empty, .offline, .failed:
+            return true
+        case .idle, .loading, .loaded:
+            return false
         }
     }
 
     private var manualPackageForm: some View {
-        Form {
-            Section {
-                TextField("com.example.game", text: $manualPackage)
-                    .fontDesign(.monospaced)
-                    .accessibilityLabel("Android package ID")
-                HStack {
-                    Spacer()
-                    Button("Add") { addManualPackage() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(manualPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                Text("You can add a package ID before installing the app.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                Text("Add package ID")
-            }
+        Section {
+            TextField("com.example.game", text: $manualPackage)
+                .fontDesign(.monospaced)
+                .accessibilityLabel("Android package ID")
+                .onSubmit { addManualPackage() }
+            Button("Add") { addManualPackage() }
+                .buttonStyle(.borderedProminent)
+                .disabled(manualPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } header: {
+            Text("Add package ID")
+        } footer: {
+            Text("You can add a package ID before installing the app.")
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 560, maxHeight: 170)
-    }
-
-    private func targetList(packages visiblePackages: [String]) -> some View {
-        List {
-            Section {
-                ForEach(visiblePackages, id: \.self) { package in
-                    packageRow(package)
-                }
-            } header: {
-                Text(selectionSummary)
-            } footer: {
-                Text(targetExplanation)
-            }
-        }
-        .listStyle(.inset)
     }
 
     private func packageRow(_ package: String) -> some View {
