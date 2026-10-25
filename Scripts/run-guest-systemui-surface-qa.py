@@ -115,6 +115,10 @@ RECENTS_ACTIVITY = "com.android.quickstep.RecentsActivity"
 RECENTS_OVERVIEW_RESOURCE_ID = "overview_panel"
 RECENTS_TASK_RESOURCE_ID = "task_view_single"
 RECENTS_SCREENSHOT_RESOURCE_ID = "action_screenshot"
+POWER_GLOBAL_ACTIONS_ROOT_RESOURCE_ID = "com.android.systemui:id/global_actions_view"
+POWER_GLOBAL_ACTIONS_LABEL_RESOURCE_ID = "android:id/message"
+POWER_GLOBAL_ACTIONS_WINDOW_NAME = "GlobalActionsDialogLite"
+POWER_GLOBAL_ACTION_LABELS = ("Power off", "Restart", "Emergency", "Lockdown")
 MUTATION_LABELS = {
     "install-probe", "wm-density-profile", "font-scale-profile", "night-mode-restore",
     "font-scale-restore", "density-restore", "locale-restore", "interactive-restore",
@@ -239,6 +243,30 @@ class SemanticMatch:
     bounds: tuple[int, int, int, int]
     clickable: bool
     enabled: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class PowerGlobalActionsMatch:
+    """Native Global Actions label plus its clickable action ancestor."""
+
+    package: str
+    label: str
+    # Capture uses the actual clickable action container as the target bounds,
+    # while label_bounds records the non-clickable TextView that proved the
+    # requested action was present.
+    bounds: tuple[int, int, int, int]
+    clickable: bool
+    enabled: bool
+    label_bounds: tuple[int, int, int, int]
+    label_resource_id: str
+    root_resource_id: str
+    root_bounds: tuple[int, int, int, int]
+    viewport: tuple[int, int, int, int]
+    owner_package: str
+    owner_uid: int
+    owner_session: str
+    focused_window: str
+    minimum_target_px: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2249,6 +2277,209 @@ def notification_stack_acceptance(
     )
 
 
+def power_global_actions_acceptance(
+    window_dump: str, xml_bytes: bytes, *, density: int,
+) -> PowerGlobalActionsMatch:
+    """Accept a real Global Actions action through its native parent target.
+
+    Android's Global Actions hierarchy exposes the action text as a
+    non-clickable ``android:id/message`` TextView.  The action itself is the
+    nearest clickable LinearLayout ancestor.  This branch is deliberately
+    separate from :func:`semantic_acceptance`: changing the generic
+    clickable rule would make unrelated label nodes appear actionable.
+    """
+    minimum_px = permission_action_min_px(density)
+    current = focused_package(window_dump)
+    if current is None or current.casefold() != "com.android.systemui":
+        raise SurfaceError(
+            "Global Actions focused owner is not com.android.systemui: "
+            f"observed={current!r}"
+        )
+
+    focus_matches = list(WINDOW_FOCUS_RE.finditer(window_dump))
+    if len(focus_matches) != 1:
+        raise SurfaceError("Global Actions current focus is missing or ambiguous")
+    focus_body = focus_matches[0].group("body").strip()
+    focus_parts = focus_body.split(maxsplit=2)
+    if len(focus_parts) != 3:
+        raise SurfaceError("Global Actions current focus has an invalid Window identity")
+    focused_window_name = re.sub(r"^u\d+:", "", focus_parts[2])
+    if focused_window_name != POWER_GLOBAL_ACTIONS_WINDOW_NAME:
+        raise SurfaceError(
+            "Global Actions current focus is not GlobalActionsDialogLite: "
+            f"observed={focused_window_name!r}"
+        )
+    focused_window = f"Window{{{focus_body}}}"
+
+    matching_windows = [
+        (identity, block) for identity, block in _window_dump_blocks(window_dump)
+        if identity == focused_window
+    ]
+    if len(matching_windows) != 1:
+        raise SurfaceError(
+            "GlobalActionsDialogLite WindowManager identity is missing or ambiguous"
+        )
+    _identity, block = matching_windows[0]
+    for expression, description in (
+        (r"\bmHasSurface\b", "surface"),
+        (r"\bisReadyForDisplay\(\)", "ready-for-display"),
+        (r"\bisVisible\b", "visibility"),
+    ):
+        if _window_field_bool(block, expression) is not True:
+            raise SurfaceError(
+                f"GlobalActionsDialogLite {description} evidence is not true"
+            )
+    owner_package = _window_package(block)
+    if owner_package is None or owner_package.casefold() != "com.android.systemui":
+        raise SurfaceError(
+            "GlobalActionsDialogLite owner package is not SystemUI: "
+            f"observed={owner_package!r}"
+        )
+    owner_uid = _window_field_int(block, r"\bmOwnerUid\b")
+    if owner_uid is None:
+        raise SurfaceError("GlobalActionsDialogLite owner UID is unavailable")
+    owner_session = _window_session_identity(block)
+    if owner_session is None:
+        raise SurfaceError("GlobalActionsDialogLite owner session is unavailable")
+    session_packages, ambiguous_sessions = _window_session_packages(window_dump)
+    owner_session_package = session_packages.get(owner_session)
+    if owner_session in ambiguous_sessions or owner_session_package is None:
+        raise SurfaceError(
+            "GlobalActionsDialogLite owner session has no unique package attribution"
+        )
+    if owner_session_package.casefold() != owner_package.casefold():
+        raise SurfaceError(
+            "GlobalActionsDialogLite owner package does not match its WindowManager session"
+        )
+    session_uid = _session_uid(owner_session)
+    if session_uid is None or session_uid != owner_uid:
+        raise SurfaceError(
+            "GlobalActionsDialogLite owner UID does not match its WindowManager session"
+        )
+
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        raise SurfaceError("Global Actions hierarchy has no producer viewport")
+    system_ui = "com.android.systemui"
+    nodes = list(xml_nodes(xml_bytes))
+    roots = [
+        node for node in nodes
+        if node.attrib.get("package", "").casefold() == system_ui
+        and node.attrib.get("resource-id", "") == POWER_GLOBAL_ACTIONS_ROOT_RESOURCE_ID
+    ]
+    if len(roots) != 1:
+        raise SurfaceError(
+            "Global Actions native root is missing or ambiguous: "
+            f"{len(roots)} exact {POWER_GLOBAL_ACTIONS_ROOT_RESOURCE_ID!r} nodes"
+        )
+    root_node = roots[0]
+    root_bounds = parse_bounds(root_node.attrib.get("bounds", ""))
+    if root_bounds is None or not node_visible(
+        root_node, require_clickable=False, viewport=viewport
+    ):
+        raise SurfaceError("Global Actions native root is not visible inside the producer viewport")
+    if not bounds_fully_contained(root_bounds, viewport):
+        raise SurfaceError("Global Actions native root escaped the producer viewport")
+
+    parent_by_id = {
+        id(child): parent
+        for parent in nodes
+        for child in list(parent)
+    }
+    allowed_labels = {item.casefold(): item for item in POWER_GLOBAL_ACTION_LABELS}
+    candidates: list[PowerGlobalActionsMatch] = []
+    for label_node in nodes:
+        if label_node.attrib.get("package", "").casefold() != system_ui:
+            continue
+        if label_node.attrib.get("resource-id", "") != POWER_GLOBAL_ACTIONS_LABEL_RESOURCE_ID:
+            continue
+        label_values = tuple(
+            value.strip() for value in (
+                label_node.attrib.get("text", ""),
+                label_node.attrib.get("content-desc", ""),
+            ) if value.strip()
+        )
+        label = next(
+            (allowed_labels[value.casefold()] for value in label_values
+             if value.casefold() in allowed_labels),
+            None,
+        )
+        if label is None:
+            continue
+        label_bounds = parse_bounds(label_node.attrib.get("bounds", ""))
+        if label_bounds is None or not node_visible(
+            label_node, require_clickable=False, viewport=viewport
+        ):
+            continue
+        if not bounds_fully_contained(label_bounds, root_bounds):
+            continue
+
+        ancestors: list[ET.Element] = []
+        ancestor = parent_by_id.get(id(label_node))
+        while ancestor is not None:
+            ancestors.append(ancestor)
+            if ancestor is root_node:
+                break
+            ancestor = parent_by_id.get(id(ancestor))
+        if not ancestors or ancestors[-1] is not root_node:
+            continue
+
+        action_node: ET.Element | None = None
+        for ancestor in ancestors:
+            # The root's own clickable flag is a container property, not an
+            # action target.  An action ancestor with identical root geometry
+            # is rejected for the same oversized-root-as-button reason.
+            if ancestor is root_node:
+                break
+            if ancestor.attrib.get("package", "").casefold() != system_ui:
+                continue
+            action_bounds = parse_bounds(ancestor.attrib.get("bounds", ""))
+            if action_bounds is None or action_bounds == root_bounds:
+                continue
+            if not node_visible(ancestor, require_clickable=True, viewport=viewport):
+                continue
+            if not bounds_fully_contained(action_bounds, root_bounds):
+                continue
+            width = action_bounds[2] - action_bounds[0]
+            height = action_bounds[3] - action_bounds[1]
+            if width < minimum_px or height < minimum_px:
+                continue
+            action_node = ancestor
+            break
+        if action_node is None:
+            continue
+        action_bounds = parse_bounds(action_node.attrib["bounds"])
+        assert action_bounds is not None
+        candidates.append(PowerGlobalActionsMatch(
+            package=label_node.attrib.get("package", ""),
+            label=label,
+            bounds=action_bounds,
+            clickable=True,
+            enabled=action_node.attrib.get("enabled", "true").casefold() != "false",
+            label_bounds=label_bounds,
+            label_resource_id=POWER_GLOBAL_ACTIONS_LABEL_RESOURCE_ID,
+            root_resource_id=POWER_GLOBAL_ACTIONS_ROOT_RESOURCE_ID,
+            root_bounds=root_bounds,
+            viewport=viewport,
+            owner_package=owner_package,
+            owner_uid=owner_uid,
+            owner_session=owner_session,
+            focused_window=focused_window,
+            minimum_target_px=minimum_px,
+        ))
+
+    if not candidates:
+        raise SurfaceError(
+            "Global Actions has no visible enabled label with a distinct "
+            "same-owner clickable ancestor inside global_actions_view"
+        )
+    # Prefer a deterministic primary action while allowing platform builds to
+    # omit one of the optional emergency/lockdown actions.
+    order = {label.casefold(): index for index, label in enumerate(POWER_GLOBAL_ACTION_LABELS)}
+    candidates.sort(key=lambda match: order.get(match.label.casefold(), len(order)))
+    return candidates[0]
+
+
 def notification_inventory(notification_dump: str) -> dict[str, Any]:
     """Classify the pre-run active notification inventory without clearing it.
 
@@ -3005,7 +3236,8 @@ class GuestQA:
         return self.shell_bytes("screencap", "-p", timeout=timeout)
 
     def capture(self, profile: Profile, surface: str, xml: bytes, window: str,
-                *, match: SemanticMatch | None = None, note: str = "",
+                *, match: SemanticMatch | PowerGlobalActionsMatch | None = None,
+                note: str = "",
                 activity: str | None = None, screenshot_bytes: bytes | None = None,
                 evidence: Mapping[str, Any] | None = None) -> Path:
         png = self.screenshot() if screenshot_bytes is None else screenshot_bytes
@@ -4192,6 +4424,49 @@ class GuestQA:
         xml, window, match = self.wait_for_surface(spec, surface)
         return self.capture(profile, surface, xml, window, match=match, note=note)
 
+    def wait_for_power_global_actions_surface(
+        self, name: str = "power-menu", seconds: float = 10.0,
+    ) -> tuple[bytes, str, PowerGlobalActionsMatch]:
+        """Wait for the owned Global Actions dialog and native action target."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", label="read-power-menu-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            try:
+                match = power_global_actions_acceptance(
+                    window, xml, density=self.permission_action_density(),
+                )
+                return xml, window, match
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"surface {name} did not reach native Global Actions readiness: {last_reason}"
+        )
+
+    def capture_power_menu_current(self, profile: Profile, surface: str = "power-menu") -> Path:
+        """Capture Global Actions using its label/ancestor semantic contract."""
+        xml, window, match = self.wait_for_power_global_actions_surface(surface)
+        return self.capture(
+            profile, surface, xml, window, match=match,
+            note=(
+                "native GlobalActionsDialogLite matched an enabled action label "
+                "through its distinct clickable SystemUI ancestor"
+            ),
+            evidence={
+                "surface_kind": "global_actions",
+                "focused_window": match.focused_window,
+                "root_resource_id": match.root_resource_id,
+                "root_bounds": match.root_bounds,
+                "action_bounds": match.bounds,
+                "label_bounds": match.label_bounds,
+                "owner_package": match.owner_package,
+                "owner_uid": match.owner_uid,
+                "owner_session": match.owner_session,
+                "minimum_target_px": match.minimum_target_px,
+            },
+        )
+
     def _failure_diagnostic_timeout(self) -> float:
         """Keep failure evidence bounded even when normal commands are long."""
         configured = getattr(self, "timeout", FAILURE_DIAGNOSTIC_TIMEOUT)
@@ -4812,11 +5087,7 @@ class GuestQA:
             try:
                 self.adb(["shell", "input", "keyevent", "--longpress", "KEYCODE_POWER"],
                          label="key-power-menu", mutate=True)
-                path = self.capture_current(
-                    profile, "power-menu",
-                    SurfaceSpec(frozenset(SYSTEM_UI_PACKAGES), frozenset(SYSTEM_UI_PACKAGES),
-                                ("Power off", "Restart", "Emergency", "Lockdown"), clickable=True),
-                )
+                path = self.capture_power_menu_current(profile)
                 self.record_success(profile, "power-menu", path)
             except SurfaceError as exc:
                 self.record_failure(profile, "power-menu", exc)

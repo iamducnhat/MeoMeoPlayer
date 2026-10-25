@@ -101,6 +101,60 @@ def volume_window_dump(*, focus: str = "dev.meomeoplayer.home/.MainActivity",
     )
 
 
+def power_window_dump(*, focus: str = "GlobalActionsDialogLite",
+                      identity: str = "Window{ga u0 GlobalActionsDialogLite}",
+                      has_surface: str = "true", ready: str = "true",
+                      visible: str = "true", owner_uid: str | None = "10121",
+                      owner_package: str | None = "com.android.systemui",
+                      owner_session: str = "Session{ga 967:u0a10121}",
+                      session_package: str = "com.android.systemui") -> str:
+    owner = "" if owner_uid is None else f"\n  mOwnerUid={owner_uid}"
+    package = "" if owner_package is None else f" package={owner_package}"
+    return (
+        f"mCurrentFocus=Window{{ga u0 {focus}}}\n"
+        "WINDOW MANAGER SESSIONS\n"
+        f"  Session {owner_session}:\n"
+        f"    mPackageName={session_package}\n"
+        "WINDOW MANAGER WINDOWS\n"
+        f"Window #2 {identity}:\n"
+        f"  mSession={owner_session}\n"
+        f"  mAttrs={{(0,0)(fillxfill) sim={{adjust=pan}} ty=2022 fl=0x0}}"
+        f"{owner}{package}\n"
+        f"  mHasSurface={has_surface} isReadyForDisplay()={ready}\n"
+        f"  isVisible={visible}\n"
+    )
+
+
+def power_hierarchy(*, root_package: str = "com.android.systemui",
+                    action_package: str = "com.android.systemui",
+                    action_bounds: str = "[704,327][896,573]",
+                    action_enabled: str = "true",
+                    label_enabled: str = "true",
+                    direct_label: bool = False) -> bytes:
+    label = (
+        f'<node package="{action_package}" text="Power off" '
+        'resource-id="android:id/message" bounds="[704,535][896,573]" '
+        'visible-to-user="true" scrollable="false" '
+        f'enabled="{label_enabled}" clickable="false" />'
+    )
+    action = label if direct_label else (
+        f'<node package="{action_package}" class="android.widget.LinearLayout" '
+        f'bounds="{action_bounds}" visible-to-user="true" '
+        f'enabled="{action_enabled}" clickable="true" scrollable="false">'
+        f"{label}</node>"
+    )
+    return xml(
+        f'<node package="{root_package}" class="android.widget.FrameLayout" '
+        'bounds="[0,0][1600,900]" visible-to-user="true" '
+        'enabled="true" clickable="false" scrollable="false">'
+        f'<node package="{root_package}" class="android.widget.LinearLayout" '
+        'resource-id="com.android.systemui:id/global_actions_view" '
+        'bounds="[416,279][1184,621]" visible-to-user="true" '
+        'enabled="true" clickable="true" scrollable="false">'
+        f"{action}</node></node>"
+    )
+
+
 def title_only_focus_dump(*, visible: str = "true", ready: str = "true",
                           has_surface: str = "true",
                           session_package: str = "com.android.systemui",
@@ -434,6 +488,49 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             volume_window_dump(identity="Window{ghi u0 VolumeDialog}")
         )
         self.assertNotEqual(before.identity, after.identity)
+
+    def test_power_global_actions_resolves_label_through_native_action_ancestor(self) -> None:
+        match = MODULE.power_global_actions_acceptance(
+            power_window_dump(), power_hierarchy(), density=320,
+        )
+        self.assertEqual(match.package, "com.android.systemui")
+        self.assertEqual(match.label, "Power off")
+        self.assertEqual(match.bounds, (704, 327, 896, 573))
+        self.assertEqual(match.label_bounds, (704, 535, 896, 573))
+        self.assertEqual(match.root_resource_id, "com.android.systemui:id/global_actions_view")
+        self.assertEqual(match.root_bounds, (416, 279, 1184, 621))
+        self.assertEqual(match.minimum_target_px, 96)
+        self.assertEqual(match.focused_window, "Window{ga u0 GlobalActionsDialogLite}")
+
+    def test_power_global_actions_rejects_foreign_action_owner(self) -> None:
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.power_global_actions_acceptance(
+                power_window_dump(),
+                power_hierarchy(action_package="com.example.foreign"),
+                density=320,
+            )
+
+    def test_power_global_actions_rejects_clipped_action_ancestor(self) -> None:
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.power_global_actions_acceptance(
+                power_window_dump(),
+                power_hierarchy(action_bounds="[704,327][896,700]"),
+                density=320,
+            )
+
+    def test_power_global_actions_rejects_disabled_action_ancestor(self) -> None:
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.power_global_actions_acceptance(
+                power_window_dump(),
+                power_hierarchy(action_enabled="false"),
+                density=320,
+            )
+
+    def test_power_global_actions_rejects_oversized_root_as_button(self) -> None:
+        with self.assertRaises(MODULE.SurfaceError):
+            MODULE.power_global_actions_acceptance(
+                power_window_dump(), power_hierarchy(direct_label=True), density=320,
+            )
 
     def test_background_probe_text_does_not_pass_systemui_acceptance(self) -> None:
         window = "mCurrentFocus=Window{aa u0 com.android.systemui/.SystemUI}"
