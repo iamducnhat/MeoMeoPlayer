@@ -33,7 +33,7 @@ final class AndroidMetalPresentationVisibilityTests: XCTestCase {
         )
         XCTAssertFalse(
             state.record(
-                drawableSize: CGSize(width: .nan, height: 900),
+                drawableSize: CGSize(width: CGFloat.nan, height: 900),
                 viewBounds: bounds,
                 windowFrame: frame,
                 contentRect: content,
