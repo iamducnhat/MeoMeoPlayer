@@ -298,6 +298,42 @@ def inventory(root: Path) -> list[dict[str, Any]]:
     return sorted(result, key=lambda entry: entry["path"])
 
 
+def canonical_inventory(entries: Iterable[Mapping[str, Any]], label: str) -> list[dict[str, Any]]:
+    """Return an in-memory comparison form for managed package inventories.
+
+    The package schema permits ``target`` to be omitted for regular files.
+    ``inventory`` represents that omission by leaving the key out, while
+    package producers may serialize it as explicit JSON ``null``.  Those two
+    forms have the same meaning for a regular file and are equivalent only
+    for this comparison; the source manifest and the returned filesystem
+    inventory are never rewritten.
+
+    All other fields remain untouched, so unknown fields, duplicate rows,
+    ordering, paths, kinds, sizes, and hashes remain strict.  Symlink targets
+    are required and are compared byte-for-byte with the reconstructed
+    inventory.
+    """
+
+    canonical: list[dict[str, Any]] = []
+    for index, raw in enumerate(entries):
+        if not isinstance(raw, Mapping):
+            fail(f"{label}[{index}] is not an inventory object")
+        entry = dict(raw)
+        kind = entry.get("kind")
+        if kind == "regular":
+            if "target" in entry and entry["target"] is not None:
+                fail(f"{label}[{index}] regular entry has an unexpected non-null target")
+            # Comparison-only representation.  Do not alter manifest bytes or
+            # the inventory returned by inventory().
+            entry["target"] = None
+        elif kind == "symlink":
+            target = entry.get("target")
+            if not isinstance(target, str) or not target:
+                fail(f"{label}[{index}] symlink entry has an invalid target")
+        canonical.append(entry)
+    return canonical
+
+
 def tree_identity(root: Path, *, include_content: bool = False) -> dict[str, Any]:
     """Return a bounded identity receipt for a source tree.
 
@@ -401,7 +437,9 @@ def validate_package(package_input: Path, label: str) -> dict[str, Any]:
     if not isinstance(manifest["files"], list) or not manifest["files"]:
         fail(f"{label} system.json has no file inventory")
     actual_inventory = inventory(package)
-    if actual_inventory != manifest["files"]:
+    if canonical_inventory(actual_inventory, f"{label} reconstructed inventory") != canonical_inventory(
+        manifest["files"], f"{label} system.json files"
+    ):
         fail(f"{label} package inventory does not match system.json")
     inventory_by_path = {entry["path"]: entry for entry in actual_inventory}
     guest_path, guest = _bound_provenance(manifest, package, "guest")

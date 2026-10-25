@@ -152,6 +152,72 @@ class ManagedGuestUpgradeCloneTests(unittest.TestCase):
         protocol = self.helper.read_protocol_contract(self.protocol)
         return base, candidate, host, protocol
 
+    def rewrite_manifest_files(self, package: Path, files: list[dict]) -> None:
+        manifest_path = package / "system.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["files"] = files
+        manifest_path.write_text(json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8")
+
+    def test_package_inventory_accepts_omitted_and_null_regular_targets(self) -> None:
+        manifest_path = self.candidate / "system.json"
+        omitted_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        omitted_result = self.helper.validate_package(self.candidate, "candidate")
+
+        null_manifest = copy.deepcopy(omitted_manifest)
+        for row in null_manifest["files"]:
+            if row["kind"] == "regular":
+                row["target"] = None
+        self.rewrite_manifest_files(self.candidate, null_manifest["files"])
+        before_validation = manifest_path.read_bytes()
+        null_result = self.helper.validate_package(self.candidate, "candidate")
+
+        self.assertEqual(null_result["inventory"], omitted_result["inventory"])
+        self.assertEqual(null_result["guest_provenance_sha256"], omitted_result["guest_provenance_sha256"])
+        self.assertEqual(manifest_path.read_bytes(), before_validation)
+        self.assertTrue(
+            all("target" not in row for row in null_result["inventory"] if row["kind"] == "regular")
+        )
+
+    def test_package_inventory_rejects_non_null_regular_target(self) -> None:
+        manifest = json.loads((self.candidate / "system.json").read_text(encoding="utf-8"))
+        regular = next(row for row in manifest["files"] if row["kind"] == "regular")
+        regular["target"] = "unexpected-target"
+        self.rewrite_manifest_files(self.candidate, manifest["files"])
+
+        with self.assertRaisesRegex(self.helper.UpgradeValidationError, "unexpected non-null target"):
+            self.helper.validate_package(self.candidate, "candidate")
+
+    def test_package_inventory_rejects_missing_or_null_symlink_target(self) -> None:
+        symlink = self.candidate / "emulator" / "libhelper"
+        symlink.symlink_to("emulator")
+        manifest = json.loads((self.candidate / "system.json").read_text(encoding="utf-8"))
+        manifest["files"] = self.helper.inventory(self.candidate)
+        symlink_row = next(row for row in manifest["files"] if row["path"] == "emulator/libhelper")
+        original_target = symlink_row["target"]
+
+        for invalid_target in ("missing", "null"):
+            with self.subTest(invalid_target=invalid_target):
+                candidate_files = copy.deepcopy(manifest["files"])
+                candidate_row = next(row for row in candidate_files if row["path"] == "emulator/libhelper")
+                if invalid_target == "missing":
+                    candidate_row.pop("target")
+                else:
+                    candidate_row["target"] = None
+                self.rewrite_manifest_files(self.candidate, candidate_files)
+                with self.assertRaisesRegex(self.helper.UpgradeValidationError, "symlink entry has an invalid target"):
+                    self.helper.validate_package(self.candidate, "candidate")
+
+        symlink_row["target"] = original_target
+
+    def test_package_inventory_rejects_real_regular_hash_mismatch(self) -> None:
+        manifest = json.loads((self.candidate / "system.json").read_text(encoding="utf-8"))
+        regular = next(row for row in manifest["files"] if row["kind"] == "regular")
+        regular["sha256"] = "0" * 64
+        self.rewrite_manifest_files(self.candidate, manifest["files"])
+
+        with self.assertRaisesRegex(self.helper.UpgradeValidationError, "package inventory does not match"):
+            self.helper.validate_package(self.candidate, "candidate")
+
     def make_runtime_baseline(self) -> dict:
         packages = {}
         for index, package in enumerate(self.helper.RUNTIME_BASELINE_REQUIRED_PACKAGES, start=1):
