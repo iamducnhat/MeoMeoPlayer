@@ -126,6 +126,12 @@ REQUIRED_SURFACES = (
     "quick_settings",
 )
 BLOCKED_ORIENTATION_SURFACES = REQUIRED_SURFACES
+PORTRAIT_900X1600_640_CASES = {
+    "portrait-900x1600-640-font1-light": (1.0, "light"),
+    "portrait-900x1600-640-font1-dark": (1.0, "dark"),
+    "portrait-900x1600-640-font2-light": (2.0, "light"),
+    "portrait-900x1600-640-font2-dark": (2.0, "dark"),
+}
 
 
 class MatrixPlanError(RuntimeError):
@@ -1161,6 +1167,54 @@ def build_plan(
             reason=portrait_reason,
         ),
         _case(
+            "portrait-900x1600-640-font1-light",
+            width=900,
+            height=1600,
+            dpi=640,
+            font_scale=1.0,
+            theme="light",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
+            "portrait-900x1600-640-font1-dark",
+            width=900,
+            height=1600,
+            dpi=640,
+            font_scale=1.0,
+            theme="dark",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
+            "portrait-900x1600-640-font2-light",
+            width=900,
+            height=1600,
+            dpi=640,
+            font_scale=2.0,
+            theme="light",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
+            "portrait-900x1600-640-font2-dark",
+            width=900,
+            height=1600,
+            dpi=640,
+            font_scale=2.0,
+            theme="dark",
+            status="blocked_orientation_transport",
+            surfaces=(),
+            guest_only_surfaces=BLOCKED_ORIENTATION_SURFACES,
+            reason=portrait_reason,
+        ),
+        _case(
             "physical-min-logical-320x180-font2",
             width=640,
             height=360,
@@ -1596,6 +1650,33 @@ def validate_plan(plan: dict[str, Any]) -> None:
         for case in cases
     ):
         fail("matrix must include the requested 900x1600@320 portrait case")
+    portrait_640_cases = {
+        case.get("id"): case
+        for case in cases
+        if isinstance(case, dict)
+        and case.get("display", {}).get("width_px") == 900
+        and case.get("display", {}).get("height_px") == 1600
+        and case.get("display", {}).get("density_dpi") == 640
+    }
+    if set(portrait_640_cases) != set(PORTRAIT_900X1600_640_CASES):
+        fail(
+            "matrix must include exactly the four 900x1600@640 portrait font/theme cases: "
+            + ", ".join(sorted(PORTRAIT_900X1600_640_CASES))
+        )
+    for case_id, (font_scale, theme) in PORTRAIT_900X1600_640_CASES.items():
+        case = portrait_640_cases[case_id]
+        if not _equal_float(case["display"].get("logical_width_dp"), 225.0):
+            fail(f"portrait case {case_id} must derive 225dp logical width")
+        if not _equal_float(case["display"].get("logical_height_dp"), 400.0):
+            fail(f"portrait case {case_id} must derive 400dp logical height")
+        if case.get("status") != "blocked_orientation_transport":
+            fail(f"portrait case {case_id} cannot claim host presentation")
+        if case.get("font_scale") != font_scale or case.get("theme") != theme:
+            fail(f"portrait case {case_id} has stale font/theme coverage")
+        if case.get("surfaces") or case.get("guest_only_surfaces") != list(BLOCKED_ORIENTATION_SURFACES):
+            fail(f"portrait case {case_id} must remain guest-only")
+        if case.get("restore_after_case") is not True:
+            fail(f"portrait case {case_id} must restore state after capture")
     if not any(
         case.get("status") == "blocked_host_layout_policy"
         and _equal_float(case["display"]["logical_width_dp"], 320)

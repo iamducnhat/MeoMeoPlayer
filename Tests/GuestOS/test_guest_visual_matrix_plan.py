@@ -58,6 +58,10 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
                 "high-density-paired-2560x1440",
                 "portrait-900x1600-320",
                 "portrait-paired-1440x2560-640",
+                "portrait-900x1600-640-font1-light",
+                "portrait-900x1600-640-font1-dark",
+                "portrait-900x1600-640-font2-light",
+                "portrait-900x1600-640-font2-dark",
                 "physical-min-logical-320x180-font2",
                 "rtl-activation-blocked",
             },
@@ -103,6 +107,27 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
             cases["portrait-900x1600-320"]["guest_only_surfaces"],
             ["home", "drawer_empty", "drawer_filled", "root", "quick_settings"],
         )
+        for case_id, expected_font, expected_theme in (
+            ("portrait-900x1600-640-font1-light", 1.0, "light"),
+            ("portrait-900x1600-640-font1-dark", 1.0, "dark"),
+            ("portrait-900x1600-640-font2-light", 2.0, "light"),
+            ("portrait-900x1600-640-font2-dark", 2.0, "dark"),
+        ):
+            case = cases[case_id]
+            self.assertEqual(case["status"], "blocked_orientation_transport")
+            self.assertEqual(case["display"]["width_px"], 900)
+            self.assertEqual(case["display"]["height_px"], 1600)
+            self.assertEqual(case["display"]["density_dpi"], 640)
+            self.assertEqual(case["display"]["logical_width_dp"], 225.0)
+            self.assertEqual(case["display"]["logical_height_dp"], 400.0)
+            self.assertEqual(case["font_scale"], expected_font)
+            self.assertEqual(case["theme"], expected_theme)
+            self.assertEqual(case["surfaces"], [])
+            self.assertEqual(
+                case["guest_only_surfaces"],
+                ["home", "drawer_empty", "drawer_filled", "root", "quick_settings"],
+            )
+            self.assertTrue(case["restore_after_case"])
         self.assertEqual(
             cases["physical-min-logical-320x180-font2"]["status"],
             "blocked_host_layout_policy",
@@ -214,6 +239,15 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
             case
             for case in broken["cases"]
             if case["id"] != "portrait-900x1600-320"
+        ]
+        with self.assertRaises(self.module.MatrixPlanError):
+            self.module.validate_plan(broken)
+
+        broken = json.loads(json.dumps(self.plan))
+        broken["cases"] = [
+            case
+            for case in broken["cases"]
+            if case["id"] != "portrait-900x1600-640-font2-dark"
         ]
         with self.assertRaises(self.module.MatrixPlanError):
             self.module.validate_plan(broken)

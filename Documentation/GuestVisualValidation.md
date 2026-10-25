@@ -117,6 +117,17 @@ otherwise the probe remains blocked. RTL activation remains a separate blocked
 case because the complete privileged setting/property/locale sequence is not
 available to the runner, and dynamic color remains captured guest state.
 
+The matrix also includes four explicit portrait guest-only cases for the narrow
+accessibility envelope: `900×1600 @ 640 dpi` derives `225×400dp`, with font
+scales `1.0` and `2.0` in both light and dark themes. Their IDs are
+`portrait-900x1600-640-font1-light`, `portrait-900x1600-640-font1-dark`,
+`portrait-900x1600-640-font2-light`, and
+`portrait-900x1600-640-font2-dark`. They are deliberately classified as
+`blocked_orientation_transport`; selecting them with
+`--include-guest-only-portrait` can produce partial ADB guest evidence, but none
+can pass host presentation until the orientation field is carried through the
+native display/input transport.
+
 To run only the three new cases after the explicit runtime binding and session
 have been refreshed, pass each canonical ID to the live worker:
 
