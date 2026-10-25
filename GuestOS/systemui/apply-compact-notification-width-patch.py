@@ -32,7 +32,7 @@ SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
 )
-PATCH_SHA256 = "db33a18839382a23a8f24849de8e25a9996575c9f46932924086d1a3017af0ab"
+PATCH_SHA256 = "a5614f323fc4d8a413a615c2e8a9ca0d693e2d809ce10992a559f9be2246723a"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-compact-notification-width-patch.v1"
 SOURCE_FILE = Path(
     "packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/"

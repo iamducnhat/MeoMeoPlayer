@@ -89,7 +89,7 @@ class CompactNotificationWidthPatchTests(unittest.TestCase):
             malformed = Path(raw) / "malformed.patch"
             malformed.write_text(
                 PATCH.read_text(encoding="utf-8").replace(
-                    "@@ -1030,5 +1030,10 @@", "@@ -1030,4 +1030,9 @@", 1
+                    "@@ -1030,6 +1030,11 @@", "@@ -1030,5 +1030,10 @@", 1
                 ),
                 encoding="utf-8",
             )
