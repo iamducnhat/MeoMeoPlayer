@@ -5,7 +5,12 @@ import XCTest
 @testable import EmulatorPlatform
 
 enum GuestGPUProcessMetadataTestFixture {
-    static func install(in root: URL, omitRuntimeVerificationField: Bool = false) throws {
+    static func install(
+        in root: URL,
+        omitRuntimeVerificationField: Bool = false,
+        sourceRecordedPath: String = "/srv/out/meomeoplayer-source.sha256",
+        artifactRecordedPath: String = "/srv/out/meomeoplayer-artifacts.sha256"
+    ) throws {
         let image = root.appendingPathComponent(GuestGPUProcessMetadataCapability.expectedImagePath, isDirectory: true)
         try FileManager.default.createDirectory(at: image, withIntermediateDirectories: true)
 
@@ -94,12 +99,12 @@ enum GuestGPUProcessMetadataTestFixture {
             "input_bindings": [
                 "source_hashes": [
                     "effective_path": GuestGPUProcessMetadataCapability.expectedSourceInventoryPath,
-                    "recorded_path": "/srv/out/aosp-source.sha256",
+                    "recorded_path": sourceRecordedPath,
                     "sha256": sourceSHA,
                 ],
                 "artifact_hashes": [
                     "effective_path": GuestGPUProcessMetadataCapability.expectedArtifactInventoryPath,
-                    "recorded_path": "/srv/out/aosp-artifacts.sha256",
+                    "recorded_path": artifactRecordedPath,
                     "sha256": artifactSHA,
                 ],
                 "gfxstream_process_metadata_report_export": [
@@ -224,6 +229,36 @@ final class GuestGPUProcessMetadataCapabilityTests: XCTestCase {
         ) { error in
             XCTAssertTrue(error.localizedDescription.contains("selected Android system could not be verified"), error.localizedDescription)
         }
+    }
+
+    func testRejectsWrongProducerBasenameForRenamedInventoryBinding() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try GuestGPUProcessMetadataTestFixture.install(
+            in: root,
+            sourceRecordedPath: "/srv/out/aosp-source.sha256"
+        )
+        XCTAssertThrowsError(
+            try GuestGPUProcessMetadataCapability.validate(
+                packageRoot: root,
+                imageDirectory: root.appendingPathComponent(GuestGPUProcessMetadataCapability.expectedImagePath)
+            )
+        )
+    }
+
+    func testRejectsTraversalInRenamedProducerBinding() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try GuestGPUProcessMetadataTestFixture.install(
+            in: root,
+            artifactRecordedPath: "/srv/out/../meomeoplayer-artifacts.sha256"
+        )
+        XCTAssertThrowsError(
+            try GuestGPUProcessMetadataCapability.validate(
+                packageRoot: root,
+                imageDirectory: root.appendingPathComponent(GuestGPUProcessMetadataCapability.expectedImagePath)
+            )
+        )
     }
 
     private func temporaryRoot() throws -> URL {

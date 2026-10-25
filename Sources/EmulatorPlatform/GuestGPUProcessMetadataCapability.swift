@@ -312,7 +312,10 @@ enum GuestGPUProcessMetadataCapability {
             throw ValidationError.unavailable("The guest provenance input binding \(key) is missing or malformed.")
             }
             try validateRelativePackagePath(effective)
-            _ = try requireRecordedPath(recorded, basename: URL(fileURLWithPath: effective).lastPathComponent, label: "guest input binding \(key)")
+            guard let producerBasename = producerBasenames[key] else {
+                throw ValidationError.unavailable("The guest provenance input binding is unsupported.")
+            }
+            _ = try requireRecordedPath(recorded, basename: producerBasename, label: "guest input binding")
             result[key] = Binding(effectivePath: effective, recordedPath: recorded, sha256: digest.lowercased())
         }
         return result
@@ -447,6 +450,16 @@ enum GuestGPUProcessMetadataCapability {
         "gfxstream-process-metadata-patch-script": "GuestOS/patches/apply-gfxstream-process-metadata-patch.py",
         "gfxstream-process-metadata-report": ".meomeoplayer-gfxstream-process-metadata-patch.json",
         "gfxstream-process-metadata-report-export": expectedReceiptBasename,
+    ]
+
+    // The packager may rename producer-side inventory exports while the
+    // managed package keeps stable effective paths. Bind the accepted
+    // producer basename to the semantic input key instead of deriving it
+    // from that effective path.
+    private static let producerBasenames: [String: String] = [
+        "source_hashes": "meomeoplayer-source.sha256",
+        "artifact_hashes": "meomeoplayer-artifacts.sha256",
+        "gfxstream_process_metadata_report_export": expectedReceiptBasename,
     ]
 
     private static func validateGenericSourceRecordPath(_ path: String) throws {

@@ -89,6 +89,15 @@ GUEST_PROCESS_SOURCE_PATH_SUFFIXES = {
     "gfxstream-process-metadata-report": ".meomeoplayer-gfxstream-process-metadata-patch.json",
     "gfxstream-process-metadata-report-export": GUEST_PROCESS_RECEIPT_BASENAME,
 }
+# The managed packager keeps stable package-facing inventory names under
+# ``provenance/guest`` while recording producer-side export names in the
+# guest provenance. Bind the producer basename to the semantic input key;
+# deriving it from ``effective_path`` would reject a valid renamed export.
+GUEST_INPUT_PRODUCER_BASENAMES = {
+    "source_hashes": "meomeoplayer-source.sha256",
+    "artifact_hashes": "meomeoplayer-artifacts.sha256",
+    "gfxstream_process_metadata_report_export": GUEST_PROCESS_RECEIPT_BASENAME,
+}
 GUEST_PROCESS_RECEIPT_METADATA = {
     "key": "process_name",
     "source": "gfxstream::guest::getProcessName()",
@@ -393,7 +402,10 @@ def require_guest_binding(guest: dict[str, Any], key: str, effective_path: str, 
     if effective != effective_path:
         fail(f"{label}.effective_path does not identify the reviewed input")
     require_relative_package_path(effective, f"{label}.effective_path")
-    require_recorded_path(recorded, Path(effective).name, f"{label}.recorded_path")
+    producer_basename = GUEST_INPUT_PRODUCER_BASENAMES.get(key)
+    if producer_basename is None:
+        fail(f"{label} uses an unsupported input binding key")
+    require_recorded_path(recorded, producer_basename, f"{label}.recorded_path")
     return {"effective_path": effective, "recorded_path": recorded, "sha256": digest}
 
 

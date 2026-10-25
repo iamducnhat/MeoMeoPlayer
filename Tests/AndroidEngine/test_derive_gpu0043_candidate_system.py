@@ -92,6 +92,36 @@ class GPU0043DeriveTests(unittest.TestCase):
             self.assertEqual(evidence["source_revision"], MODULE.GUEST_PROCESS_SOURCE_REVISION)
             self.assertFalse(evidence["runtime_verified"])
 
+    def test_guest_capability_rejects_wrong_producer_basename(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-wrong-producer-") as raw:
+            root = Path(raw)
+            manifest, entries = self._write_guest_capability_fixture(root)
+            guest_path = root / MODULE.GUEST_PROVENANCE_RELATIVE
+            guest = json.loads(guest_path.read_text(encoding="utf-8"))
+            guest["input_bindings"]["source_hashes"]["recorded_path"] = "/srv/out/aosp-source.sha256"
+            guest_data = json.dumps(guest, sort_keys=True).encode() + b"\n"
+            guest_path.write_bytes(guest_data)
+            entries[0]["size"] = len(guest_data)
+            entries[0]["sha256"] = hashlib.sha256(guest_data).hexdigest()
+            manifest["guest_source_provenance"]["sha256"] = entries[0]["sha256"]
+            with self.assertRaisesRegex(MODULE.DeriveError, "safe absolute producer path"):
+                MODULE.validate_guest_process_metadata_capability(root, manifest, entries)
+
+    def test_guest_capability_rejects_traversal_in_renamed_producer_path(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-producer-traversal-") as raw:
+            root = Path(raw)
+            manifest, entries = self._write_guest_capability_fixture(root)
+            guest_path = root / MODULE.GUEST_PROVENANCE_RELATIVE
+            guest = json.loads(guest_path.read_text(encoding="utf-8"))
+            guest["input_bindings"]["artifact_hashes"]["recorded_path"] = "/srv/out/../meomeoplayer-artifacts.sha256"
+            guest_data = json.dumps(guest, sort_keys=True).encode() + b"\n"
+            guest_path.write_bytes(guest_data)
+            entries[0]["size"] = len(guest_data)
+            entries[0]["sha256"] = hashlib.sha256(guest_data).hexdigest()
+            manifest["guest_source_provenance"]["sha256"] = entries[0]["sha256"]
+            with self.assertRaisesRegex(MODULE.DeriveError, "safe absolute producer path"):
+                MODULE.validate_guest_process_metadata_capability(root, manifest, entries)
+
     def test_guest_capability_rejects_old_guest_without_new0010_fields(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-old-guest-") as raw:
             root = Path(raw)
@@ -182,12 +212,12 @@ class GPU0043DeriveTests(unittest.TestCase):
             "input_bindings": {
                 "source_hashes": {
                     "effective_path": MODULE.GUEST_SOURCE_INVENTORY_RELATIVE,
-                    "recorded_path": "/srv/out/aosp-source.sha256",
+                    "recorded_path": "/srv/out/meomeoplayer-source.sha256",
                     "sha256": source_sha,
                 },
                 "artifact_hashes": {
                     "effective_path": MODULE.GUEST_ARTIFACT_INVENTORY_RELATIVE,
-                    "recorded_path": "/srv/out/aosp-artifacts.sha256",
+                    "recorded_path": "/srv/out/meomeoplayer-artifacts.sha256",
                     "sha256": artifact_sha,
                 },
                 "gfxstream_process_metadata_report_export": {
