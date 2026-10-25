@@ -2,9 +2,197 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
+## Current checkpoint: Host064 fresh-guest boot failure, Host063 UI observation, and Host062 export, 25 October 2026
+
+Source commit 3102508 contains Root 0.5.13, Home 0.9.25, the guest legacy
+GL process-metadata correction, and the 39-file export contracts. Host062 raw
+AOSP compilation completed 305/305 targets with exit status 0. The finalization
+receipt is `BUILT_NOT_BOOT_VERIFIED_EXPORT_READY`; the local export contains
+39 files and has status `VERIFIED_LOCAL_EXPORT`.
+
+Evidence:
+
+- `QA/guest-host062-3102508-authoritative-20261025-parent/finalization-receipt.json`
+  SHA-256 `956234dd…`.
+- `QA/guest-host062-3102508-authoritative-20261025-parent/local-export-verification.json`
+  SHA-256 `2aa95a81…`, 39 verified files.
+
+Host063 produced an actual-window observation for the native forms and chooser
+flow. Choose Apps was present, selecting a package exposed the Add row, an
+invalid package return kept the chooser with an error, a valid return added the
+target, search focus and the empty state worked, Cancel preserved the outer
+draft, Done updated it, and Save persisted a validated inactive Automatic
+target. The observation also recorded the offline remove flow. Its source was
+`730a153c`; the receipt is
+`QA/host063-ui-native-forms-730a153-20261025/ui-observation.json` with SHA-256
+`c6c6af6c…`. The follow-up copy fix `6ff` changes the visible field label to
+Package ID and fixes the singular app summary. Host064's final UI captures show
+the Package ID prompt and the one-app summary. VoiceOver, full keyboard access,
+and Android package inventory failure states remain untested. This observation
+does not validate guest or GPU runtime behavior.
+
+The new0010 Host064 automatic Host-GPU run used the Host063-era guest source
+310, the GPU0042 backend, 2 GB memory, a 1600 x 900 display, and DPI 320. It
+failed before boot completion because `system_server` rejected
+`dev.meomeoplayer.home` for `android.permission.READ_WALLPAPER_INTERNAL`, which
+was missing from the privileged permission allowlist. The engine was stopped by
+the parent fence with `adb emu kill` exit 0; cleanup also exited 0. The failure
+receipt records `software_fallback: false`. Home, Root consent, Store launch,
+SystemUI, GPU0043 identity isolation, native Metal presentation, and the
+900-second lifecycle therefore have no result from this guest.
+
+Evidence:
+
+- `QA/host064-gpu43-new0010-runtime-20261025/Harness/run-new0010-automatic-root513-20261025/fresh-guest-boot-failure.json`
+  SHA-256 `6d7023e9…`.
+- Guest system SHA-256 `f134302b…`; Host GPU backend SHA-256 `df788ea5…`.
+
+The source consumer now follows the actual packaged nested metadata contract,
+including renamed producer files, optional regular-file targets, and unrelated
+source inventory rows. A metadata-only copy of the real export is covered by
+both Python and Swift tests. The combined Swift run passed all 42 tests with
+no skips, including the real GPU0043 candidate static review. Separate focused
+runs passed 17 derive, 10 builder, and 8 proof-producer tests. The static
+candidate remains ineligible without new runtime evidence. Its post-link
+receipt does not provide a runtime result, and the boot failure does not
+identify a GPU crash.
+
+Home's product-partition privilege fix is committed as `d13fe8c`. The first
+rebuild exported an image but retained a stale source commit in its finalizer
+receipt; that export is preserved as a provenance failure. The corrected r2
+finalizer uses the D13 source identity and is being monitored before transfer
+and another cold boot. No successful boot is claimed for either rebuild.
+
+Source through `87472cbc36fee9ffd798aac6aa5577a3a4e76a44` is pushed to the
+verified private repository. Its exact Git archive audit scanned 874 files,
+found no blocked artifact or high-confidence secret, and confirmed that all
+seven credential-like review lines match the previous reviewed baseline.
+The 1,135 absolute-path warnings remain a public-release limitation. Two exact QA
+payload-retirement receipts preserved logs, results, provenance, manifests, and
+keys while reclaiming the old 6e and Host030 image payloads; Host030 reclaimed
+about 3.65 GiB. No current or protected runtime was touched.
+
+Host059 R4 remains a historical 900-second Home and Settings transport
+baseline for the final792 candidate. It does not validate commit 3102508,
+Root 0.5.13 or Home 0.9.25, GPU0043 runtime behavior, or a 240 FPS game
+workload.
+
+The current acceptance boundary includes the verified Host063 macOS window
+observation and the Host062 39-file export. The Host064 fresh guest failed
+before Android boot. Root 0.5.13 baked cold boot, full body-scroll reachability,
+notification and media surfaces, lower volume scroll reachability, GPU0043
+runtime, Play Integrity, account or download behavior, arbitrary game memory
+access, and physical 240 FPS remain unverified. No candidate has been
+promoted.
+
+## Host059 final QA baseline, 25 October 2026
+
+The Host059 final QA used the composed final792 guest with Home 0.9.24 and
+Root 0.5.11. The exact evidence is recorded in [Host059 final QA](Host059-20261025-QA.md).
+This section is a historical Host059 baseline; the current status is recorded
+in the checkpoint above.
+
+The cross-UID root check completed in one boot. A requester received UID 0 and
+read an authenticated 32-byte canary owned by a distinct target UID and PID.
+Both run-owned probes were removed during cleanup. Play Store launched its
+unauthenticated sign-in activity in the same boot. This covers the bounded
+canary and Store launch only. It does not report account authentication, a
+Store download, Play Integrity, or an arbitrary third-party or game memory
+read.
+
+The SystemUI run restored the guest but returned
+`completed_with_incomplete_surfaces`. At high density and font scale, the
+notification-row and media-carousel checks were incomplete. The high volume
+capture clipped its output-device text. The first high physical-key app-switch
+readiness check was incomplete, although a later high-density Recents capture
+was recorded and no Quickstep crash was observed. Bottom-edge checks were
+incomplete. Keyguard was unavailable and the power-menu case was skipped under
+the assistant policy.
+
+The display-first workload reported a 240 Hz active mode at completion and
+235.5 draw callbacks per second with zero GL errors. Its raw result explicitly
+marks frame metrics as not being a present measurement. Native900 R1 stopped
+at the storage guard. R2 failed after 681.95 seconds when the Quick Settings
+semantic action timed out, then exited the engine cleanly with all processes
+gone. The run is not a native900 acceptance. Production promotion remains
+pending the unresolved system surface checks and the Android-only Root
+cold-boot activation gap.
+
+A later GUI start was refused by the duplicate-process preflight after its
+three-second process inspection timed out. It did not launch an engine and is
+not a new runtime result.
+
+Native900 R3 used the Home and Settings workload and failed after 228.16
+seconds, after boot at 184.787 seconds. It recorded boot-fenced root UID 0,
+ANGLE Metal, IOSurface transport, sequence 122, and a clean engine exit, but
+no fresh frame after the static-screen transition. Review identified a test
+expectation flaw: the runner checked a ten-second idle window before requesting
+the owned transition, which is invalid for an on-demand static UI. The
+test-only correction in commit `5669b1af707790d84ebd1e68a6b0eea0f0014dc6`
+requests and verifies a fresh frame for each owned transition. R3 remains a
+failed run, and the correction does not establish a native900 or GPU-stability
+pass.
+
+R4 passed the scoped 900-second Home and Settings frame-per-transition
+transport baseline on the unchanged final792 candidate. It ran for 900.764977
+seconds across 92 contexts, required a fresh frame for each owned transition,
+and returned nonzero pixels in all three bounded 1600 x 900 IOSurface probes.
+The receipt also records ANGLE Metal, root UID 0, a clean engine exit, netsim
+cleanup, and no candidate changes. This is a transport and lifecycle baseline
+for the existing candidate. It does not validate the newer guest source,
+establish a 240 FPS game workload, or promote the candidate.
+
+The newer guest build at source commit
+`2d3f5c7174bd81a2fc13f4ae328e840ce83e657b` failed before export in its Kotlin
+Volume, Root, and font-scale build scope. Its fix is in progress and has no
+runtime evidence. R4 did not run that source. The separate R2 SystemUI stress
+failure remains a separate result and is not relabeled by R4.
+
+The follow-up source commit
+`637b07dddf6fc5a85f30b74445e6f9c936af9cb9` contains the finalizer fix for the
+duplicate optional guest-export receipt. The focused finalizer checks passed 13
+tests, and the bounded static policy checker passed across 30 host Swift files.
+The AOSP
+build from source commit `59b5264cfe4409019cda45f5fd38b1200f465674` compiled
+277 of 277 requested targets, but finalization failed closed because the
+receipt contract expected 39 export files and observed 38 after a duplicate
+permission receipt. The failed logs are preserved under the guest-59b5264
+accessibility QA record.
+
+A fresh full source archive for commit 637b07dd was verified with SHA-256
+`70e826752a55959cd6c7d813bd08471050aa360f8a469d246ffc16726145cf22`. Its
+Azure run completed at 05:31:36 UTC with exit status 0 and a verified local
+38-file export. The exported guest was composed into the Host060 candidate
+described in the current checkpoint above. It has not been boot-verified or
+accepted as a new runtime or UI result.
+
+A short diagnostic on the existing final792 package recorded the high-density,
+font-scale notification geometry before clean exit: AmbientState stack end
+height 357 px, first-row minimum height 406 px, shelf 192 px, and divider 8 px.
+The available stack budget was 357 px, while the required row, shelf, and
+divider budget was 606 px. The same Android-only scan still found the Root
+package stopped, confirming the startup gap. This is diagnostic evidence for
+the old candidate, not a new UI acceptance result.
+
+The existing GPU0042 packaged marker still carries the GPU0041 marker hash.
+The native object supports the identity path, but the packaged candidate
+still requires the source correction and runtime acceptance. The separate
+Host060 host-side core gate and GLES probe above do not promote this guest
+package or prove physical presentation.
+
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Root 0.5.10 passes automatic Allow once, Deny and untouched consent expiry in the Home0919/Host046 disposable boot. Allow once reads a bounded 32-byte canary in a distinct process under the requesting app's UID. Play Store opens its sign-in screen in the same boot; account authentication is untested. Earlier fixtures cover persistent grants and Android-only reboot activation. Primary rollout remains gated by the remaining visual, GPU and interaction checks.**
+- Status: **Source commit 3102508 contains Root 0.5.13 and Home 0.9.25.
+Host062 raw AOSP compilation passed 305/305 targets, but finalizer immutable
+export, Root 0.5.13 baked cold boot, and runtime acceptance are pending.** The
+d1d image provides a cold-boot Root 0.5.12 result, direct rootctl enable, an
+automatic Allow-once cross-UID canary, and same-boot unauthenticated Store
+sign-in. The Root 0.5.13 data APK upgrade produced two visible panes, three
+48 dp footer buttons, a scrollable details pane, and the same canary; full
+body-scroll reachability and a Root 0.5.13 baked cold boot are pending. The
+older Android-only stopped-package observation remains historical. Account
+authentication, Store download, Play Integrity, arbitrary third-party or game
+memory access, and full-image promotion remain unverified.
 - Requested by the user on **21 October 2026**.
 - Scope: Android root daemon, `su` client, and MeoMeo Root consent UI.
 
