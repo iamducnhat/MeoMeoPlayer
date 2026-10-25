@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve the Android 16 r4 regular-height landscape policy. -->
+<resources>
+    <bool name="config_skinnyNotifsInLandscape">true</bool>
+</resources>

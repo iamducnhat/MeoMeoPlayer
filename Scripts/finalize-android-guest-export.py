@@ -108,6 +108,29 @@ SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS = {
 SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES = frozenset(
     SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS
 )
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-systemui-compact-notification-width-patch.json"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.android16-systemui-compact-notification-width-patch.v1"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS = {
+    "systemui-compact-notification-width-patch": (
+        "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
+    ),
+    "systemui-compact-notification-width-patch-script": (
+        "GuestOS/systemui/apply-compact-notification-width-patch.py"
+    ),
+    "systemui-compact-notification-width-patch-report": (
+        ".meomeoplayer-systemui-compact-notification-width-patch.json"
+    ),
+    "systemui-compact-notification-width-patch-report-export": (
+        SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
+    ),
+}
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
+    SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS
+)
 
 # The remote delta receipt uses AOSP paths, while the archive carries the
 # separately-owned source paths.  Refuse any other mapping rather than
@@ -456,6 +479,104 @@ def statusbar_battery_contract(
     }
 
 
+def compact_notification_width_contract(
+    product: Path, *, require: bool = False
+) -> dict[str, Any]:
+    """Return the selected-export compact notification-width contract."""
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"compact notification-width source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS[role]
+        if not _valid_sha256(digest):
+            fail(f"compact notification-width source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"compact notification-width source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"compact notification-width source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail(
+                "current guest export requires the complete compact notification-width "
+                "source/receipt group"
+            )
+        return {"required": require, "present": False, "roles": [], "receipt": None}
+    if present != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES:
+        missing = sorted(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES - present)
+        fail(
+            "compact notification-width source group is incomplete; "
+            f"missing {missing[0]}"
+        )
+
+    receipt = regular_file(
+        product / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+        "compact notification-width exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read compact notification-width exported receipt: {exc}")
+    if (
+        not isinstance(receipt_value, dict)
+        or receipt_value.get("schema")
+        != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA
+    ):
+        fail("compact notification-width exported receipt has an unexpected schema")
+    receipt_sha256 = sha256_file(receipt)
+    if records["systemui-compact-notification-width-patch-report-export"] != receipt_sha256:
+        fail(
+            "compact notification-width exported receipt does not match its source "
+            "inventory digest"
+        )
+
+    artifact_inventory = regular_file(
+        product / "meomeoplayer-artifacts.sha256", "artifact inventory"
+    )
+    artifact_match = False
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(
+                "artifact inventory compact notification-width receipt digest "
+                f"mismatch at line {number}"
+            )
+        artifact_match = True
+        break
+    if not artifact_match:
+        fail(
+            "artifact inventory does not contain the exported compact "
+            "notification-width receipt"
+        )
+
+    return {
+        "required": require,
+        "present": True,
+        "roles": sorted(present),
+        "receipt": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+        "receipt_sha256": receipt_sha256,
+    }
+
+
 def verify_product_metadata(product: Path, source_root: Path, delta_records: list[dict[str, Any]]) -> dict[str, Any]:
     provenance_path = regular_file(product / "meomeoplayer-provenance.txt", "guest provenance")
     provenance_text = provenance_path.read_text(encoding="utf-8")
@@ -531,11 +652,21 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
     }
 
 
-def selected_inventory(product: Path, *, require_statusbar_battery: bool = False) -> dict[str, Any]:
+def selected_inventory(
+    product: Path,
+    *,
+    require_statusbar_battery: bool = False,
+    require_compact_notification_width: bool = False,
+) -> dict[str, Any]:
     battery = statusbar_battery_contract(product, require=require_statusbar_battery)
+    width = compact_notification_width_contract(
+        product, require=require_compact_notification_width
+    )
     selected_files = list(SELECTED_FILES)
     if battery["present"]:
         selected_files.append(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
+    if width["present"]:
+        selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME)
     files: list[dict[str, Any]] = []
     for relative in selected_files:
         source = product / relative
@@ -557,6 +688,7 @@ def selected_inventory(product: Path, *, require_statusbar_battery: bool = False
         "payload": payload,
         "inventory_sha256": canonical_digest(payload),
         "statusbar_battery": battery,
+        "compact_notification_width": width,
     }
 
 
@@ -588,6 +720,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=(
             "require the complete typed status-bar battery source/receipt group; "
             "without this flag, an absent group remains legacy-compatible"
+        ),
+    )
+    parser.add_argument(
+        "--require-compact-notification-width",
+        action="store_true",
+        help=(
+            "require the complete typed compact notification-width source/receipt "
+            "group; without this flag, an absent group remains legacy-compatible"
         ),
     )
     parser.add_argument("--json", action="store_true")
@@ -658,11 +798,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         directory(product, "final AOSP product output")
         metadata = verify_product_metadata(product, source_copy, records)
         inventory = selected_inventory(
-            product, require_statusbar_battery=args.require_statusbar_battery
+            product,
+            require_statusbar_battery=args.require_statusbar_battery,
+            require_compact_notification_width=args.require_compact_notification_width,
         )
         expected_file_count = len(SELECTED_FILES) + int(
             inventory["statusbar_battery"]["present"]
-        )
+        ) + int(inventory["compact_notification_width"]["present"])
         if len(inventory["payload"]["files"]) != expected_file_count:
             fail(
                 "selected guest inventory file count disagrees with its optional "
@@ -672,7 +814,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         export = output_root / "export" / "product"
         copy_selected(product, export, inventory)
         export_inventory = selected_inventory(
-            export, require_statusbar_battery=args.require_statusbar_battery
+            export,
+            require_statusbar_battery=args.require_statusbar_battery,
+            require_compact_notification_width=args.require_compact_notification_width,
         )
         if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
             fail("selected export inventory changed after copy")
@@ -694,6 +838,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "export_root": str(export),
             "source_delta_targets": applied,
             "statusbar_battery": inventory["statusbar_battery"],
+            "compact_notification_width": inventory["compact_notification_width"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)
         return receipt

@@ -1,0 +1,13 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
+@@ -1030,5 +1030,10 @@
+             return;
+         }
++        if (!mSkinnyNotifsInLandscape) {
++            mSidePaddings = mMinimumPaddings;
++            return;
++        }
++
+         if (mShouldUseSplitNotificationShade) {
+             if (mSkinnyNotifsInLandscape) {
+                 Log.e(TAG, "updateSidePadding: mSkinnyNotifsInLandscape has betrayed us!");

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Compact landscape notification width policy.
+
+     The pinned Android 16 SystemUI source uses this documented resource in
+     NotificationStackScrollLayout.updateSidePadding().  The product patch
+     makes false mean the minimum notification side padding, so the
+     400x225dp profile does not reserve the width of two QS tiles.
+-->
+<resources>
+    <bool name="config_skinnyNotifsInLandscape">false</bool>
+</resources>

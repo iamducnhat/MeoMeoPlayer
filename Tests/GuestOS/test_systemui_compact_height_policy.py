@@ -93,6 +93,42 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         self.assertEqual(regular_selected["notification_section_header_height"], "48dp")
         self.assertEqual(regular_selected["notification_shelf_height"], "48dp")
 
+    def test_landscape_width_policy_is_explicit_for_each_qualifier(self) -> None:
+        compact = values(OVERLAY / "res/values-land/config.xml")
+        regular = values(OVERLAY / "res/values-h300dp-land/config.xml")
+        tablet = values(OVERLAY / "res/values-sw600dp-land/config.xml")
+        wide_tablet = values(OVERLAY / "res/values-sw720dp-land/config.xml")
+        self.assertEqual(compact["config_skinnyNotifsInLandscape"], "false")
+        self.assertEqual(regular["config_skinnyNotifsInLandscape"], "true")
+        self.assertEqual(tablet["config_skinnyNotifsInLandscape"], "false")
+        self.assertEqual(wide_tablet["config_skinnyNotifsInLandscape"], "false")
+
+    def test_width_policy_selection_does_not_leak_compact_value(self) -> None:
+        """Model Android's landscape smallest-width and height selection.
+
+        The 400x225dp guest uses the compact width policy.  A regular-height
+        400x300dp profile explicitly restores AOSP r4's skinny column, while
+        the tablet qualifiers remain explicit for future density changes.
+        """
+        compact = values(OVERLAY / "res/values-land/config.xml")
+        regular = values(OVERLAY / "res/values-h300dp-land/config.xml")
+        tablet = values(OVERLAY / "res/values-sw600dp-land/config.xml")
+        wide_tablet = values(OVERLAY / "res/values-sw720dp-land/config.xml")
+
+        def selected(width_dp: int, height_dp: int) -> dict[str, str]:
+            if width_dp >= 720:
+                return wide_tablet
+            if width_dp >= 600:
+                return tablet
+            if height_dp >= 300:
+                return regular
+            return compact
+
+        self.assertEqual(selected(400, 225)["config_skinnyNotifsInLandscape"], "false")
+        self.assertEqual(selected(400, 300)["config_skinnyNotifsInLandscape"], "true")
+        self.assertEqual(selected(600, 225)["config_skinnyNotifsInLandscape"], "false")
+        self.assertEqual(selected(720, 225)["config_skinnyNotifsInLandscape"], "false")
+
     def test_compact_notification_budget_starts_first_row_before_shelf(self) -> None:
         """Guard the geometry observed in host055's high-density shade dump.
 
@@ -122,6 +158,7 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.validate_compact_height_policy(OVERLAY)
+        module.validate_compact_notification_width_policy(OVERLAY)
 
 
 if __name__ == "__main__":

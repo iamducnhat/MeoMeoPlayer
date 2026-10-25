@@ -175,7 +175,7 @@ SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/apply-statu
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_RELATIVE = ".meomeoplayer-systemui-statusbar-battery-patch.json"
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_EXPORT_RELATIVE = SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256 = "81326cb66418b71d0c20815577c2562c86a1bcca2b72b9e4b279c91a94c8f6e5"
-SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256 = "7de62cddd9c6f40721f70f03728dbb8f8abb70c8c39d8d2c57e7ee57bb3abea1"
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256 = "407a051f98d21089b18427cc001b4366aa1214ab1c694defccf1433258b2e0a6"
 SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT = "frameworks/base"
 SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 SYSTEMUI_STATUSBAR_BATTERY_SOURCE_FILE = (
@@ -190,6 +190,61 @@ SYSTEMUI_STATUSBAR_BATTERY_SOURCE_INVENTORY_ROLES = {
     "helper": "systemui-statusbar-battery-patch-script",
     "checkout_report": "systemui-statusbar-battery-patch-report",
     "exported_report": "systemui-statusbar-battery-patch-report-export",
+}
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME = "meomeoplayer-systemui-compact-notification-width-patch.json"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA = "meomeoplayer.android16-systemui-compact-notification-width-patch.v1"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RELATIVE = (
+    "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/systemui/apply-compact-notification-width-patch.py"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_RELATIVE = (
+    ".meomeoplayer-systemui-compact-notification-width-patch.json"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_EXPORT_RELATIVE = (
+    SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256 = (
+    "241e8d66371e4a51c2bc6d6c947af140b3319620dc19d79854fbc37ec0003d25"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256 = (
+    "fa71534e550d31fa46f533e05f93876d216c1e915845fd4c7c32593d008c284e"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT = "frameworks/base"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT_REVISION = (
+    "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_FILE = (
+    "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/"
+    "notification/stack/NotificationStackScrollLayout.java"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_BLOB_SHA1 = (
+    "8ce2b5f637a1810c46e8f54b30d3a1d611ca1293"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_BEFORE_SHA256 = (
+    "a214a9c99ddcaf19d89933b145225cc57f843eeed4139455563eee6f25268970"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_AFTER_SHA256 = (
+    "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_CONTRACT = {
+    "consumer": "NotificationStackScrollLayout.updateSidePadding",
+    "resource": "config_skinnyNotifsInLandscape",
+    "compact_landscape_value": False,
+    "regular_landscape_value": True,
+    "wide_landscape_value": False,
+    "false_behavior": "mMinimumPaddings",
+    "split_shade_enabled": False,
+    "font_scale_clamped": False,
+    "interaction_target_floor_dp": 48,
+    "renderer_changed": False,
+}
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_INVENTORY_ROLES = {
+    "patch": "systemui-compact-notification-width-patch",
+    "helper": "systemui-compact-notification-width-patch-script",
+    "checkout_report": "systemui-compact-notification-width-patch-report",
+    "exported_report": "systemui-compact-notification-width-patch-report-export",
 }
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
@@ -230,6 +285,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "systemui_statusbar_battery_patch_report_export",
         "systemui_statusbar_battery_patch_report_export",
         SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "systemui_compact_notification_width_patch_report_export",
+        "systemui_compact_notification_width_patch_report_export",
+        SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1293,6 +1353,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-statusbar-battery-patch-script": SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_RELATIVE,
     "systemui-statusbar-battery-patch-report": SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_RELATIVE,
     "systemui-statusbar-battery-patch-report-export": SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_EXPORT_RELATIVE,
+    "systemui-compact-notification-width-patch": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RELATIVE,
+    "systemui-compact-notification-width-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_RELATIVE,
+    "systemui-compact-notification-width-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_RELATIVE,
+    "systemui-compact-notification-width-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_EXPORT_RELATIVE,
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
@@ -1314,6 +1378,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-statusbar-battery-patch-script",
     "systemui-statusbar-battery-patch-report",
     "systemui-statusbar-battery-patch-report-export",
+    "systemui-compact-notification-width-patch",
+    "systemui-compact-notification-width-patch-script",
+    "systemui-compact-notification-width-patch-report",
+    "systemui-compact-notification-width-patch-report-export",
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
@@ -1341,6 +1409,14 @@ SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES = frozenset(
         "systemui-statusbar-battery-patch-script",
         "systemui-statusbar-battery-patch-report",
         "systemui-statusbar-battery-patch-report-export",
+    }
+)
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
+    {
+        "systemui-compact-notification-width-patch",
+        "systemui-compact-notification-width-patch-script",
+        "systemui-compact-notification-width-patch-report",
+        "systemui-compact-notification-width-patch-report-export",
     }
 )
 
@@ -1423,6 +1499,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI status-bar battery records must be complete; "
             f"missing {missing_battery[0]}"
+        )
+    width_present = SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES & set(result)
+    if width_present and width_present != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES:
+        missing_width = sorted(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES - width_present)
+        fail(
+            "guest source hashes SystemUI compact notification-width records must be complete; "
+            f"missing {missing_width[0]}"
         )
     return result
 
@@ -2000,6 +2083,154 @@ def validate_systemui_statusbar_battery_patch_receipt(
     return value
 
 
+def validate_systemui_compact_notification_width_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional compact-landscape notification-width receipt."""
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+        "SystemUI compact notification-width patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    expected_export_sha = required_hash(
+        guest_fields.get("systemui_compact_notification_width_patch_report_export_sha256"),
+        "guest provenance systemui_compact_notification_width_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != expected_export_sha:
+        fail(
+            "SystemUI compact notification-width patch receipt export SHA-256 mismatch: "
+            f"expected {expected_export_sha}, got {actual_receipt_sha}"
+        )
+    for role, field in (
+        (
+            "systemui-compact-notification-width-patch",
+            "systemui_compact_notification_width_patch_sha256",
+        ),
+        (
+            "systemui-compact-notification-width-patch-script",
+            "systemui_compact_notification_width_patch_script_sha256",
+        ),
+        (
+            "systemui-compact-notification-width-patch-report",
+            "systemui_compact_notification_width_patch_report_sha256",
+        ),
+        (
+            "systemui-compact-notification-width-patch-report-export",
+            "systemui_compact_notification_width_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(guest_fields.get(field), f"guest provenance {field}")
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        expected = {
+            "systemui-compact-notification-width-patch": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256,
+            "systemui-compact-notification-width-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256,
+        }.get(role)
+        if expected is not None and source_hash != expected:
+            fail(
+                f"guest source hashes {role} does not match the reviewed SystemUI "
+                f"compact notification-width source: expected {expected}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+    artifact_sha = artifact_hashes.get(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail(
+            "SystemUI compact notification-width patch receipt does not match "
+            "the artifact inventory"
+        )
+    if actual_receipt_sha != required_hash(
+        source_records.get("systemui-compact-notification-width-patch-report-export"),
+        "guest source hashes systemui-compact-notification-width-patch-report-export",
+    ):
+        fail(
+            "SystemUI compact notification-width patch receipt does not match "
+            "the source inventory"
+        )
+    value = load_json(receipt, "SystemUI compact notification-width patch receipt")
+    if value.get("schema") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA:
+        fail("SystemUI compact notification-width patch receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail(
+            "SystemUI compact notification-width patch receipt does not report "
+            "an applied patch"
+        )
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI compact notification-width patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT:
+        fail(
+            "SystemUI compact notification-width patch receipt has an unexpected "
+            "source project"
+        )
+    if value.get("source_project_revision") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT_REVISION:
+        fail(
+            "SystemUI compact notification-width patch receipt has an unexpected "
+            "source revision"
+        )
+    if guest_fields.get("systemui_compact_notification_width_source_revision") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT_REVISION:
+        fail(
+            "guest provenance SystemUI compact notification-width source revision "
+            "does not match the reviewed revision"
+        )
+    if guest_fields.get("systemui_compact_notification_width_patch_status") not in {
+        "applied",
+        "already_applied",
+    }:
+        fail(
+            "guest provenance SystemUI compact notification-width patch status "
+            "is not applied"
+        )
+    if guest_fields.get("systemui_compact_notification_width_runtime_verified") != "false":
+        fail(
+            "guest provenance SystemUI compact notification-width runtime_verified "
+            "must be false"
+        )
+    expected_source_file = {
+        "path": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_FILE,
+        "blob_sha1": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_BLOB_SHA1,
+        "before_sha256": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_BEFORE_SHA256,
+        "after_sha256": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_AFTER_SHA256,
+    }
+    if value.get("source_file") != expected_source_file:
+        fail(
+            "SystemUI compact notification-width patch receipt source_file does not "
+            "match the reviewed contract"
+        )
+    patch = value.get("patch")
+    if not isinstance(patch, dict) or patch.get("path") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RELATIVE:
+        fail("SystemUI compact notification-width patch receipt has an unexpected patch path")
+    if required_hash(
+        patch.get("sha256"),
+        "SystemUI compact notification-width patch receipt patch.sha256",
+    ) != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256:
+        fail(
+            "SystemUI compact notification-width patch receipt patch hash does not "
+            "match the reviewed patch"
+        )
+    if value.get("contract") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_CONTRACT:
+        fail(
+            "SystemUI compact notification-width patch receipt contract does not "
+            "match the reviewed contract"
+        )
+    if value.get("source_inventory_roles") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_INVENTORY_ROLES:
+        fail(
+            "SystemUI compact notification-width patch receipt source_inventory_roles "
+            "does not match the reviewed producer contract"
+        )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "SystemUI compact notification-width patch receipt runtime_verified must "
+            "be false"
+        )
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -2237,6 +2468,80 @@ def require_guest_provenance(
         )
         if fields.get("systemui_statusbar_battery_runtime_verified") != "false":
             fail("guest provenance systemui_statusbar_battery_runtime_verified must be false for the not-boot-verified guest export")
+    width_fields = (
+        "systemui_compact_notification_width_patch_script",
+        "systemui_compact_notification_width_patch_script_sha256",
+        "systemui_compact_notification_width_patch",
+        "systemui_compact_notification_width_patch_sha256",
+        "systemui_compact_notification_width_patch_status",
+        "systemui_compact_notification_width_source_revision",
+        "systemui_compact_notification_width_patch_report",
+        "systemui_compact_notification_width_patch_report_sha256",
+        "systemui_compact_notification_width_patch_report_export",
+        "systemui_compact_notification_width_patch_report_export_sha256",
+        "systemui_compact_notification_width_runtime_verified",
+    )
+    width_present = [fields.get(field) is not None for field in width_fields]
+    if any(width_present) and not all(width_present):
+        fail(
+            "guest provenance SystemUI compact notification-width patch fields must "
+            "be provided as one complete path-and-digest set"
+        )
+    if all(width_present):
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_width_patch_script"),
+            "systemui_compact_notification_width_patch_script",
+            SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_width_patch_script_sha256"),
+            "guest provenance systemui_compact_notification_width_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_width_patch"),
+            "systemui_compact_notification_width_patch",
+            SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_width_patch_sha256"),
+            "guest provenance systemui_compact_notification_width_patch_sha256",
+        )
+        if fields.get("systemui_compact_notification_width_patch_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance systemui_compact_notification_width_patch_status "
+                "must be applied or already_applied"
+            )
+        if fields.get("systemui_compact_notification_width_source_revision") != SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PROJECT_REVISION:
+            fail(
+                "guest provenance systemui_compact_notification_width_source_revision "
+                "does not match the reviewed revision"
+            )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_width_patch_report"),
+            "systemui_compact_notification_width_patch_report",
+            SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_width_patch_report_sha256"),
+            "guest provenance systemui_compact_notification_width_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_width_patch_report_export"),
+            "systemui_compact_notification_width_patch_report_export",
+            SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_width_patch_report_export_sha256"),
+            "guest provenance systemui_compact_notification_width_patch_report_export_sha256",
+        )
+        if fields.get("systemui_compact_notification_width_runtime_verified") != "false":
+            fail(
+                "guest provenance systemui_compact_notification_width_runtime_verified "
+                "must be false for the not-boot-verified guest export"
+            )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -3026,6 +3331,9 @@ def write_guest_wrapper(
     statusbar_battery_receipt_path: str | None = None,
     statusbar_battery_receipt_sha256: str | None = None,
     statusbar_battery_source_hashes: dict[str, str] | None = None,
+    compact_notification_width_receipt_path: str | None = None,
+    compact_notification_width_receipt_sha256: str | None = None,
+    compact_notification_width_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -3129,6 +3437,28 @@ def write_guest_wrapper(
         }
     elif statusbar_battery_receipt_sha256 is not None or statusbar_battery_source_hashes is not None:
         fail("SystemUI status-bar battery patch hash bindings require a receipt path")
+    if compact_notification_width_receipt_path is not None:
+        if (
+            compact_notification_width_receipt_sha256 is None
+            or compact_notification_width_source_hashes is None
+        ):
+            fail(
+                "SystemUI compact notification-width patch receipt is missing its "
+                "hash bindings"
+            )
+        wrapper["systemui_compact_notification_width_patch"] = {
+            "receipt_path": compact_notification_width_receipt_path,
+            "receipt_sha256": compact_notification_width_receipt_sha256,
+            "source_hashes": compact_notification_width_source_hashes,
+        }
+    elif (
+        compact_notification_width_receipt_sha256 is not None
+        or compact_notification_width_source_hashes is not None
+    ):
+        fail(
+            "SystemUI compact notification-width patch hash bindings require a "
+            "receipt path"
+        )
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -3325,6 +3655,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest SystemUI status-bar battery source inventory and provenance "
                 "records must be present together"
             )
+        width_source_recorded = bool(
+            SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES & set(guest_source_records)
+        )
+        width_provenance_recorded = (
+            "systemui_compact_notification_width_patch_report_export" in guest_fields
+        )
+        if width_source_recorded != width_provenance_recorded:
+            fail(
+                "guest SystemUI compact notification-width source inventory and "
+                "provenance records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -3421,6 +3762,34 @@ def package(args: argparse.Namespace) -> Path:
                     "systemui-statusbar-battery-patch-report-export"
                 ],
             }
+        compact_notification_width_receipt_path: Path | None = None
+        compact_notification_width_source_hashes: dict[str, str] | None = None
+        if "systemui_compact_notification_width_patch_report_export" in guest_fields:
+            compact_notification_width_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+                "SystemUI compact notification-width patch receipt",
+            )
+            validate_systemui_compact_notification_width_patch_receipt(
+                compact_notification_width_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            compact_notification_width_source_hashes = {
+                "systemui-compact-notification-width-patch": guest_source_records[
+                    "systemui-compact-notification-width-patch"
+                ],
+                "systemui-compact-notification-width-patch-script": guest_source_records[
+                    "systemui-compact-notification-width-patch-script"
+                ],
+                "systemui-compact-notification-width-patch-report": guest_source_records[
+                    "systemui-compact-notification-width-patch-report"
+                ],
+                "systemui-compact-notification-width-patch-report-export": guest_source_records[
+                    "systemui-compact-notification-width-patch-report-export"
+                ],
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -3453,6 +3822,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths["systemui_compact_qs_patch_report_export"] = systemui_receipt_path
         if statusbar_battery_receipt_path is not None:
             guest_input_paths["systemui_statusbar_battery_patch_report_export"] = statusbar_battery_receipt_path
+        if compact_notification_width_receipt_path is not None:
+            guest_input_paths[
+                "systemui_compact_notification_width_patch_report_export"
+            ] = compact_notification_width_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -3553,6 +3926,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_quickstep_dest = staging / "provenance" / "guest" / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
         guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
         guest_statusbar_battery_dest = staging / "provenance" / "guest" / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
+        guest_compact_notification_width_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -3608,6 +3982,15 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI status-bar battery patch receipt",
                 ),
             )
+        if compact_notification_width_receipt_path is not None:
+            provenance_copies.insert(
+                9,
+                (
+                    compact_notification_width_receipt_path,
+                    guest_compact_notification_width_dest,
+                    "SystemUI compact notification-width patch receipt",
+                ),
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -3645,6 +4028,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "systemui_statusbar_battery_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME}"
+        if compact_notification_width_receipt_path is not None:
+            package_input_paths[
+                "systemui_compact_notification_width_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -3665,6 +4052,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "systemui_statusbar_battery_patch_report_export"
             ] = guest_statusbar_battery_dest
+        if compact_notification_width_receipt_path is not None:
+            package_input_destinations[
+                "systemui_compact_notification_width_patch_report_export"
+            ] = guest_compact_notification_width_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -3732,6 +4123,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_statusbar_battery_dest),
             statusbar_battery_source_hashes,
+            (
+                f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME}"
+                if compact_notification_width_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_compact_notification_width_dest),
+            compact_notification_width_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(

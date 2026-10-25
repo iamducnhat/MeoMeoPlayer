@@ -163,6 +163,41 @@ def validate_compact_height_policy(overlay: Path) -> None:
         fail("compact profile must retain the 48dp volume interaction target")
 
 
+def validate_compact_notification_width_policy(overlay: Path) -> None:
+    """Keep the documented landscape width policy explicit per qualifier.
+
+    Android's ``config_skinnyNotifsInLandscape`` is a source-level policy
+    switch consumed by ``NotificationStackScrollLayout``.  The compact
+    emulator profile must turn the skinny notification column off so the
+    stack can use the full landscape width.  The regular-height and tablet
+    qualifiers are written explicitly as well: a more-specific qualifier
+    must not inherit the compact value accidentally, and tablet landscapes
+    retain the AOSP r4 policy.
+
+    This checks resource selection inputs only.  It does not claim that a
+    rendered notification row, scrolling action, or accessibility result was
+    observed at runtime.
+    """
+
+    expected = {
+        "res/values-land/config.xml": "false",
+        "res/values-h300dp-land/config.xml": "true",
+        "res/values-sw600dp-land/config.xml": "false",
+        "res/values-sw720dp-land/config.xml": "false",
+    }
+    for relative, expected_value in expected.items():
+        path = overlay / relative
+        if not path.is_file():
+            fail(f"compact notification width policy is missing {path}")
+        parsed = parse_values(path)
+        actual = parsed.get("config_skinnyNotifsInLandscape")
+        if actual != expected_value:
+            fail(
+                f"{relative} config_skinnyNotifsInLandscape={actual!r}; "
+                f"expected {expected_value!r}"
+            )
+
+
 def declared_flags(aconfig_dir: Path) -> set[str]:
     names: set[str] = set()
     for path in sorted(aconfig_dir.rglob("*.aconfig")):
@@ -210,6 +245,7 @@ def main() -> int:
         fail("overlay contains resources absent from AOSP SystemUI: " + ", ".join(missing_resources))
 
     validate_compact_height_policy(overlay)
+    validate_compact_notification_width_policy(overlay)
 
     declared = declared_flags(aconfig_dir)
     for path in sorted(releaseflags.glob("*_flag_values.textproto")):
@@ -217,6 +253,7 @@ def main() -> int:
 
     print(f"SystemUI overlay resources: PASS ({len(overlaid_resources)} names)")
     print("SystemUI compact height policy: PASS (h<300dp / h>=300dp)")
+    print("SystemUI compact notification width policy: PASS (skinny=false in compact land)")
     print(f"SystemUI release flags: PASS ({len(list(releaseflags.glob('*_flag_values.textproto')))} values)")
     return 0
 

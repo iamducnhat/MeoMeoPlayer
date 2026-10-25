@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve AOSP r4's wide-tablet landscape notification policy. -->
+<resources>
+    <bool name="config_skinnyNotifsInLandscape">false</bool>
+</resources>

@@ -412,6 +412,9 @@ SYSTEMUI_COMPACT_QS_PATCH_EXPECTED_SHA256="a5938a64057fec6eeb6ae0a83e17b36896888
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-statusbar-battery-patch.py"
 SYSTEMUI_STATUSBAR_BATTERY_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPECTED_SHA256="81326cb66418b71d0c20815577c2562c86a1bcca2b72b9e4b279c91a94c8f6e5"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-compact-notification-width-patch.py"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPECTED_SHA256="241e8d66371e4a51c2bc6d6c947af140b3319620dc19d79854fbc37ec0003d25"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -447,6 +450,12 @@ SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256="$(sha256sum "$SYSTEMUI_STATUSBAR_BATTER
 [[ "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256" == "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPECTED_SHA256" ]] || die "SystemUI status-bar battery patch hash changed: ${SYSTEMUI_STATUSBAR_BATTERY_PATCH_SHA256}"
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI status-bar battery patch helper"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT" ]] || die "missing SystemUI compact notification-width patch helper: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT}"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH" ]] || die "missing SystemUI compact notification-width source patch: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH}"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPECTED_SHA256" ]] || die "SystemUI compact notification-width patch hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256}"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact notification-width patch helper"
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
@@ -765,6 +774,24 @@ done <<< "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_INFO"
 [[ -f "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT" && ! -L "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT" ]] || die "SystemUI status-bar battery patch receipt is missing or symlinked: ${SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT}"
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT" | awk '{print $1}')"
 [[ "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI status-bar battery patch receipt"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-systemui-compact-notification-width-patch.json"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_INFO="$(python3 "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --patch "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH" \
+    --report "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT")" || die "could not apply the pinned SystemUI compact notification-width patch"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_STATUS=""
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_STATUS="$value" ;;
+        source_revision) SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_INFO"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_STATUS" == "applied" || "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_STATUS" == "already_applied" ]] || die "SystemUI compact notification-width patch did not report a verified status"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] || die "SystemUI compact notification-width patch did not report the pinned source revision"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" ]] || die "SystemUI compact notification-width patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT}"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact notification-width patch receipt"
 log "validating framework default wallpaper overlay qualifiers"
 python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
     --overlay-root "$OVERLAY_SRC" \
@@ -947,6 +974,13 @@ cp -- "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT" "$SYSTEMUI_STATUSBAR_BATTERY_PA
 SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT_SHA256" == "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_SHA256" ]] || die "SystemUI status-bar battery patch export receipt does not match the checkout receipt"
 
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-systemui-compact-notification-width-patch.json"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" ]] || die "SystemUI compact notification-width patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT}"
+[[ ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT" ]] || die "refusing a symlink at the SystemUI compact notification-width patch export path: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT}"
+cp -- "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
+SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" ]] || die "SystemUI compact notification-width patch export receipt does not match the checkout receipt"
+
 if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
     [[ -f "$GFXSTREAM_BIND_SYNC_REPORT" && ! -L "$GFXSTREAM_BIND_SYNC_REPORT" ]] || die "gfxstream ColorBuffer patch receipt is missing or a symlink: ${GFXSTREAM_BIND_SYNC_REPORT}"
@@ -1091,6 +1125,10 @@ hash_tree() {
     printf 'systemui-statusbar-battery-patch-script %s  %s\n' "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_SHA256" "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT"
     printf 'systemui-statusbar-battery-patch-report %s  %s\n' "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT_SHA256" "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_REPORT"
     printf 'systemui-statusbar-battery-patch-report-export %s  %s\n' "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT_SHA256" "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT"
+    printf 'systemui-compact-notification-width-patch %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH"
+    printf 'systemui-compact-notification-width-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT"
+    printf 'systemui-compact-notification-width-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT"
+    printf 'systemui-compact-notification-width-patch-report-export %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
@@ -1112,6 +1150,7 @@ for artifact in \
     meomeoplayer-quickstep-hidden-navigation-patch.json \
     meomeoplayer-systemui-compact-qs-patch.json \
     meomeoplayer-systemui-statusbar-battery-patch.json \
+    meomeoplayer-systemui-compact-notification-width-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     boot.img \
     ramdisk.img \
@@ -1182,6 +1221,17 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'systemui_statusbar_battery_patch_report_export=%s\n' "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT"
     printf 'systemui_statusbar_battery_patch_report_export_sha256=%s\n' "$SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPORT_SHA256"
     printf 'systemui_statusbar_battery_runtime_verified=false\n'
+    printf 'systemui_compact_notification_width_patch_script=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT"
+    printf 'systemui_compact_notification_width_patch_script_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256"
+    printf 'systemui_compact_notification_width_patch=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH"
+    printf 'systemui_compact_notification_width_patch_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256"
+    printf 'systemui_compact_notification_width_patch_status=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_STATUS"
+    printf 'systemui_compact_notification_width_source_revision=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_REVISION"
+    printf 'systemui_compact_notification_width_patch_report=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT"
+    printf 'systemui_compact_notification_width_patch_report_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256"
+    printf 'systemui_compact_notification_width_patch_report_export=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
+    printf 'systemui_compact_notification_width_patch_report_export_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256"
+    printf 'systemui_compact_notification_width_runtime_verified=false\n'
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
     printf 'gfxstream_bind_sync_patch=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH"
