@@ -2568,8 +2568,60 @@ private extension ManagedAndroidGuestLifecycleTests {
         var nextPixelProbeFractionIndex = 0
         var lastPixelProbeContextCount = 0
 
-        func visit(_ name: String) async throws {
+        func validateTransportFrame() throws {
+            switch transport {
+            case .mmap:
+                guard bridge.usesSharedMemory,
+                      let image = bridge.image,
+                      image.width == expectedWidth,
+                      image.height == expectedHeight,
+                      bridge.mmapFallbackDiagnostic == nil,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message(
+                        "MMAP display transport was lost during the Home/Settings workload."
+                    )
+                }
+            case .iosurface:
+                guard let frame = bridge.frameStore.surfaceFrame,
+                      frame.metadata.width == expectedWidth,
+                      frame.metadata.height == expectedHeight,
+                      bridge.lastError == nil else {
+                    throw LifecycleError.message(
+                        "IOSurface display transport was lost during the Home/Settings workload."
+                    )
+                }
+            }
+        }
+
+        func waitForFreshFrame(
+            after commandSequence: UInt64,
+            contextName: String,
+            commandStartedAt: TimeInterval
+        ) async throws {
+            let transitionDeadline = min(deadline, commandStartedAt + frameStallLimit)
+            while true {
+                try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+                try validateTransportFrame()
+                let observedSequence = bridge.frameSequence
+                if observedSequence > commandSequence {
+                    return
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                if now >= transitionDeadline {
+                    throw LifecycleError.message(
+                        "The \(transport.workloadName) frame sequence did not advance within "
+                            + "\(Int(frameStallLimit)) seconds after the commanded \(contextName) "
+                            + "Home/Settings transition (baseline \(commandSequence), observed \(observedSequence))."
+                    )
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+
+        func visit(_ name: String, requiresFreshFrame: Bool) async throws {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            let commandSequence = bridge.frameSequence
+            let commandStartedAt = ProcessInfo.processInfo.systemUptime
             switch name {
             case "home":
                 try await client.keyEvent(3)
@@ -2579,40 +2631,31 @@ private extension ManagedAndroidGuestLifecycleTests {
                 throw LifecycleError.message("Unknown lifecycle context \(name).")
             }
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
+            if requiresFreshFrame {
+                try await waitForFreshFrame(
+                    after: commandSequence,
+                    contextName: name,
+                    commandStartedAt: commandStartedAt
+                )
+            }
             contexts.append([
                 "name": name,
                 "elapsed_seconds": ProcessInfo.processInfo.systemUptime - startedAt,
                 "frame_sequence": Int(bridge.frameSequence),
+                "fresh_frame_required": requiresFreshFrame,
             ])
         }
 
         // Establish both contexts before the long interval so a short local
         // opt-in run still exercises the same guest surfaces as the 3600 s
         // candidate used for the native crash regression.
-        try await visit("home")
-        try await visit("settings")
+        try await visit("home", requiresFreshFrame: false)
+        try await visit("settings", requiresFreshFrame: true)
         nextContext = startedAt + contextInterval
 
         while ProcessInfo.processInfo.systemUptime < deadline {
             try await assertFence(client: client, runtime: runtime, session: session, bootID: bootID)
-            switch transport {
-            case .mmap:
-                guard bridge.usesSharedMemory,
-                      let image = bridge.image,
-                      image.width == expectedWidth,
-                      image.height == expectedHeight,
-                      bridge.mmapFallbackDiagnostic == nil,
-                      bridge.lastError == nil else {
-                    throw LifecycleError.message("MMAP display transport was lost during the Home/Settings workload.")
-                }
-            case .iosurface:
-                guard let frame = bridge.frameStore.surfaceFrame,
-                      frame.metadata.width == expectedWidth,
-                      frame.metadata.height == expectedHeight,
-                      bridge.lastError == nil else {
-                    throw LifecycleError.message("IOSurface display transport was lost during the Home/Settings workload.")
-                }
-            }
+            try validateTransportFrame()
             let now = ProcessInfo.processInfo.systemUptime
             pollSamples += 1
             maximumPollGap = max(maximumPollGap, now - lastPollUptime)
@@ -2653,11 +2696,12 @@ private extension ManagedAndroidGuestLifecycleTests {
             }
             if sequence > lastObservedSequence {
                 lastObservedSequence = sequence
-            } else if now - max(bridge.lastFrameArrivalUptime, startedAt) > frameStallLimit {
-                throw LifecycleError.message("The MMAP frame sequence stalled for more than \(Int(frameStallLimit)) seconds.")
             }
             if now >= nextContext, contexts.count < Int(duration / contextInterval) + 4 {
-                try await visit(contexts.count.isMultiple(of: 2) ? "home" : "settings")
+                try await visit(
+                    contexts.count.isMultiple(of: 2) ? "home" : "settings",
+                    requiresFreshFrame: true
+                )
                 nextContext += contextInterval
             }
             if now >= nextProgress {
@@ -2689,7 +2733,9 @@ private extension ManagedAndroidGuestLifecycleTests {
             throw LifecycleError.message("The native workload ended early after \(String(format: "%.2f", loopElapsed)) seconds.")
         }
         guard recorder.publishedFrameCount > 0, bridge.frameSequence > frameSequenceStart else {
-            throw LifecycleError.message("The display frame sequence did not progress during the workload.")
+            throw LifecycleError.message(
+                "The \(transport.workloadName) frame sequence did not progress during the workload."
+            )
         }
         if transport == .iosurface {
             let nonzeroSamples = pixelProbeSamples.filter {
