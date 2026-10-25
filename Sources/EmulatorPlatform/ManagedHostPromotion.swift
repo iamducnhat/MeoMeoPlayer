@@ -1002,7 +1002,8 @@ public enum ManagedHostPromotion {
     /// weaker copy here.  The base package is an input to static provenance
     /// review only; this method never mutates or installs it.
     private static func reviewGPU0042Package(
-        _ candidate: PackageSnapshot
+        _ candidate: PackageSnapshot,
+        verification: inout GPU0042VerificationTransaction
     ) throws -> (
         backendSHA256: String,
         backendReceiptSHA256: String,
@@ -1099,15 +1100,9 @@ public enum ManagedHostPromotion {
         // Re-run the normal package verifier on both sides.  This proves the
         // inventory bytes used by the host-update review are current, rather
         // than trusting the candidate's copied metadata alone.
-        let verifiedCandidate = try ManagedAndroidSystem.load(from: candidate.root)
-        guard verifiedCandidate.manifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame else {
-            throw Error.identityMismatch(
-                field: "candidate_manifest_sha256",
-                expected: candidate.manifestSHA256,
-                actual: verifiedCandidate.manifestSHA256
-            )
-        }
-        let verifiedBase = try ManagedAndroidSystem.load(from: baseURL)
+        let verifiedCandidateSystem = try verification.system(root: candidate.root)
+        let verifiedBaseSystem = try verification.system(root: baseURL)
+        let verifiedBase = try verification.load(root: baseURL)
         try requireDigest(
             verifiedBase.manifestSHA256,
             equals: try string(baseSystem, key: "manifest_sha256", path: "\(gpu0042DeltaPath).base_system.manifest_sha256"),
@@ -1130,9 +1125,9 @@ public enum ManagedHostPromotion {
             field: "\(gpu0042DeltaPath).base_system.backend_sha256"
         )
         _ = try AndroidHostUpdateCompatibility.review(
-            existing: verifiedBase.runtimeDistributionIdentity,
-            base: verifiedBase,
-            candidate: verifiedCandidate
+            existing: verifiedBaseSystem.runtimeDistributionIdentity,
+            base: verifiedBaseSystem,
+            candidate: verifiedCandidateSystem
         )
 
         // The static host-update review validates every receipt and delta
@@ -1172,6 +1167,7 @@ public enum ManagedHostPromotion {
         at url: URL,
         candidate: PackageSnapshot,
         backendSHA256: String,
+        verification: inout GPU0042VerificationTransaction,
         validatePackageContents: Bool = true
     ) throws -> (runtime: RuntimeReview, nativeEvidence: GPU0042NativeEvidence) {
         let bundleURL = try validatedExternalArtifactURL(
@@ -1244,27 +1240,33 @@ public enum ManagedHostPromotion {
             key: "proof",
             path: "gpu0042_proof_bundle.lifecycle_run.proof"
         )
-        let lifecycleProofURL = try validatedGPU0042ProofDescriptor(
+        let lifecycleProofArtifact = try validatedGPU0042ProofDescriptor(
             lifecycleDescriptor,
             candidate: candidate,
             label: "GPU0042 lifecycle proof"
         )
-        let lifecycleProofData = try boundedData(at: lifecycleProofURL, label: "GPU0042 lifecycle proof")
+        let lifecycleProofURL = lifecycleProofArtifact.url
+        let lifecycleProofData = lifecycleProofArtifact.data
         let lifecycleProof = try jsonObject(lifecycleProofData, label: "GPU0042 lifecycle proof")
         let lifecycle: RuntimeReview
         let lifecycleObserved: PackageSnapshot?
         if validatePackageContents {
+            let observed = try loadGPU0042ObservedPackage(
+                from: lifecycleProof,
+                candidate: candidate,
+                label: "GPU0042 lifecycle proof",
+                verification: &verification
+            )
             lifecycle = try reviewNativeLifecycleProof(
                 at: lifecycleProofURL,
                 candidate: candidate,
                 allowIdenticalPackageRelocation: true,
-                verifyRelocatedPackage: true
+                verifyRelocatedPackage: true,
+                verifiedRelocatedPackage: observed,
+                preloadedData: lifecycleProofData,
+                preloadedProof: lifecycleProof
             )
-            lifecycleObserved = try loadGPU0042ObservedPackage(
-                from: lifecycleProof,
-                candidate: candidate,
-                label: "GPU0042 lifecycle proof"
-            )
+            lifecycleObserved = observed
         } else {
             // The DEBUG contract hook below deliberately exercises the outer
             // bundle and native display evidence with a small synthetic
@@ -1320,21 +1322,23 @@ public enum ManagedHostPromotion {
             key: "proof",
             path: "gpu0042_proof_bundle.display_run.proof"
         )
-        let displayProofURL = try validatedGPU0042ProofDescriptor(
+        let displayProofArtifact = try validatedGPU0042ProofDescriptor(
             displayDescriptor,
             candidate: candidate,
             label: "GPU0042 display proof"
         )
+        let displayProofURL = displayProofArtifact.url
         guard displayProofURL.standardizedFileURL.path != lifecycleProofURL.standardizedFileURL.path else {
             throw Error.runtimeProof("GPU0042 lifecycle and display proofs must be separate artifacts")
         }
-        let displayProofData = try boundedData(at: displayProofURL, label: "GPU0042 display proof")
+        let displayProofData = displayProofArtifact.data
         let displayProof = try jsonObject(displayProofData, label: "GPU0042 display proof")
         if validatePackageContents {
             let displayObserved = try loadGPU0042ObservedPackage(
                 from: displayProof,
                 candidate: candidate,
-                label: "GPU0042 display proof"
+                label: "GPU0042 display proof",
+                verification: &verification
             )
             guard let lifecycleObserved,
                   lifecycleObserved.manifestSHA256.caseInsensitiveCompare(displayObserved.manifestSHA256) == .orderedSame,
@@ -1344,16 +1348,15 @@ public enum ManagedHostPromotion {
             }
         }
 
-        let nativeEvidence = try reviewGPU0042NativeProof(
+        let nativeReview = try reviewGPU0042NativeProof(
             at: displayProofURL,
+            data: displayProofData,
+            proof: displayProof,
             candidate: candidate,
             backendSHA256: backendSHA256
         )
-        let displayNative = try object(displayProof, key: "gpu0042_native", path: "gpu0042_native")
-        let displayFirstIdentity = try parseGPU0042ExecutionIdentity(
-            try object(displayNative, key: "identity", path: "gpu0042_native.identity"),
-            path: "gpu0042_native.identity"
-        )
+        let nativeEvidence = nativeReview.evidence
+        let displayFirstIdentity = nativeReview.firstIdentity
         let displayFirst = try object(
             displayRun,
             key: "first",
@@ -1365,13 +1368,7 @@ public enum ManagedHostPromotion {
             runID: displayRunID,
             path: "gpu0042_proof_bundle.display_run.first"
         )
-        let displayEnvelope = try loadGPU0042ExecutionEnvelope(
-            from: displayNative,
-            proof: displayProof,
-            proofPath: displayProofURL.path,
-            candidate: candidate,
-            firstArtifacts: try loadGPU0042NativeDiagnosticArtifacts(from: displayNative, candidate: candidate)
-        )
+        let displayEnvelope = nativeReview.executionEnvelope
         let displaySecond = try object(
             displayRun,
             key: "second",
@@ -1409,24 +1406,14 @@ public enum ManagedHostPromotion {
     /// versioned so a future proof cannot silently reinterpret these fields.
     private static func reviewGPU0042NativeProof(
         at url: URL,
+        data: Data,
+        proof: [String: Any],
         candidate: PackageSnapshot,
         backendSHA256: String
-    ) throws -> GPU0042NativeEvidence {
+    ) throws -> GPU0042NativeProofReview {
         let proofURL = url.standardizedFileURL
-        let data = try boundedData(at: proofURL, label: "GPU0042 native proof")
-        let proof: [String: Any]
-        do {
-            guard let object = try JSONSerialization.jsonObject(
-                with: data,
-                options: [.fragmentsAllowed]
-            ) as? [String: Any] else {
-                throw Error.runtimeProof("GPU0042 native proof top-level value is not an object")
-            }
-            proof = object
-        } catch let error as Error {
-            throw error
-        } catch {
-            throw Error.runtimeProof("GPU0042 native proof JSON is invalid: \(error.localizedDescription)")
+        guard data.count <= 16 * 1024 * 1024 else {
+            throw Error.runtimeProof("GPU0042 native proof exceeds the 16 MiB bound")
         }
 
         let native = try object(proof, key: "gpu0042_native", path: "gpu0042_native")
@@ -1691,34 +1678,38 @@ public enum ManagedHostPromotion {
             path: "gpu0042_native.restart.second_surface_service_name"
         )
 
-        return GPU0042NativeEvidence(
-            proofManifestSHA256: proofManifestSHA256.lowercased(),
-            proofHostProvenanceSHA256: proofHostProvenanceSHA256.lowercased(),
-            proofBackendSHA256: proofBackendSHA256.lowercased(),
-            nativeDiagnosticReceiptSHA256: nativeDiagnostic.receiptSHA256,
-            nativeDiagnosticVerificationSHA256: nativeDiagnostic.verificationSHA256,
-            rawCorrectnessSHA256: nativeDiagnostic.rawCorrectnessSHA256,
-            hostMetalMetricsSHA256: nativeDiagnostic.metalMetricsSHA256,
-            hostSurfaceMetricsSHA256: nativeDiagnostic.surfaceMetricsSHA256,
-            executionEnvelopeSHA256: executionEnvelope.sha256,
-            secondNativeDiagnosticReceiptSHA256: executionEnvelope.secondArtifacts.receiptSHA256,
-            secondNativeDiagnosticVerificationSHA256: executionEnvelope.secondArtifacts.verificationSHA256,
-            secondRawCorrectnessSHA256: executionEnvelope.secondArtifacts.rawCorrectnessSHA256,
-            secondHostMetalMetricsSHA256: executionEnvelope.secondArtifacts.metalMetricsSHA256,
-            secondHostSurfaceMetricsSHA256: executionEnvelope.secondArtifacts.surfaceMetricsSHA256,
-            pixelSampleCount: pixelSampleCount,
-            nonzeroPixelSampleCount: nonzeroPixelSampleCount,
-            cpuPixelBytesCopied: cpuPixelBytesCopied,
-            stagingBytes: stagingBytes,
-            fenceFailures: fenceFailures,
-            fenceTimeouts: fenceTimeouts,
-            unsignaledSlotRecycles: unsignaledSlotRecycles,
-            surfaceFrames: surfaceFrames,
-            acknowledgementFailures: acknowledgementFailures,
-            identityFenceVerified: true,
-            sameEngineProcess: true,
-            samePlayerProcess: true,
-            restartVerified: true
+        return GPU0042NativeProofReview(
+            evidence: GPU0042NativeEvidence(
+                proofManifestSHA256: proofManifestSHA256.lowercased(),
+                proofHostProvenanceSHA256: proofHostProvenanceSHA256.lowercased(),
+                proofBackendSHA256: proofBackendSHA256.lowercased(),
+                nativeDiagnosticReceiptSHA256: nativeDiagnostic.receiptSHA256,
+                nativeDiagnosticVerificationSHA256: nativeDiagnostic.verificationSHA256,
+                rawCorrectnessSHA256: nativeDiagnostic.rawCorrectnessSHA256,
+                hostMetalMetricsSHA256: nativeDiagnostic.metalMetricsSHA256,
+                hostSurfaceMetricsSHA256: nativeDiagnostic.surfaceMetricsSHA256,
+                executionEnvelopeSHA256: executionEnvelope.sha256,
+                secondNativeDiagnosticReceiptSHA256: executionEnvelope.secondArtifacts.receiptSHA256,
+                secondNativeDiagnosticVerificationSHA256: executionEnvelope.secondArtifacts.verificationSHA256,
+                secondRawCorrectnessSHA256: executionEnvelope.secondArtifacts.rawCorrectnessSHA256,
+                secondHostMetalMetricsSHA256: executionEnvelope.secondArtifacts.metalMetricsSHA256,
+                secondHostSurfaceMetricsSHA256: executionEnvelope.secondArtifacts.surfaceMetricsSHA256,
+                pixelSampleCount: pixelSampleCount,
+                nonzeroPixelSampleCount: nonzeroPixelSampleCount,
+                cpuPixelBytesCopied: cpuPixelBytesCopied,
+                stagingBytes: stagingBytes,
+                fenceFailures: fenceFailures,
+                fenceTimeouts: fenceTimeouts,
+                unsignaledSlotRecycles: unsignaledSlotRecycles,
+                surfaceFrames: surfaceFrames,
+                acknowledgementFailures: acknowledgementFailures,
+                identityFenceVerified: true,
+                sameEngineProcess: true,
+                samePlayerProcess: true,
+                restartVerified: true
+            ),
+            firstIdentity: firstIdentity,
+            executionEnvelope: executionEnvelope
         )
     }
 
@@ -1730,14 +1721,20 @@ public enum ManagedHostPromotion {
         candidate: PackageSnapshot,
         runtimeProof: URL? = nil
     ) throws -> GPU0042Review {
-        let package = try reviewGPU0042Package(candidate)
+        var verification = GPU0042VerificationTransaction()
+        let verifiedCandidate = try verification.verify(candidate: candidate)
+        let package = try reviewGPU0042Package(
+            verifiedCandidate,
+            verification: &verification
+        )
         let runtime: RuntimeReview?
         let nativeEvidence: GPU0042NativeEvidence?
         if let runtimeProof {
             let bundle = try reviewGPU0042ProofBundle(
                 at: runtimeProof,
-                candidate: candidate,
-                backendSHA256: package.backendSHA256
+                candidate: verifiedCandidate,
+                backendSHA256: package.backendSHA256,
+                verification: &verification
             )
             runtime = bundle.runtime
             nativeEvidence = bundle.nativeEvidence
@@ -1746,8 +1743,8 @@ public enum ManagedHostPromotion {
             nativeEvidence = nil
         }
         return GPU0042Review(
-            candidateManifestSHA256: candidate.manifestSHA256,
-            hostProvenanceSHA256: candidate.manifest.hostSourceProvenance.sha256,
+            candidateManifestSHA256: verifiedCandidate.manifestSHA256,
+            hostProvenanceSHA256: verifiedCandidate.manifest.hostSourceProvenance.sha256,
             backendSHA256: package.backendSHA256,
             backendReceiptSHA256: package.backendReceiptSHA256,
             backendDeltaSHA256: package.backendDeltaSHA256,
@@ -2192,31 +2189,42 @@ public enum ManagedHostPromotion {
         at url: URL,
         candidate: PackageSnapshot,
         allowIdenticalPackageRelocation: Bool = false,
-        verifyRelocatedPackage: Bool = false
+        verifyRelocatedPackage: Bool = false,
+        verifiedRelocatedPackage: PackageSnapshot? = nil,
+        preloadedData: Data? = nil,
+        preloadedProof: [String: Any]? = nil
     ) throws -> RuntimeReview {
         let proofURL = url.standardizedFileURL
-        guard FileManager.default.fileExists(atPath: proofURL.path) else {
-            throw Error.runtimeProof("proof file does not exist")
-        }
         let data: Data
-        do {
-            data = try Data(contentsOf: proofURL, options: [.mappedIfSafe])
-        } catch {
-            throw Error.runtimeProof("proof file could not be read: \(error.localizedDescription)")
-        }
-        guard data.count <= 16 * 1024 * 1024 else {
-            throw Error.runtimeProof("proof file exceeds the 16 MiB bound")
-        }
         let proof: [String: Any]
-        do {
-            guard let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any] else {
-                throw Error.runtimeProof("top-level value is not an object")
+        if let preloadedData, let preloadedProof {
+            guard preloadedData.count <= 16 * 1024 * 1024 else {
+                throw Error.runtimeProof("proof file exceeds the 16 MiB bound")
             }
-            proof = object
-        } catch let error as Error {
-            throw error
-        } catch {
-            throw Error.runtimeProof("proof JSON is invalid: \(error.localizedDescription)")
+            data = preloadedData
+            proof = preloadedProof
+        } else {
+            guard FileManager.default.fileExists(atPath: proofURL.path) else {
+                throw Error.runtimeProof("proof file does not exist")
+            }
+            do {
+                data = try Data(contentsOf: proofURL, options: [.mappedIfSafe])
+            } catch {
+                throw Error.runtimeProof("proof file could not be read: \(error.localizedDescription)")
+            }
+            guard data.count <= 16 * 1024 * 1024 else {
+                throw Error.runtimeProof("proof file exceeds the 16 MiB bound")
+            }
+            do {
+                guard let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any] else {
+                    throw Error.runtimeProof("top-level value is not an object")
+                }
+                proof = object
+            } catch let error as Error {
+                throw error
+            } catch {
+                throw Error.runtimeProof("proof JSON is invalid: \(error.localizedDescription)")
+            }
         }
 
         guard proof["schema"] as? String == nativeLifecycleSchema else {
@@ -2247,17 +2255,26 @@ public enum ManagedHostPromotion {
             guard allowIdenticalPackageRelocation else {
                 throw Error.runtimeProof("relocated package verification requires the relocation mode")
             }
-            let relocated = try ManagedAndroidSystem.load(
-                from: URL(fileURLWithPath: observedRoot)
-            )
+            let relocated: PackageSnapshot
+            if let verifiedRelocatedPackage {
+                let observedCanonicalRoot = URL(fileURLWithPath: observedRoot)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                    .path
+                guard verifiedRelocatedPackage.root.resolvingSymlinksInPath().standardizedFileURL.path == observedCanonicalRoot else {
+                    throw Error.runtimeProof("preverified relocated package root does not match proof.package_path")
+                }
+                relocated = verifiedRelocatedPackage
+            } else {
+                relocated = PackageSnapshot(verified: try ManagedAndroidSystem.load(
+                    from: URL(fileURLWithPath: observedRoot)
+                ))
+            }
             guard relocated.manifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame,
                   relocated.manifest == candidate.manifest else {
                 throw Error.runtimeProof("proof package root does not contain the candidate manifest")
             }
-            let relocatedInventory = Dictionary(
-                uniqueKeysWithValues: relocated.manifest.files.map { ($0.path, $0) }
-            )
-            guard relocatedInventory == candidate.inventory else {
+            guard relocated.inventory == candidate.inventory else {
                 throw Error.runtimeProof("proof package root inventory differs from the candidate")
             }
         }
@@ -2604,6 +2621,17 @@ public enum ManagedHostPromotion {
         let secondArtifacts: GPU0042NativeDiagnosticArtifacts
     }
 
+    private struct GPU0042NativeProofReview {
+        let evidence: GPU0042NativeEvidence
+        let firstIdentity: GPU0042ExecutionIdentity
+        let executionEnvelope: GPU0042ExecutionEnvelope
+    }
+
+    private struct GPU0042ProofArtifact {
+        let url: URL
+        let data: Data
+    }
+
     private struct GPU0042LifecycleRunIdentity: Equatable {
         let runID: String
         let instanceID: String
@@ -2613,26 +2641,129 @@ public enum ManagedHostPromotion {
         let surfaceServiceName: String
     }
 
+    /// A short-lived verification transaction used only by one GPU0042
+    /// review.  PackageSnapshot.load performs the complete managed-system
+    /// verification; this table prevents repeating that same full hash pass
+    /// when the candidate, a relocated lifecycle root, or the display proof
+    /// names the same canonical root.  It is never persisted or shared across
+    /// reviews and therefore cannot turn a stale receipt into evidence.
+    private struct GPU0042VerificationTransaction {
+        private struct FileGeneration: Equatable {
+            let systemNumber: UInt64
+            let fileNumber: UInt64
+            let size: UInt64
+            let modificationDateBits: UInt64
+            let type: String
+        }
+
+        private struct LoadedPackage {
+            let system: VerifiedManagedAndroidSystem
+            let snapshot: PackageSnapshot
+            let generation: [String: FileGeneration]
+        }
+
+        private var packages: [String: LoadedPackage] = [:]
+
+        private func key(for root: URL) -> String {
+            root.resolvingSymlinksInPath().standardizedFileURL.path
+        }
+
+        private func generation(
+            for system: VerifiedManagedAndroidSystem
+        ) throws -> [String: FileGeneration] {
+            let fileManager = FileManager.default
+            let paths = Set(system.manifest.files.map(\.path)).union([ManagedAndroidSystem.manifestFilename])
+            var result: [String: FileGeneration] = [:]
+            for path in paths.sorted() {
+                let url = system.root.appendingPathComponent(path, isDirectory: false)
+                let attributes: [FileAttributeKey: Any]
+                do {
+                    attributes = try fileManager.attributesOfItem(atPath: url.path)
+                } catch {
+                    throw Error.runtimeProof("could not fence verified package path \(path): \(error.localizedDescription)")
+                }
+                guard let device = attributes[.systemNumber] as? NSNumber,
+                      let file = attributes[.systemFileNumber] as? NSNumber,
+                      let size = attributes[.size] as? NSNumber,
+                      let modified = attributes[.modificationDate] as? Date else {
+                    throw Error.runtimeProof("could not fence verified package path \(path): incomplete file identity")
+                }
+                result[path] = FileGeneration(
+                    systemNumber: device.uint64Value,
+                    fileNumber: file.uint64Value,
+                    size: size.uint64Value,
+                    modificationDateBits: modified.timeIntervalSince1970.bitPattern,
+                    type: String(describing: attributes[.type] ?? "")
+                )
+            }
+            return result
+        }
+
+        private mutating func loadVerified(root: URL) throws -> LoadedPackage {
+            let packageKey = key(for: root)
+            if let package = packages[packageKey] {
+                // The cache is transaction-local, but proof files can name a
+                // relocated root and another process could replace a package
+                // while this review is running.  A cheap stat fence is
+                // checked before reusing the fully hashed snapshot.  Any
+                // generation change forces a fresh ManagedAndroidSystem.load;
+                // a stat failure also falls through to that full verifier.
+                if let currentGeneration = try? generation(for: package.system),
+                   currentGeneration == package.generation {
+                    return package
+                }
+            }
+            let system = try ManagedAndroidSystem.load(from: root)
+            let package = LoadedPackage(
+                system: system,
+                snapshot: PackageSnapshot(verified: system),
+                generation: try generation(for: system)
+            )
+            packages[packageKey] = package
+            return package
+        }
+
+        mutating func system(root: URL) throws -> VerifiedManagedAndroidSystem {
+            try loadVerified(root: root).system
+        }
+
+        mutating func load(root: URL) throws -> PackageSnapshot {
+            try loadVerified(root: root).snapshot
+        }
+
+        mutating func verify(candidate: PackageSnapshot) throws -> PackageSnapshot {
+            let verified = try loadVerified(root: candidate.root).snapshot
+            guard verified.manifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame,
+                  verified.manifest == candidate.manifest,
+                  verified.inventory == candidate.inventory else {
+                throw Error.runtimeProof("candidate snapshot does not match its fully verified package")
+            }
+            return verified
+        }
+    }
+
     private static func validatedGPU0042ProofDescriptor(
         _ descriptor: [String: Any],
         candidate: PackageSnapshot,
         label: String
-    ) throws -> URL {
+    ) throws -> GPU0042ProofArtifact {
         let path = try string(descriptor, key: "path", path: "\(label).path")
         let expectedSHA256 = try string(descriptor, key: "sha256", path: "\(label).sha256")
         let url = try validatedExternalArtifactURL(path, candidate: candidate, label: label)
+        let data = try boundedData(at: url, label: label)
         try requireDigest(
-            digest(try boundedData(at: url, label: label)),
+            digest(data),
             equals: expectedSHA256,
             field: "\(label).sha256"
         )
-        return url
+        return GPU0042ProofArtifact(url: url, data: data)
     }
 
     private static func loadGPU0042ObservedPackage(
         from proof: [String: Any],
         candidate: PackageSnapshot,
-        label: String
+        label: String,
+        verification: inout GPU0042VerificationTransaction
     ) throws -> PackageSnapshot {
         let packagePath = try string(proof, key: "package_path", path: "\(label).package_path")
         guard packagePath.hasPrefix("/") else {
@@ -2642,7 +2773,7 @@ public enum ManagedHostPromotion {
         guard !isSymbolicLink(root) else {
             throw Error.runtimeProof("\(label).package_path must not be a symbolic link")
         }
-        let observed = try PackageSnapshot.load(from: root)
+        let observed = try verification.load(root: root)
         guard observed.manifestSHA256.caseInsensitiveCompare(candidate.manifestSHA256) == .orderedSame,
               observed.manifest == candidate.manifest,
               observed.inventory == candidate.inventory else {
@@ -3061,33 +3192,34 @@ public enum ManagedHostPromotion {
         )
     }
 
-    private static func requireMatchingGPU0042DiagnosticDescriptors(
+    /// Compare an execution envelope's first-run descriptors with the
+    /// already loaded native proof.  The proof files are intentionally not
+    /// read a second time: the first load has already hashed and parsed the
+    /// bytes, and matching path/digest descriptors binds the envelope to that
+    /// immutable in-memory observation for this review transaction.
+    private static func requireMatchingGPU0042NativeDiagnosticDescriptorValues(
         _ expected: GPU0042NativeDiagnosticArtifacts,
-        _ actual: GPU0042NativeDiagnosticArtifacts,
+        from actual: [String: Any],
         path: String
     ) throws {
-        let pairs: [(String, String, String)] = [
-            ("receipt", expected.receiptPath, actual.receiptPath),
-            ("verification", expected.verificationPath, actual.verificationPath),
-            ("raw_correctness", expected.rawCorrectnessPath, actual.rawCorrectnessPath),
-            ("host_metal_metrics", expected.metalMetricsPath, actual.metalMetricsPath),
-            ("host_surface_metrics", expected.surfaceMetricsPath, actual.surfaceMetricsPath),
+        let values: [(String, String, String, String)] = [
+            ("native_diagnostic_receipt", expected.receiptPath, expected.receiptSHA256, "receipt"),
+            ("native_diagnostic_verification", expected.verificationPath, expected.verificationSHA256, "verification"),
+            ("raw_correctness", expected.rawCorrectnessPath, expected.rawCorrectnessSHA256, "raw_correctness"),
+            ("host_metal_metrics", expected.metalMetricsPath, expected.metalMetricsSHA256, "host_metal_metrics"),
+            ("host_surface_metrics", expected.surfaceMetricsPath, expected.surfaceMetricsSHA256, "host_surface_metrics"),
         ]
-        for (name, expectedPath, actualPath) in pairs {
+        for (key, expectedPath, expectedDigest, name) in values {
+            let descriptor = try object(actual, key: key, path: "\(path).\(key)")
+            let actualPath = try string(descriptor, key: "path", path: "\(path).\(key).path")
             guard URL(fileURLWithPath: expectedPath).standardizedFileURL.path ==
                     URL(fileURLWithPath: actualPath).standardizedFileURL.path else {
                 throw Error.runtimeProof("\(path).\(name).path does not match the proof descriptor")
             }
-        }
-        let digestPairs: [(String, String, String)] = [
-            ("receipt", expected.receiptSHA256, actual.receiptSHA256),
-            ("verification", expected.verificationSHA256, actual.verificationSHA256),
-            ("raw_correctness", expected.rawCorrectnessSHA256, actual.rawCorrectnessSHA256),
-            ("host_metal_metrics", expected.metalMetricsSHA256, actual.metalMetricsSHA256),
-            ("host_surface_metrics", expected.surfaceMetricsSHA256, actual.surfaceMetricsSHA256),
-        ]
-        for (name, expectedDigest, actualDigest) in digestPairs where expectedDigest != actualDigest {
-            throw Error.runtimeProof("\(path).\(name).sha256 does not match the proof descriptor")
+            let actualDigest = try string(descriptor, key: "sha256", path: "\(path).\(key).sha256").lowercased()
+            guard actualDigest == expectedDigest else {
+                throw Error.runtimeProof("\(path).\(name).sha256 does not match the proof descriptor")
+            }
         }
     }
 
@@ -3210,18 +3342,14 @@ public enum ManagedHostPromotion {
             key: "diagnostics",
             path: "gpu0042_native.execution_envelope.second.diagnostics"
         )
-        let envelopeFirstArtifacts = try loadGPU0042NativeDiagnosticArtifacts(
+        try requireMatchingGPU0042NativeDiagnosticDescriptorValues(
+            firstArtifacts,
             from: firstDiagnostics,
-            candidate: candidate
+            path: "gpu0042_native.execution_envelope.first.diagnostics"
         )
         let secondArtifacts = try loadGPU0042NativeDiagnosticArtifacts(
             from: secondDiagnostics,
             candidate: candidate
-        )
-        try requireMatchingGPU0042DiagnosticDescriptors(
-            firstArtifacts,
-            envelopeFirstArtifacts,
-            path: "gpu0042_native.execution_envelope.first.diagnostics"
         )
         try validateGPU0042NativeDiagnosticArtifacts(
             secondArtifacts,
@@ -3232,7 +3360,7 @@ public enum ManagedHostPromotion {
             sha256: expectedSHA256.lowercased(),
             firstIdentity: firstIdentity,
             secondIdentity: secondIdentity,
-            firstArtifacts: envelopeFirstArtifacts,
+            firstArtifacts: firstArtifacts,
             secondArtifacts: secondArtifacts
         )
     }
@@ -3285,10 +3413,12 @@ public enum ManagedHostPromotion {
         candidate: PackageSnapshot,
         backendSHA256: String
     ) throws {
+        var verification = GPU0042VerificationTransaction()
         _ = try reviewGPU0042ProofBundle(
             at: url,
             candidate: candidate,
             backendSHA256: backendSHA256,
+            verification: &verification,
             validatePackageContents: false
         )
     }
