@@ -3031,3 +3031,26 @@ after validating the exact uploaded width patch/helper hashes. It passed
 preflight and entered Soong/Ninja. It is an intermediate image: later Home
 0.9.24, update-guard and permission-button changes need the following frozen
 product build. Earlier eac3538 and 4cc4162 pre-Ninja failures remain retained.
+
+### Subsequent build, navigation and memory observations — 25 October 2026
+
+The 1ae9342 intermediate build has now completed and its export was retrieved.
+All 35 inventory files matched their full hashes, with no missing, extra or
+mismatched export files. The export remains build-only evidence; the following
+combined product build must include Home 0.9.24, Root 0.5.11 and the native
+permission-button text-fit resources before rendered acceptance.
+
+A later native AX retry on the unchanged Host058 observed Home after the
+toolbar Home action, then Quickstep Recents in eight consecutive activity
+samples after the toolbar Recent Apps action. The actual Mac screenshot also
+shows the rendered Recents surface. The same epoch and engine PID were retained.
+These observations are in B22 `host058-native-recent-button-retry-20261025.json`
+and its screenshot. They supersede the earlier inconclusive toolbar attempt
+for this bounded action; no cause is assigned to that earlier discrepancy.
+
+The engine memory snapshot records a physical footprint of about 6.4 GiB,
+including guest shared memory and graphics allocations, despite a much lower
+RSS in the earlier process listing. The Mac is also using substantial swap.
+This snapshot is retained as `engine-vmmap-summary-20261025T0210.txt` in the
+Host058 resize record. It is not a matched before/after memory comparison and
+does not demonstrate a memory reduction.
