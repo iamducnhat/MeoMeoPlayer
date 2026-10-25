@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -8,6 +7,17 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "GuestOS/systemui/patch-volume-panel.py"
+FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "android-16.0.0_r4"
+ROOT_FIXTURE = (
+    FIXTURE_ROOT
+    / "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/"
+    / "volume/panel/ui/composable/VolumePanelRoot.kt"
+)
+MEDIA_OUTPUT_FIXTURE = (
+    FIXTURE_ROOT
+    / "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/"
+    / "volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"
+)
 
 
 def load_patcher():
@@ -19,57 +29,8 @@ def load_patcher():
 
 
 def fixture_sources() -> tuple[bytes, bytes]:
-    root = b"""package sample
-
-import androidx.compose.ui.Modifier
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-
-@Composable
-fun VolumePanelRoot(viewModel: Any, modifier: Modifier = Modifier) {
-    val components by viewModel.componentsLayout.collectAsStateWithLifecycle()
-
-    with(VolumePanelComposeScope(state)) {
-        Column(modifier = modifier) {
-            if (isPortrait || isLargeScreen) {
-                VerticalVolumePanelContent(layout = layout)
-            } else {
-                HorizontalVolumePanelContent(layout = layout)
-            }
-        }
-    }
-}
-"""
-    media = b"""package sample
-
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-
-fun MediaOutput() {
-    Expandable(
-        modifier =
-                Modifier.fillMaxWidth().height(80.dp).semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
-    ) { _ ->
-            Row(modifier = Modifier, verticalAlignment = Alignment.CenterVertically) {
-                ConnectedDeviceText()
-                ConnectedDeviceIcon()
-            }
-    }
-}
-
-fun IconFixture() {
-                Modifier.padding(16.dp).fillMaxHeight().aspectRatio(1f).motionTestValues {
-                }
-}
-"""
+    root = ROOT_FIXTURE.read_bytes()
+    media = MEDIA_OUTPUT_FIXTURE.read_bytes()
     return root, media
 
 
@@ -81,16 +42,19 @@ def configure_fixture(module, tmp_path: Path) -> tuple[Path, Path]:
     media_path.parent.mkdir(parents=True)
     root_path.write_bytes(root)
     media_path.write_bytes(media)
-    root_after = module.patched_root(root)
-    media_after = module.patched_media_output(media)
-    module.ROOT_BASE_SHA256 = hashlib.sha256(root).hexdigest()
-    module.ROOT_PATCHED_SHA256 = hashlib.sha256(root_after).hexdigest()
-    module.MEDIA_OUTPUT_BASE_SHA256 = hashlib.sha256(media).hexdigest()
-    module.MEDIA_OUTPUT_PATCHED_SHA256 = hashlib.sha256(media_after).hexdigest()
+    assert module.sha256_bytes(root) == module.ROOT_BASE_SHA256
+    assert module.sha256_bytes(media) == module.MEDIA_OUTPUT_BASE_SHA256
     return root_path, media_path
 
 
 class VolumePanelAccessibilityPolicyTests(unittest.TestCase):
+    def test_fixtures_are_full_pinned_aosp_sources(self) -> None:
+        root, media = fixture_sources()
+        self.assertGreater(len(root), 3000)
+        self.assertGreater(len(media), 10000)
+        self.assertIn(b"private fun VolumePanelComposeScope.Components", root)
+        self.assertIn(b"class MediaOutputComponent", media)
+
     def test_patch_is_idempotent_and_preserves_normal_layout_contract(self) -> None:
         module = load_patcher()
         with tempfile.TemporaryDirectory() as directory:
@@ -101,6 +65,10 @@ class VolumePanelAccessibilityPolicyTests(unittest.TestCase):
             self.assertTrue(first["design"]["normal_font_scale_layout_unchanged"])
             self.assertIn("LocalDensity.current.fontScale", root_path.read_text())
             self.assertIn("fontScale > 1f", root_path.read_text())
+            self.assertNotIn(
+                "val fontScale = LocalDensity.current.fontScale",
+                root_path.read_text(),
+            )
             self.assertIn(
                 "Row(\n                modifier = Modifier.fillMaxWidth()",
                 media_path.read_text(),

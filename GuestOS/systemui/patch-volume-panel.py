@@ -39,7 +39,7 @@ MEDIA_OUTPUT_RELATIVE = (
 )
 
 ROOT_BASE_SHA256 = "fd25f827bf14a753a1ed276d87afc43b367ea8d9c2fab2f8f10950f9f6591d9b"
-ROOT_PATCHED_SHA256 = "b4bb789fd61d6dabcc7166e34b2d3e211aacff6e256665115e3a4d5b18e2d138"
+ROOT_PATCHED_SHA256 = "f06c97d88af100cbe223ae7b52b0e4f27025d0e7734ace5c049efaad2b448100"
 MEDIA_OUTPUT_BASE_SHA256 = "ada1a9f3d09cecaf9334e39f70075fcba3cec184e9beccba058e03260e05cc8d"
 MEDIA_OUTPUT_PATCHED_SHA256 = "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51"
 
@@ -86,15 +86,10 @@ def patched_root(source: bytes) -> bytes:
         1,
     )
     text = text.replace(
-        state_line,
-        state_line + "    val fontScale = LocalDensity.current.fontScale\n",
-        1,
-    )
-    text = text.replace(
         branch,
         "        // Accessibility text scaling needs the scrollable single-column layout even in landscape.\n"
         "        // The default font scale (1.0) keeps the existing two-column layout unchanged.\n"
-        "        if (isPortrait || isLargeScreen || fontScale > 1f) {",
+        "        if (isPortrait || isLargeScreen || LocalDensity.current.fontScale > 1f) {",
         1,
     )
     return text.encode("utf-8")
