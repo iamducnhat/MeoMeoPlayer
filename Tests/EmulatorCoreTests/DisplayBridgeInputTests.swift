@@ -65,12 +65,13 @@ final class DisplayBridgeInputTests: XCTestCase {
         bridge.scroll(x: 20, y: 30, dx: 4, dy: -5)
         bridge.text("hello")
         XCTAssertTrue(bridge.systemKey("GoBack"))
+        XCTAssertTrue(bridge.systemKey("AppSwitch"))
 
         let deadline = Date().addingTimeInterval(3)
-        while observations.count < 7 && Date() < deadline {
+        while observations.count < 8 && Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertEqual(observations.count, 7)
+        XCTAssertEqual(observations.count, 8)
         XCTAssertTrue(observations.allSatisfy { $0.sessionGeneration == generation })
         XCTAssertTrue(observations.contains {
             if case .key(code: 30, type: .keydown, codeType: .evdev) = $0.payload { return true }
@@ -92,14 +93,34 @@ final class DisplayBridgeInputTests: XCTestCase {
             if case .systemKey("GoBack") = $0.payload { return true }
             return false
         })
+        XCTAssertTrue(observations.contains {
+            if case .systemKey("AppSwitch") = $0.payload { return true }
+            return false
+        })
 
         let wireDeadline = Date().addingTimeInterval(3)
+        var lines: [Substring] = []
         while Date() < wireDeadline {
-            let lines = (try? String(contentsOf: log, encoding: .utf8))?.split(whereSeparator: \.isNewline) ?? []
-            if lines.count >= 7 { break }
+            lines = (try? String(contentsOf: log, encoding: .utf8))?.split(whereSeparator: \.isNewline) ?? []
+            if lines.count >= 8 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertGreaterThanOrEqual((try String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline).count), 7)
+        XCTAssertGreaterThanOrEqual(lines.count, 8)
+        let commands = lines.compactMap { line -> [String: Any]? in
+            guard let data = String(line).data(using: .utf8) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        XCTAssertEqual(
+            commands.filter {
+                ($0["type"] as? String) == "key_named"
+                    && ($0["key"] as? String) == "AppSwitch"
+            }.count,
+            1
+        )
+        XCTAssertFalse(commands.contains {
+            ($0["type"] as? String) == "key"
+                && ($0["code"] as? Int) == 580
+        })
     }
 
     @MainActor
