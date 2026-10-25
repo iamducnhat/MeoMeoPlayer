@@ -477,6 +477,177 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def add_renderengine_context_priority_group(self):
+        """Add a complete synthetic new0011 group to the fixture."""
+        module = self.load_packager_module()
+        role_paths = module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS
+        role_hashes = {
+            "renderengine-context-priority-patch": module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256,
+            "renderengine-context-priority-patch-script": module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256,
+            "renderengine-context-priority-provenance": module.RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256,
+        }
+        receipt = self.product / module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME
+        receipt_value = {
+            "changed_files": module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES,
+            "design": module.RENDERENGINE_CONTEXT_PRIORITY_DESIGN,
+            "expected_source_revision": module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION,
+            "patch": {
+                "path": "/srv/meomeoplayer/source/GuestOS/patches/"
+                "new0011-renderengine-context-priority-cache.patch",
+                "sha256": module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256,
+            },
+            "schema": module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA,
+            "source_project": module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT,
+            "source_revision": module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION,
+            "source_revision_match": True,
+            "status": "already_applied",
+            "verification": {
+                "source_sha256": {
+                    item["path"]: item["after_sha256"]
+                    for item in module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES
+                },
+                "structural_checks": "passed",
+                "runtime_verified": False,
+            },
+        }
+        receipt.write_text(json.dumps(receipt_value, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = digest(receipt)
+        source_lines = []
+        for role in sorted(role_paths):
+            source_hash = role_hashes.get(role, receipt_sha)
+            if role.endswith("report-export"):
+                recorded_path = "/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/" + receipt.name
+            elif role.endswith("report"):
+                recorded_path = "/srv/meomeoplayer/aosp-android-16/.meomeoplayer-renderengine-context-priority-cache-patch.json"
+            else:
+                recorded_path = "/srv/meomeoplayer/source/" + role_paths[role]
+            source_lines.append(f"{role} {source_hash}  {recorded_path}\n")
+        self.guest_source.write_text(
+            self.guest_source.read_text(encoding="utf-8") + "".join(source_lines),
+            encoding="utf-8",
+        )
+        artifact_lines = self.guest_artifacts.read_text(encoding="utf-8")
+        self.guest_artifacts.write_text(
+            artifact_lines + f"{receipt_sha}  {receipt.name}\n", encoding="utf-8"
+        )
+        provenance_lines = [
+            "renderengine_context_priority_patch_script=/srv/meomeoplayer/source/GuestOS/patches/apply-renderengine-context-priority-cache-patch.py",
+            f"renderengine_context_priority_patch_script_sha256={module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256}",
+            "renderengine_context_priority_patch=/srv/meomeoplayer/source/GuestOS/patches/new0011-renderengine-context-priority-cache.patch",
+            f"renderengine_context_priority_patch_sha256={module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256}",
+            "renderengine_context_priority_provenance=/srv/meomeoplayer/source/GuestOS/patches/new0011-renderengine-context-priority-cache.provenance.json",
+            f"renderengine_context_priority_provenance_sha256={module.RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256}",
+            "renderengine_context_priority_status=already_applied",
+            f"renderengine_context_priority_source_revision={module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION}",
+            "renderengine_context_priority_report=/srv/meomeoplayer/aosp-android-16/.meomeoplayer-renderengine-context-priority-cache-patch.json",
+            f"renderengine_context_priority_report_sha256={receipt_sha}",
+            f"renderengine_context_priority_report_export=/srv/meomeoplayer/aosp-android-16/out/target/product/meomeo_arm64/{receipt.name}",
+            f"renderengine_context_priority_report_export_sha256={receipt_sha}",
+            "renderengine_context_priority_runtime_verified=false",
+        ]
+        self.guest_provenance.write_text(
+            self.guest_provenance.read_text(encoding="utf-8")
+            + "\n".join(provenance_lines)
+            + "\n",
+            encoding="utf-8",
+        )
+        fields = dict(
+            line.split("=", 1)
+            for line in self.guest_provenance.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        return module, receipt, fields
+
+    def test_renderengine_context_priority_accepts_complete_group(self) -> None:
+        module, receipt, fields = self.add_renderengine_context_priority_group()
+        records = module.parse_guest_source_inventory(self.guest_source)
+        artifact_hashes = module.parse_hash_inventory(
+            self.guest_artifacts, "guest artifact hashes"
+        )
+        result = module.validate_renderengine_context_priority_receipt(
+            receipt, records, artifact_hashes, fields
+        )
+        self.assertEqual(result["schema"], module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA)
+
+    def test_renderengine_context_priority_rejects_missing_role(self) -> None:
+        module, _receipt, _fields = self.add_renderengine_context_priority_group()
+        source = self.guest_source.read_text(encoding="utf-8")
+        source = "\n".join(
+            line
+            for line in source.splitlines()
+            if not line.startswith("renderengine-context-priority-provenance ")
+        ) + "\n"
+        self.guest_source.write_text(source, encoding="utf-8")
+        with self.assertRaisesRegex(module.PackagingError, "RenderEngine context-priority records must be complete"):
+            module.parse_guest_source_inventory(self.guest_source)
+
+    def test_renderengine_context_priority_rejects_bad_pinned_hash(self) -> None:
+        module, receipt, fields = self.add_renderengine_context_priority_group()
+        source = self.guest_source.read_text(encoding="utf-8").replace(
+            f"renderengine-context-priority-patch {module.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256}",
+            "renderengine-context-priority-patch " + "f" * 64,
+        )
+        self.guest_source.write_text(source, encoding="utf-8")
+        records = module.parse_guest_source_inventory(self.guest_source)
+        artifact_hashes = module.parse_hash_inventory(
+            self.guest_artifacts, "guest artifact hashes"
+        )
+        with self.assertRaisesRegex(module.PackagingError, "does not match the reviewed RenderEngine source"):
+            module.validate_renderengine_context_priority_receipt(
+                receipt, records, artifact_hashes, fields
+            )
+
+    def test_renderengine_context_priority_rejects_nonmatching_receipt(self) -> None:
+        module, receipt, fields = self.add_renderengine_context_priority_group()
+        value = json.loads(receipt.read_text(encoding="utf-8"))
+        value["status"] = "applied"
+        receipt.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+        records = module.parse_guest_source_inventory(self.guest_source)
+        artifact_hashes = module.parse_hash_inventory(
+            self.guest_artifacts, "guest artifact hashes"
+        )
+        with self.assertRaisesRegex(module.PackagingError, "does not match guest provenance"):
+            module.validate_renderengine_context_priority_receipt(
+                receipt, records, artifact_hashes, fields
+            )
+
+    def test_renderengine_context_priority_rejects_source_image_binding(self) -> None:
+        module, receipt, fields = self.add_renderengine_context_priority_group()
+        value = json.loads(receipt.read_text(encoding="utf-8"))
+        value["verification"]["source_sha256"][
+            module.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES[1]["path"]
+        ] = "f" * 64
+        receipt.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = digest(receipt)
+        source = self.guest_source.read_text(encoding="utf-8")
+        for role in (
+            "renderengine-context-priority-report",
+            "renderengine-context-priority-report-export",
+        ):
+            lines = []
+            for line in source.splitlines():
+                if line.startswith(role + " "):
+                    line = f"{role} {receipt_sha}  " + line.split(None, 2)[2]
+                lines.append(line)
+            source = "\n".join(lines) + "\n"
+        self.guest_source.write_text(source, encoding="utf-8")
+        artifact = self.guest_artifacts.read_text(encoding="utf-8")
+        artifact = "\n".join(
+            f"{receipt_sha}  {receipt.name}" if line.endswith("  " + receipt.name) else line
+            for line in artifact.splitlines()
+        ) + "\n"
+        self.guest_artifacts.write_text(artifact, encoding="utf-8")
+        fields["renderengine_context_priority_report_sha256"] = receipt_sha
+        fields["renderengine_context_priority_report_export_sha256"] = receipt_sha
+        records = module.parse_guest_source_inventory(self.guest_source)
+        artifact_hashes = module.parse_hash_inventory(
+            self.guest_artifacts, "guest artifact hashes"
+        )
+        with self.assertRaisesRegex(module.PackagingError, "verification is not the reviewed result"):
+            module.validate_renderengine_context_priority_receipt(
+                receipt, records, artifact_hashes, fields
+            )
+
     def update_app_resource_proof(self, mutate) -> None:
         """Rewrite the synthetic proof and keep its provenance hash in sync."""
         value = json.loads(self.app_resources.read_text(encoding="utf-8"))

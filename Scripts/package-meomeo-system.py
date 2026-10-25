@@ -402,6 +402,73 @@ GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA = {
 GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES = frozenset(
     GFXSTREAM_PROCESS_METADATA_SOURCE_INVENTORY_ROLES.values()
 )
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-renderengine-context-priority-cache-patch.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.renderengine-context-priority-cache-patch.v1"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE = (
+    "GuestOS/patches/new0011-renderengine-context-priority-cache.patch"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/patches/apply-renderengine-context-priority-cache-patch.py"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE = (
+    "GuestOS/patches/new0011-renderengine-context-priority-cache.provenance.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE = (
+    ".meomeoplayer-renderengine-context-priority-cache-patch.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256 = (
+    "a4838ea0deae0dc4ec2a6292aa8c6e45491d35b32606edf811447038f0bca333"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256 = (
+    "d42f3713d6a6b415e1674191a09f797250d686414a5e08c83115e9d4658fa833"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256 = (
+    "fbba8da5c69f750051560aeb0b2159fe2f54ed07af913e49f713ab63d074f627"
+)
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT = "frameworks/native"
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION = (
+    "fcbde2bcff56ca1d7bec9cabf8bdca5e288bf103"
+)
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES = [
+    {
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h",
+        "before_sha256": "b4c335b8f17092a4f0b0265908bb9fe5677556b7853e062e5ff912b867c63d65",
+        "after_sha256": "4ffe7593bbd411ebaaad5583fdab85a519c94e5f3e72f93ad7b59a713a4673e2",
+    },
+    {
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp",
+        "before_sha256": "f606f08d3236284161e9985a19e7b2dbc3f7b0b01e2ea48beb9658dad90666c3",
+        "after_sha256": "bb43c08e415662cfbef899c5f0e71fbf4826dca021527d604b91b8e9296e2f56",
+    },
+    {
+        "path": "frameworks/native/libs/renderengine/tests/RenderEngineThreadedTest.cpp",
+        "before_sha256": "ee158e40ba813e7564b1182bcac7efed5675424f2f135ff265f5fbadf2ec9302",
+        "after_sha256": "7ce28d720e5dd165db01eca082dd6fef738469143dc53fe33300442b4bb027ae",
+    },
+]
+RENDERENGINE_CONTEXT_PRIORITY_DESIGN = {
+    "leaf_query": "RenderEngineThreaded::threadMain queries the leaf EGL priority once after factory creation",
+    "publication": "mContextPriority is stored before mIsInitialized is released",
+    "getter": "getContextPriority waits for initialization then reads the immutable cache without queueing",
+    "queue_fence": "RenderEngineThreadedTest uses the existing synchronous dump() queue barrier after primeCache and cleanup",
+    "java_async": False,
+    "shader_disable": False,
+    "timeout_change": False,
+}
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS = {
+    "renderengine-context-priority-patch": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE,
+    "renderengine-context-priority-patch-script": RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE,
+    "renderengine-context-priority-provenance": RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE,
+    "renderengine-context-priority-report": RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE,
+    "renderengine-context-priority-report-export": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+}
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES = frozenset(
+    RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS
+)
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -466,6 +533,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "gfxstream_process_metadata_report_export",
         "gfxstream_process_metadata_report_export",
         GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "renderengine_context_priority_report_export",
+        "renderengine_context_priority_report_export",
+        RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1551,6 +1623,11 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "gfxstream-process-metadata-patch-script": GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE,
     "gfxstream-process-metadata-report": GFXSTREAM_PROCESS_METADATA_PATCH_REPORT_RELATIVE,
     "gfxstream-process-metadata-report-export": GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+    "renderengine-context-priority-patch": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE,
+    "renderengine-context-priority-patch-script": RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE,
+    "renderengine-context-priority-provenance": RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE,
+    "renderengine-context-priority-report": RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE,
+    "renderengine-context-priority-report-export": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
 }
 GUEST_SOURCE_SUFFIX_PATHS = {
     "safety-center-patch-script",
@@ -1591,6 +1668,11 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "gfxstream-process-metadata-patch-script",
     "gfxstream-process-metadata-report",
     "gfxstream-process-metadata-report-export",
+    "renderengine-context-priority-patch",
+    "renderengine-context-priority-patch-script",
+    "renderengine-context-priority-provenance",
+    "renderengine-context-priority-report",
+    "renderengine-context-priority-report-export",
 }
 QUICKSTEP_SOURCE_ROLES = frozenset(
     {
@@ -1761,6 +1843,18 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes gfxstream process-metadata records must be complete; "
             f"missing {missing_gfxstream_process[0]}"
+        )
+    renderengine_context_priority_present = RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES & set(result)
+    if (
+        renderengine_context_priority_present
+        and renderengine_context_priority_present != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES
+    ):
+        missing_renderengine_context_priority = sorted(
+            RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES - renderengine_context_priority_present
+        )
+        fail(
+            "guest source hashes RenderEngine context-priority records must be complete; "
+            f"missing {missing_renderengine_context_priority[0]}"
         )
     return result
 
@@ -2950,6 +3044,149 @@ def validate_gfxstream_process_metadata_receipt(
     return value
 
 
+def validate_renderengine_context_priority_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the complete new0011 RenderEngine source/receipt boundary.
+
+    The five typed source rows are deliberately checked against the reviewed
+    patch, helper, provenance, and two receipt copies.  Receipt JSON is then
+    bound to the same source revision, changed-file before/after hashes, and
+    immutable cache design.  A self-consistent receipt for a different source
+    image cannot cross the managed-package boundary.
+    """
+    receipt = named_guest_input(
+        path,
+        RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+        "RenderEngine context-priority receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    for role, field in (
+        (
+            "renderengine-context-priority-patch-script",
+            "renderengine_context_priority_patch_script_sha256",
+        ),
+        (
+            "renderengine-context-priority-patch",
+            "renderengine_context_priority_patch_sha256",
+        ),
+        (
+            "renderengine-context-priority-provenance",
+            "renderengine_context_priority_provenance_sha256",
+        ),
+        (
+            "renderengine-context-priority-report",
+            "renderengine_context_priority_report_sha256",
+        ),
+        (
+            "renderengine-context-priority-report-export",
+            "renderengine_context_priority_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field), f"guest provenance {field}"
+        )
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        expected = {
+            "renderengine-context-priority-patch-script": RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256,
+            "renderengine-context-priority-patch": RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256,
+            "renderengine-context-priority-provenance": RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256,
+        }.get(role)
+        if expected is not None and source_hash != expected:
+            fail(
+                f"guest source hashes {role} does not match the reviewed RenderEngine source"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+    if required_hash(
+        guest_fields.get("renderengine_context_priority_report_export_sha256"),
+        "guest provenance renderengine_context_priority_report_export_sha256",
+    ) != actual_receipt_sha:
+        fail("RenderEngine context-priority receipt does not match guest provenance")
+    for role in (
+        "renderengine-context-priority-report",
+        "renderengine-context-priority-report-export",
+    ):
+        if required_hash(source_records.get(role), f"guest source hashes {role}") != actual_receipt_sha:
+            fail("RenderEngine context-priority receipt does not match the source inventory")
+    artifact_sha = artifact_hashes.get(RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail("RenderEngine context-priority receipt does not match the artifact inventory")
+
+    value = load_json(receipt, "RenderEngine context-priority receipt")
+    expected_keys = {
+        "schema",
+        "status",
+        "patch",
+        "source_project",
+        "source_revision",
+        "expected_source_revision",
+        "source_revision_match",
+        "changed_files",
+        "design",
+        "verification",
+    }
+    if set(value) != expected_keys:
+        fail("RenderEngine context-priority receipt has unexpected fields")
+    if value.get("schema") != RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA:
+        fail("RenderEngine context-priority receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("RenderEngine context-priority receipt does not report an applied patch")
+    patch_record = value.get("patch")
+    if not isinstance(patch_record, dict) or set(patch_record) != {"path", "sha256"}:
+        fail("RenderEngine context-priority receipt patch record is malformed")
+    patch_path = patch_record.get("path")
+    patch_posix = PurePosixPath(patch_path) if isinstance(patch_path, str) else None
+    if (
+        patch_posix is None
+        or not patch_posix.is_absolute()
+        or ".." in patch_posix.parts
+        or "\\" in patch_path
+        or "\x00" in patch_path
+        or any(character.isspace() for character in patch_path)
+        or patch_posix.name != Path(RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE).name
+    ):
+        fail("RenderEngine context-priority receipt patch path is invalid")
+    if patch_record.get("sha256") != RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256:
+        fail("RenderEngine context-priority receipt patch hash does not match the reviewed patch")
+    if (
+        value.get("source_project") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT
+        or value.get("source_revision") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION
+        or value.get("expected_source_revision") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION
+        or value.get("source_revision_match") is not True
+    ):
+        fail("RenderEngine context-priority receipt source revision is not the reviewed revision")
+    if value.get("changed_files") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES:
+        fail("RenderEngine context-priority receipt changed source does not match the reviewed boundary")
+    if value.get("design") != RENDERENGINE_CONTEXT_PRIORITY_DESIGN:
+        fail("RenderEngine context-priority receipt design does not match the reviewed contract")
+    expected_verification = {
+        "source_sha256": {
+            item["path"]: item["after_sha256"]
+            for item in RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES
+        },
+        "structural_checks": "passed",
+        "runtime_verified": False,
+    }
+    if value.get("verification") != expected_verification:
+        fail("RenderEngine context-priority receipt verification is not the reviewed result")
+    if guest_fields.get("renderengine_context_priority_status") != value.get("status"):
+        fail("guest provenance RenderEngine context-priority status does not match the receipt")
+    if guest_fields.get("renderengine_context_priority_source_revision") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION:
+        fail("guest provenance RenderEngine context-priority source revision does not match the receipt")
+    if guest_fields.get("renderengine_context_priority_runtime_verified") != "false":
+        fail("guest provenance RenderEngine context-priority runtime verification must be false")
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -3504,6 +3741,95 @@ def require_guest_provenance(
             fail(
                 "guest provenance gfxstream_process_metadata_runtime_verified must be "
                 "false for the not-boot-verified guest export"
+            )
+    renderengine_context_priority_fields = (
+        "renderengine_context_priority_patch_script",
+        "renderengine_context_priority_patch_script_sha256",
+        "renderengine_context_priority_patch",
+        "renderengine_context_priority_patch_sha256",
+        "renderengine_context_priority_provenance",
+        "renderengine_context_priority_provenance_sha256",
+        "renderengine_context_priority_status",
+        "renderengine_context_priority_source_revision",
+        "renderengine_context_priority_report",
+        "renderengine_context_priority_report_sha256",
+        "renderengine_context_priority_report_export",
+        "renderengine_context_priority_report_export_sha256",
+        "renderengine_context_priority_runtime_verified",
+    )
+    renderengine_context_priority_present = [
+        fields.get(field) is not None for field in renderengine_context_priority_fields
+    ]
+    if any(renderengine_context_priority_present) and not all(
+        renderengine_context_priority_present
+    ):
+        fail(
+            "guest provenance RenderEngine context-priority fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(renderengine_context_priority_present):
+        recorded_guest_path(
+            fields.get("renderengine_context_priority_patch_script"),
+            "renderengine_context_priority_patch_script",
+            RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("renderengine_context_priority_patch_script_sha256"),
+            "guest provenance renderengine_context_priority_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("renderengine_context_priority_patch"),
+            "renderengine_context_priority_patch",
+            RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("renderengine_context_priority_patch_sha256"),
+            "guest provenance renderengine_context_priority_patch_sha256",
+        )
+        recorded_guest_path(
+            fields.get("renderengine_context_priority_provenance"),
+            "renderengine_context_priority_provenance",
+            RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("renderengine_context_priority_provenance_sha256"),
+            "guest provenance renderengine_context_priority_provenance_sha256",
+        )
+        if fields.get("renderengine_context_priority_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance renderengine_context_priority_status must be "
+                "applied or already_applied"
+            )
+        if fields.get("renderengine_context_priority_source_revision") != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION:
+            fail(
+                "guest provenance renderengine_context_priority_source_revision does "
+                "not match the reviewed revision"
+            )
+        recorded_guest_path(
+            fields.get("renderengine_context_priority_report"),
+            "renderengine_context_priority_report",
+            RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("renderengine_context_priority_report_sha256"),
+            "guest provenance renderengine_context_priority_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("renderengine_context_priority_report_export"),
+            "renderengine_context_priority_report_export",
+            RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("renderengine_context_priority_report_export_sha256"),
+            "guest provenance renderengine_context_priority_report_export_sha256",
+        )
+        if fields.get("renderengine_context_priority_runtime_verified") != "false":
+            fail(
+                "guest provenance renderengine_context_priority_runtime_verified must "
+                "be false for the not-boot-verified guest export"
             )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
@@ -4309,6 +4635,9 @@ def write_guest_wrapper(
     gfxstream_process_metadata_receipt_path: str | None = None,
     gfxstream_process_metadata_receipt_sha256: str | None = None,
     gfxstream_process_metadata_source_hashes: dict[str, str] | None = None,
+    renderengine_context_priority_receipt_path: str | None = None,
+    renderengine_context_priority_receipt_sha256: str | None = None,
+    renderengine_context_priority_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -4492,6 +4821,22 @@ def write_guest_wrapper(
         or gfxstream_process_metadata_source_hashes is not None
     ):
         fail("gfxstream process-metadata hash bindings require a receipt path")
+    if renderengine_context_priority_receipt_path is not None:
+        if (
+            renderengine_context_priority_receipt_sha256 is None
+            or renderengine_context_priority_source_hashes is None
+        ):
+            fail("RenderEngine context-priority receipt is missing its hash bindings")
+        wrapper["renderengine_context_priority_patch"] = {
+            "receipt_path": renderengine_context_priority_receipt_path,
+            "receipt_sha256": renderengine_context_priority_receipt_sha256,
+            "source_hashes": renderengine_context_priority_source_hashes,
+        }
+    elif (
+        renderengine_context_priority_receipt_sha256 is not None
+        or renderengine_context_priority_source_hashes is not None
+    ):
+        fail("RenderEngine context-priority hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -4743,6 +5088,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest gfxstream process-metadata source inventory and provenance "
                 "records must be present together"
             )
+        renderengine_context_priority_source_recorded = bool(
+            RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES & set(guest_source_records)
+        )
+        renderengine_context_priority_provenance_recorded = (
+            "renderengine_context_priority_report_export" in guest_fields
+        )
+        if renderengine_context_priority_source_recorded != renderengine_context_priority_provenance_recorded:
+            fail(
+                "guest RenderEngine context-priority source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -4949,6 +5305,24 @@ def package(args: argparse.Namespace) -> Path:
                 role: guest_source_records[role]
                 for role in sorted(GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES)
             }
+        renderengine_context_priority_receipt_path: Path | None = None
+        renderengine_context_priority_source_hashes: dict[str, str] | None = None
+        if "renderengine_context_priority_report_export" in guest_fields:
+            renderengine_context_priority_receipt_path = named_guest_input(
+                guest_product / RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+                RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+                "RenderEngine context-priority receipt",
+            )
+            validate_renderengine_context_priority_receipt(
+                renderengine_context_priority_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            renderengine_context_priority_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES)
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -4997,6 +5371,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "gfxstream_process_metadata_report_export"
             ] = gfxstream_process_receipt_path
+        if renderengine_context_priority_receipt_path is not None:
+            guest_input_paths[
+                "renderengine_context_priority_report_export"
+            ] = renderengine_context_priority_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -5102,6 +5480,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
         guest_volume_panel_dest = staging / "provenance" / "guest" / SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME
         guest_gfxstream_process_dest = staging / "provenance" / "guest" / GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME
+        guest_renderengine_context_priority_dest = staging / "provenance" / "guest" / RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -5200,6 +5579,14 @@ def package(args: argparse.Namespace) -> Path:
                     "gfxstream process-metadata receipt",
                 )
             )
+        if renderengine_context_priority_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    renderengine_context_priority_receipt_path,
+                    guest_renderengine_context_priority_dest,
+                    "RenderEngine context-priority receipt",
+                )
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -5257,6 +5644,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "gfxstream_process_metadata_report_export"
             ] = f"provenance/guest/{GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME}"
+        if renderengine_context_priority_receipt_path is not None:
+            package_input_paths[
+                "renderengine_context_priority_report_export"
+            ] = f"provenance/guest/{RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -5297,6 +5688,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "gfxstream_process_metadata_report_export"
             ] = guest_gfxstream_process_dest
+        if renderengine_context_priority_receipt_path is not None:
+            package_input_destinations[
+                "renderengine_context_priority_report_export"
+            ] = guest_renderengine_context_priority_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -5399,6 +5794,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_gfxstream_process_dest),
             gfxstream_process_source_hashes,
+            (
+                f"provenance/guest/{RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME}"
+                if renderengine_context_priority_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_renderengine_context_priority_dest),
+            renderengine_context_priority_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(
