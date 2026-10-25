@@ -18,6 +18,21 @@
 
     <bool name="config_showNavigationBar">false</bool>
 
+    <!--
+         The guest has no assistant implementation. A long press on the
+         Android power key therefore opens Android's native Global Actions
+         surface instead of dispatching an assistant intent that cannot be
+         handled. AOSP Android 16 r4 defines 1 as
+         LONG_PRESS_POWER_GLOBAL_ACTIONS and 5 as assistant.
+
+         Settings.Global.POWER_BUTTON_LONG_PRESS may override this resource
+         on existing userdata; managed QA must verify the effective policy
+         before exercising the surface. This resource only sets the product
+         default and does not initiate shutdown by itself.
+    -->
+    <integer name="config_longPressOnPowerBehavior">1</integer>
+    <bool name="config_longPressOnPowerForAssistantSettingAvailable">false</bool>
+
     <!-- AOSP mode 0 is the physical 3-button interaction contract (Back,
          Home, Overview). The macOS player sends those keys and deliberately
          keeps the guest software bar hidden through config_showNavigationBar

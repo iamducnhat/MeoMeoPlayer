@@ -108,6 +108,25 @@ and the [`cmd overlay` implementation](https://android.googlesource.com/platform
 The goldfish profile's `hw.mainKeys=no` default is overridden only for this
 host-controlled product.
 
+### Power menu policy
+
+The product overlay sets `config_longPressOnPowerBehavior=1`, which is
+AOSP's `LONG_PRESS_POWER_GLOBAL_ACTIONS` behavior. The guest does not provide
+an assistant surface, so the AOSP default assistant value (`5`) would leave a
+long Power press without a useful destination.
+
+`config_longPressOnPowerForAssistantSettingAvailable=false` keeps Settings from
+offering that unavailable assistant choice. AOSP still allows an existing
+`Settings.Global.POWER_BUTTON_LONG_PRESS` value to override the resource default
+in userdata; managed startup and QA must read the effective
+`mLongPressOnPowerBehavior` before treating the power menu as available. The
+overlay does not trigger shutdown or bypass the host's lifecycle ownership.
+
+The host's ordinary Power key event and a long press are separate input paths.
+A power-menu acceptance run must dispatch a bounded long press, verify the
+native SystemUI Global Actions surface, and dismiss it without confirming a
+power-off or reboot action.
+
 ## Build on Linux
 
 The script stops before `repo init` on Darwin. It is designed for a Linux build

@@ -20,6 +20,7 @@ FRAMEWORK_OVERLAY = (
 PRODUCT_MK = ROOT / "GuestOS/device/meomeo/meomeo_arm64/meomeo_arm64.mk"
 VALIDATOR = ROOT / "GuestOS/systemui/rectangular-profile/validate-rectangular-profile.py"
 README = ROOT / "GuestOS/systemui/rectangular-profile/README.md"
+GUEST_README = ROOT / "GuestOS/README.md"
 
 
 class RectangularProfilePolicyTests(unittest.TestCase):
@@ -76,6 +77,25 @@ class RectangularProfilePolicyTests(unittest.TestCase):
         self.assertIn("physical navigation mode", contract.lower())
         self.assertIn("com.android.internal.systemui.navbar.threebutton", contract)
         self.assertIn("cmd overlay lookup", contract)
+
+    def test_power_menu_default_is_global_actions_without_assistant_setting(self) -> None:
+        root = ET.parse(FRAMEWORK_OVERLAY).getroot()
+        values = {
+            child.attrib["name"]: "" if child.text is None else " ".join(child.text.split())
+            for child in root
+        }
+        # Android 16 r4 maps 1 to LONG_PRESS_POWER_GLOBAL_ACTIONS and 5 to
+        # the assistant. The product has no assistant surface, so the overlay
+        # must keep long-press Power on native Global Actions by default.
+        self.assertEqual(values["config_longPressOnPowerBehavior"], "1")
+        self.assertEqual(
+            values["config_longPressOnPowerForAssistantSettingAvailable"],
+            "false",
+        )
+
+        contract = GUEST_README.read_text(encoding="utf-8")
+        self.assertIn("LONG_PRESS_POWER_GLOBAL_ACTIONS", contract)
+        self.assertIn("POWER_BUTTON_LONG_PRESS", contract)
 
 
 if __name__ == "__main__":

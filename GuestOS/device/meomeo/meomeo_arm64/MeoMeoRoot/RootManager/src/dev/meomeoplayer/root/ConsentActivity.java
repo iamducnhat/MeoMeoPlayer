@@ -63,10 +63,11 @@ public final class ConsentActivity extends Activity {
     private static final long STALE_CHECK_RETRY_MS = 5_000L;
     private AlertDialog dialog;
     /**
-     * The decision controls live in the same scroll container as the caller
-     * details. A platform AlertDialog button bar is outside that container and
-     * can clip the caller or its actions when a landscape window is only a few
-     * hundred logical dp tall at large font scale.
+     * The caller details live in a bounded scroll container and the decision
+     * controls live in a fixed native footer. A platform AlertDialog button
+     * bar is outside that controlled layout and can clip either the caller or
+     * its actions when a window is only a few hundred logical dp tall at large
+     * font scale.
      */
     private Button denyButton;
     private Button allowOnceButton;
@@ -247,14 +248,11 @@ public final class ConsentActivity extends Activity {
     }
 
     /**
-     * AlertDialog supplies the native title/window semantics. The decision
-     * controls are native Buttons in the custom ScrollView (see
-     * buildConsentContent), rather than the framework button bar. The latter
-     * is a sibling of the content panel, so it can become unreachable when a
-     * landscape window is shorter than the title, caller identity, and three
-     * 48dp targets combined. The measured short-window bound makes the whole
-     * caller/security/action surface scrollable without reducing text size or
-     * forcing a viewport taller than the available display area.
+     * AlertDialog supplies the native window semantics. The caller details
+     * use a bounded native ScrollView and the decision controls are native
+     * Buttons in a fixed footer. This keeps all three 48dp targets reachable
+     * when a short window and large text would otherwise make a sibling
+     * framework button panel or an all-in-one scroll surface unreliable.
      */
     private void configureDialogWindow() {
         if (dialog == null) return;
@@ -272,7 +270,7 @@ public final class ConsentActivity extends Activity {
             Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int availableWidth = metrics.getBounds().width() - insets.left - insets.right;
-            int sideMargin = dp(24);
+            int sideMargin = consentEdgeInset();
             int maxWidth = dp(520);
             int width = Math.min(maxWidth, availableWidth - sideMargin * 2);
             int availableHeight = metrics.getBounds().height() - insets.top - insets.bottom;
@@ -338,17 +336,26 @@ public final class ConsentActivity extends Activity {
         scroll.setFocusable(true);
         scroll.setFocusableInTouchMode(true);
 
+        boolean compact = isCompactConsentLayout();
+        int edgeInset = consentEdgeInset();
+
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPaddingRelative(dp(24), 0, dp(24), dp(8));
+        content.setPaddingRelative(edgeInset, 0, edgeInset, dp(compact ? 4 : 8));
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Keep the title in the same bounded scroll surface as the caller,
-        // explanation, and decisions.  The platform AlertDialog title panel
+        shell.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Keep the title in the same bounded scroll surface as the caller and
+        // explanation. The platform AlertDialog title panel
         // is a sibling of the custom ScrollView and can ellipsize a long
         // title at large font scales before the user can scroll to it.
-        TextView title = text("Root access request", 20,
+        TextView title = text("Root access request", compact ? 16 : 20,
                 color(android.R.attr.textColorPrimary, Color.WHITE));
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setSingleLine(false);
@@ -357,7 +364,7 @@ public final class ConsentActivity extends Activity {
         title.setHorizontallyScrolling(false);
         title.setContentDescription("Root access request");
         title.setAccessibilityHeading(true);
-        title.setPaddingRelative(0, dp(4), 0, dp(16));
+        title.setPaddingRelative(0, dp(compact ? 0 : 4), 0, dp(compact ? 8 : 16));
         content.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -372,10 +379,11 @@ public final class ConsentActivity extends Activity {
             icon.setImageDrawable(caller.icon);
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             icon.setContentDescription("Icon for " + caller.label);
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+            int iconSize = dp(compact ? 48 : 56);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(iconSize, iconSize);
             if (stackIdentity) {
                 iconParams.gravity = Gravity.CENTER_HORIZONTAL;
-                iconParams.bottomMargin = dp(12);
+                iconParams.bottomMargin = dp(compact ? 8 : 12);
             } else {
                 iconParams.setMarginEnd(dp(16));
             }
@@ -389,7 +397,8 @@ public final class ConsentActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView callerName = text(caller.label, 20, color(android.R.attr.textColorPrimary,
+        TextView callerName = text(caller.label, compact ? 16 : 20,
+                color(android.R.attr.textColorPrimary,
                 Color.WHITE));
         callerName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         callerName.setSingleLine(false);
@@ -398,16 +407,16 @@ public final class ConsentActivity extends Activity {
         callerName.setEllipsize(null);
         callerName.setContentDescription("Requesting app: " + caller.label);
         callerCopy.addView(callerName);
-        TextView request = text("is requesting root access", 15,
+        TextView request = text("is requesting root access", compact ? 14 : 15,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        request.setPaddingRelative(0, dp(4), 0, 0);
+        request.setPaddingRelative(0, dp(compact ? 2 : 4), 0, 0);
         callerCopy.addView(request);
         identity.addView(callerCopy);
         content.addView(identity);
 
-        TextView packages = text(caller.packageNames, 13,
+        TextView packages = text(caller.packageNames, compact ? 12 : 13,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        packages.setPaddingRelative(0, dp(14), 0, 0);
+        packages.setPaddingRelative(0, dp(compact ? 6 : 14), 0, 0);
         packages.setSingleLine(false);
         packages.setHorizontallyScrolling(false);
         packages.setMaxLines(Integer.MAX_VALUE);
@@ -415,28 +424,29 @@ public final class ConsentActivity extends Activity {
         packages.setContentDescription("Requesting packages: " + caller.packageNames);
         content.addView(packages);
 
-        TextView uid = text("Android UID " + pending.uid, 13,
+        TextView uid = text("Android UID " + pending.uid, compact ? 12 : 13,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
-        uid.setPaddingRelative(0, dp(4), 0, 0);
+        uid.setPaddingRelative(0, dp(compact ? 2 : 4), 0, 0);
         content.addView(uid);
 
         TextView explanation = text(
                 "Allow once applies only to this command. Always allow saves access for this UID until you revoke it.",
-                14, color(android.R.attr.textColorPrimary, Color.WHITE));
-        explanation.setPaddingRelative(0, dp(18), 0, 0);
-        explanation.setLineSpacing(0f, 1.12f);
+                compact ? 13 : 14, color(android.R.attr.textColorPrimary, Color.WHITE));
+        explanation.setPaddingRelative(0, dp(compact ? 8 : 18), 0, 0);
+        explanation.setLineSpacing(0f, compact ? 1.08f : 1.12f);
         content.addView(explanation);
 
-        // Keep caller identity, the security explanation, and all decisions
-        // in one native scroll surface. At font scale 2 and a short
-        // landscape viewport, the actions remain reachable after scrolling
-        // instead of being clipped by AlertDialog's sibling button panel.
+        // Keep the decision footer outside the details ScrollView. The three
+        // native controls are always reachable at the bottom of a short
+        // large-text window, while the caller identity and explanation retain
+        // their own scrolling viewport. The broker still owns the decision.
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(shouldStackButtons()
                 ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END);
-        actions.setPaddingRelative(0, dp(20), 0, dp(8));
-        content.addView(actions, new LinearLayout.LayoutParams(
+        actions.setPaddingRelative(edgeInset, dp(compact ? 4 : 20),
+                edgeInset, dp(compact ? 4 : 8));
+        shell.addView(actions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         denyButton = decisionButton("Deny", 0, pending, "deny");
@@ -451,7 +461,31 @@ public final class ConsentActivity extends Activity {
             addInlineAction(actions, allowOnceButton);
             addInlineAction(actions, alwaysAllowButton);
         }
-        return scroll;
+        return shell;
+    }
+
+    private boolean isCompactConsentLayout() {
+        float fontScale = getResources().getConfiguration().fontScale;
+        return fontScale >= 1.7f || consentWidthDp() < 320f;
+    }
+
+    private float consentWidthDp() {
+        WindowManager manager = getSystemService(WindowManager.class);
+        if (manager == null) return 0f;
+        WindowMetrics metrics = manager.getCurrentWindowMetrics();
+        int width = metrics.getBounds().width();
+        Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        width -= insets.left + insets.right;
+        float density = getResources().getDisplayMetrics().density;
+        return density <= 0f ? width : width / density;
+    }
+
+    private int consentEdgeInset() {
+        float widthDp = consentWidthDp();
+        if (widthDp > 0f && widthDp < 280f) return dp(12);
+        if (isCompactConsentLayout()) return dp(16);
+        return dp(24);
     }
 
     /**
@@ -492,7 +526,7 @@ public final class ConsentActivity extends Activity {
     private void addStackedAction(LinearLayout actions, Button button) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(4);
+        params.topMargin = dp(isCompactConsentLayout() ? 2 : 4);
         actions.addView(button, params);
     }
 
@@ -532,10 +566,15 @@ public final class ConsentActivity extends Activity {
     private void styleDecisionButton(Button button, int role) {
         if (button == null) return;
         button.setAllCaps(false);
-        button.setTextSize(14);
+        // Keep the user's font scale intact. The compact base size avoids
+        // wrapping every action label into an unnecessarily tall footer at
+        // 200% accessibility text while retaining a readable scaled result.
+        button.setTextSize(isCompactConsentLayout() ? 12 : 14);
         button.setMinHeight(dp(48));
         button.setMinWidth(dp(48));
-        button.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
+        int horizontalPadding = isCompactConsentLayout() ? 8 : 12;
+        button.setPaddingRelative(dp(horizontalPadding), dp(isCompactConsentLayout() ? 4 : 6),
+                dp(horizontalPadding), dp(isCompactConsentLayout() ? 4 : 6));
         button.setGravity(Gravity.CENTER);
         button.setSingleLine(false);
         button.setMaxLines(Integer.MAX_VALUE);
