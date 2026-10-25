@@ -225,6 +225,74 @@ GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS = {
 GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES = frozenset(
     GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS
 )
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-renderengine-context-priority-cache-patch.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.renderengine-context-priority-cache-patch.v1"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE = (
+    "GuestOS/patches/new0011-renderengine-context-priority-cache.patch"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/patches/apply-renderengine-context-priority-cache-patch.py"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE = (
+    "GuestOS/patches/new0011-renderengine-context-priority-cache.provenance.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE = (
+    ".meomeoplayer-renderengine-context-priority-cache-patch.json"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256 = (
+    "a4838ea0deae0dc4ec2a6292aa8c6e45491d35b32606edf811447038f0bca333"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256 = (
+    "d42f3713d6a6b415e1674191a09f797250d686414a5e08c83115e9d4658fa833"
+)
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256 = (
+    "fbba8da5c69f750051560aeb0b2159fe2f54ed07af913e49f713ab63d074f627"
+)
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT = "frameworks/native"
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION = (
+    "fcbde2bcff56ca1d7bec9cabf8bdca5e288bf103"
+)
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES = [
+    {
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h",
+        "before_sha256": "b4c335b8f17092a4f0b0265908bb9fe5677556b7853e062e5ff912b867c63d65",
+        "after_sha256": "4ffe7593bbd411ebaaad5583fdab85a519c94e5f3e72f93ad7b59a713a4673e2",
+    },
+    {
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp",
+        "before_sha256": "f606f08d3236284161e9985a19e7b2dbc3f7b0b01e2ea48beb9658dad90666c3",
+        "after_sha256": "bb43c08e415662cfbef899c5f0e71fbf4826dca021527d604b91b8e9296e2f56",
+    },
+    {
+        "path": "frameworks/native/libs/renderengine/tests/RenderEngineThreadedTest.cpp",
+        "before_sha256": "ee158e40ba813e7564b1182bcac7efed5675424f2f135ff265f5fbadf2ec9302",
+        "after_sha256": "7ce28d720e5dd165db01eca082dd6fef738469143dc53fe33300442b4bb027ae",
+    },
+]
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS = {
+    "renderengine-context-priority-patch": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE,
+    "renderengine-context-priority-patch-script": RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_RELATIVE,
+    "renderengine-context-priority-provenance": RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_RELATIVE,
+    "renderengine-context-priority-report": RENDERENGINE_CONTEXT_PRIORITY_REPORT_RELATIVE,
+    "renderengine-context-priority-report-export": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+}
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES = frozenset(
+    RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS
+)
+RENDERENGINE_CONTEXT_PRIORITY_DESIGN = {
+    "leaf_query": "RenderEngineThreaded::threadMain queries the leaf EGL priority once after factory creation",
+    "publication": "mContextPriority is stored before mIsInitialized is released",
+    "getter": "getContextPriority waits for initialization then reads the immutable cache without queueing",
+    "queue_fence": "RenderEngineThreadedTest uses the existing synchronous dump() queue barrier after primeCache and cleanup",
+    "java_async": False,
+    "shader_disable": False,
+    "timeout_change": False,
+}
+
 GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA = {
     "key": "process_name",
     "source": "gfxstream::guest::getProcessName()",
@@ -722,6 +790,144 @@ def gfxstream_process_metadata_contract(
     fail("artifact inventory does not contain the exported gfxstream process-metadata receipt")
 
 
+def renderengine_context_priority_contract(
+    product: Path, *, require: bool = False
+) -> dict[str, Any]:
+    """Validate the strict RenderEngine context-priority cache source group."""
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"RenderEngine context-priority source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS[role]
+        if not _valid_sha256(digest):
+            fail(f"RenderEngine context-priority source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"RenderEngine context-priority source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"RenderEngine context-priority source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail("current guest export requires the complete RenderEngine context-priority cache source group")
+        return {"required": require, "present": False, "roles": [], "receipt": None}
+    if present != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES:
+        missing = sorted(RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES - present)
+        fail(
+            "RenderEngine context-priority source group is incomplete; "
+            f"missing {missing[0]}"
+        )
+    if records["renderengine-context-priority-patch"] != RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256:
+        fail("RenderEngine context-priority patch hash does not match the pinned patch")
+    if records["renderengine-context-priority-patch-script"] != RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256:
+        fail("RenderEngine context-priority helper hash does not match the pinned helper")
+    if records["renderengine-context-priority-provenance"] != RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256:
+        fail("RenderEngine context-priority provenance hash does not match the pinned provenance")
+
+    receipt = regular_file(
+        product / RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+        "RenderEngine context-priority exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read RenderEngine context-priority exported receipt: {exc}")
+    if not isinstance(receipt_value, dict):
+        fail("RenderEngine context-priority exported receipt must be a JSON object")
+    expected_keys = {
+        "schema",
+        "status",
+        "patch",
+        "source_project",
+        "source_revision",
+        "expected_source_revision",
+        "source_revision_match",
+        "changed_files",
+        "design",
+        "verification",
+    }
+    if set(receipt_value) != expected_keys:
+        fail("RenderEngine context-priority exported receipt has unexpected fields")
+    if receipt_value["schema"] != RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA:
+        fail("RenderEngine context-priority exported receipt has an unexpected schema")
+    if receipt_value["status"] not in {"applied", "already_applied"}:
+        fail("RenderEngine context-priority exported receipt does not report an applied patch")
+    patch = receipt_value["patch"]
+    if not isinstance(patch, dict) or set(patch) != {"path", "sha256"}:
+        fail("RenderEngine context-priority receipt patch record is malformed")
+    patch_path = patch["path"]
+    if (
+        not isinstance(patch_path, str)
+        or "\x00" in patch_path
+        or "\\" in patch_path
+        or any(character.isspace() for character in patch_path)
+        or not PurePosixPath(patch_path).is_absolute()
+        or ".." in PurePosixPath(patch_path).parts
+        or PurePosixPath(patch_path).name != Path(RENDERENGINE_CONTEXT_PRIORITY_PATCH_RELATIVE).name
+    ):
+        fail("RenderEngine context-priority receipt patch path is invalid")
+    if patch["sha256"] != RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256:
+        fail("RenderEngine context-priority receipt patch hash does not match the pinned patch")
+    if (
+        receipt_value["source_project"] != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT
+        or receipt_value["source_revision"] != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION
+        or receipt_value["expected_source_revision"] != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION
+        or receipt_value["source_revision_match"] is not True
+    ):
+        fail("RenderEngine context-priority receipt source revision is not pinned")
+    if receipt_value["changed_files"] != RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES:
+        fail("RenderEngine context-priority receipt changed source does not match the pinned boundary")
+    if receipt_value["design"] != RENDERENGINE_CONTEXT_PRIORITY_DESIGN:
+        fail("RenderEngine context-priority receipt design does not match the reviewed contract")
+    expected_verification = {
+        "source_sha256": {
+            item["path"]: item["after_sha256"] for item in RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES
+        },
+        "structural_checks": "passed",
+        "runtime_verified": False,
+    }
+    if receipt_value["verification"] != expected_verification:
+        fail("RenderEngine context-priority receipt verification is not the reviewed result")
+
+    receipt_sha256 = sha256_file(receipt)
+    if records["renderengine-context-priority-report"] != receipt_sha256:
+        fail("RenderEngine context-priority checkout report does not match the exported receipt")
+    if records["renderengine-context-priority-report-export"] != receipt_sha256:
+        fail("RenderEngine context-priority exported receipt does not match its source inventory digest")
+    artifact_inventory = regular_file(product / "meomeoplayer-artifacts.sha256", "artifact inventory")
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(f"artifact inventory RenderEngine context-priority receipt digest mismatch at line {number}")
+        return {
+            "required": require,
+            "present": True,
+            "roles": sorted(present),
+            "receipt": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+            "receipt_sha256": receipt_sha256,
+            "source_hashes": dict(sorted(records.items())),
+        }
+    fail("artifact inventory does not contain the RenderEngine context-priority exported receipt")
+
+
 def volume_panel_contract(product: Path, *, require: bool = False) -> dict[str, Any]:
     return optional_source_receipt_contract(
         product,
@@ -1183,6 +1389,7 @@ def selected_file_paths(
     volume_panel: dict[str, Any],
     permission_dialog: dict[str, Any],
     gfxstream_process_metadata: dict[str, Any] | None = None,
+    renderengine_context_priority: dict[str, Any] | None = None,
 ) -> list[str]:
     """Return the one explicit selected-file contract for this product.
 
@@ -1201,6 +1408,10 @@ def selected_file_paths(
         (
             gfxstream_process_metadata or {"present": False},
             GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+        ),
+        (
+            renderengine_context_priority or {"present": False},
+            RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
         ),
     )
     for contract, receipt_filename in optional_contracts:
@@ -1221,6 +1432,9 @@ def selected_file_count(inventory: dict[str, Any]) -> int:
             gfxstream_process_metadata=inventory.get(
                 "gfxstream_process_metadata", {"present": False}
             ),
+            renderengine_context_priority=inventory.get(
+                "renderengine_context_priority", {"present": False}
+            ),
         )
     )
 
@@ -1233,6 +1447,7 @@ def selected_inventory(
     require_compact_notification_scroll: bool = False,
     require_volume_panel: bool = False,
     require_gfxstream_process_metadata: bool = False,
+    require_renderengine_context_priority: bool = False,
 ) -> dict[str, Any]:
     battery = statusbar_battery_contract(product, require=require_statusbar_battery)
     width = compact_notification_width_contract(
@@ -1246,6 +1461,9 @@ def selected_inventory(
     gfxstream_process_metadata = gfxstream_process_metadata_contract(
         product, require=require_gfxstream_process_metadata
     )
+    renderengine_context_priority = renderengine_context_priority_contract(
+        product, require=require_renderengine_context_priority
+    )
     selected_files = selected_file_paths(
         statusbar_battery=battery,
         compact_notification_width=width,
@@ -1253,6 +1471,7 @@ def selected_inventory(
         volume_panel=volume_panel,
         permission_dialog=permission_dialog,
         gfxstream_process_metadata=gfxstream_process_metadata,
+        renderengine_context_priority=renderengine_context_priority,
     )
     files: list[dict[str, Any]] = []
     for relative in selected_files:
@@ -1280,6 +1499,7 @@ def selected_inventory(
         "volume_panel": volume_panel,
         "permission_dialog": permission_dialog,
         "gfxstream_process_metadata": gfxstream_process_metadata,
+        "renderengine_context_priority": renderengine_context_priority,
     }
 
 
@@ -1343,6 +1563,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=(
             "require the complete typed gfxstream process-metadata source/receipt "
             "group; without this flag, an absent group remains legacy-compatible"
+        ),
+    )
+    parser.add_argument(
+        "--require-renderengine-context-priority",
+        action="store_true",
+        help=(
+            "require the complete typed RenderEngine context-priority cache "
+            "source/receipt group; without this flag, an absent group remains "
+            "legacy-compatible"
         ),
     )
     parser.add_argument("--json", action="store_true")
@@ -1419,6 +1648,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             require_compact_notification_scroll=args.require_compact_notification_scroll,
             require_volume_panel=args.require_volume_panel,
             require_gfxstream_process_metadata=args.require_gfxstream_process_metadata,
+            require_renderengine_context_priority=args.require_renderengine_context_priority,
         )
         expected_file_count = selected_file_count(inventory)
         if len(inventory["payload"]["files"]) != expected_file_count:
@@ -1436,6 +1666,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             require_compact_notification_scroll=args.require_compact_notification_scroll,
             require_volume_panel=args.require_volume_panel,
             require_gfxstream_process_metadata=args.require_gfxstream_process_metadata,
+            require_renderengine_context_priority=args.require_renderengine_context_priority,
         )
         if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
             fail("selected export inventory changed after copy")
@@ -1462,6 +1693,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "volume_panel": inventory["volume_panel"],
             "permission_dialog": inventory["permission_dialog"],
             "gfxstream_process_metadata": inventory["gfxstream_process_metadata"],
+            "renderengine_context_priority": inventory["renderengine_context_priority"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)
         return receipt

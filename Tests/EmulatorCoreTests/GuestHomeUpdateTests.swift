@@ -36,10 +36,10 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         recordedDigest: String?,
         installedDigest: String,
         replacementDigest: String,
-        installedVersionCode: UInt64 = 2026102506,
-        installedVersionName: String = "0.9.25",
-        replacementVersionCode: UInt64 = 2026102506,
-        replacementVersionName: String = "0.9.25",
+        installedVersionCode: UInt64 = 2026102507,
+        installedVersionName: String = "0.9.26",
+        replacementVersionCode: UInt64 = 2026102507,
+        replacementVersionName: String = "0.9.26",
         packageInstalled: Bool = true,
         blockHash: Bool = false,
         initializedHome: Bool = true,
@@ -190,8 +190,8 @@ final class GuestHomeUpdateTests: XCTestCase {
                     "package": GuestHomeUpdate.packageName,
                     "signer_cert_sha256": String(repeating: "c", count: 64),
                     "v3_verified": true,
-                    "version_code": 2026102506,
-                    "version_name": "0.9.25"
+                    "version_code": 2026102507,
+                    "version_name": "0.9.26"
                 ]
             ],
             "source_contracts": [
@@ -199,8 +199,8 @@ final class GuestHomeUpdateTests: XCTestCase {
                     "manifest_path": "/fixture/GuestTools/MeoMeoHome/AndroidManifest.xml",
                     "manifest_sha256": String(repeating: "d", count: 64),
                     "package": GuestHomeUpdate.packageName,
-                    "version_code": 2026102506,
-                    "version_name": "0.9.25"
+                    "version_code": 2026102507,
+                    "version_name": "0.9.26"
                 ]
             ]
         ]
@@ -431,8 +431,8 @@ final class GuestHomeUpdateTests: XCTestCase {
             recordedDigest: String(repeating: "a", count: 64),
             installedDigest: String(repeating: "b", count: 64),
             replacementDigest: expected,
-            installedVersionCode: 2026102507,
-            installedVersionName: "0.9.26"
+            installedVersionCode: 2026102508,
+            installedVersionName: "0.9.27"
         )
         let client = await client(runner: runner)
 
@@ -447,10 +447,10 @@ final class GuestHomeUpdateTests: XCTestCase {
             XCTAssertEqual(
                 error,
                 .installedPackageIsNewer(
-                    installedVersionCode: 2026102507,
-                    installedVersionName: "0.9.26",
-                    bundledVersionCode: 2026102506,
-                    bundledVersionName: "0.9.25"
+                    installedVersionCode: 2026102508,
+                    installedVersionName: "0.9.27",
+                    bundledVersionCode: 2026102507,
+                    bundledVersionName: "0.9.26"
                 )
             )
         }
@@ -480,7 +480,7 @@ final class GuestHomeUpdateTests: XCTestCase {
         } catch let error as GuestHomeUpdateError {
             XCTAssertEqual(
                 error,
-                .sameVersionDifferentDigest(versionCode: 2026102506, versionName: "0.9.25")
+                .sameVersionDifferentDigest(versionCode: 2026102507, versionName: "0.9.26")
             )
         }
         let installCount = await runner.installCallCount()

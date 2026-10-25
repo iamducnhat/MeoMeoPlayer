@@ -9,6 +9,7 @@ set -euo pipefail
 #   Scripts/build-home.sh --output output.apk \
 #       --platform-key /path/to/platform.pk8 \
 #       --platform-cert /path/to/platform.x509.pem
+#   Scripts/build-home.sh --qa-diagnostics --output qa-home.apk
 #
 # The default generated keystore is a development key. A platform-signed
 # system APK must be rebuilt with the exact signing lineage supplied by the
@@ -23,6 +24,7 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
+qa_diagnostics=0
 # The checked-in manifest is the canonical release source.  Environment and
 # command-line overrides remain available for fixtures and controlled recovery
 # builds, but the default cannot silently drift behind the guest product.
@@ -56,6 +58,10 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "--expected-cert-sha256 requires a digest" >&2; exit 2; }
             expected_cert_sha256="$2"
             shift 2
+            ;;
+        --qa-diagnostics)
+            qa_diagnostics=1
+            shift
             ;;
         --version-code)
             [[ $# -ge 2 ]] || { echo "--version-code requires an integer" >&2; exit 2; }
@@ -131,6 +137,25 @@ gen_dir="$work_dir/generated"
 resource_args=()
 mkdir -p "$classes_dir" "$dex_dir" "$gen_dir"
 
+# The checked-in build config is disabled.  The QA flag replaces only this
+# source in the temporary compiler directory; it does not mutate the checkout
+# or add a runtime preference/manifest switch to a normal Home APK.
+qa_config_source="$source_dir/src/dev/meomeoplayer/home/HomeQaBuildConfig.java"
+if [[ "$qa_diagnostics" -eq 1 ]]; then
+    qa_config_source="$gen_dir/dev/meomeoplayer/home/HomeQaBuildConfig.java"
+    mkdir -p "$(dirname "$qa_config_source")"
+    cat > "$qa_config_source" <<'EOF'
+package dev.meomeoplayer.home;
+
+final class HomeQaBuildConfig {
+    static final boolean ENABLED = true;
+
+    private HomeQaBuildConfig() {
+    }
+}
+EOF
+fi
+
 if [[ -d "$source_dir/res" ]]; then
     resources_zip="$work_dir/resources.zip"
     "$aapt2" compile --dir "$source_dir/res" -o "$resources_zip"
@@ -143,7 +168,9 @@ javac \
     -Xlint:-options \
     -classpath "$platform_jar" \
     -d "$classes_dir" \
+    "$qa_config_source" \
     "$source_dir/src/dev/meomeoplayer/home/GuestHomeBudget.java" \
+    "$source_dir/src/dev/meomeoplayer/home/HomeQaDiagnostics.java" \
     "$source_dir/src/dev/meomeoplayer/home/MainActivity.java"
 
 class_files=()

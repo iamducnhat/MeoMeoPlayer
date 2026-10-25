@@ -401,8 +401,8 @@ fi
 OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
 GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
-GUEST_HOME_EXPECTED_VERSION_CODE="2026102506"
-GUEST_HOME_EXPECTED_VERSION_NAME="0.9.25"
+GUEST_HOME_EXPECTED_VERSION_CODE="2026102507"
+GUEST_HOME_EXPECTED_VERSION_NAME="0.9.26"
 GUEST_HOME_EXPECTED_INSTALL_RELATIVE="product/priv-app/MeoMeoHome/MeoMeoHome.apk"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
 VOLUME_PANEL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/patch-volume-panel.py"
@@ -448,6 +448,19 @@ GFXSTREAM_PROCESS_METADATA_PATCH_EXPECTED_SHA256="6221778acbcc3301e1a0b27e4f51ab
 GFXSTREAM_PROCESS_METADATA_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
 GFXSTREAM_PROCESS_METADATA_BEFORE_HASH="63f95b3cc56085a35dc1736639dc7aacd7dda2c76d29d727e84a90e941eb08b3"
 GFXSTREAM_PROCESS_METADATA_AFTER_HASH="6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT="$REPO_ROOT/GuestOS/patches/apply-renderengine-context-priority-cache-patch.py"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_EXPECTED_SHA256="d42f3713d6a6b415e1674191a09f797250d686414a5e08c83115e9d4658fa833"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH="$REPO_ROOT/GuestOS/patches/new0011-renderengine-context-priority-cache.patch"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_EXPECTED_SHA256="a4838ea0deae0dc4ec2a6292aa8c6e45491d35b32606edf811447038f0bca333"
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE="$REPO_ROOT/GuestOS/patches/new0011-renderengine-context-priority-cache.provenance.json"
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_EXPECTED_SHA256="fbba8da5c69f750051560aeb0b2159fe2f54ed07af913e49f713ab63d074f627"
+RENDERENGINE_CONTEXT_PRIORITY_EXPECTED_SOURCE_REVISION="fcbde2bcff56ca1d7bec9cabf8bdca5e288bf103"
+RENDERENGINE_CONTEXT_PRIORITY_BEFORE_HASH_HEADER="b4c335b8f17092a4f0b0265908bb9fe5677556b7853e062e5ff912b867c63d65"
+RENDERENGINE_CONTEXT_PRIORITY_AFTER_HASH_HEADER="4ffe7593bbd411ebaaad5583fdab85a519c94e5f3e72f93ad7b59a713a4673e2"
+RENDERENGINE_CONTEXT_PRIORITY_BEFORE_HASH_CPP="f606f08d3236284161e9985a19e7b2dbc3f7b0b01e2ea48beb9658dad90666c3"
+RENDERENGINE_CONTEXT_PRIORITY_AFTER_HASH_CPP="bb43c08e415662cfbef899c5f0e71fbf4826dca021527d604b91b8e9296e2f56"
+RENDERENGINE_CONTEXT_PRIORITY_BEFORE_HASH_TEST="ee158e40ba813e7564b1182bcac7efed5675424f2f135ff265f5fbadf2ec9302"
+RENDERENGINE_CONTEXT_PRIORITY_AFTER_HASH_TEST="7ce28d720e5dd165db01eca082dd6fef738469143dc53fe33300442b4bb027ae"
 [[ -f "${OVERLAY_SRC}/AndroidProducts.mk" ]] || die "missing guest overlay: ${OVERLAY_SRC}/AndroidProducts.mk"
 [[ -f "${OVERLAY_SRC}/meomeo_arm64.mk" ]] || die "missing guest product: ${OVERLAY_SRC}/meomeo_arm64.mk"
 [[ -f "${OVERLAY_SRC}/Android.bp" ]] || die "missing guest Soong definition: ${OVERLAY_SRC}/Android.bp"
@@ -501,6 +514,15 @@ GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_
 [[ "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256" == "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "gfxstream process metadata patch helper hash changed: ${GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256}"
 [[ -f "$GFXSTREAM_PROCESS_METADATA_PATCH" && ! -L "$GFXSTREAM_PROCESS_METADATA_PATCH" ]] || die "missing gfxstream process metadata patch: ${GFXSTREAM_PROCESS_METADATA_PATCH}"
 GFXSTREAM_PROCESS_METADATA_PATCH_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_PATCH" | awk '{print $1}')"
+[[ -f "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT" && ! -L "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT" ]] || die "missing RenderEngine context-priority patch helper: $RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256="$(sha256sum "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256" == "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "RenderEngine context-priority patch helper hash changed: $RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256"
+[[ -f "$RENDERENGINE_CONTEXT_PRIORITY_PATCH" && ! -L "$RENDERENGINE_CONTEXT_PRIORITY_PATCH" ]] || die "missing RenderEngine context-priority patch: $RENDERENGINE_CONTEXT_PRIORITY_PATCH"
+RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256="$(sha256sum "$RENDERENGINE_CONTEXT_PRIORITY_PATCH" | awk '{print $1}')"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256" == "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_EXPECTED_SHA256" ]] || die "RenderEngine context-priority patch hash changed: $RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256"
+[[ -f "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE" && ! -L "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE" ]] || die "missing RenderEngine context-priority patch provenance: $RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE"
+RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256="$(sha256sum "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE" | awk '{print $1}')"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256" == "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_EXPECTED_SHA256" ]] || die "RenderEngine context-priority patch provenance hash changed: $RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256"
 [[ "$GFXSTREAM_PROCESS_METADATA_PATCH_SHA256" == "$GFXSTREAM_PROCESS_METADATA_PATCH_EXPECTED_SHA256" ]] || die "gfxstream process metadata patch hash changed: ${GFXSTREAM_PROCESS_METADATA_PATCH_SHA256}"
 
 mkdir -p "$AOSP_ROOT"
@@ -736,6 +758,28 @@ done <<< "$GFXSTREAM_PROCESS_METADATA_INFO"
 [[ "$GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION" == "$GFXSTREAM_PROCESS_METADATA_EXPECTED_SOURCE_REVISION" ]] || die "gfxstream process metadata patch source revision is not pinned"
 [[ "$GFXSTREAM_PROCESS_METADATA_SOURCE_SHA256" == "$GFXSTREAM_PROCESS_METADATA_AFTER_HASH" ]] || die "gfxstream process metadata patch source bytes are not pinned"
 GFXSTREAM_PROCESS_METADATA_REPORT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_REPORT" | awk '{print $1}')"
+# SurfaceFlinger asks for this value synchronously during SystemUI startup.
+# Apply the cache fix in frameworks/native before any target build; the
+# helper keeps the EGL query on the RenderEngine thread and attests exact
+# before/after source bytes.
+RENDERENGINE_CONTEXT_PRIORITY_REPORT="$AOSP_ROOT/.meomeoplayer-renderengine-context-priority-cache-patch.json"
+RENDERENGINE_CONTEXT_PRIORITY_INFO="$(python3 "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --patch "$RENDERENGINE_CONTEXT_PRIORITY_PATCH" \
+    --report "$RENDERENGINE_CONTEXT_PRIORITY_REPORT")" \
+    || die "could not apply the reviewed RenderEngine context-priority cache patch"
+RENDERENGINE_CONTEXT_PRIORITY_STATUS=""
+RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) RENDERENGINE_CONTEXT_PRIORITY_STATUS="$value" ;;
+        source_revision) RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$RENDERENGINE_CONTEXT_PRIORITY_INFO"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_STATUS" == "applied" || "$RENDERENGINE_CONTEXT_PRIORITY_STATUS" == "already_applied" ]] || die "RenderEngine context-priority cache patch did not report a verified status"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION" == "$RENDERENGINE_CONTEXT_PRIORITY_EXPECTED_SOURCE_REVISION" ]] || die "RenderEngine context-priority cache patch source revision is not pinned"
+RENDERENGINE_CONTEXT_PRIORITY_REPORT_SHA256="$(sha256sum "$RENDERENGINE_CONTEXT_PRIORITY_REPORT" | awk '{print $1}')"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the RenderEngine context-priority patch receipt"
 [[ "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the gfxstream process metadata patch receipt"
 
 GOLDFISH_COMMIT_SHA="$(git -C device/generic/goldfish rev-parse HEAD 2>/dev/null || true)"
@@ -1139,6 +1183,12 @@ GFXSTREAM_PROCESS_METADATA_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-process
 [[ ! -L "$GFXSTREAM_PROCESS_METADATA_EXPORT" ]] || die "refusing a symlink at the gfxstream process metadata patch export path: ${GFXSTREAM_PROCESS_METADATA_EXPORT}"
 cp -- "$GFXSTREAM_PROCESS_METADATA_REPORT" "$GFXSTREAM_PROCESS_METADATA_EXPORT"
 GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_EXPORT" | awk '{print $1}')"
+RENDERENGINE_CONTEXT_PRIORITY_EXPORT="$PRODUCT_OUT/meomeoplayer-renderengine-context-priority-cache-patch.json"
+[[ -f "$RENDERENGINE_CONTEXT_PRIORITY_REPORT" && ! -L "$RENDERENGINE_CONTEXT_PRIORITY_REPORT" ]] || die "RenderEngine context-priority patch receipt is missing or symlinked: $RENDERENGINE_CONTEXT_PRIORITY_REPORT"
+[[ ! -L "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT" ]] || die "refusing a symlink at the RenderEngine context-priority patch export path: $RENDERENGINE_CONTEXT_PRIORITY_EXPORT"
+cp -- "$RENDERENGINE_CONTEXT_PRIORITY_REPORT" "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT"
+RENDERENGINE_CONTEXT_PRIORITY_EXPORT_SHA256="$(sha256sum "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT" | awk '{print $1}')"
+[[ "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT_SHA256" == "$RENDERENGINE_CONTEXT_PRIORITY_REPORT_SHA256" ]] || die "RenderEngine context-priority patch export receipt does not match the checkout receipt"
 [[ "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256" == "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" ]] || die "gfxstream process metadata patch export receipt does not match the checkout receipt"
 
 FRAMEWORK_RES_APK="${PRODUCT_OUT}/system/framework/framework-res.apk"
@@ -1346,6 +1396,11 @@ hash_tree() {
     printf 'gfxstream-process-metadata-patch %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SHA256" "$GFXSTREAM_PROCESS_METADATA_PATCH"
     printf 'gfxstream-process-metadata-report %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" "$GFXSTREAM_PROCESS_METADATA_REPORT"
     printf 'gfxstream-process-metadata-report-export %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256" "$GFXSTREAM_PROCESS_METADATA_EXPORT"
+    printf 'renderengine-context-priority-patch-script %s  %s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256" "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT"
+    printf 'renderengine-context-priority-patch %s  %s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256" "$RENDERENGINE_CONTEXT_PRIORITY_PATCH"
+    printf 'renderengine-context-priority-provenance %s  %s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256" "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE"
+    printf 'renderengine-context-priority-report %s  %s\n' "$RENDERENGINE_CONTEXT_PRIORITY_REPORT_SHA256" "$RENDERENGINE_CONTEXT_PRIORITY_REPORT"
+    printf 'renderengine-context-priority-report-export %s  %s\n' "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT_SHA256" "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT"
     printf 'safety-center-config %s  %s\n' "$SAFETY_CENTER_CONFIG_SHA256" "${SAFETY_CENTER_CONFIG_PATH#"$AOSP_ROOT"/}"
     printf 'safety-center-strings %s  %s\n' "$SAFETY_CENTER_STRINGS_SHA256" "${SAFETY_CENTER_STRINGS_PATH#"$AOSP_ROOT"/}"
     printf 'permission-dialog-styles %s  %s\n' "$PERMISSION_DIALOG_STYLES_SHA256" "${PERMISSION_DIALOG_STYLES_PATH#"$AOSP_ROOT"/}"
@@ -1371,6 +1426,7 @@ for artifact in \
     meomeoplayer-systemui-compact-notification-scroll-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     meomeoplayer-gfxstream-process-metadata-patch.json \
+    meomeoplayer-renderengine-context-priority-cache-patch.json \
     boot.img \
     ramdisk.img \
     system.img \
@@ -1499,6 +1555,19 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'gfxstream_process_metadata_report_export=%s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT"
     printf 'gfxstream_process_metadata_report_export_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256"
     printf 'gfxstream_process_metadata_runtime_verified=false\n'
+    printf 'renderengine_context_priority_patch_script=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT"
+    printf 'renderengine_context_priority_patch_script_sha256=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256"
+    printf 'renderengine_context_priority_patch=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH"
+    printf 'renderengine_context_priority_patch_sha256=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256"
+    printf 'renderengine_context_priority_provenance=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE"
+    printf 'renderengine_context_priority_provenance_sha256=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256"
+    printf 'renderengine_context_priority_status=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_STATUS"
+    printf 'renderengine_context_priority_source_revision=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION"
+    printf 'renderengine_context_priority_report=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_REPORT"
+    printf 'renderengine_context_priority_report_sha256=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_REPORT_SHA256"
+    printf 'renderengine_context_priority_report_export=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT"
+    printf 'renderengine_context_priority_report_export_sha256=%s\n' "$RENDERENGINE_CONTEXT_PRIORITY_EXPORT_SHA256"
+    printf 'renderengine_context_priority_runtime_verified=false\n'
     printf 'manifest_lock=%s\n' "$MANIFEST_LOCK"
     printf 'product=%s\n' "$TARGET_PRODUCT"
     printf 'device=%s\n' "$TARGET_DEVICE"

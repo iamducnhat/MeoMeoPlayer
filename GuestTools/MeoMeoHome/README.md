@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.25, version code
-2026102506. While the app drawer is open, the Home grid is made invisible
+The current development package is MeoMeoHome 0.9.26, version code
+2026102507. While the app drawer is open, the Home grid is made invisible
 while retaining its measured bounds and outer scroll position; this keeps
 recycled Home tile descendants out of the native accessibility hierarchy.
 Dismissal restores the grid and gives the Search pill first refusal for focus.
@@ -140,3 +140,30 @@ shrinking hit areas below the native accessibility budget. The existing
 adaptive column calculation implements this policy. High density and font
 scale must still preserve scrolling, readable labels and keyboard access;
 column adaptation alone is not accessibility acceptance.
+
+### Home redraw QA diagnostics
+
+The launcher contains a build-time-only counter set for investigating
+unexpected traversal or draw activity. The normal build uses the checked-in
+`HomeQaBuildConfig.ENABLED = false`; the diagnostic action is inert and does
+not emit the QA tag. Build an isolated diagnostic APK with:
+
+```sh
+Scripts/build-home.sh --qa-diagnostics --output /tmp/MeoMeoHome-QA.apk
+```
+
+The diagnostic APK accepts the explicit, one-shot action
+`dev.meomeoplayer.home.action.DUMP_QA_DIAGNOSTICS`. Send it after the Home
+surface has settled, wait a bounded interval in the harness, and send it
+again. The optional boolean extra
+`dev.meomeoplayer.home.extra.RESET_QA_DIAGNOSTICS` resets the in-memory
+counters before the dump. The snapshot is emitted once under the
+`MeoMeoHome.QA` log tag and includes elapsed monotonic time plus counters for
+window insets, global layout passes, frosted-bound synchronization outcomes,
+adapter binds, frosted layout/size/dirty events, display-list recording, and
+`onDraw` calls for each fixed material.
+
+The counters are observational only. They do not schedule work, invalidate a
+view, change a layout parameter, or claim that a draw was caused by a
+particular callback. Compare two snapshots with the same foreground state and
+use `gfxinfo`/frame evidence separately when attributing a sustained redraw.

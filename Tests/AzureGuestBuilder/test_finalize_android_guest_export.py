@@ -120,6 +120,49 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_renderengine_context_priority_group(self, root: Path) -> None:
+        receipt_value = {
+            "schema": MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_SCHEMA,
+            "status": "applied",
+            "patch": {
+                "path": "/srv/source/new0011-renderengine-context-priority-cache.patch",
+                "sha256": MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256,
+            },
+            "source_project": MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PROJECT,
+            "source_revision": MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION,
+            "expected_source_revision": MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_REVISION,
+            "source_revision_match": True,
+            "changed_files": list(MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES),
+            "design": dict(MODULE.RENDERENGINE_CONTEXT_PRIORITY_DESIGN),
+            "verification": {
+                "source_sha256": {
+                    item["path"]: item["after_sha256"]
+                    for item in MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_FILES
+                },
+                "structural_checks": "passed",
+                "runtime_verified": False,
+            },
+        }
+        receipt = root / MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME
+        receipt.write_text(json.dumps(receipt_value, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = digest(receipt)
+        source_lines = []
+        for role, suffix in MODULE.RENDERENGINE_CONTEXT_PRIORITY_SOURCE_PATHS.items():
+            if role == "renderengine-context-priority-patch":
+                value = MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SHA256
+            elif role == "renderengine-context-priority-patch-script":
+                value = MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_SCRIPT_SHA256
+            elif role == "renderengine-context-priority-provenance":
+                value = MODULE.RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256
+            else:
+                value = receipt_sha
+            source_lines.append(f"{role} {value}  /srv/source/{suffix}\n")
+        (root / "meomeoplayer-source.sha256").write_text("".join(source_lines), encoding="utf-8")
+        (root / "meomeoplayer-artifacts.sha256").write_text(
+            f"{receipt_sha}  /srv/out/{MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME}\n",
+            encoding="utf-8",
+        )
+
     def _write_all_optional_groups(self, root: Path) -> None:
         permission_receipt = {
             "schema": MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA,
@@ -303,6 +346,45 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
                     gfxstream_process_metadata=inventory["gfxstream_process_metadata"],
                 ),
             )
+
+    def test_complete_renderengine_context_priority_group_adds_receipt_and_is_strict(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-renderengine-cache-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_renderengine_context_priority_group(root)
+            inventory = MODULE.selected_inventory(
+                root, require_renderengine_context_priority=True
+            )
+            self.assertEqual(len(inventory["payload"]["files"]), 34)
+            self.assertTrue(inventory["renderengine_context_priority"]["present"])
+            self.assertIn(
+                MODULE.RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
+                MODULE.selected_file_paths(
+                    statusbar_battery=inventory["statusbar_battery"],
+                    compact_notification_width=inventory["compact_notification_width"],
+                    compact_notification_scroll=inventory["compact_notification_scroll"],
+                    volume_panel=inventory["volume_panel"],
+                    permission_dialog=inventory["permission_dialog"],
+                    renderengine_context_priority=inventory["renderengine_context_priority"],
+                ),
+            )
+
+            self._write_renderengine_context_priority_group(root)
+            source = root / "meomeoplayer-source.sha256"
+            source.write_text(
+                source.read_text(encoding="utf-8").replace(
+                    MODULE.RENDERENGINE_CONTEXT_PRIORITY_PROVENANCE_SHA256,
+                    "a" * 64,
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(MODULE.FinalizationError, "provenance hash"):
+                MODULE.selected_inventory(root)
+
+    def test_renderengine_context_priority_required_rejects_legacy_absence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-renderengine-cache-required-") as directory:
+            root = self._selected_fixture(Path(directory))
+            with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
+                MODULE.selected_inventory(root, require_renderengine_context_priority=True)
 
     def test_gfxstream_process_group_required_rejects_legacy_absence(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-gfxstream-process-required-") as directory:

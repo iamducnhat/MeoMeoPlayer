@@ -1,0 +1,59 @@
+{
+  "artifact": {
+    "path": "GuestOS/patches/new0011-renderengine-context-priority-cache.patch",
+    "sha256": "a4838ea0deae0dc4ec2a6292aa8c6e45491d35b32606edf811447038f0bca333"
+  },
+  "design": {
+    "getter": "getContextPriority waits for initialization then reads the immutable cache without queueing",
+    "java_async": false,
+    "leaf_query": "RenderEngineThreaded::threadMain queries the leaf EGL priority once after factory creation",
+    "publication": "mContextPriority is stored before mIsInitialized is released",
+    "queue_fence": "RenderEngineThreadedTest uses the existing synchronous dump() queue barrier after primeCache and cleanup",
+    "shader_disable": false,
+    "timeout_change": false
+  },
+  "helper": {
+    "path": "GuestOS/patches/apply-renderengine-context-priority-cache-patch.py",
+    "sha256": "d42f3713d6a6b415e1674191a09f797250d686414a5e08c83115e9d4658fa833"
+  },
+  "patch_chain": [
+    {
+      "path": "GuestOS/patches/new0010-gfxstream-process-metadata.patch",
+      "relation": "previous guest patch sequence; independent hardware/google/gfxstream source project",
+      "sha256": "6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d"
+    },
+    {
+      "path": "GuestOS/patches/new0011-renderengine-context-priority-cache.patch",
+      "relation": "this patch; frameworks/native source project",
+      "sha256": "a4838ea0deae0dc4ec2a6292aa8c6e45491d35b32606edf811447038f0bca333"
+    }
+  ],
+  "schema": "meomeoplayer.renderengine-context-priority-cache-patch.v1",
+  "source": {
+    "files": [
+      {
+        "after_sha256": "4ffe7593bbd411ebaaad5583fdab85a519c94e5f3e72f93ad7b59a713a4673e2",
+        "before_sha256": "b4c335b8f17092a4f0b0265908bb9fe5677556b7853e062e5ff912b867c63d65",
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h"
+      },
+      {
+        "after_sha256": "bb43c08e415662cfbef899c5f0e71fbf4826dca021527d604b91b8e9296e2f56",
+        "before_sha256": "f606f08d3236284161e9985a19e7b2dbc3f7b0b01e2ea48beb9658dad90666c3",
+        "path": "frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp"
+      },
+      {
+        "after_sha256": "7ce28d720e5dd165db01eca082dd6fef738469143dc53fe33300442b4bb027ae",
+        "before_sha256": "ee158e40ba813e7564b1182bcac7efed5675424f2f135ff265f5fbadf2ec9302",
+        "path": "frameworks/native/libs/renderengine/tests/RenderEngineThreadedTest.cpp"
+      }
+    ],
+    "project": "frameworks/native",
+    "revision": "fcbde2bcff56ca1d7bec9cabf8bdca5e288bf103"
+  },
+  "verification": {
+    "limits": "Native unit execution and guest runtime verification remain pending; this provenance records source and patch identity only.",
+    "native_unit_test": "not_run",
+    "patch_helper_structural_checks": "passed",
+    "runtime_verified": false
+  }
+}

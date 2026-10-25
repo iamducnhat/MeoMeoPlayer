@@ -50,6 +50,7 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -220,6 +221,11 @@ public final class MainActivity extends Activity {
     private GestureDetector homeGestureDetector;
     private OnBackInvokedCallback homeBackCallback;
     private boolean homeBackCallbackRegistered;
+    private ViewTreeObserver homeGlobalLayoutObserver;
+    private ViewTreeObserver.OnGlobalLayoutListener homeGlobalLayoutListener;
+    // Release builds compile HomeQaBuildConfig.ENABLED as false.  The
+    // diagnostic APK enables it from a generated source file only.
+    private final HomeQaDiagnostics qaDiagnostics = new HomeQaDiagnostics();
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
 
@@ -362,9 +368,40 @@ public final class MainActivity extends Activity {
         configureWindow();
         configureActivityTransitions();
         setContentView(buildContent());
+        registerHomeGlobalLayoutListener();
         registerBackNavigation();
         hideSystemBars();
         restoreSavedState(savedInstanceState);
+    }
+
+    /**
+     * The QA surface is a one-shot explicit intent. It never adds a visible
+     * Home control, starts a timer, or invalidates a view. A harness can reset
+     * the counters, wait its own bounded interval, and request a second
+     * snapshot to compare the accumulated event counts.
+     */
+    private void postQaIntentDump(Intent intent) {
+        if (!HomeQaDiagnostics.enabled() || intent == null
+                || !HomeQaDiagnostics.ACTION_DUMP.equals(intent.getAction())) {
+            return;
+        }
+        final boolean reset = intent.getBooleanExtra(HomeQaDiagnostics.EXTRA_RESET, false);
+        // Do not retain a consumed QA action across a stop/start cycle. This
+        // keeps the one-shot contract true when the launcher returns to the
+        // foreground without a new harness request.
+        Intent consumedIntent = new Intent(intent);
+        consumedIntent.setAction(null);
+        consumedIntent.removeExtra(HomeQaDiagnostics.EXTRA_RESET);
+        setIntent(consumedIntent);
+        mainHandler.post(() -> {
+            if (!activityStarted || isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (reset) {
+                qaDiagnostics.reset();
+            }
+            qaDiagnostics.dump("explicit_intent");
+        });
     }
 
     @Override
@@ -405,6 +442,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        unregisterHomeGlobalLayoutListener();
         if (homeBackCallbackRegistered && Build.VERSION.SDK_INT >= 33
                 && homeBackCallback != null) {
             try {
@@ -427,6 +465,7 @@ public final class MainActivity extends Activity {
         if (isHomeNavigationIntent(intent)) {
             resetHomeSurfaceForNavigation();
         }
+        postQaIntentDump(intent);
     }
 
     private boolean isHomeNavigationIntent(Intent intent) {
@@ -548,7 +587,9 @@ public final class MainActivity extends Activity {
         opaqueSurfaces = highContrastTextEnabled();
         configureWindow();
         configureActivityTransitions();
+        unregisterHomeGlobalLayoutListener();
         setContentView(buildContent());
+        registerHomeGlobalLayoutListener();
         hideSystemBars();
         refreshApps();
         if (query.length() > 0 && searchField != null) {
@@ -560,18 +601,108 @@ public final class MainActivity extends Activity {
         }
         final int restorePosition = homeFirstPosition;
         final int restoreTop = homeFirstTop;
-        if (appsGrid != null && restorePosition > 0) {
-            appsGrid.post(() -> appsGrid.setSelectionFromTop(restorePosition, restoreTop));
+        final View expectedHomeRoot = homeRoot;
+        final GridView restoreHomeGrid = appsGrid;
+        final ScrollView restoreCompactHomeScroll = compactHomeScroll;
+        final GridView restoreDrawerGrid = drawerGrid;
+        if (restoreHomeGrid != null && restorePosition > 0) {
+            restoreHomeGrid.post(() -> {
+                if (homeRoot != expectedHomeRoot || appsGrid != restoreHomeGrid
+                        || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                restoreHomeGrid.setSelectionFromTop(restorePosition, restoreTop);
+            });
         }
         final int restoreScrollY = homeScrollY;
-        if (compactHomeScroll != null && restoreScrollY > 0) {
-            compactHomeScroll.post(() -> compactHomeScroll.scrollTo(0, restoreScrollY));
+        if (restoreCompactHomeScroll != null && restoreScrollY > 0) {
+            restoreCompactHomeScroll.post(() -> {
+                if (homeRoot != expectedHomeRoot
+                        || compactHomeScroll != restoreCompactHomeScroll
+                        || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                restoreCompactHomeScroll.scrollTo(0, restoreScrollY);
+            });
         }
         final int restoreDrawerPosition = drawerFirstPosition;
         final int restoreDrawerTop = drawerFirstTop;
-        if (drawerWasOpen && drawerGrid != null && restoreDrawerPosition > 0) {
-            drawerGrid.post(() -> drawerGrid.setSelectionFromTop(
-                    restoreDrawerPosition, restoreDrawerTop));
+        if (drawerWasOpen && restoreDrawerGrid != null && restoreDrawerPosition > 0) {
+            restoreDrawerGrid.post(() -> {
+                if (homeRoot != expectedHomeRoot || drawerGrid != restoreDrawerGrid
+                        || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                restoreDrawerGrid.setSelectionFromTop(restoreDrawerPosition, restoreDrawerTop);
+            });
+        }
+    }
+
+    /**
+     * Registers the Home traversal observer after the new content root is
+     * installed in the window. setContentView may run before the window has
+     * attached the root, so the observer can initially be the root's floating
+     * observer; Android merges it into the window observer on attach, so the
+     * observer and listener must be retained for later removal.
+     */
+    private void registerHomeGlobalLayoutListener() {
+        unregisterHomeGlobalLayoutListener();
+        final View observedRoot = homeRoot;
+        if (observedRoot == null) {
+            return;
+        }
+        final ViewTreeObserver observer = observedRoot.getViewTreeObserver();
+        if (!observer.isAlive()) {
+            return;
+        }
+        final ViewTreeObserver.OnGlobalLayoutListener listener = () -> {
+            if (observedRoot != homeRoot || isFinishing() || isDestroyed()) {
+                qaDiagnostics.countGlobalLayoutListener("stale_ignored");
+                return;
+            }
+            qaDiagnostics.countGlobalLayout();
+            refreshAdaptiveColumns(observedRoot);
+            refreshCompactIconBudget();
+            refreshCompactHomeGridHeight();
+            refreshCompactHomeContentHeight();
+            refreshDrawerChrome();
+            refreshGridProtection(observedRoot);
+        };
+        observer.addOnGlobalLayoutListener(listener);
+        homeGlobalLayoutObserver = observer;
+        homeGlobalLayoutListener = listener;
+        qaDiagnostics.countGlobalLayoutListener("registered");
+    }
+
+    /**
+     * Removes the observer from the current live window observer before the
+     * content root is replaced. If registration happened before attach, the
+     * original floating observer is killed by ViewTreeObserver.merge(); the
+     * retained observer is then the live window observer. If that reference is
+     * no longer alive, resolve the current root's live observer rather than
+     * removing only from a stale floating observer.
+     */
+    private void unregisterHomeGlobalLayoutListener() {
+        final ViewTreeObserver.OnGlobalLayoutListener listener =
+                homeGlobalLayoutListener;
+        if (listener == null) {
+            return;
+        }
+        ViewTreeObserver observer = homeGlobalLayoutObserver;
+        if (observer == null || !observer.isAlive()) {
+            final View currentRoot = homeRoot;
+            if (currentRoot != null) {
+                ViewTreeObserver currentObserver = currentRoot.getViewTreeObserver();
+                if (currentObserver.isAlive()) {
+                    observer = currentObserver;
+                }
+            }
+        }
+        homeGlobalLayoutListener = null;
+        homeGlobalLayoutObserver = null;
+        if (observer != null && observer.isAlive()) {
+            observer.removeOnGlobalLayoutListener(listener);
+            qaDiagnostics.countGlobalLayoutListener("unregistered");
         }
     }
 
@@ -652,6 +783,7 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         activityStarted = true;
+        postQaIntentDump(getIntent());
         if (!packageReceiverRegistered) {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -983,6 +1115,7 @@ public final class MainActivity extends Activity {
         }
         refreshFrostedChrome();
         if (appsAdapter != null) {
+            qaDiagnostics.countLayoutMutation("compact", "adapter_rebind");
             appsAdapter.notifyDataSetChanged();
         }
     }
@@ -1053,14 +1186,17 @@ public final class MainActivity extends Activity {
         if (control == null || frostedView == null) {
             return;
         }
+        String qaTarget = qaFrostedTarget(control);
         if (control.getVisibility() != View.VISIBLE) {
             // A GONE control has no meaningful physical bounds. Mirror its
             // state immediately instead of leaving the previous frosting
             // rectangle visible for one layout pass.
             frostedView.setVisibility(control.getVisibility());
+            qaDiagnostics.countFrostedSync(qaTarget, "hidden");
             return;
         }
         if (control.getWidth() <= 0 || control.getHeight() <= 0) {
+            qaDiagnostics.countFrostedSync(qaTarget, "unlaid_out");
             return;
         }
         ViewGroup.LayoutParams rawParams = frostedView.getLayoutParams();
@@ -1089,8 +1225,21 @@ public final class MainActivity extends Activity {
             params.leftMargin = left;
             params.topMargin = top;
             frostedView.setLayoutParams(params);
+            qaDiagnostics.countFrostedSync(qaTarget, "changed");
+        } else {
+            qaDiagnostics.countFrostedSync(qaTarget, "same");
         }
         frostedView.setVisibility(View.VISIBLE);
+    }
+
+    private String qaFrostedTarget(View control) {
+        if (control == favoriteDock) {
+            return "favorite_dock";
+        }
+        if (control == searchPill) {
+            return "search_pill";
+        }
+        return "other";
     }
 
     private View buildContent() {
@@ -1289,6 +1438,10 @@ public final class MainActivity extends Activity {
         });
 
         root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (root != homeRoot || isFinishing() || isDestroyed()) {
+                return insets;
+            }
+            qaDiagnostics.countWindowInsets();
             int[] safeInsets = safeContentInsets(insets);
             int leftInset = safeInsets[0];
             wallpaperInsetTop = safeInsets[1];
@@ -1308,6 +1461,7 @@ public final class MainActivity extends Activity {
                     // guest. Keep a small native status-bar safe area in the
                     // compact flow; use the actual cutout/inset when it is
                     // larger rather than moving content under the clock.
+                    qaDiagnostics.countLayoutMutation("insets", "compact_scroll_padding");
                     compactHomeScroll.setPadding(leftInset, 0, rightInset, 0);
                 }
                 if (compactSearchSlot != null) {
@@ -1316,6 +1470,7 @@ public final class MainActivity extends Activity {
                         FrameLayout.LayoutParams searchParams =
                                 (FrameLayout.LayoutParams) rawSearchParams;
                         searchParams.topMargin = compactTopInset;
+                        qaDiagnostics.countLayoutMutation("insets", "compact_search_layout");
                         compactSearchSlot.setLayoutParams(searchParams);
                     }
                 }
@@ -1330,25 +1485,31 @@ public final class MainActivity extends Activity {
                                 (FrameLayout.LayoutParams) rawDockParams;
                         dockParams.bottomMargin = bottomInset;
                         dockParams.height = dp(dockHeightDp() + compactHomeDockBottomMarginDp());
+                        qaDiagnostics.countLayoutMutation("insets", "compact_dock_layout");
                         compactDockSlot.setLayoutParams(dockParams);
                     }
                 }
                 if (favoriteDockLayout != null && favoriteDock != null) {
                     favoriteDockLayout.bottomMargin = dp(compactHomeDockBottomMarginDp());
+                    qaDiagnostics.countLayoutMutation("insets", "favorite_dock_layout");
                     favoriteDock.setLayoutParams(favoriteDockLayout);
                 }
+                qaDiagnostics.countLayoutMutation("insets", "compact_grid_padding");
                 appsGrid.setPadding(dp(24), dp(compactHomeGridEdgePaddingTopDp()),
                         dp(24), dp(compactHomeGridEdgePaddingBottomDp()));
             } else {
+                qaDiagnostics.countLayoutMutation("insets", "grid_padding");
                 appsGrid.setPadding(dp(24) + leftInset,
                         dp(homeGridTopPaddingDp()) + wallpaperInsetTop,
                         dp(24) + rightInset, dp(24));
                 if (favoriteDockLayout != null && favoriteDock != null) {
                     favoriteDockLayout.bottomMargin = dp(dockBottomMarginDp()) + bottomInset;
+                    qaDiagnostics.countLayoutMutation("insets", "favorite_dock_layout");
                     favoriteDock.setLayoutParams(favoriteDockLayout);
                 }
                 if (searchPillLayout != null && searchPill != null) {
                     searchPillLayout.bottomMargin = dp(104) + bottomInset;
+                    qaDiagnostics.countLayoutMutation("insets", "search_pill_layout");
                     searchPill.setLayoutParams(searchPillLayout);
                 }
             }
@@ -1360,20 +1521,13 @@ public final class MainActivity extends Activity {
                 // avoids applying the same safe area twice.
                 int drawerBottom = Math.max(0, imeBottomInset - bottomInset);
                 searchOverlayLayout.bottomMargin = drawerBottom;
+                qaDiagnostics.countLayoutMutation("insets", "search_overlay_layout");
                 searchOverlay.setLayoutParams(searchOverlayLayout);
                 searchOverlay.post(this::refreshDrawerChrome);
             }
             refreshAdaptiveColumns(root);
             refreshGridProtection(root);
             return insets;
-        });
-        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            refreshAdaptiveColumns(root);
-            refreshCompactIconBudget();
-            refreshCompactHomeGridHeight();
-            refreshCompactHomeContentHeight();
-            refreshDrawerChrome();
-            refreshGridProtection(root);
         });
         refreshFrostedChrome();
         return root;
@@ -1700,6 +1854,7 @@ public final class MainActivity extends Activity {
         }
         if (appsGrid != null) {
             lastCompactGridHeight = -1;
+            qaDiagnostics.countLayoutMutation("compact", "grid_request_layout");
             appsGrid.requestLayout();
             appsGrid.post(this::refreshCompactHomeGridHeight);
         }
@@ -1735,6 +1890,7 @@ public final class MainActivity extends Activity {
         }
         lastCompactGridHeight = height;
         compactGridLayout.height = height;
+        qaDiagnostics.countLayoutMutation("compact", "grid_layout_params");
         appsGrid.setLayoutParams(compactGridLayout);
         refreshCompactHomeContentHeight();
     }
@@ -1753,12 +1909,14 @@ public final class MainActivity extends Activity {
                 ? compactHomeGridHeightPx() : Math.max(0, compactGridLayout.height);
         int bottomPadding = dp(compactHomeScrollBottomPaddingDp());
         if (compactHomeContent.getPaddingBottom() != bottomPadding) {
+            qaDiagnostics.countLayoutMutation("compact", "content_padding");
             compactHomeContent.setPadding(compactHomeContent.getPaddingLeft(),
                     compactHomeContent.getPaddingTop(),
                     compactHomeContent.getPaddingRight(), bottomPadding);
         }
         int requiredHeight = gridHeight + bottomPadding;
         if (compactHomeContent.getMinimumHeight() != requiredHeight) {
+            qaDiagnostics.countLayoutMutation("compact", "content_min_height");
             compactHomeContent.setMinimumHeight(requiredHeight);
         }
 
@@ -1782,6 +1940,7 @@ public final class MainActivity extends Activity {
                         || scrollParams.bottomMargin != scrollBottom) {
                     scrollParams.topMargin = scrollTop;
                     scrollParams.bottomMargin = scrollBottom;
+                    qaDiagnostics.countLayoutMutation("compact", "scroll_layout_params");
                     compactHomeScroll.setLayoutParams(scrollParams);
                 }
             }
@@ -1901,6 +2060,8 @@ public final class MainActivity extends Activity {
                 grid.getWidth() - grid.getPaddingLeft() - grid.getPaddingRight());
         int columns = adaptiveColumnsForAvailableWidth(availableWidth, maximumColumns);
         if (grid.getNumColumns() != columns) {
+            qaDiagnostics.countLayoutMutation(
+                    grid == drawerGrid ? "drawer_grid" : "home_grid", "column_count");
             grid.setNumColumns(columns);
         }
     }
@@ -3449,6 +3610,7 @@ public final class MainActivity extends Activity {
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             boolean drawerSurface = parent == drawerGrid;
+            qaDiagnostics.countAdapterGetView(drawerSurface ? "drawer" : "home");
             AppTileHolder holder;
             LinearLayout tile;
             if (convertView instanceof LinearLayout
@@ -3667,6 +3829,7 @@ public final class MainActivity extends Activity {
             recordedRootHeight = -1;
             recordedLeft = Integer.MIN_VALUE;
             recordedTop = Integer.MIN_VALUE;
+            qaDiagnostics.countFrostedDirty(qaTarget(), "detach");
             super.onDetachedFromWindow();
         }
 
@@ -3677,6 +3840,7 @@ public final class MainActivity extends Activity {
             this.fallbackColor = fallbackColor;
             this.overlayColor = overlayColor;
             this.edgeColor = edgeColor;
+            qaDiagnostics.countFrostedColors(qaTarget(), changed);
             if (changed) {
                 invalidate();
             }
@@ -3688,16 +3852,27 @@ public final class MainActivity extends Activity {
             boolean changed = opaqueFallback != newOpaqueFallback
                     || effectEnabled != newEffectEnabled;
             boolean retryTransientRecording = recordingFailed && !recordingBudgetExceeded;
+            qaDiagnostics.countFrostedEffectRefresh(qaTarget(), changed || retryTransientRecording);
             opaqueFallback = newOpaqueFallback;
             effectEnabled = newEffectEnabled;
             if (Build.VERSION.SDK_INT >= 31 && wallpaperNode != null && !effectEnabled) {
                 wallpaperNode.setRenderEffect(null);
             }
             if (changed || retryTransientRecording) {
-                markRecordingDirty();
+                markRecordingDirty(changed ? "effect_change" : "retry");
             } else {
                 invalidate();
             }
+        }
+
+        private String qaTarget() {
+            if (this == frostedFavoriteDock) {
+                return "favorite_dock";
+            }
+            if (this == frostedSearchPill) {
+                return "search_pill";
+            }
+            return "other";
         }
 
         private boolean canUseWallpaperEffect() {
@@ -3731,7 +3906,8 @@ public final class MainActivity extends Activity {
             return wallpaperNode != null;
         }
 
-        private void markRecordingDirty() {
+        private void markRecordingDirty(String reason) {
+            qaDiagnostics.countFrostedDirty(qaTarget(), reason);
             recordingDirty = true;
             recordingFailed = false;
             recordingBudgetExceeded = false;
@@ -3786,32 +3962,38 @@ public final class MainActivity extends Activity {
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
+            qaDiagnostics.countFrostedSizeChanged(qaTarget());
             bounds.set(0, 0, width, height);
             clipPath.reset();
             clipPath.addRoundRect(bounds, cornerRadiusPx, cornerRadiusPx,
                     Path.Direction.CW);
-            markRecordingDirty();
+            markRecordingDirty("size_change");
         }
 
         @Override
         protected void onLayout(boolean changed, int left, int top,
                 int right, int bottom) {
             super.onLayout(changed, left, top, right, bottom);
+            qaDiagnostics.countFrostedLayout(qaTarget(), changed);
             if (changed) {
-                markRecordingDirty();
+                markRecordingDirty("layout_change");
             }
         }
 
         private boolean recordWallpaperBackdrop() {
+            String target = qaTarget();
+            qaDiagnostics.countFrostedRecord(target, "attempt");
             if (!effectEnabled || wallpaperNode == null
                     || recordingFailed || recordingBudgetExceeded
                     || getWidth() <= 0 || getHeight() <= 0) {
+                qaDiagnostics.countFrostedRecord(target, "skip");
                 return false;
             }
             View parent = wallpaperRoot();
             int rootWidth = parent == null ? 0 : parent.getWidth();
             int rootHeight = parent == null ? 0 : parent.getHeight();
             if (rootWidth <= 0 || rootHeight <= 0) {
+                qaDiagnostics.countFrostedRecord(target, "no_root_size");
                 return false;
             }
             int[] position = positionIn(parent);
@@ -3830,6 +4012,7 @@ public final class MainActivity extends Activity {
                     || nodeHeightLong > MAX_FROSTED_NODE_PIXELS
                     || nodeWidthLong * nodeHeightLong > MAX_FROSTED_NODE_PIXELS) {
                 recordingBudgetExceeded = true;
+                qaDiagnostics.countFrostedRecord(target, "budget");
                 return false;
             }
             int nodeWidth = (int) nodeWidthLong;
@@ -3837,6 +4020,7 @@ public final class MainActivity extends Activity {
             if (!recordingDirty && wallpaperNode.hasDisplayList()
                     && rootWidth == recordedRootWidth && rootHeight == recordedRootHeight
                     && left == recordedLeft && top == recordedTop) {
+                qaDiagnostics.countFrostedRecord(target, "cache_hit");
                 return true;
             }
 
@@ -3867,6 +4051,7 @@ public final class MainActivity extends Activity {
                 recordedLeft = left;
                 recordedTop = top;
                 recordingDirty = false;
+                qaDiagnostics.countFrostedRecord(target, "recorded");
                 return true;
             } catch (RuntimeException ignored) {
                 if (!recordingEnded) {
@@ -3878,6 +4063,7 @@ public final class MainActivity extends Activity {
                 }
                 wallpaperNode.discardDisplayList();
                 recordingFailed = true;
+                qaDiagnostics.countFrostedRecord(target, "failed");
                 return false;
             }
         }
@@ -3885,6 +4071,7 @@ public final class MainActivity extends Activity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            qaDiagnostics.countFrostedDraw(qaTarget());
             boolean drewWallpaper = canvas.isHardwareAccelerated()
                     && !opaqueFallback && recordWallpaperBackdrop();
             canvas.save();

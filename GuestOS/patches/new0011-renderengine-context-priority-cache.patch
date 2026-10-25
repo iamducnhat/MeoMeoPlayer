@@ -1,0 +1,199 @@
+--- a/frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h
++++ b/frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h
+@@ -17,6 +17,7 @@
+ #pragma once
+ 
+ #include <android-base/thread_annotations.h>
++#include <atomic>
+ #include <condition_variable>
+ #include <mutex>
+ #include <queue>
+@@ -111,6 +112,11 @@
+     // Used to allow select thread safe methods to be accessed without requiring the
+     // method to be invoked on the RenderEngine thread
+     std::atomic_bool mIsInitialized = false;
++
++    // The leaf query touches EGL state, so it is performed once by threadMain
++    // and published before mIsInitialized. It remains immutable for this
++    // RenderEngine lifetime so callers never enqueue behind primeCache.
++    std::atomic<int> mContextPriority = 0;
+     mutable std::mutex mInitializedMutex;
+     mutable std::condition_variable mInitializedCondition;
+ 
+--- a/frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp
++++ b/frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp
+@@ -93,11 +93,16 @@
+ 
+     mRenderEngine = factory();
+ 
++    // Query EGL priority on the RenderEngine thread before publishing
++    // initialization. SurfaceFlinger callers can then read the immutable
++    // value without queueing behind a potentially long primeCache task.
++    mContextPriority.store(mRenderEngine->getContextPriority(), std::memory_order_relaxed);
++
+     pthread_setname_np(pthread_self(), mThreadName);
+ 
+     {
+         std::scoped_lock lock(mInitializedMutex);
+-        mIsInitialized = true;
++        mIsInitialized.store(true, std::memory_order_release);
+     }
+     mInitializedCondition.notify_all();
+ 
+@@ -137,9 +142,11 @@
+ }
+ 
+ void RenderEngineThreaded::waitUntilInitialized() const {
+-    if (!mIsInitialized) {
++    if (!mIsInitialized.load(std::memory_order_acquire)) {
+         std::unique_lock<std::mutex> lock(mInitializedMutex);
+-        mInitializedCondition.wait(lock, [this] { return mIsInitialized.load(); });
++        mInitializedCondition.wait(lock, [this] {
++            return mIsInitialized.load(std::memory_order_acquire);
++        });
+     }
+ }
+ 
+@@ -318,18 +325,10 @@
+ }
+ 
+ int RenderEngineThreaded::getContextPriority() {
+-    std::promise<int> resultPromise;
+-    std::future<int> resultFuture = resultPromise.get_future();
+-    {
+-        std::lock_guard lock(mThreadMutex);
+-        mFunctionCalls.push([&resultPromise](renderengine::RenderEngine& instance) {
+-            SFTRACE_NAME("REThreaded::getContextPriority");
+-            int priority = instance.getContextPriority();
+-            resultPromise.set_value(priority);
+-        });
+-    }
+-    mCondition.notify_one();
+-    return resultFuture.get();
++    waitUntilInitialized();
++    // The EGL query was completed by threadMain before initialization was
++    // published. Returning the cached value avoids queueing behind primeCache.
++    return mContextPriority.load(std::memory_order_acquire);
+ }
+ 
+ bool RenderEngineThreaded::supportsBackgroundBlur() {
+--- a/frameworks/native/libs/renderengine/tests/RenderEngineThreadedTest.cpp
++++ b/frameworks/native/libs/renderengine/tests/RenderEngineThreadedTest.cpp
+@@ -14,12 +14,16 @@
+  * limitations under the License.
+  */
+ 
++#include <android-base/scopeguard.h>
++#include <chrono>
+ #include <cutils/properties.h>
+ #include <gmock/gmock.h>
+ #include <gtest/gtest.h>
+ #include <hardware/gralloc.h>
++#include <future>
+ #include <renderengine/impl/ExternalTexture.h>
+ #include <renderengine/mock/RenderEngine.h>
++#include <thread>
+ #include <ui/PixelFormat.h>
+ #include "../threaded/RenderEngineThreaded.h"
+ 
+@@ -35,6 +38,7 @@
+     ~RenderEngineThreadedTest() {}
+ 
+     void SetUp() override {
++        ON_CALL(*mRenderEngine, getContextPriority()).WillByDefault(Return(0));
+         mThreadedRE = renderengine::threaded::RenderEngineThreaded::create(
+                 [this]() { return std::unique_ptr<renderengine::RenderEngine>(mRenderEngine); });
+     }
+@@ -68,9 +72,63 @@
+     config.cacheUltraHDR = false;
+     EXPECT_CALL(*mRenderEngine, primeCache(EqConfig(config)));
+     mThreadedRE->primeCache(config);
+-    // need to call ANY synchronous function after primeCache to ensure that primeCache has
+-    // completed asynchronously before the test completes execution.
+-    mThreadedRE->getContextPriority();
++    // dump is an existing synchronous queue barrier. Do not use
++    // getContextPriority here: that query is intentionally cache-only.
++    std::string result;
++    EXPECT_CALL(*mRenderEngine, dump(_));
++    mThreadedRE->dump(result);
++}
++
++TEST(RenderEngineThreadedPriorityCacheTest, getContextPriority_usesInitializationCacheDuringBlockedPrimeCache) {
++    auto* leaf = new renderengine::mock::RenderEngine();
++    constexpr int kExpectedPriority = 42;
++    std::promise<void> queryObserved;
++    std::future<void> queryObservedFuture = queryObserved.get_future();
++    std::thread::id queryThread;
++    EXPECT_CALL(*leaf, getContextPriority()).WillOnce([&] {
++        queryThread = std::this_thread::get_id();
++        queryObserved.set_value();
++        return kExpectedPriority;
++    });
++
++    PrimeCacheConfig config;
++    std::promise<void> primeEntered;
++    std::future<void> primeEnteredFuture = primeEntered.get_future();
++    std::promise<void> releasePrime;
++    std::future<void> releasePrimeFuture = releasePrime.get_future();
++    EXPECT_CALL(*leaf, primeCache(_)).WillOnce([&](PrimeCacheConfig) {
++        primeEntered.set_value();
++        releasePrimeFuture.wait();
++        std::promise<void> unused;
++        return unused.get_future();
++    });
++
++    auto threaded = renderengine::threaded::RenderEngineThreaded::create(
++            [leaf]() { return std::unique_ptr<renderengine::RenderEngine>(leaf); });
++    bool primeReleased = false;
++    auto releasePrimeForTest = [&] {
++        if (!primeReleased) {
++            primeReleased = true;
++            releasePrime.set_value();
++        }
++    };
++    auto releasePrimeGuard = android::base::make_scope_guard(releasePrimeForTest);
++    ASSERT_EQ(std::future_status::ready, queryObservedFuture.wait_for(std::chrono::seconds(1)));
++    EXPECT_NE(queryThread, std::this_thread::get_id());
++
++    std::future<void> primeFuture = threaded->primeCache(config);
++    ASSERT_EQ(std::future_status::ready, primeEnteredFuture.wait_for(std::chrono::seconds(1)));
++
++    auto priorityFuture = std::async(std::launch::async, [&] {
++        return threaded->getContextPriority();
++    });
++    const auto priorityStatus = priorityFuture.wait_for(std::chrono::milliseconds(250));
++    releasePrimeForTest();
++
++    EXPECT_EQ(std::future_status::ready, priorityStatus);
++    EXPECT_EQ(kExpectedPriority, priorityFuture.get());
++    EXPECT_EQ(kExpectedPriority, threaded->getContextPriority());
++    EXPECT_EQ(std::future_status::ready, primeFuture.wait_for(std::chrono::seconds(1)));
+ }
+ 
+ TEST_F(RenderEngineThreadedTest, getMaxTextureSize_returns20) {
+@@ -117,8 +167,10 @@
+     EXPECT_CALL(*mRenderEngine, cleanupPostRender()).Times(0);
+     mThreadedRE->cleanupPostRender();
+ 
+-    // call ANY synchronous function to ensure that cleanupPostRender has completed.
+-    mThreadedRE->getContextPriority();
++    // dump is an existing synchronous queue barrier.
++    std::string result;
++    EXPECT_CALL(*mRenderEngine, dump(_));
++    mThreadedRE->dump(result);
+ }
+ 
+ TEST_F(RenderEngineThreadedTest, PostRenderCleanup_notSkipped) {
+@@ -143,8 +195,10 @@
+             mThreadedRE->drawLayers(settings, layers, buffer, std::move(bufferFence));
+     mThreadedRE->cleanupPostRender();
+ 
+-    // call ANY synchronous function to ensure that cleanupPostRender has completed.
+-    mThreadedRE->getContextPriority();
++    // dump is an existing synchronous queue barrier.
++    std::string result;
++    EXPECT_CALL(*mRenderEngine, dump(_));
++    mThreadedRE->dump(result);
+ }
+ 
+ TEST_F(RenderEngineThreadedTest, supportsBackgroundBlur_returnsFalse) {
