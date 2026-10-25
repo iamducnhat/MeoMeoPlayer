@@ -780,6 +780,23 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         outside = hierarchy.replace(b'[160,96][1440,900]', b'[0,96][1600,960]', 1)
         self.assertIsNone(MODULE.find_permission_scroll_container(outside))
 
+    def test_permission_action_uses_fenced_density_and_rejects_clipped_target(self) -> None:
+        clipped = permission_scroll_hierarchy("[440,874][1160,900]")
+        self.assertEqual(MODULE.permission_action_min_px(640), 192)
+        self.assertIsNone(MODULE.find_visible_permission_action(
+            clipped, labels=("Allow",), density=640,
+        ))
+
+        usable = permission_scroll_hierarchy("[440,707][1160,900]")
+        match = MODULE.find_visible_permission_action(
+            usable, labels=("Allow",), density=640,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match.bounds, (440, 707, 1160, 900))
+        with self.assertRaises(ValueError):
+            MODULE.permission_action_min_px(0)
+
     def test_permission_surface_can_start_with_buttons_below_high_density_viewport(self) -> None:
         hierarchy = xml(
             '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
@@ -826,9 +843,10 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             )
             + "</node></node></node>"
         )
-        after = before.replace(b'[600,940][1000,1000]', b'[600,700][1000,760]')
+        after = before.replace(b'[600,940][1000,1000]', b'[600,700][1000,900]')
         runner = object.__new__(MODULE.GuestQA)
         runner.probe_uid = 10152
+        runner._active_display_density = 640
         runner.fence = lambda: None
         runner._ui_dumps = iter([before, after, after])
         runner.swipes = []
@@ -864,12 +882,55 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertEqual(match.label, "Allow MeoMeo SystemUI Probe")
         self.assertEqual(len(runner.swipes), 1)
 
-    def test_permission_control_ignores_stale_request_xml_and_records_full_action_bounds(self) -> None:
-        stale_request = permission_scroll_hierarchy("[600,700][1000,760]")
-        fresh_before = permission_scroll_hierarchy("[600,940][1000,1000]")
-        fresh_after = permission_scroll_hierarchy("[600,700][1000,760]")
+    def test_permission_control_scrolls_past_clipped_action_before_tapping(self) -> None:
+        before = permission_scroll_hierarchy("[600,940][1000,1000]")
+        clipped = permission_scroll_hierarchy("[440,874][1160,900]")
+        usable = permission_scroll_hierarchy("[440,707][1160,900]")
         runner = object.__new__(MODULE.GuestQA)
         runner.probe_uid = 10152
+        runner._active_display_density = 640
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([before, clipped, clipped, usable])
+        runner.swipes = []
+        permission_window = component_window(
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"
+        )
+        permission_activity = (
+            "topResumedActivity=ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t1}\n"
+            "  launchedFromUid=10152\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+
+        def ui_dump(_name: str) -> bytes:
+            return next(runner._ui_dumps)
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            if args[:2] == ("dumpsys", "window"):
+                return permission_window
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                return permission_activity
+            raise AssertionError(args)
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        runner.adb = adb
+        match = runner.find_permission_control_after_scroll(before, ("Allow",))
+        self.assertEqual(match.bounds, (440, 707, 1160, 900))
+        self.assertEqual(len(runner.swipes), 2)
+
+    def test_permission_control_ignores_stale_request_xml_and_records_full_action_bounds(self) -> None:
+        stale_request = permission_scroll_hierarchy("[600,700][1000,900]")
+        fresh_before = permission_scroll_hierarchy("[600,940][1000,1000]")
+        fresh_after = permission_scroll_hierarchy("[600,700][1000,900]")
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner._active_display_density = 640
         runner.boot_id = "11111111-1111-4111-8111-111111111111"
         runner.fence = lambda: None
         runner._ui_dumps = iter([fresh_before, fresh_after])
@@ -908,13 +969,15 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             runner.report = {}
             runner._write_report = lambda: None
             match = runner.find_permission_control_after_scroll(stale_request, ("Allow",))
-            self.assertEqual(match.bounds, (600, 700, 1000, 760))
+            self.assertEqual(match.bounds, (600, 700, 1000, 900))
             self.assertEqual(len(runner.swipes), 1)
             summary = runner._last_permission_reachability
             self.assertIsNotNone(summary)
             assert summary is not None
             self.assertEqual(summary["status"], "found")
-            self.assertEqual(summary["action_full_bounds"], [600, 700, 1000, 760])
+            self.assertEqual(summary["action_full_bounds"], [600, 700, 1000, 900])
+            self.assertEqual(summary["display_density"], 640)
+            self.assertEqual(summary["minimum_action_px"], 192)
             self.assertEqual(summary["swipe_count"], 1)
             self.assertEqual(len(summary["snapshots"]), 2)
             for snapshot in summary["snapshots"]:
@@ -925,6 +988,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         hierarchy = permission_scroll_hierarchy("[600,940][1000,1000]")
         runner = object.__new__(MODULE.GuestQA)
         runner.probe_uid = 10152
+        runner._active_display_density = 640
         runner.fence = lambda: None
         runner.ui_dump = lambda _name: hierarchy
         runner.shell = lambda *args, **_kwargs: (
@@ -944,6 +1008,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         hierarchy = permission_scroll_hierarchy("[600,940][1000,1000]")
         runner = object.__new__(MODULE.GuestQA)
         runner.probe_uid = 10152
+        runner._active_display_density = 640
         runner.fence = lambda: None
         runner._ui_dumps = iter([hierarchy, hierarchy])
         runner.swipes = []

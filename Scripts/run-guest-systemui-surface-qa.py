@@ -38,6 +38,8 @@ ACTIVITY = f"{PACKAGE}/.MainActivity"
 REMOTE_ROOT = "/data/local/tmp/meomeo-systemui-surface-qa"
 PRIVATE_ADB_PORT_MIN = 5038
 MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
+ANDROID_BASELINE_DPI = 160
+MIN_PERMISSION_ACTION_DP = 48
 # Large text at the 200% accessibility scale makes a full-viewport gesture
 # skip over a button-sized interval. Use a smaller bounded page step and
 # enough attempts to cover the probe form without an unbounded input loop.
@@ -727,6 +729,20 @@ def effective_float(value: str | None) -> float | None:
         return None
 
 
+def permission_action_min_px(density: int) -> int:
+    """Convert the native 48dp action target to whole display pixels.
+
+    The caller must provide the density observed from the fenced guest
+    session.  There is deliberately no fallback to the host display, profile
+    name, or an inferred screenshot scale.
+    """
+    if not isinstance(density, int) or density <= 0:
+        raise ValueError("permission action density must be a positive integer")
+    return (
+        MIN_PERMISSION_ACTION_DP * density + ANDROID_BASELINE_DPI - 1
+    ) // ANDROID_BASELINE_DPI
+
+
 def parse_bounds(value: str) -> tuple[int, int, int, int] | None:
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", value.strip())
     if match is None:
@@ -836,6 +852,47 @@ def find_visible_semantic_node(xml_bytes: bytes, *, packages: Iterable[str],
         return SemanticMatch(
             package=node.attrib.get("package", ""), label=label, bounds=bounds,
             clickable=node.attrib.get("clickable", "false").casefold() == "true",
+            enabled=node.attrib.get("enabled", "true").casefold() != "false",
+        )
+    return None
+
+
+def find_visible_permission_action(
+    xml_bytes: bytes, *, labels: Sequence[str], density: int,
+) -> SemanticMatch | None:
+    """Find a fully visible native permission action with a 48dp target.
+
+    UiAutomator reports the currently visible intersection for a clipped
+    button.  Containment in the screen and PermissionController ScrollView
+    therefore does not establish that the native action target is usable.  The
+    minimum is evaluated from the actual fenced display density supplied by
+    the caller; a missing or inferred density is never accepted.
+    """
+    minimum_px = permission_action_min_px(density)
+    viewport = xml_viewport(xml_bytes)
+    container = find_permission_scroll_container(xml_bytes)
+    if viewport is None or container is None:
+        return None
+    allowed = {item.casefold() for item in PERMISSION_PACKAGES}
+    for node in xml_nodes(xml_bytes):
+        package = node.attrib.get("package", "").casefold()
+        label = node_label(node)
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if package not in allowed or not label or bounds is None:
+            continue
+        if not label_matches(label, labels):
+            continue
+        if not node_visible(node, require_clickable=True, viewport=viewport):
+            continue
+        if not bounds_fully_contained(bounds, container):
+            continue
+        width = bounds[2] - bounds[0]
+        height = bounds[3] - bounds[1]
+        if width < minimum_px or height < minimum_px:
+            continue
+        return SemanticMatch(
+            package=node.attrib.get("package", ""), label=label,
+            bounds=bounds, clickable=True,
             enabled=node.attrib.get("enabled", "true").casefold() != "false",
         )
     return None
@@ -2057,18 +2114,26 @@ def permission_dialog_has_probe_label(xml_bytes: bytes) -> bool:
     ) is not None
 
 
-def permission_dialog_surface_match(xml_bytes: bytes) -> SemanticMatch:
+def permission_dialog_surface_match(
+    xml_bytes: bytes, *, density: int | None = None,
+) -> SemanticMatch:
     """Return a native permission-dialog anchor before or after scrolling.
 
     At high density the action buttons can start below the UiAutomator
     viewport.  The attributed dialog is still a real surface when its native
     grant ScrollView and owned permission message are visible; the bounded
-    input path later scrolls to an enabled action before tapping it.
+    input path later scrolls to an enabled action before tapping it.  When a
+    density is supplied, an action is accepted only after its visible bounds
+    meet the native 48dp target.  Without a fenced density, the function
+    deliberately falls back to the message anchor rather than accepting an
+    unverified clipped action.
     """
     viewport = xml_viewport(xml_bytes)
-    action = find_visible_semantic_node(
-        xml_bytes, packages=PERMISSION_PACKAGES, labels=tuple(PERMISSION_ACTIONS),
-        require_clickable=True, viewport=viewport,
+    action = (
+        find_visible_permission_action(
+            xml_bytes, labels=tuple(PERMISSION_ACTIONS), density=density,
+        )
+        if density is not None else None
     )
     if action is not None:
         return action
@@ -2448,6 +2513,10 @@ class GuestQA:
             "status": "unknown", "record_count": None, "records": [],
         }
         self.boot_id: str | None = None
+        # Set only from the fenced wm density read in set_profile(), or from
+        # the same fenced read by permission_action_density().  Never infer
+        # this value from a screenshot, host scale, or profile name alone.
+        self._active_display_density: int | None = None
         self.probe_uid: int | None = None
         self._last_permission_reachability: dict[str, Any] | None = None
         self.mutation_started = False
@@ -2890,9 +2959,24 @@ class GuestQA:
             override, physical = parse_density(density)
             effective_density = override if override is not None else physical
             if effective_density == profile.density and effective_float(font) == float(profile.font_scale):
+                self._active_display_density = effective_density
                 return
             time.sleep(0.35)
         raise QAError(f"profile did not settle: {profile.name}")
+
+    def permission_action_density(self) -> int:
+        """Return the current guest density from a fenced display read."""
+        density = self._active_display_density
+        if density is None:
+            output = self.shell("wm", "density", label="read-profile-density")
+            override, physical = parse_density(output)
+            density = override if override is not None else physical
+            if density is None:
+                raise SurfaceError(
+                    "permission action visibility has no fenced guest display density"
+                )
+            self._active_display_density = density
+        return density
 
     def ui_dump(self, name: str, *, timeout: float | None = None) -> bytes:
         self.shell("mkdir", "-p", self.remote_prefix, label="mkdir-remote", mutate=True,
@@ -3138,7 +3222,6 @@ class GuestQA:
     ) -> tuple[bytes, str, str, SemanticMatch]:
         """Wait for PermissionController plus an owned-caller task context."""
         deadline, last_reason = time.monotonic() + seconds, ""
-        spec = self.permission_spec()
         while time.monotonic() < deadline:
             window = self.shell("dumpsys", "window", label="read-window")
             xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
@@ -3149,20 +3232,14 @@ class GuestQA:
                     raise SurfaceError("permission dialog caller is not attributed to the owned probe")
                 if not permission_dialog_has_probe_label(xml):
                     raise SurfaceError("permission dialog does not identify the owned probe label")
-                try:
-                    match = semantic_acceptance(window, xml, spec)
-                except SurfaceError as action_error:
-                    # At high density the native action buttons may begin
-                    # below the current viewport.  Keep the dialog accepted
-                    # only when its actual PermissionController ScrollView
-                    # and owned message are visible; tap_permission_or_probe
-                    # will perform the bounded native scroll before input.
-                    focused = focused_package(window)
-                    if focused is None or focused.casefold() not in {
-                        item.casefold() for item in PERMISSION_PACKAGES
-                    }:
-                        raise action_error
-                    match = permission_dialog_surface_match(xml)
+                # Use the current fenced guest density when deciding whether
+                # an action's visible bounds meet the native 48dp target.
+                # A clipped action is still a valid dialog anchor, so the
+                # helper falls back to the owned message until the bounded
+                # scroll path exposes a usable action.
+                match = permission_dialog_surface_match(
+                    xml, density=self.permission_action_density(),
+                )
                 return xml, window, activity, match
             except SurfaceError as exc:
                 last_reason = str(exc)
@@ -3866,7 +3943,10 @@ class GuestQA:
         PermissionController GrantPermissionsActivity to the installed probe
         UID/package, then reacquires a visible native ScrollView.  After every
         swipe the owner, current boot fence, hierarchy, and scroll geometry
-        are reacquired.  At most three gestures are sent.
+        are reacquired.  A button-sized clipped intersection is not accepted:
+        the visible action must meet the native 48dp width and height target
+        using the current fenced display density.  At most three gestures are
+        sent.
         """
         if not initial_xml:
             raise SurfaceError("permission dialog hierarchy is empty before bounded scroll")
@@ -3883,6 +3963,12 @@ class GuestQA:
         permission_packages = {item.casefold() for item in PERMISSION_PACKAGES}
 
         try:
+            density = self.permission_action_density()
+            minimum_action_px = permission_action_min_px(density)
+            summary.update({
+                "display_density": density,
+                "minimum_action_px": minimum_action_px,
+            })
             for attempt in range(MAX_PERMISSION_SCROLL_ATTEMPTS + 1):
                 # Establish the current session/boot before reading the owner
                 # and hierarchy.  The caller's XML is deliberately ignored.
@@ -3909,9 +3995,8 @@ class GuestQA:
                     )
 
                 before_signature = permission_scroll_signature(current)
-                match = find_visible_semantic_node(
-                    current, packages=PERMISSION_PACKAGES, labels=labels,
-                    require_clickable=True, viewport=xml_viewport(current),
+                match = find_visible_permission_action(
+                    current, labels=labels, density=density,
                 )
                 before_snapshot = self._save_permission_reachability_snapshot(
                     token, f"attempt-{attempt:02d}-before", attempt=attempt,
@@ -3965,9 +4050,8 @@ class GuestQA:
                 ):
                     raise SurfaceError("permission scroll owner changed after input dispatch")
                 after_signature = permission_scroll_signature(after_current)
-                after_match = find_visible_semantic_node(
-                    after_current, packages=PERMISSION_PACKAGES, labels=labels,
-                    require_clickable=True, viewport=xml_viewport(after_current),
+                after_match = find_visible_permission_action(
+                    after_current, labels=labels, density=density,
                 )
                 after_snapshot = self._save_permission_reachability_snapshot(
                     token, f"attempt-{attempt:02d}-after", attempt=attempt,
