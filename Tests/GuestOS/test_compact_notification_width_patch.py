@@ -11,6 +11,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "GuestOS/systemui/apply-compact-notification-width-patch.py"
 PATCH = ROOT / "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
+ACTUAL_AOSP_FIXTURE = (
+    ROOT / "Tests/GuestOS/fixtures/NotificationStackScrollLayout.android-16.0.0_r4.java"
+)
 
 
 def load_helper():
@@ -78,6 +81,49 @@ class CompactNotificationWidthPatchTests(unittest.TestCase):
         self.assertIn("mMinimumPaddings", payload)
         self.assertIn("--fuzz=0", HELPER.read_text(encoding="utf-8"))
         self.assertIn("config_skinnyNotifsInLandscape", HELPER.read_text(encoding="utf-8"))
+
+    def test_helper_applies_strictly_to_actual_pinned_aosp_fixture(self) -> None:
+        """The zero-fuzz hunk must apply to the exact r4 source blob, not a toy fixture."""
+        helper = load_helper()
+        source_bytes = ACTUAL_AOSP_FIXTURE.read_bytes()
+        self.assertEqual(hashlib.sha256(source_bytes).hexdigest(), helper.SOURCE_BEFORE_SHA256)
+        with tempfile.TemporaryDirectory(prefix="meomeo-compact-notification-width-aosp-") as raw:
+            root = Path(raw)
+            project = root / "frameworks/base"
+            source = project / helper.SOURCE_FILE
+            source.parent.mkdir(parents=True)
+            source.write_bytes(source_bytes)
+            subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
+            subprocess.run(
+                ["git", "-C", str(project), "config", "user.email", "test@example.invalid"],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(project), "config", "user.name", "Pinned AOSP fixture"],
+                check=True,
+            )
+            relative_source = source.relative_to(project)
+            subprocess.run(["git", "-C", str(project), "add", str(relative_source)], check=True)
+            subprocess.run(["git", "-C", str(project), "commit", "-q", "-m", "r4 fixture"], check=True)
+            fixture_revision = subprocess.check_output(
+                ["git", "-C", str(project), "rev-parse", "HEAD"], text=True
+            ).strip()
+            fixture_blob = subprocess.check_output(
+                ["git", "-C", str(project), "rev-parse", f"HEAD:{relative_source}"], text=True
+            ).strip()
+            self.assertEqual(fixture_blob, helper.SOURCE_BLOB_SHA1)
+            original_revision = helper.SYSTEMUI_PROJECT_REVISION
+            try:
+                helper.SYSTEMUI_PROJECT_REVISION = fixture_revision
+                receipt = root / "receipt.json"
+                result = helper.apply_patch(root, receipt, PATCH)
+            finally:
+                helper.SYSTEMUI_PROJECT_REVISION = original_revision
+            self.assertEqual(result["status"], "applied")
+            self.assertEqual(
+                hashlib.sha256(source.read_bytes()).hexdigest(), helper.SOURCE_AFTER_SHA256
+            )
+            self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
 
     def test_helper_applies_and_resumes_fixture(self) -> None:
         helper = load_helper()
