@@ -81,6 +81,34 @@ SELECTED_FILES = (
     "userdata.img",
 )
 
+# The status-bar battery patch is optional for historical exports, but it is
+# a typed source contract when the current builder emits its records.  Keep
+# the receipt outside the legacy tuple so old 33-file exports remain
+# reproducible and current exports can add it only as a coherent group.
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-systemui-statusbar-battery-patch.json"
+)
+SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.android16-systemui-statusbar-battery-patch.v1"
+)
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS = {
+    "systemui-statusbar-battery-patch": (
+        "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
+    ),
+    "systemui-statusbar-battery-patch-script": (
+        "GuestOS/systemui/apply-statusbar-battery-patch.py"
+    ),
+    "systemui-statusbar-battery-patch-report": (
+        ".meomeoplayer-systemui-statusbar-battery-patch.json"
+    ),
+    "systemui-statusbar-battery-patch-report-export": (
+        SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
+    ),
+}
+SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES = frozenset(
+    SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS
+)
+
 # The remote delta receipt uses AOSP paths, while the archive carries the
 # separately-owned source paths.  Refuse any other mapping rather than
 # allowing an archive to write an arbitrary source file.
@@ -318,6 +346,116 @@ def parse_provenance(path: Path) -> dict[str, str]:
     return values
 
 
+def _valid_sha256(value: str) -> bool:
+    return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
+
+
+def _source_record_path_matches(raw_path: str, expected_suffix: str) -> bool:
+    if (
+        not raw_path
+        or "\x00" in raw_path
+        or "\\" in raw_path
+        or any(character.isspace() for character in raw_path)
+    ):
+        return False
+    path = PurePosixPath(raw_path)
+    if ".." in path.parts or "." in path.parts:
+        return False
+    return raw_path == expected_suffix or raw_path.endswith("/" + expected_suffix)
+
+
+def statusbar_battery_contract(
+    product: Path, *, require: bool = False
+) -> dict[str, Any]:
+    """Return the selected-export battery contract without hashing images.
+
+    The guest packager owns the complete receipt semantics.  This boundary
+    still has to carry a coherent typed group: all four source roles, the
+    exported receipt, the source-inventory receipt digest, and the artifact
+    inventory entry must agree.  A product with no battery roles remains a
+    valid legacy export unless the current build explicitly requires the
+    group.
+    """
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"status-bar battery source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS[role]
+        if not _valid_sha256(digest):
+            fail(f"status-bar battery source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"status-bar battery source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"status-bar battery source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail("current guest export requires the complete status-bar battery source group")
+        return {
+            "required": require,
+            "present": False,
+            "roles": [],
+            "receipt": None,
+        }
+    if present != SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES:
+        missing = sorted(SYSTEMUI_STATUSBAR_BATTERY_SOURCE_ROLES - present)
+        fail(f"status-bar battery source group is incomplete; missing {missing[0]}")
+
+    receipt = regular_file(
+        product / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+        "status-bar battery exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read status-bar battery exported receipt: {exc}")
+    if not isinstance(receipt_value, dict) or receipt_value.get("schema") != SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA:
+        fail("status-bar battery exported receipt has an unexpected schema")
+    receipt_sha256 = sha256_file(receipt)
+    if records["systemui-statusbar-battery-patch-report-export"] != receipt_sha256:
+        fail("status-bar battery exported receipt does not match its source inventory digest")
+
+    artifact_inventory = regular_file(
+        product / "meomeoplayer-artifacts.sha256", "artifact inventory"
+    )
+    artifact_match = False
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(f"artifact inventory battery receipt digest mismatch at line {number}")
+        artifact_match = True
+        break
+    if not artifact_match:
+        fail("artifact inventory does not contain the exported status-bar battery receipt")
+
+    return {
+        "required": require,
+        "present": True,
+        "roles": sorted(present),
+        "receipt": SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+        "receipt_sha256": receipt_sha256,
+    }
+
+
 def verify_product_metadata(product: Path, source_root: Path, delta_records: list[dict[str, Any]]) -> dict[str, Any]:
     provenance_path = regular_file(product / "meomeoplayer-provenance.txt", "guest provenance")
     provenance_text = provenance_path.read_text(encoding="utf-8")
@@ -393,9 +531,13 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
     }
 
 
-def selected_inventory(product: Path) -> dict[str, Any]:
+def selected_inventory(product: Path, *, require_statusbar_battery: bool = False) -> dict[str, Any]:
+    battery = statusbar_battery_contract(product, require=require_statusbar_battery)
+    selected_files = list(SELECTED_FILES)
+    if battery["present"]:
+        selected_files.append(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
     files: list[dict[str, Any]] = []
-    for relative in SELECTED_FILES:
+    for relative in selected_files:
         source = product / relative
         if source.is_dir():
             for child in sorted(source.rglob("*")):
@@ -411,7 +553,11 @@ def selected_inventory(product: Path) -> dict[str, Any]:
             files.append({"path": relative, "size": source.stat().st_size, "sha256": sha256_file(source)})
     files.sort(key=lambda value: value["path"])
     payload = {"schema": INVENTORY_SCHEMA, "product_root": str(product), "files": files, "missing": []}
-    return {"payload": payload, "inventory_sha256": canonical_digest(payload)}
+    return {
+        "payload": payload,
+        "inventory_sha256": canonical_digest(payload),
+        "statusbar_battery": battery,
+    }
 
 
 def copy_selected(product: Path, export: Path, inventory: dict[str, Any]) -> None:
@@ -436,6 +582,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--sync-jobs", type=int, default=4)
     parser.add_argument("--min-free-gib", type=int, default=400)
     parser.add_argument("--min-ram-gib", type=int, default=48)
+    parser.add_argument(
+        "--require-statusbar-battery",
+        action="store_true",
+        help=(
+            "require the complete typed status-bar battery source/receipt group; "
+            "without this flag, an absent group remains legacy-compatible"
+        ),
+    )
     parser.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -503,12 +657,23 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         product = aosp_root / PRODUCT_REL
         directory(product, "final AOSP product output")
         metadata = verify_product_metadata(product, source_copy, records)
-        inventory = selected_inventory(product)
-        if len(inventory["payload"]["files"]) != 33:
-            fail(f"selected guest inventory must contain 33 files, got {len(inventory['payload']['files'])}")
+        inventory = selected_inventory(
+            product, require_statusbar_battery=args.require_statusbar_battery
+        )
+        expected_file_count = len(SELECTED_FILES) + int(
+            inventory["statusbar_battery"]["present"]
+        )
+        if len(inventory["payload"]["files"]) != expected_file_count:
+            fail(
+                "selected guest inventory file count disagrees with its optional "
+                f"battery contract: expected {expected_file_count}, "
+                f"got {len(inventory['payload']['files'])}"
+            )
         export = output_root / "export" / "product"
         copy_selected(product, export, inventory)
-        export_inventory = selected_inventory(export)
+        export_inventory = selected_inventory(
+            export, require_statusbar_battery=args.require_statusbar_battery
+        )
         if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
             fail("selected export inventory changed after copy")
         receipt = {
@@ -528,6 +693,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "inventory": inventory,
             "export_root": str(export),
             "source_delta_targets": applied,
+            "statusbar_battery": inventory["statusbar_battery"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)
         return receipt

@@ -25,11 +25,76 @@ def digest(path: Path) -> str:
 
 
 class FinalizeAndroidGuestExportTests(unittest.TestCase):
+    def _selected_fixture(self, root: Path) -> Path:
+        for relative in MODULE.SELECTED_FILES:
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(relative.encode("utf-8"))
+        return root
+
+    def _write_battery_group(self, root: Path, *, include_receipt: bool = True) -> None:
+        receipt = root / MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
+        receipt_sha = "f" * 64
+        if include_receipt:
+            receipt.write_text(
+                json.dumps(
+                    {"schema": MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            receipt_sha = digest(receipt)
+        source_lines = []
+        for role, suffix in MODULE.SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS.items():
+            value = receipt_sha if role.endswith("report-export") else "a" * 64
+            source_lines.append(f"{role} {value}  /srv/source/{suffix}\n")
+        (root / "meomeoplayer-source.sha256").write_text("".join(source_lines), encoding="utf-8")
+        (root / "meomeoplayer-artifacts.sha256").write_text(
+            f"{receipt_sha}  /srv/out/{MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME}\n",
+            encoding="utf-8",
+        )
+
     def test_selected_contract_is_explicit_and_contains_expected_files(self) -> None:
         self.assertEqual(len(MODULE.SELECTED_FILES), 33)
         self.assertIn("emulator/arm64-v8a/system.img", MODULE.SELECTED_FILES)
         self.assertIn("meomeoplayer-emulator-inputs.sha256", MODULE.SELECTED_FILES)
         self.assertNotIn("system.img", MODULE.SELECTED_FILES)
+        self.assertNotIn(MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME, MODULE.SELECTED_FILES)
+
+    def test_legacy_export_without_battery_group_remains_33_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-legacy-inventory-") as directory:
+            root = self._selected_fixture(Path(directory))
+            inventory = MODULE.selected_inventory(root)
+            self.assertEqual(len(inventory["payload"]["files"]), 33)
+            self.assertFalse(inventory["statusbar_battery"]["present"])
+
+    def test_complete_battery_group_adds_receipt_to_selected_export(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-battery-inventory-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_battery_group(root)
+            inventory = MODULE.selected_inventory(root, require_statusbar_battery=True)
+            self.assertEqual(len(inventory["payload"]["files"]), 34)
+            self.assertTrue(inventory["statusbar_battery"]["present"])
+            receipt_path = root / MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
+            self.assertIn(
+                {"path": MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+                 "size": receipt_path.stat().st_size,
+                 "sha256": digest(receipt_path)},
+                inventory["payload"]["files"],
+            )
+
+    def test_battery_group_rejects_missing_exported_receipt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-battery-missing-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_battery_group(root, include_receipt=False)
+            with self.assertRaisesRegex(MODULE.FinalizationError, "exported receipt"):
+                MODULE.selected_inventory(root, require_statusbar_battery=True)
+
+    def test_current_battery_contract_rejects_legacy_absence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-battery-required-") as directory:
+            root = self._selected_fixture(Path(directory))
+            with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
+                MODULE.selected_inventory(root, require_statusbar_battery=True)
 
     def test_delta_archive_extracts_only_expected_regular_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-archive-") as directory:
