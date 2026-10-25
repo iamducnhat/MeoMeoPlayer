@@ -266,6 +266,37 @@ def entry_map(entries: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {str(entry["path"]): entry for entry in entries}
 
 
+def canonical_inventory(entries: Iterable[dict[str, Any]], label: str) -> list[dict[str, Any]]:
+    """Compare inventory records without rewriting their source metadata.
+
+    The managed-system schema treats ``target`` as optional for regular files:
+    the packager omits it, while the filesystem inventory reconstructed here
+    represents the absence as ``None``.  Keep that distinction at the JSON
+    boundary (the caller's bytes and hashes remain untouched), but canonicalize
+    both representations for integrity comparisons.  A non-null regular-file
+    target is never equivalent and is rejected explicitly.  Symlink targets
+    stay mandatory and are compared byte-for-byte.
+    """
+    canonical: list[dict[str, Any]] = []
+    for index, raw in enumerate(entries):
+        if not isinstance(raw, dict):
+            fail(f"{label}[{index}] is not an inventory object")
+        entry = dict(raw)
+        kind = entry.get("kind")
+        if kind == "regular":
+            if "target" in entry and entry["target"] is not None:
+                fail(f"{label}[{index}] regular entry has an unexpected non-null target")
+            # This is an in-memory comparison form only.  Do not write it back
+            # to the manifest and do not alter any manifest/inventory digest.
+            entry["target"] = None
+        elif kind == "symlink":
+            target = entry.get("target")
+            if not isinstance(target, str) or not target:
+                fail(f"{label}[{index}] symlink entry has an invalid target")
+        canonical.append(entry)
+    return canonical
+
+
 def validate_manifest(root: Path) -> tuple[dict[str, Any], bytes, list[dict[str, Any]]]:
     manifest_path = root / "system.json"
     regular(manifest_path, "managed system manifest")
@@ -280,7 +311,7 @@ def validate_manifest(root: Path) -> tuple[dict[str, Any], bytes, list[dict[str,
     if not isinstance(entries, list) or not entries:
         fail("managed system manifest has no files inventory")
     actual = inventory(root)
-    if actual != entries:
+    if canonical_inventory(actual, "reconstructed inventory") != canonical_inventory(entries, "system.json files"):
         fail("managed system inventory does not match system.json")
     return manifest, raw, entries
 
@@ -750,8 +781,8 @@ def apfs_clone(base: Path, staging: Path) -> None:
 
 
 def require_preserved_inventory(base_entries: list[dict[str, Any]], candidate_entries: list[dict[str, Any]]) -> None:
-    base_map = entry_map(base_entries)
-    candidate_map = entry_map(candidate_entries)
+    base_map = entry_map(canonical_inventory(base_entries, "base inventory"))
+    candidate_map = entry_map(canonical_inventory(candidate_entries, "candidate inventory"))
     allowed = {BACKEND_RELATIVE, GPU_MODEL_MARKER_RELATIVE, GPU_MODEL_SCOPE_RELATIVE, HOST_RELATIVE, GPU0043_RECEIPT_RELATIVE, GPU0043_DELTA_RELATIVE}
     missing = sorted(set(base_map) - set(candidate_map))
     if missing:
@@ -789,7 +820,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
     published = False
     try:
         apfs_clone(base, staging)
-        if inventory(staging) != base_entries:
+        if canonical_inventory(inventory(staging), "cloned inventory") != canonical_inventory(base_entries, "donor inventory"):
             fail("APFS clone changed donor inventory before replacement")
         cloned_backend = regular(staging / BACKEND_RELATIVE, "cloned GPU0042 backend")
         shutil.copy2(staged_backend, cloned_backend)
@@ -974,7 +1005,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         final_manifest["files"] = candidate_entries
         write_json(staging / "system.json", final_manifest)
         final_manifest_sha = sha256_file(staging / "system.json", "GPU0043 system manifest")
-        if inventory(staging) != candidate_entries:
+        if canonical_inventory(inventory(staging), "final inventory") != canonical_inventory(candidate_entries, "candidate inventory"):
             fail("GPU0043 inventory changed while writing system.json")
         if os.path.lexists(output):
             fail(f"GPU0043 output appeared while staging: {output}")

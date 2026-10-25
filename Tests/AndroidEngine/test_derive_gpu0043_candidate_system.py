@@ -73,6 +73,64 @@ class GPU0043DeriveTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.DeriveError, "unreviewed inventory"):
             MODULE.require_preserved_inventory(base, candidate)
 
+    def test_manifest_accepts_omitted_regular_target_without_rewriting_bytes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-inventory-optional-target-") as raw:
+            root = Path(raw)
+            payload = b"payload\n"
+            payload_path = root / "payload.txt"
+            payload_path.write_bytes(payload)
+            manifest = {
+                "schema": MODULE.SYSTEM_SCHEMA,
+                "files": [{
+                    "path": "payload.txt",
+                    "kind": "regular",
+                    "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }],
+            }
+            manifest_path = root / "system.json"
+            manifest_path.write_bytes(json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
+            before = manifest_path.read_bytes()
+
+            _, returned_bytes, entries = MODULE.validate_manifest(root)
+
+            self.assertEqual(returned_bytes, before)
+            self.assertEqual(entries, manifest["files"])
+            self.assertEqual(MODULE.inventory(root)[0]["target"], None)
+
+    def test_manifest_rejects_non_null_regular_target(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-inventory-invalid-target-") as raw:
+            root = Path(raw)
+            payload = b"payload\n"
+            (root / "payload.txt").write_bytes(payload)
+            manifest = {
+                "schema": MODULE.SYSTEM_SCHEMA,
+                "files": [{
+                    "path": "payload.txt",
+                    "kind": "regular",
+                    "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "target": "unexpected-target",
+                }],
+            }
+            (root / "system.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            with self.assertRaisesRegex(MODULE.DeriveError, "unexpected non-null target"):
+                MODULE.validate_manifest(root)
+
+    def test_preserved_inventory_accepts_omitted_and_null_regular_targets_as_equal(self) -> None:
+        base = [{"path": "stable.txt", "kind": "regular", "size": 1, "sha256": "a" * 64}]
+        candidate = [{**base[0], "target": None}]
+
+        MODULE.require_preserved_inventory(base, candidate)
+
+    def test_preserved_inventory_rejects_non_null_regular_target(self) -> None:
+        base = [{"path": "stable.txt", "kind": "regular", "size": 1, "sha256": "a" * 64}]
+        candidate = [{**base[0], "target": "unexpected-target"}]
+
+        with self.assertRaisesRegex(MODULE.DeriveError, "unexpected non-null target"):
+            MODULE.require_preserved_inventory(base, candidate)
+
     def test_create_only_output_rejects_symlinked_ancestor(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-symlink-") as raw:
             root = Path(raw)
