@@ -870,7 +870,12 @@ def find_visible_permission_action(
     """
     minimum_px = permission_action_min_px(density)
     viewport = xml_viewport(xml_bytes)
-    container = find_permission_scroll_container(xml_bytes)
+    # A settled dialog may use the native ScrollView class while reporting
+    # ``scrollable=false`` because all actions already fit.  That is enough
+    # for containment of an already visible action; gesture derivation below
+    # continues to use find_permission_scroll_container(), which requires
+    # actual scrollability.
+    container = _find_permission_container(xml_bytes, require_scrollable=False)
     if viewport is None or container is None:
         return None
     allowed = {item.casefold() for item in PERMISSION_PACKAGES}
@@ -985,13 +990,15 @@ def media_carousel_acceptance(window_dump: str, xml_bytes: bytes) -> MediaCarous
     )
 
 
-def find_permission_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
-    """Find the native PermissionController grant ScrollView, fail closed.
+def _find_permission_container(
+    xml_bytes: bytes, *, require_scrollable: bool,
+) -> tuple[int, int, int, int] | None:
+    """Find the native PermissionController grant container, fail closed.
 
     The 640dp/large-font permission dialog keeps its action buttons below the
-    viewport.  Input may be derived only from the fresh, fully contained native
-    PermissionController ScrollView that owns ``grant_singleton`` or
-    ``grant_dialog``.
+    viewport.  Visible-action containment may use a settled native
+    PermissionController ScrollView even when it reports ``scrollable=false``;
+    input gestures require ``require_scrollable=True``.
     """
     viewport = xml_viewport(xml_bytes)
     if viewport is None:
@@ -1003,7 +1010,7 @@ def find_permission_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, i
             continue
         if node.attrib.get("class", "").casefold() not in PERMISSION_SCROLL_CLASSES:
             continue
-        if node.attrib.get("scrollable", "false").casefold() != "true":
+        if require_scrollable and node.attrib.get("scrollable", "false").casefold() != "true":
             continue
         bounds = parse_bounds(node.attrib.get("bounds", ""))
         if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
@@ -1021,6 +1028,11 @@ def find_permission_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, i
     if len(candidates) != 1:
         return None
     return candidates[0]
+
+
+def find_permission_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Find the fresh, scrollable PermissionController grant ScrollView."""
+    return _find_permission_container(xml_bytes, require_scrollable=True)
 
 
 def permission_scroll_swipe(xml_bytes: bytes) -> tuple[int, int, int, int, int] | None:

@@ -797,6 +797,19 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.permission_action_min_px(0)
 
+    def test_permission_action_accepts_fit_dialog_with_non_scrollable_container(self) -> None:
+        hierarchy = permission_scroll_hierarchy("[360,688][1240,784]").replace(
+            b'scrollable="true"', b'scrollable="false"',
+        )
+        match = MODULE.find_visible_permission_action(
+            hierarchy, labels=("Allow",), density=320,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match.bounds, (360, 688, 1240, 784))
+        self.assertIsNone(MODULE.find_permission_scroll_container(hierarchy))
+        self.assertIsNone(MODULE.permission_scroll_swipe(hierarchy))
+
     def test_permission_surface_can_start_with_buttons_below_high_density_viewport(self) -> None:
         hierarchy = xml(
             '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
