@@ -48,6 +48,10 @@ MAX_PROBE_SCROLL_ATTEMPTS = 8
 MAX_PERMISSION_SCROLL_ATTEMPTS = 3
 EDGE_NAVIGATION_DURATION_MS = 300
 EDGE_NAVIGATION_DIRECTIONS = ("bottom", "left", "right")
+EDGE_NAVIGATION_MODE_EXTRA = "meomeo_mode"
+EDGE_NAVIGATION_MODE_VALUE = "physical_navigation"
+EDGE_SURFACE_DESCRIPTION = "Physical navigation edge test surface"
+EDGE_MARKER_DESCRIPTION = "Physical navigation edge marker"
 FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 BOOT_ID_RE = UUID_RE
@@ -112,7 +116,7 @@ RECENTS_SCREENSHOT_RESOURCE_ID = "action_screenshot"
 MUTATION_LABELS = {
     "install-probe", "wm-density-profile", "font-scale-profile", "night-mode-restore",
     "font-scale-restore", "density-restore", "locale-restore", "interactive-restore",
-    "start-probe", "force-stop-probe", "uninstall-probe", "expand-notifications",
+    "start-probe", "start-probe-edge", "force-stop-probe", "uninstall-probe", "expand-notifications",
     "key-home", "key-back", "key-volume", "key-app-switch", "key-power",
     "key-power-menu", "mkdir-remote", "rm-remote",
 }
@@ -1032,6 +1036,40 @@ def find_probe_scroll_container(xml_bytes: bytes) -> tuple[int, int, int, int] |
     return max(candidates, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
 
 
+def find_probe_edge_surface(xml_bytes: bytes) -> tuple[int, int, int, int] | None:
+    """Find the dedicated non-scrollable surface used by edge-navigation QA.
+
+    The regular probe intentionally owns a full-screen ScrollView.  The
+    physical edge check launches a separate mode with a package-owned
+    FrameLayout marker instead, so an ADB swipe cannot be consumed by the
+    probe's accessibility form.  The surface is identified by its exact
+    content description and must be a visible, non-scrollable native node.
+    """
+    viewport = xml_viewport(xml_bytes)
+    if viewport is None:
+        return None
+    candidates: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        if node.attrib.get("content-desc", "") != EDGE_SURFACE_DESCRIPTION:
+            continue
+        if node.attrib.get("scrollable", "false").casefold() == "true":
+            continue
+        class_name = node.attrib.get("class", "").casefold()
+        if class_name != "android.widget.framelayout":
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        if bounds[2] - bounds[0] < 96 or bounds[3] - bounds[1] < 96:
+            continue
+        candidates.append(bounds)
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
 def _rect_with_empty_edges(value: str) -> tuple[int, int, int, int] | None:
     """Parse a WMS rectangle, allowing zero-width/height inset rectangles."""
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", value.strip())
@@ -1199,6 +1237,34 @@ def probe_scroll_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int,
     return tuple(entries)
 
 
+def probe_edge_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int, int, int], str], ...]:
+    """Return stable semantic markers for the non-scrollable edge surface."""
+    surface = find_probe_edge_surface(xml_bytes)
+    if surface is None:
+        return ()
+    entries: list[tuple[str, tuple[int, int, int, int], str]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        if node.attrib.get("content-desc", "") == EDGE_SURFACE_DESCRIPTION:
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_intersect(bounds, surface):
+            continue
+        label = node_label(node)
+        if not label:
+            continue
+        entries.append((label, bounds, node.attrib.get("class", "")))
+    return tuple(entries)
+
+
+def probe_navigation_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int, int, int], str], ...]:
+    """Choose the signature matching the explicitly launched probe mode."""
+    if find_probe_edge_surface(xml_bytes) is not None:
+        return probe_edge_signature(xml_bytes)
+    return probe_scroll_signature(xml_bytes)
+
+
 def _probe_semantic_obstacles(
     xml_bytes: bytes,
     container: tuple[int, int, int, int],
@@ -1239,6 +1305,48 @@ def _probe_semantic_obstacles(
     return tuple(obstacles)
 
 
+def _probe_edge_semantic_obstacles(
+    xml_bytes: bytes,
+    surface: tuple[int, int, int, int],
+    viewport: tuple[int, int, int, int],
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Collect only fixed markers on the non-scrollable edge surface."""
+    obstacles: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        if node.attrib.get("content-desc", "") == EDGE_SURFACE_DESCRIPTION:
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_fully_contained(bounds, viewport):
+            continue
+        if not bounds_intersect(bounds, surface):
+            continue
+        if not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        label = node_label(node)
+        if label:
+            obstacles.append(bounds)
+    return tuple(obstacles)
+
+
+def _probe_scrollable_nodes_intersecting(
+    xml_bytes: bytes, segment: tuple[tuple[int, int], tuple[int, int]],
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Return package-owned scrollable nodes crossed by an edge segment."""
+    start, end = segment
+    nodes: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        if node.attrib.get("scrollable", "false").casefold() != "true":
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is not None and _edge_segment_intersects(start, end, bounds):
+            nodes.append(bounds)
+    return tuple(nodes)
+
+
 def _edge_segment_intersects(
     start: tuple[int, int], end: tuple[int, int],
     obstacle: tuple[int, int, int, int], clearance: int = 2,
@@ -1254,7 +1362,7 @@ def _edge_segment_intersects(
 
 
 def probe_edge_navigation_swipe(
-    xml_bytes: bytes, window_dump: str, direction: str,
+    xml_bytes: bytes, window_dump: str, direction: str, *, edge_mode: bool = False,
 ) -> EdgeNavigationSwipe:
     """Derive a physical edge gesture from a fresh, owned probe hierarchy.
 
@@ -1268,11 +1376,20 @@ def probe_edge_navigation_swipe(
         raise SurfaceError(f"unsupported physical navigation direction: {direction!r}")
     display_viewport = xml_viewport(xml_bytes)
     safe_viewport = probe_content_viewport(xml_bytes, window_dump)
-    container = find_probe_scroll_container(xml_bytes)
-    if display_viewport is None or safe_viewport is None or container is None:
-        raise SurfaceError("owned probe has no display, safe, or native ScrollView geometry")
-    if not bounds_intersect(container, safe_viewport):
-        raise SurfaceError("owned probe ScrollView does not intersect its inset-safe frame")
+    if display_viewport is None or safe_viewport is None:
+        raise SurfaceError("owned probe has no display or inset-safe geometry")
+    if edge_mode:
+        container = find_probe_edge_surface(xml_bytes)
+        if container is None:
+            raise SurfaceError("edge mode has no dedicated non-scrollable surface")
+        if find_probe_scroll_container(xml_bytes) is not None:
+            raise SurfaceError("edge mode exposes a package-owned scrollable container")
+    else:
+        container = find_probe_scroll_container(xml_bytes)
+        if container is None:
+            raise SurfaceError("owned probe has no native ScrollView geometry")
+        if not bounds_intersect(container, safe_viewport):
+            raise SurfaceError("owned probe ScrollView does not intersect its inset-safe frame")
     display_left, display_top, display_right, display_bottom = display_viewport
     safe_left, safe_top, safe_right, safe_bottom = safe_viewport
     if direction == "bottom" and safe_bottom != display_bottom:
@@ -1282,7 +1399,10 @@ def probe_edge_navigation_swipe(
     if direction == "right" and safe_right != display_right:
         raise SurfaceError("right edge is outside the probe's inset-safe frame")
 
-    obstacles = _probe_semantic_obstacles(xml_bytes, container, safe_viewport)
+    obstacles = (
+        _probe_edge_semantic_obstacles(xml_bytes, container, safe_viewport)
+        if edge_mode else _probe_semantic_obstacles(xml_bytes, container, safe_viewport)
+    )
     width = safe_right - safe_left
     height = safe_bottom - safe_top
     if width < 96 or height < 96:
@@ -1315,6 +1435,8 @@ def probe_edge_navigation_swipe(
     for start, end in candidates:
         if any(_edge_segment_intersects(start, end, obstacle) for obstacle in obstacles):
             continue
+        if edge_mode and _probe_scrollable_nodes_intersecting(xml_bytes, (start, end)):
+            raise SurfaceError("edge gesture intersects a package-owned scrollable node")
         return EdgeNavigationSwipe(
             direction=direction,
             coordinates=(*start, *end, EDGE_NAVIGATION_DURATION_MS),
@@ -2444,7 +2566,14 @@ class GuestQA:
         if args[:4] == ["shell", "settings", "delete", "system"] and args[4:5] == ["system_locales"]:
             return label == "locale-restore"
         if args[:3] == ["shell", "am", "start"]:
-            return label == "start-probe" and list(args) == ["shell", "am", "start", "-W", "-n", ACTIVITY]
+            normal_start = ["shell", "am", "start", "-W", "-n", ACTIVITY]
+            edge_start = normal_start + [
+                "--es", EDGE_NAVIGATION_MODE_EXTRA, EDGE_NAVIGATION_MODE_VALUE,
+            ]
+            return (
+                (label == "start-probe" and list(args) == normal_start)
+                or (label == "start-probe-edge" and list(args) == edge_start)
+            )
         if args[:3] == ["shell", "am", "force-stop"]:
             return label == "force-stop-probe" and list(args[3:4]) == [PACKAGE]
         if args[:4] == ["shell", "cmd", "statusbar", "expand-notifications"]:
@@ -2903,6 +3032,37 @@ class GuestQA:
             time.sleep(0.35)
         raise SurfaceError(f"surface {name} did not reach owned MainActivity readiness: {last_reason}")
 
+    def wait_for_edge_navigation_surface(
+        self, name: str = "physical-navigation", seconds: float = 10.0,
+    ) -> tuple[bytes, str, str]:
+        """Wait for the explicit non-scrollable edge-test probe mode."""
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            window = self.shell("dumpsys", "window", label="read-edge-window")
+            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+            activity = self.shell(
+                "dumpsys", "activity", "activities", label="read-edge-activity",
+            )
+            try:
+                probe_main_activity_identity(window, activity, getattr(self, "probe_uid", None))
+                viewport = probe_content_viewport(xml, window)
+                surface = find_probe_edge_surface(xml)
+                if viewport is None or surface is None or not bounds_intersect(surface, viewport):
+                    raise SurfaceError(
+                        "edge mode has no dedicated non-scrollable surface in the safe frame"
+                    )
+                if find_probe_scroll_container(xml) is not None:
+                    raise SurfaceError("edge mode exposes a package-owned scrollable container")
+                if not probe_edge_signature(xml):
+                    raise SurfaceError("edge mode has no stable semantic marker")
+                return xml, window, activity
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.35)
+        raise SurfaceError(
+            f"surface {name} did not reach non-scrollable edge readiness: {last_reason}"
+        )
+
     def wait_for_recents_surface(
         self, name: str = "recents", seconds: float = 10.0,
     ) -> tuple[bytes, str, str, RecentsSurfaceMatch]:
@@ -3246,6 +3406,25 @@ class GuestQA:
                 "scroll_container": container,
                 "safe_viewport": viewport,
             }
+        if expected == "probe-edge":
+            probe_main_activity_identity(window, activity, self.probe_uid)
+            viewport = probe_content_viewport(xml, window)
+            surface = find_probe_edge_surface(xml)
+            if viewport is None or surface is None or not bounds_intersect(surface, viewport):
+                raise SurfaceError(
+                    "edge mode has no dedicated non-scrollable surface in the safe frame"
+                )
+            if find_probe_scroll_container(xml) is not None:
+                raise SurfaceError("edge mode exposes a package-owned scrollable container")
+            if not probe_edge_signature(xml):
+                raise SurfaceError("edge mode has no stable semantic marker")
+            return {
+                "surface_kind": "owned_probe_edge_main_activity",
+                "focused_component": focused_component(window),
+                "edge_surface": surface,
+                "safe_viewport": viewport,
+                "scrollable_ancestor": False,
+            }
         if expected == "home":
             match = semantic_acceptance(window, xml, HOME_SURFACE_SPEC)
             return {
@@ -3388,8 +3567,8 @@ class GuestQA:
                 raise SurfaceError(
                     f"{label} navigation-window state is not proven hidden: {nav.get('status')!r}"
                 )
-        before_signature = probe_scroll_signature(before["xml"])
-        after_signature = probe_scroll_signature(after["xml"])
+        before_signature = probe_navigation_signature(before["xml"])
+        after_signature = probe_navigation_signature(after["xml"])
         if before_signature != after_signature:
             raise SurfaceError("edge swipe changed the owned probe semantic geometry")
         return {
@@ -3439,14 +3618,14 @@ class GuestQA:
             before: dict[str, Any] | None = None
             after: dict[str, Any] | None = None
             try:
-                self.launch_probe()
+                self.launch_probe(edge_navigation=True)
                 before = self._capture_navigation_snapshot(
-                    profile, f"edge-{direction}", "before", "probe",
+                    profile, f"edge-{direction}", "before", "probe-edge",
                 )
                 if before["validation_errors"]:
                     raise SurfaceError("; ".join(before["validation_errors"]))
                 plan = probe_edge_navigation_swipe(
-                    before["xml"], before["window"], direction,
+                    before["xml"], before["window"], direction, edge_mode=True,
                 )
                 self.adb(
                     ["shell", "input", "swipe", *(str(value) for value in plan.coordinates)],
@@ -3454,7 +3633,7 @@ class GuestQA:
                 )
                 time.sleep(0.2)
                 after = self._capture_navigation_snapshot(
-                    profile, f"edge-{direction}", "after", "probe",
+                    profile, f"edge-{direction}", "after", "probe-edge",
                 )
                 evidence = self._assert_edge_navigation_unchanged(before, after)
                 evidence.update({
@@ -3463,6 +3642,8 @@ class GuestQA:
                     "display_viewport": plan.display_viewport,
                     "safe_viewport": plan.safe_viewport,
                     "scroll_container": plan.scroll_container,
+                    "edge_surface_kind": "dedicated_non_scrollable_surface",
+                    "scrollable_hit_before_dispatch": False,
                     "obstacle_count": plan.obstacle_count,
                 })
                 profile_report["edge_swipes"].append({
@@ -3860,7 +4041,7 @@ class GuestQA:
                   label=f"tap-permission:{label}", mutate=True)
         return match.label
 
-    def launch_probe(self) -> tuple[bytes, str, SemanticMatch]:
+    def launch_probe(self, *, edge_navigation: bool = False) -> tuple[bytes, str, Any]:
         # ``am start -n`` may bring an existing task/Activity back to the
         # foreground.  At the high density/font-scale profile that leaves the
         # probe's native ScrollView at its previous offset, so a subsequent
@@ -3873,8 +4054,14 @@ class GuestQA:
             ["shell", "am", "force-stop", PACKAGE],
             label="force-stop-probe", mutate=True,
         )
-        self.adb(["shell", "am", "start", "-W", "-n", ACTIVITY],
-                  label="start-probe", mutate=True, timeout=20)
+        start_args = ["shell", "am", "start", "-W", "-n", ACTIVITY]
+        start_label = "start-probe"
+        if edge_navigation:
+            start_args.extend(["--es", EDGE_NAVIGATION_MODE_EXTRA, EDGE_NAVIGATION_MODE_VALUE])
+            start_label = "start-probe-edge"
+        self.adb(start_args, label=start_label, mutate=True, timeout=20)
+        if edge_navigation:
+            return self.wait_for_edge_navigation_surface("physical-navigation")
         xml, window, _activity, match = self.wait_for_probe_surface("probe")
         return xml, window, match
 

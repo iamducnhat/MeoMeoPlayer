@@ -30,6 +30,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -49,6 +50,13 @@ public final class MainActivity extends Activity {
     private static final int NOTIFICATION_REQUEST = 2002;
     private static final int NOTIFICATION_ID = 4101;
     private static final String CHANNEL_ID = "systemui_probe";
+    /** QA-only mode used by the physical navigation harness. */
+    private static final String MODE_EXTRA = "meomeo_mode";
+    private static final String EDGE_NAVIGATION_MODE = "physical_navigation";
+    private static final String EDGE_SURFACE_DESCRIPTION =
+            "Physical navigation edge test surface";
+    private static final String EDGE_MARKER_DESCRIPTION =
+            "Physical navigation edge marker";
     private static final int MAX_IMAGE_BYTES = 64 * 1024 * 1024;
     private static final int MAX_IMAGE_DIMENSION = 16_384;
     private static final long MAX_IMAGE_PIXELS = 64L * 1024L * 1024L;
@@ -60,14 +68,16 @@ public final class MainActivity extends Activity {
     private TextView wallpaperStatus;
     private boolean pendingMedia;
     private MediaSession mediaSession;
+    private boolean edgeNavigationMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(isDarkMode() ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
+        edgeNavigationMode = isEdgeNavigationIntent(getIntent());
         configureSystemBars();
-        setContentView(buildContent());
+        setContentView(edgeNavigationMode ? buildEdgeNavigationContent() : buildContent());
         handleIntent(getIntent());
     }
 
@@ -75,6 +85,11 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        boolean requestedEdgeMode = isEdgeNavigationIntent(intent);
+        if (requestedEdgeMode != edgeNavigationMode) {
+            edgeNavigationMode = requestedEdgeMode;
+            setContentView(edgeNavigationMode ? buildEdgeNavigationContent() : buildContent());
+        }
         handleIntent(intent);
     }
 
@@ -170,6 +185,40 @@ public final class MainActivity extends Activity {
 
         scroll.requestApplyInsets();
         return scroll;
+    }
+
+    /**
+     * Build the deliberately non-scrollable surface used by the physical
+     * navigation QA check. The ordinary probe keeps its ScrollView and all
+     * of its controls; this mode is selected only by the runner's explicit
+     * intent extra so an edge swipe cannot be consumed by probe content.
+     */
+    private View buildEdgeNavigationContent() {
+        final FrameLayout surface = new FrameLayout(this);
+        surface.setContentDescription(EDGE_SURFACE_DESCRIPTION);
+        surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        surface.setFocusable(false);
+        surface.setClickable(false);
+        surface.setBackgroundColor(backgroundColor());
+
+        // Keep one stable, non-interactive semantic marker in the middle of
+        // the display. The runner derives all edge lanes from this marker
+        // and verifies that no package-owned scrollable node exists before it
+        // dispatches the swipe.
+        View marker = new View(this);
+        marker.setContentDescription(EDGE_MARKER_DESCRIPTION);
+        marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        marker.setFocusable(false);
+        marker.setClickable(false);
+        FrameLayout.LayoutParams markerParams = new FrameLayout.LayoutParams(
+                dp(160), dp(80), Gravity.CENTER);
+        surface.addView(marker, markerParams);
+        return surface;
+    }
+
+    private boolean isEdgeNavigationIntent(Intent intent) {
+        return intent != null && EDGE_NAVIGATION_MODE.equals(
+                intent.getStringExtra(MODE_EXTRA));
     }
 
     private void handleIntent(Intent intent) {

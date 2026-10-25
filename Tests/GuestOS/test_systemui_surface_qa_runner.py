@@ -159,6 +159,15 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         allowed = MODULE.GuestQA._mutation_is_allowlisted
         exact = ["shell", "am", "start", "-W", "-n", MODULE.ACTIVITY]
         self.assertTrue(allowed(exact, "start-probe", "/owned"))
+        edge_exact = exact + [
+            "--es", MODULE.EDGE_NAVIGATION_MODE_EXTRA, MODULE.EDGE_NAVIGATION_MODE_VALUE,
+        ]
+        self.assertTrue(allowed(edge_exact, "start-probe-edge", "/owned"))
+        self.assertFalse(allowed(edge_exact, "start-probe", "/owned"))
+        self.assertFalse(allowed(
+            exact + ["--es", MODULE.EDGE_NAVIGATION_MODE_EXTRA, "other"],
+            "start-probe-edge", "/owned",
+        ))
         self.assertFalse(allowed(exact + ["--es", "extra", "value"], "start-probe", "/owned"))
         self.assertFalse(allowed(exact[:-1] + ["another.package/.MainActivity"], "start-probe", "/owned"))
         self.assertTrue(allowed(
@@ -196,6 +205,34 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         self.assertTrue(calls[0][1]["mutate"])
         self.assertEqual(calls[1][1]["label"], "start-probe")
         self.assertEqual(calls[1][1]["timeout"], 20)
+
+    def test_edge_probe_launch_selects_explicit_non_scrollable_mode(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        calls = []
+
+        def fake_adb(args, **kwargs):
+            calls.append((list(args), dict(kwargs)))
+            return None
+
+        runner.adb = fake_adb
+        runner.wait_for_edge_navigation_surface = lambda name: (
+            b"<hierarchy />", "window", "activity"
+        )
+        result = runner.launch_probe(edge_navigation=True)
+
+        self.assertEqual(result, (b"<hierarchy />", "window", "activity"))
+        self.assertEqual(
+            [call[0] for call in calls],
+            [
+                ["shell", "am", "force-stop", MODULE.PACKAGE],
+                [
+                    "shell", "am", "start", "-W", "-n", MODULE.ACTIVITY,
+                    "--es", MODULE.EDGE_NAVIGATION_MODE_EXTRA,
+                    MODULE.EDGE_NAVIGATION_MODE_VALUE,
+                ],
+            ],
+        )
+        self.assertEqual(calls[1][1]["label"], "start-probe-edge")
 
     def test_permission_parser_uses_only_selected_user_explicit_grants(self) -> None:
         dump = (
@@ -1298,6 +1335,58 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.SurfaceError, "no semantic empty"):
             MODULE.probe_edge_navigation_swipe(
                 hierarchy, component_window(MODULE.ACTIVITY), "bottom",
+            )
+
+    def test_edge_navigation_uses_dedicated_non_scrollable_surface(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.FrameLayout" '
+            f'content-desc="{MODULE.EDGE_SURFACE_DESCRIPTION}" '
+            'bounds="[0,0][1600,900]">'
+            + node(
+                MODULE.PACKAGE,
+                content_desc=MODULE.EDGE_MARKER_DESCRIPTION,
+                class_name="android.view.View",
+                bounds="[700,400][900,480]",
+            )
+            + "</node>"
+        )
+        self.assertEqual(MODULE.find_probe_edge_surface(hierarchy), (0, 0, 1600, 900))
+        self.assertIsNone(MODULE.find_probe_scroll_container(hierarchy))
+        self.assertTrue(MODULE.probe_edge_signature(hierarchy))
+        for direction in MODULE.EDGE_NAVIGATION_DIRECTIONS:
+            plan = MODULE.probe_edge_navigation_swipe(
+                hierarchy,
+                component_window(MODULE.ACTIVITY),
+                direction,
+                edge_mode=True,
+            )
+            self.assertEqual(plan.direction, direction)
+            self.assertEqual(plan.coordinates[-1], MODULE.EDGE_NAVIGATION_DURATION_MS)
+
+    def test_edge_navigation_rejects_scrollable_hit_in_dedicated_mode(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.FrameLayout" '
+            f'content-desc="{MODULE.EDGE_SURFACE_DESCRIPTION}" '
+            'bounds="[0,0][1600,900]">'
+            + '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][1600,900]" />'
+            + node(
+                MODULE.PACKAGE,
+                content_desc=MODULE.EDGE_MARKER_DESCRIPTION,
+                class_name="android.view.View",
+                bounds="[700,400][900,480]",
+            )
+            + "</node>"
+        )
+        with self.assertRaisesRegex(MODULE.SurfaceError, "scrollable container"):
+            MODULE.probe_edge_navigation_swipe(
+                hierarchy,
+                component_window(MODULE.ACTIVITY),
+                "bottom",
+                edge_mode=True,
             )
 
     def test_navigation_window_parser_distinguishes_hidden_and_visible_bar(self) -> None:

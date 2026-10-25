@@ -25,6 +25,20 @@ Camera and notification permissions are requested only after an explicit tap.
 The media control creates a real `MediaSession` and media-style notification
 after notification permission is granted.
 
+The optional physical-navigation QA mode is a separate, non-scrollable native
+surface. It is selected only by the navigation runner and leaves the ordinary
+probe layout unchanged:
+
+```sh
+adb shell am start -n dev.meomeoplayer.systemuiprobe/.MainActivity \\
+  --es meomeo_mode physical_navigation
+```
+
+The mode exposes one fixed accessibility marker and no `ScrollView`, so a
+bottom or side edge swipe cannot be mistaken for scrolling the probe's normal
+form. It is a test surface, not a replacement for the guest launcher or
+SystemUI navigation implementation.
+
 Wallpaper validation uses only this app's external-files directory. Place a
 test image at the app's `Pictures/wallpaper.jpg`, then start the activity with:
 
