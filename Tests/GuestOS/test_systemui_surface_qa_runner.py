@@ -126,6 +126,22 @@ def title_only_focus_dump(*, visible: str = "true", ready: str = "true",
     )
 
 
+def permission_scroll_hierarchy(action_bounds: str) -> bytes:
+    """Minimal native GrantPermissionsActivity hierarchy for scroll tests."""
+    return xml(
+        '<node package="com.android.permissioncontroller" bounds="[0,0][1600,900]">'
+        '<node package="com.android.permissioncontroller" bounds="[160,96][1440,900]" '
+        'class="android.widget.ScrollView" scrollable="true">'
+        '<node package="com.android.permissioncontroller" bounds="[160,96][1440,900]" '
+        'resource-id="com.android.permissioncontroller:id/grant_dialog" '
+        'class="android.widget.LinearLayout">'
+        f'<node package="com.android.permissioncontroller" '
+        'text="Allow MeoMeo SystemUI Probe" clickable="true" '
+        f'bounds="{action_bounds}" />'
+        '</node></node></node>'
+    )
+
+
 class SystemUISurfaceQARunnerTests(unittest.TestCase):
     def test_probe_install_allowlist_binds_exact_artifact_without_replacement(self) -> None:
         path = "/private/qa/MeoMeoSystemUIProbe-source-recovery.apk"
@@ -810,6 +826,134 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         match = runner.find_permission_control_after_scroll(before, ("Allow",))
         self.assertEqual(match.label, "Allow MeoMeo SystemUI Probe")
         self.assertEqual(len(runner.swipes), 1)
+
+    def test_permission_control_ignores_stale_request_xml_and_records_full_action_bounds(self) -> None:
+        stale_request = permission_scroll_hierarchy("[600,700][1000,760]")
+        fresh_before = permission_scroll_hierarchy("[600,940][1000,1000]")
+        fresh_after = permission_scroll_hierarchy("[600,700][1000,760]")
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.boot_id = "11111111-1111-4111-8111-111111111111"
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([fresh_before, fresh_after])
+        runner.swipes = []
+        permission_window = component_window(
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"
+        )
+        permission_activity = (
+            "topResumedActivity=ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t1}\n"
+            "  launchedFromUid=10152\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+
+        def ui_dump(_name: str) -> bytes:
+            return next(runner._ui_dumps)
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            if args[:2] == ("dumpsys", "window"):
+                return permission_window
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                return permission_activity
+            raise AssertionError(args)
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        runner.adb = adb
+        with tempfile.TemporaryDirectory() as directory:
+            runner.output = pathlib.Path(directory)
+            runner.screenshot = lambda: valid_png()
+            runner.report = {}
+            runner._write_report = lambda: None
+            match = runner.find_permission_control_after_scroll(stale_request, ("Allow",))
+            self.assertEqual(match.bounds, (600, 700, 1000, 760))
+            self.assertEqual(len(runner.swipes), 1)
+            summary = runner._last_permission_reachability
+            self.assertIsNotNone(summary)
+            assert summary is not None
+            self.assertEqual(summary["status"], "found")
+            self.assertEqual(summary["action_full_bounds"], [600, 700, 1000, 760])
+            self.assertEqual(summary["swipe_count"], 1)
+            self.assertEqual(len(summary["snapshots"]), 2)
+            for snapshot in summary["snapshots"]:
+                self.assertIn("screenshot", snapshot["files"])
+                self.assertTrue(pathlib.Path(snapshot["files"]["screenshot"]).is_file())
+
+    def test_permission_control_rejects_misattributed_owner_before_input(self) -> None:
+        hierarchy = permission_scroll_hierarchy("[600,940][1000,1000]")
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.fence = lambda: None
+        runner.ui_dump = lambda _name: hierarchy
+        runner.shell = lambda *args, **_kwargs: (
+            component_window(
+                "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"
+            ) if args[:2] == ("dumpsys", "window") else
+            "topResumedActivity=ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t1}\n"
+            "  launchedFromUid=10153\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+        runner.adb = lambda *args, **kwargs: self.fail("foreign permission owner was allowed to swipe")
+        with self.assertRaisesRegex(MODULE.SurfaceError, "attribution"):
+            runner.find_permission_control_after_scroll(hierarchy, ("Allow",))
+
+    def test_permission_control_rejects_no_geometry_progress(self) -> None:
+        hierarchy = permission_scroll_hierarchy("[600,940][1000,1000]")
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.fence = lambda: None
+        runner._ui_dumps = iter([hierarchy, hierarchy])
+        runner.swipes = []
+        permission_window = component_window(
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"
+        )
+        permission_activity = (
+            "topResumedActivity=ActivityRecord{aa u0 "
+            "com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity t1}\n"
+            "  launchedFromUid=10152\n"
+            "  launchedFromPackage=dev.meomeoplayer.systemuiprobe\n"
+        )
+        runner.ui_dump = lambda _name: next(runner._ui_dumps)
+        runner.shell = lambda *args, **_kwargs: (
+            permission_window if args[:2] == ("dumpsys", "window") else permission_activity
+        )
+
+        def adb(args, **_kwargs):
+            if args[:3] == ["shell", "input", "swipe"]:
+                runner.swipes.append(args)
+            return MODULE.ADBResult(tuple(args), 0, "", "")
+
+        runner.adb = adb
+        with self.assertRaisesRegex(MODULE.SurfaceError, "geometry progress"):
+            runner.find_permission_control_after_scroll(hierarchy, ("Allow",))
+        self.assertEqual(len(runner.swipes), 1)
+
+    def test_permission_action_result_requires_expected_state_and_probe_resume(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        runner.probe_uid = 10152
+        runner.permission_state = lambda _permission: "denied"
+        runner.shell = lambda *args, **_kwargs: (
+            component_window(MODULE.ACTIVITY)
+            if args[:2] == ("dumpsys", "window") else
+            activity_dump(MODULE.ACTIVITY, 10152)
+        )
+        result = runner._wait_for_permission_action_result(
+            "camera-deny-result", "android.permission.CAMERA", "denied", seconds=0.1,
+        )
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["observed_state"], "denied")
+
+        runner.permission_state = lambda _permission: "granted"
+        with self.assertRaisesRegex(MODULE.SurfaceError, "expected 'denied'"):
+            runner._wait_for_permission_action_result(
+                "camera-deny-result", "android.permission.CAMERA", "denied", seconds=0.01,
+            )
 
     def test_probe_readiness_accepts_visible_action_when_headline_is_offscreen(self) -> None:
         hierarchy = xml(

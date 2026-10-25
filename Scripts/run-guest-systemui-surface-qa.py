@@ -42,7 +42,10 @@ MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 # skip over a button-sized interval. Use a smaller bounded page step and
 # enough attempts to cover the probe form without an unbounded input loop.
 MAX_PROBE_SCROLL_ATTEMPTS = 8
-MAX_PERMISSION_SCROLL_ATTEMPTS = 4
+# Android's native grant dialog can place its action row below the first
+# high-density viewport.  Three half-page gestures cover the observed
+# 640dpi/font2 dialog while keeping a malformed or foreign hierarchy bounded.
+MAX_PERMISSION_SCROLL_ATTEMPTS = 3
 EDGE_NAVIGATION_DURATION_MS = 300
 EDGE_NAVIGATION_DIRECTIONS = ("bottom", "left", "right")
 FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
@@ -2324,6 +2327,7 @@ class GuestQA:
         }
         self.boot_id: str | None = None
         self.probe_uid: int | None = None
+        self._last_permission_reachability: dict[str, Any] | None = None
         self.mutation_started = False
         self.mutation_log: list[dict[str, Any]] = []
         self.report: dict[str, Any] = {
@@ -3588,91 +3592,229 @@ class GuestQA:
                 )
         raise SurfaceError(f"no current visible enabled clickable probe control for {labels}")
 
+    def _save_permission_reachability_snapshot(
+        self, token: str, stage: str, *, attempt: int, swipe_count: int,
+        xml: bytes, window: str, activity: str,
+        signature: tuple[tuple[str, str, tuple[int, int, int, int], str], ...],
+        match: SemanticMatch | None,
+    ) -> dict[str, Any]:
+        """Persist one fresh permission reachability observation.
+
+        The hierarchy, WindowManager/ActivityManager ownership reads, and PNG
+        are intentionally stored as separate files.  They are useful
+        before/after evidence for the bounded native scroll, but are never
+        advertised as an atomic frame.  Offline tests construct a minimal
+        ``GuestQA`` object without an output directory; in that case the
+        structured observation is still returned and no device read is
+        attempted.
+        """
+        safe_stage = re.sub(r"[^A-Za-z0-9_.-]+", "_", stage).strip("._") or "snapshot"
+        action = dataclasses.asdict(match) if match is not None else None
+        activity_record = _current_activity_record(activity)
+        scroll_container = find_permission_scroll_container(xml)
+        record: dict[str, Any] = {
+            "stage": safe_stage,
+            "attempt": attempt,
+            "swipe_count": swipe_count,
+            "boot_id": getattr(self, "boot_id", None),
+            "focused_package": focused_package(window),
+            "activity_component": (
+                activity_record[0] if activity_record is not None else None
+            ),
+            "scroll_container_bounds": (
+                list(scroll_container) if scroll_container is not None else None
+            ),
+            "scroll_signature_sha256": hashlib.sha256(
+                repr(signature).encode("utf-8")
+            ).hexdigest(),
+            "action": action,
+            "action_full_bounds": list(match.bounds) if match is not None else None,
+            "files": {},
+        }
+        output = getattr(self, "output", None)
+        if output is None:
+            return record
+
+        destination = Path(output) / "permission-reachability" / token
+        try:
+            # The token is unique per action search; multiple before/after
+            # stages intentionally share this directory.
+            destination.mkdir(parents=True, exist_ok=True)
+            png = self.screenshot()
+            validate_png(png)
+            xml_path = destination / f"{safe_stage}.xml"
+            window_path = destination / f"{safe_stage}.window.txt"
+            activity_path = destination / f"{safe_stage}.activity.txt"
+            screenshot_path = destination / f"{safe_stage}.png"
+            record_path = destination / f"{safe_stage}.json"
+            xml_path.write_bytes(xml)
+            window_path.write_text(window, encoding="utf-8")
+            activity_path.write_text(activity, encoding="utf-8")
+            screenshot_path.write_bytes(png)
+            record["files"] = {
+                "hierarchy": str(xml_path),
+                "window": str(window_path),
+                "activity": str(activity_path),
+                "screenshot": str(screenshot_path),
+                "metadata": str(record_path),
+            }
+            record["screenshot_sha256"] = hashlib.sha256(png).hexdigest()
+            atomic_write_json(record_path, record)
+        except Exception as exc:
+            raise SurfaceError(
+                f"permission reachability {safe_stage} evidence could not be saved: {exc}"
+            ) from exc
+        return record
+
+    def _finish_permission_reachability(self, summary: Mapping[str, Any]) -> None:
+        """Retain the last bounded scroll result and expose it in run.json."""
+        self._last_permission_reachability = dict(summary)
+        report = getattr(self, "report", None)
+        if isinstance(report, dict):
+            report.setdefault("permission_reachability", []).append(dict(summary))
+            self._write_report()
+
     def find_permission_control_after_scroll(
         self, initial_xml: bytes, labels: Sequence[str],
     ) -> SemanticMatch:
-        """Reveal a permission action using only PermissionController's ScrollView.
+        """Reveal one permission action using only a fresh native ScrollView.
 
-        Every attempt reacquires the hierarchy and the ActivityRecord/window
-        attribution.  A swipe is dispatched only when the current native
-        ``ScrollView`` is owned by PermissionController and its semantic
-        geometry changes afterward; at most four swipes are sent.
+        ``initial_xml`` is accepted for the existing call contract, but it is
+        never used to derive input: a high-density dialog can make that dump
+        stale before the tap.  Each attempt first fences the exact focused
+        PermissionController GrantPermissionsActivity to the installed probe
+        UID/package, then reacquires a visible native ScrollView.  After every
+        swipe the owner, current boot fence, hierarchy, and scroll geometry
+        are reacquired.  At most three gestures are sent.
         """
         if not initial_xml:
             raise SurfaceError("permission dialog hierarchy is empty before bounded scroll")
-        for attempt in range(MAX_PERMISSION_SCROLL_ATTEMPTS + 1):
-            # Reacquire a native hierarchy before reading the owner context so
-            # this attempt never derives a gesture from the caller's stale
-            # permission dump.
-            current = self.ui_dump(
-                f"permission-control-before-scroll-{uuid.uuid4().hex}"
-            )
-            window = self.shell(
-                "dumpsys", "window", label="permission-scroll-read-window",
-            )
-            activity = self.shell(
-                "dumpsys", "activity", "activities",
-                label="permission-scroll-read-activity",
-            )
-            expected_uid = getattr(self, "probe_uid", None)
-            focused = focused_package(window)
-            if (
-                focused is None
-                or focused.casefold() not in {item.casefold() for item in PERMISSION_PACKAGES}
-                or not permission_dialog_attributed_to_probe(activity, expected_uid)
-            ):
-                raise SurfaceError(
-                    "permission scroll attribution changed before deriving the next input"
+
+        token = uuid.uuid4().hex
+        summary: dict[str, Any] = {
+            "id": token,
+            "labels": list(labels),
+            "max_scrolls": MAX_PERMISSION_SCROLL_ATTEMPTS,
+            "swipe_count": 0,
+            "status": "incomplete",
+            "snapshots": [],
+        }
+        permission_packages = {item.casefold() for item in PERMISSION_PACKAGES}
+
+        try:
+            for attempt in range(MAX_PERMISSION_SCROLL_ATTEMPTS + 1):
+                # Establish the current session/boot before reading the owner
+                # and hierarchy.  The caller's XML is deliberately ignored.
+                self.fence()
+                window = self.shell(
+                    "dumpsys", "window", label="permission-scroll-read-window",
                 )
-            match = find_visible_semantic_node(
-                current, packages=PERMISSION_PACKAGES, labels=labels,
-                require_clickable=True, viewport=xml_viewport(current),
-            )
-            if match is not None:
-                return match
-            if attempt == MAX_PERMISSION_SCROLL_ATTEMPTS:
-                break
-            swipe = permission_scroll_swipe(current)
-            before_signature = permission_scroll_signature(current)
-            if swipe is None or not before_signature:
-                raise SurfaceError(
-                    "owned PermissionController ScrollView is unavailable or has no bounded content"
+                activity = self.shell(
+                    "dumpsys", "activity", "activities",
+                    label="permission-scroll-read-activity",
                 )
-            self.adb(
-                ["shell", "input", "swipe", *(str(value) for value in swipe)],
-                label=f"scroll-permission:{'|'.join(labels)}", mutate=True,
-            )
-            # Reacquire the exact owner and hierarchy after dispatch.  This
-            # also ensures a failed/foreign transition cannot be hidden by a
-            # stale pre-swipe XML dump.
-            after_window = self.shell(
-                "dumpsys", "window", label="permission-scroll-after-window",
-            )
-            after_activity = self.shell(
-                "dumpsys", "activity", "activities",
-                label="permission-scroll-after-activity",
-            )
-            after_focused = focused_package(after_window)
-            if (
-                after_focused is None
-                or after_focused.casefold() not in {item.casefold() for item in PERMISSION_PACKAGES}
-                or not permission_dialog_attributed_to_probe(after_activity, expected_uid)
-            ):
-                raise SurfaceError(
-                    "permission scroll owner changed after input dispatch"
+                current = self.ui_dump(
+                    f"permission-control-before-scroll-{uuid.uuid4().hex}"
                 )
-            current = self.ui_dump(
-                f"permission-control-after-scroll-{uuid.uuid4().hex}"
-            )
-            after_signature = permission_scroll_signature(current)
-            if not after_signature or after_signature == before_signature:
-                raise SurfaceError(
-                    "PermissionController ScrollView did not expose semantic geometry progress"
+                expected_uid = getattr(self, "probe_uid", None)
+                focused = focused_package(window)
+                if (
+                    focused is None
+                    or focused.casefold() not in permission_packages
+                    or not permission_dialog_attributed_to_probe(activity, expected_uid)
+                ):
+                    raise SurfaceError(
+                        "permission scroll attribution changed before deriving the next input"
+                    )
+
+                before_signature = permission_scroll_signature(current)
+                match = find_visible_semantic_node(
+                    current, packages=PERMISSION_PACKAGES, labels=labels,
+                    require_clickable=True, viewport=xml_viewport(current),
                 )
-        raise SurfaceError(
-            f"no current visible enabled permission control for {labels} after "
-            f"{MAX_PERMISSION_SCROLL_ATTEMPTS} bounded scrolls"
-        )
+                before_snapshot = self._save_permission_reachability_snapshot(
+                    token, f"attempt-{attempt:02d}-before", attempt=attempt,
+                    swipe_count=int(summary["swipe_count"]), xml=current,
+                    window=window, activity=activity, signature=before_signature,
+                    match=match,
+                )
+                summary["snapshots"].append(before_snapshot)
+                if match is not None:
+                    summary.update({
+                        "status": "found", "action": dataclasses.asdict(match),
+                        "action_full_bounds": list(match.bounds),
+                    })
+                    self._finish_permission_reachability(summary)
+                    return match
+                if attempt == MAX_PERMISSION_SCROLL_ATTEMPTS:
+                    raise SurfaceError(
+                        f"no current visible enabled permission control for {labels} after "
+                        f"{MAX_PERMISSION_SCROLL_ATTEMPTS} bounded scrolls"
+                    )
+                swipe = permission_scroll_swipe(current)
+                if swipe is None or not before_signature:
+                    raise SurfaceError(
+                        "owned PermissionController ScrollView is unavailable or has no bounded content"
+                    )
+                self.adb(
+                    ["shell", "input", "swipe", *(str(value) for value in swipe)],
+                    label=f"scroll-permission:{'|'.join(labels)}", mutate=True,
+                )
+                summary["swipe_count"] = int(summary["swipe_count"]) + 1
+
+                # Reacquire the owner and hierarchy after dispatch.  No
+                # action tap is derived from the pre-swipe XML or a stale
+                # ActivityRecord.
+                self.fence()
+                after_window = self.shell(
+                    "dumpsys", "window", label="permission-scroll-after-window",
+                )
+                after_activity = self.shell(
+                    "dumpsys", "activity", "activities",
+                    label="permission-scroll-after-activity",
+                )
+                after_current = self.ui_dump(
+                    f"permission-control-after-scroll-{uuid.uuid4().hex}"
+                )
+                after_focused = focused_package(after_window)
+                if (
+                    after_focused is None
+                    or after_focused.casefold() not in permission_packages
+                    or not permission_dialog_attributed_to_probe(after_activity, expected_uid)
+                ):
+                    raise SurfaceError("permission scroll owner changed after input dispatch")
+                after_signature = permission_scroll_signature(after_current)
+                after_match = find_visible_semantic_node(
+                    after_current, packages=PERMISSION_PACKAGES, labels=labels,
+                    require_clickable=True, viewport=xml_viewport(after_current),
+                )
+                after_snapshot = self._save_permission_reachability_snapshot(
+                    token, f"attempt-{attempt:02d}-after", attempt=attempt,
+                    swipe_count=int(summary["swipe_count"]), xml=after_current,
+                    window=after_window, activity=after_activity,
+                    signature=after_signature, match=after_match,
+                )
+                summary["snapshots"].append(after_snapshot)
+                if not after_signature or after_signature == before_signature:
+                    raise SurfaceError(
+                        "PermissionController ScrollView did not expose semantic geometry progress"
+                    )
+                if after_match is not None:
+                    summary.update({
+                        "status": "found", "action": dataclasses.asdict(after_match),
+                        "action_full_bounds": list(after_match.bounds),
+                    })
+                    self._finish_permission_reachability(summary)
+                    return after_match
+            raise SurfaceError(
+                f"no current visible enabled permission control for {labels} after "
+                f"{MAX_PERMISSION_SCROLL_ATTEMPTS} bounded scrolls"
+            )
+        except SurfaceError as exc:
+            summary["status"] = "incomplete"
+            summary["reason"] = str(exc)
+            self._finish_permission_reachability(summary)
+            raise
 
     def tap_permission_or_probe(self, xml: bytes, *, labels: Sequence[str],
                                 packages: Iterable[str], label: str) -> str:
@@ -4031,6 +4173,90 @@ class GuestQA:
                 "aborting before another probe launch"
             )
 
+    def _record_permission_action_failure(
+        self, profile: Profile, surface: str, permission: str, action: str,
+        error: Exception,
+    ) -> None:
+        """Record a failed dialog action separately from a captured surface.
+
+        At high density the native dialog itself can be captured while its
+        action row is below the first viewport.  A later bounded tap failure
+        therefore describes dismissal/reachability, not a failed permission
+        surface.  Keep the successful capture row intact and record the
+        action failure with its reachability snapshots before cleaning up the
+        owned dialog.
+        """
+        try:
+            current_permission = self.permission_state(permission)
+        except Exception as exc:
+            current_permission = "unknown"
+            permission_state_error = str(exc)
+        else:
+            permission_state_error = None
+        details: dict[str, Any] = {
+            "permission_state": current_permission,
+            "action": action,
+        }
+        if permission_state_error is not None:
+            details["permission_state_error"] = permission_state_error
+        reachability = getattr(self, "_last_permission_reachability", None)
+        if reachability is not None:
+            details["permission_reachability"] = dict(reachability)
+        action_surface = f"{surface}-dismiss"
+        self.record_failure(profile, action_surface, error, details=details)
+        cleanup = self.dismiss_owned_permission_dialog()
+        row = self.report["surfaces"][-1]
+        row.setdefault("details", {})["permission_cleanup"] = cleanup
+        self._write_report()
+        if cleanup["dialog_attributed"] and not cleanup["dismissed"]:
+            raise QAError(
+                f"{surface}: owned PermissionController dialog cleanup was not verified; "
+                "aborting before another probe launch"
+            )
+
+    def _wait_for_permission_action_result(
+        self, name: str, permission: str, expected_state: str,
+        seconds: float = 5.0,
+    ) -> dict[str, Any]:
+        """Prove a permission tap changed state and returned to our Activity.
+
+        ``input tap`` returning zero only proves that ADB accepted the input
+        command.  The PermissionController may still own focus, or the tap
+        may have landed on an unrelated/partially visible element.  Poll the
+        permission state and the exact probe ActivityRecord together before
+        treating Allow/Deny as a decision.
+        """
+        deadline, last_reason = time.monotonic() + seconds, ""
+        while time.monotonic() < deadline:
+            try:
+                state = self.permission_state(permission)
+                window = self.shell("dumpsys", "window", label=f"{name}-read-window")
+                activity = self.shell(
+                    "dumpsys", "activity", "activities", label=f"{name}-read-activity",
+                )
+                probe_main_activity_identity(
+                    window, activity, getattr(self, "probe_uid", None),
+                )
+                if state.casefold() != expected_state.casefold():
+                    raise SurfaceError(
+                        f"permission action state is {state!r}, expected {expected_state!r}"
+                    )
+                return {
+                    "permission": permission,
+                    "expected_state": expected_state,
+                    "observed_state": state,
+                    "focused_component": focused_component(window),
+                    "activity_component": _current_activity_record(activity)[0],
+                    "verified": True,
+                }
+            except SurfaceError as exc:
+                last_reason = str(exc)
+            time.sleep(0.2)
+        raise SurfaceError(
+            f"permission action {name} did not produce the expected state and probe focus: "
+            f"{last_reason}"
+        )
+
     def run_permission_notification_media(self, profile: Profile) -> None:
         xml, _, _ = self.launch_probe()
         camera_permission = self.permission_state("android.permission.CAMERA")
@@ -4049,14 +4275,23 @@ class GuestQA:
                 path = self.capture(profile, "permission-camera", permission_xml, permission_window,
                                     match=permission_match, activity=permission_activity)
                 self.record_success(profile, "permission-camera", path)
-                self.tap_permission_or_probe(
-                    permission_xml, labels=("Don't allow", "Don’t allow", "Deny"),
-                    packages=PERMISSION_PACKAGES, label="camera-deny",
-                )
             except SurfaceError as exc:
                 self._record_permission_failure(
                     profile, "permission-camera", "android.permission.CAMERA", exc,
                 )
+            else:
+                try:
+                    self.tap_permission_or_probe(
+                        permission_xml, labels=("Don't allow", "Don’t allow", "Deny"),
+                        packages=PERMISSION_PACKAGES, label="camera-deny",
+                    )
+                    self._wait_for_permission_action_result(
+                        "camera-deny-result", "android.permission.CAMERA", "denied",
+                    )
+                except SurfaceError as exc:
+                    self._record_permission_action_failure(
+                        profile, "permission-camera", "android.permission.CAMERA", "deny", exc,
+                    )
         self.home()
 
         xml, _, _ = self.launch_probe()
@@ -4080,15 +4315,26 @@ class GuestQA:
                     path = self.capture(profile, "permission-notification", permission_xml, permission_window,
                                         match=permission_match, activity=permission_activity)
                     self.record_success(profile, "permission-notification", path)
-                    self.tap_permission_or_probe(
-                        permission_xml, labels=("Allow",), packages=PERMISSION_PACKAGES,
-                        label="notification-allow",
-                    )
                 except SurfaceError as exc:
                     self._record_permission_failure(
                         profile, "permission-notification",
                         "android.permission.POST_NOTIFICATIONS", exc,
                     )
+                else:
+                    try:
+                        self.tap_permission_or_probe(
+                            permission_xml, labels=("Allow",), packages=PERMISSION_PACKAGES,
+                            label="notification-allow",
+                        )
+                        self._wait_for_permission_action_result(
+                            "notification-allow-result",
+                            "android.permission.POST_NOTIFICATIONS", "granted",
+                        )
+                    except SurfaceError as exc:
+                        self._record_permission_action_failure(
+                            profile, "permission-notification",
+                            "android.permission.POST_NOTIFICATIONS", "allow", exc,
+                        )
             self.adb(["shell", "cmd", "statusbar", "expand-notifications"],
                      label="expand-notifications", mutate=True)
             notification_xml, notification_window, notification_match = \

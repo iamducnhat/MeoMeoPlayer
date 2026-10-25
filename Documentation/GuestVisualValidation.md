@@ -208,3 +208,30 @@ The selected-case visual matrix remains incomplete while Root and Quick
 Settings reachability are checked. These observations do not establish
 TalkBack acceptance, the full density/orientation matrix, or fresh-boot
 acceptance of the complete Home0920 image.
+
+## Native permission action reachability
+
+At high density and large font scale, Android's native PermissionController
+may expose the attributed grant dialog and owned permission message while its
+action row is below the first UiAutomator viewport. The harness records that
+dialog capture as a real surface only after the focused PermissionController
+`GrantPermissionsActivity`, the installed probe UID/package, and the current
+guest boot fence agree. It does not tap from the older request hierarchy.
+
+When an action is not visible, the runner derives an upward gesture only from
+the fresh, fully contained native `ScrollView` that owns the grant content. It
+reacquires the focused window, current caller record, hierarchy, and scroll
+geometry after each gesture, requires a geometry change, and stops after three
+bounded gestures. Each attempt stores separate before/after XML,
+WindowManager, ActivityManager, and PNG observations under
+`permission-reachability/<attempt-id>/`, along with the action's full bounds.
+Those files remain separate observations and do not establish an atomic
+pixel/XML frame.
+
+After an Allow or Deny input dispatch, the runner waits for both the expected
+runtime permission state and the owned probe `MainActivity` to be resumed. A
+successful ADB tap alone is not recorded as a permission decision. If the
+dialog itself was captured successfully but a later action cannot be reached,
+the report keeps the permission surface as a successful capture and records a
+separate `*-dismiss` incomplete row; cleanup still requires exact owned-dialog
+attribution and a verified dismissal.
