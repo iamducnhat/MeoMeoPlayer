@@ -2962,3 +2962,36 @@ geometry diagnostics tests passed 16/16 after that source change; the
 Host057 frozen artifact is not relabelled as having those later fixes.
 The GPU0042 review still requires follow-up on execution/restart identity
 and metric binding before a production acceptance receipt can be issued.
+
+
+### Host058 resize proposals and fresh 022 surface baseline — 25 October 2026
+
+The exact `f794561` Host058 artifact was launched against the owned B22 QA
+instance with the existing 022 Android image. Two actual Sky corner drags
+changed the native frame from 1384 × 867 to 827 × 555 and then 1076 × 695
+points. The diagnostic recorded two incoming proposals, zero upstream
+delegate adjustments, and two aspect/chrome policy adjustments. The Android
+display remained 1600 × 900. The inspected after-second-drag host capture
+showed the guest canvas meeting the toolbar and footer without visible
+letterboxing. These observations are retained in
+`QA/host056-gpu0042-022-battery-20261025/host058-resize-proposals-20261025/`
+and `actual-resize-observation.json`. Each scripted drag produced only one
+proposal; continuous pointer-drag cadence and perceived smoothness were not
+measured. Prior no-op scripted drags are therefore not evidence that GPU load
+caused the resize policy to freeze.
+
+The current SystemUI baseline campaign uses the same session, private ADB
+endpoint and owned signed probe. It separately captures baseline 320 DPI /
+font 1 and high 640 DPI / font 2 native surfaces. The high profile still
+fails the visible notification-row readiness check on 022; the new battery
+and compact-shade source patches must be built and checked before this is
+closed. Disabled keyguard, assistant long-press power policy and an already
+granted notification permission are recorded as inapplicable or incomplete,
+not successful visual captures.
+
+The 4cc4162 cached build migrated the old battery source and archived its
+receipt successfully, then failed before Ninja on a malformed compact-width
+patch hunk header under GNU patch. The original failed stage and receipts
+remain preserved. No image was exported from that attempt. The following
+source correction must retain zero-fuzz patch validation and exact patch
+hashes; a local source test alone is not an Android build result.
