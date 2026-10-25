@@ -109,12 +109,14 @@ notification row.  The compact `values-land/` overlay therefore sets
 `notification_panel_margin_bottom` to `0dp` and the non-interactive
 `notification_section_header_height` to `0dp`, while keeping
 `notification_shelf_height` and notification interaction targets at 48dp.
-This makes the first row eligible for the remaining stack budget and leaves
-the shelf as the overflow state.  The `values-h300dp-land/` qualifier does not
-override these names, so regular-height landscape falls back to the Android
-16 r4 geometry.  This is a resource and source-contract change; a rebuilt
-guest and runtime shade/accessibility-scroll capture are still required
-before calling the rendered fix verified.
+This lets the first row begin in the main stack before the shelf clamp and
+leaves the shelf as the overflow state.  The more-specific
+`values-h300dp-land/` qualifier explicitly restores the Android 16 r4 values
+(`32dp` bottom margin, `48dp` section header, and `48dp` shelf); omitting those
+entries would allow the compact `values-land/` values to leak into regular
+landscape.  The arithmetic contract does not prove that a full expanded row
+fits.  A rebuilt guest and runtime shade/accessibility-scroll capture are
+still required before calling the rendered fix verified.
 
 The source contract is checked by:
 

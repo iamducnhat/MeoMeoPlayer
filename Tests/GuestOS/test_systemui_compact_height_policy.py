@@ -46,6 +46,9 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
             "@*android:dimen/quick_qs_offset_height",
         )
         self.assertEqual(parsed["qs_brightness_margin_top"], "8dp")
+        self.assertEqual(parsed["notification_panel_margin_bottom"], "32dp")
+        self.assertEqual(parsed["notification_section_header_height"], "48dp")
+        self.assertEqual(parsed["notification_shelf_height"], "48dp")
 
     def test_regular_portrait_profile_restores_aosp_spacing(self) -> None:
         parsed = values(OVERLAY / "res/values-h300dp/dimens.xml")
@@ -65,19 +68,40 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         self.assertEqual(parsed["notification_min_interaction_height"], "48dp")
         self.assertEqual(parsed["volume_dialog_tap_target_size"], "48dp")
 
-    def test_notification_budget_is_scoped_to_compact_landscape(self) -> None:
-        parsed = values(OVERLAY / "res/values-h300dp-land/dimens.xml")
-        self.assertNotIn("notification_panel_margin_bottom", parsed)
-        self.assertNotIn("notification_section_header_height", parsed)
-        self.assertNotIn("notification_shelf_height", parsed)
+    def test_landscape_qualifier_selects_compact_or_regular_notification_policy(
+        self,
+    ) -> None:
+        """Model the two height qualifiers used by the overlay.
 
-    def test_compact_notification_budget_leaves_a_first_row_slot(self) -> None:
+        Android keeps values-land in the candidate set for every landscape
+        height.  The h>=300dp file therefore has to override the compact
+        notification values explicitly; absence would leak the compact policy
+        into regular landscape.
+        """
+        compact = values(OVERLAY / "res/values-land/dimens.xml")
+        regular = values(OVERLAY / "res/values-h300dp-land/dimens.xml")
+
+        def selected(height_dp: int) -> dict[str, str]:
+            return regular if height_dp >= 300 else compact
+
+        compact_selected = selected(225)
+        regular_selected = selected(300)
+        self.assertEqual(compact_selected["notification_panel_margin_bottom"], "0dp")
+        self.assertEqual(compact_selected["notification_section_header_height"], "0dp")
+        self.assertEqual(compact_selected["notification_shelf_height"], "48dp")
+        self.assertEqual(regular_selected["notification_panel_margin_bottom"], "32dp")
+        self.assertEqual(regular_selected["notification_section_header_height"], "48dp")
+        self.assertEqual(regular_selected["notification_shelf_height"], "48dp")
+
+    def test_compact_notification_budget_starts_first_row_before_shelf(self) -> None:
         """Guard the geometry observed in host055's high-density shade dump.
 
         The values are physical pixels from the 1600x900, 640dpi,
         fontScale=2 QA profile.  The test is intentionally arithmetic rather
         than a rendered-UI claim: it catches a future overlay edit that would
-        put the first notification back inside the 48dp shelf.
+        put the first notification back inside the 48dp shelf.  It does not
+        claim that the full expanded row fits; runtime QA must verify row
+        clipping, scrolling, and accessibility actions.
         """
         nssl_bottom = 741
         top_padding = 384

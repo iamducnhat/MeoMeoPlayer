@@ -75,11 +75,11 @@ def validate_compact_height_policy(overlay: Path) -> None:
 
     Landscape Android 16 enables the large-screen shade header.  At h<300dp
     the product needs an adaptive header slot, less empty QS spacing, and a
-    notification budget that can hold at least the first actionable row.  At
-    h>=300dp the landscape qualifier keeps that font-scale-aware header while
-    restoring the Android 16 r4 non-interactive spacing and notification
-    geometry.  This is a source contract only; it does not prove a rendered
-    shade or a successful scroll gesture.
+    notification budget that lets the first row begin before the shelf clamp.
+    At h>=300dp the more-specific landscape qualifier keeps that font-scale-aware
+    header while restoring the Android 16 r4 non-interactive spacing and
+    notification geometry.  This is a source contract only; it does not prove
+    a rendered shade or a successful scroll gesture.
     """
 
     base = overlay / "res/values/dimens.xml"
@@ -123,6 +123,11 @@ def validate_compact_height_policy(overlay: Path) -> None:
         "new_qs_header_non_clickable_element_height": "24sp",
         "qs_header_system_icons_area_height": "@*android:dimen/quick_qs_offset_height",
         "qs_brightness_margin_top": "8dp",
+        # values-land is still a parent qualifier for regular landscape, so
+        # these r4 values must be restated in values-h300dp-land explicitly.
+        "notification_panel_margin_bottom": "32dp",
+        "notification_section_header_height": "48dp",
+        "notification_shelf_height": "48dp",
     }
     regular_portrait_expected = {
         # The overlay is compiled as an RRO.  status_bar_height belongs to
@@ -149,19 +154,6 @@ def validate_compact_height_policy(overlay: Path) -> None:
             fail(
                 f"regular portrait h>=300dp value {name}={regular_portrait_values.get(name)!r}; "
                 f"expected {regular_portrait_expected[name]!r}"
-            )
-
-    # The compact notification budget is deliberately scoped to h<300dp.
-    # Leave the regular landscape overlay silent for these names so Android's
-    # normal r4 values remain selected at h>=300dp.
-    for name in (
-        "notification_panel_margin_bottom",
-        "notification_section_header_height",
-        "notification_shelf_height",
-    ):
-        if name in regular_values:
-            fail(
-                f"regular landscape must not override compact notification value {name}"
             )
 
     # These are the interaction bounds that must not be traded for compactness.
