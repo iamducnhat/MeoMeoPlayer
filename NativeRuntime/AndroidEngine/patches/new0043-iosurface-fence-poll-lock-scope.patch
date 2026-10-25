@@ -1,0 +1,288 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ 
++#include <algorithm>
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+@@ -622,6 +623,10 @@
+                 work.metadata.slot = static_cast<uint32_t>(slotIndex);
+                 work.metadata.generation = slot.generation;
+                 work.metadata.sequence = m_nextSequence.fetch_add(1, std::memory_order_relaxed);
++                // Keep the active sequence on the slot while the fence is
++                // pending so completion/recycle checks can reject stale work
++                // after the EGL call returns.
++                slot.sequence = work.metadata.sequence;
+                 work.metadata.request_id = work.event.request_id;
+                 work.abandonRequested = slot.abandonRequested;
+                 m_pendingRequest.valid = false;
+@@ -1162,62 +1167,112 @@
+         }
+     }
+ 
++    bool slotOwnsFenceLocked(const PendingFence& fence) const {
++        if (fence.slot >= m_slots.size() ||
++            fence.metadata.slot != static_cast<uint32_t>(fence.slot)) {
++            return false;
++        }
++        const Slot& slot = m_slots[fence.slot];
++        return slot.generation == fence.metadata.generation &&
++               slot.sequence == fence.metadata.sequence &&
++               (slot.state == SlotState::Producing ||
++                slot.state == SlotState::Quarantined);
++    }
++
+     void pollFences() {
++        // Snapshot fence identities under m_mutex, then wait without holding it.
++        // eglClientWaitSyncKHR(timeout=0) can still enter the translator's
++        // graphics-driver/ANGLE locks; keeping the transport mutex held here
++        // stalls submit, ACK/ABANDON handling, and peer liveness.
++        struct FenceIdentity {
++            size_t slot = 0;
++            uint64_t generation = 0;
++            uint64_t sequence = 0;
++            EGLSyncKHR fence = EGL_NO_SYNC_KHR;
++        };
++
++        std::vector<FenceIdentity> pending;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            pending.reserve(m_fences.size());
++            for (const PendingFence& fence : m_fences) {
++                if (fence.waitFailed || fence.fence == EGL_NO_SYNC_KHR ||
++                    fence.slot >= m_slots.size() || !slotOwnsFenceLocked(fence)) {
++                    continue;
++                }
++                pending.push_back({fence.slot, fence.metadata.generation,
++                                   fence.metadata.sequence, fence.fence});
++            }
++        }
++
+         std::vector<PendingFence> ready;
+-        const auto now = std::chrono::steady_clock::now();
+-        {
+-            std::lock_guard<std::mutex> lock(m_mutex);
+-            for (auto it = m_fences.begin(); it != m_fences.end();) {
+-                if (it->waitFailed) {
+-                    // GL_WAIT_FAILED cannot establish GPU completion.  Keep
+-                    // the sync and its IOSurface quarantined, but do not call
+-                    // through the translator every 2 ms forever; a missing
+-                    // current context or a permanently invalid handle would
+-                    // otherwise produce an unbounded error stream.
+-                    ++it;
+-                    continue;
+-                }
+-                const EGLint result = s_egl.eglClientWaitSyncKHR(
+-                    m_display, it->fence, 0, static_cast<EGLTimeKHR>(0));
+-                if (result == EGL_CONDITION_SATISFIED_KHR) {
+-                    ready.push_back(*it);
+-                    it = m_fences.erase(it);
+-                    continue;
+-                }
+-                if (result == EGL_FALSE || now >= it->deadline) {
+-                    // Reply once so the host request cannot remain blocked,
+-                    // but retain the fence and its slot.  Until EGL confirms
+-                    // completion, recycling the IOSurface could race ANGLE's
+-                    // GPU write.  The slot is therefore quarantined and will
+-                    // only return to Free after a later signalled poll.
+-                    if (!it->noFrameReplied) {
+-                        PendingFence& fence = *it;
+-                        fence.noFrameReplied = true;
+-                        if (result == EGL_FALSE) {
+-                            fence.waitFailed = true;
+-                            ++m_fenceFailures;
+-                            GFXSTREAM_WARNING(
+-                                "EGL IOSurface fence wait failed; slot %zu is quarantined "
+-                                "until transport teardown",
+-                                fence.slot);
+-                        }
+-                        if (now >= it->deadline) {
+-                            ++m_fenceTimeouts;
+-                        }
+-                        if (fence.event.kind != MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT) {
+-                            m_fairness.normalCompleted();
+-                        }
+-                        m_slots[fence.slot].state = SlotState::Quarantined;
+-                        const mm_surface_server_event_t event = fence.event;
+-                        // The transport call is made below, outside the lock.
+-                        // A copy is kept in the local list only for this reply.
+-                        fence.event.reply_port = MACH_PORT_NULL;
+-                        m_quarantinedReplies.push_back(event);
++        for (const FenceIdentity& identity : pending) {
++            // Do not start another driver wait after teardown has begun.  A
++            // stop racing the snapshot may already have moved this entry into
++            // quarantine; the retained handle will be finalized after join.
++            if (m_stopping.load(std::memory_order_acquire)) {
++                break;
++            }
++            // The EGL call is deliberately outside m_mutex.  The worker thread
++            // remains the only thread that waits on or destroys these syncs.
++            const EGLint result = s_egl.eglClientWaitSyncKHR(
++                m_display, identity.fence, 0, static_cast<EGLTimeKHR>(0));
++            const auto completionNow = std::chrono::steady_clock::now();
++
++            std::lock_guard<std::mutex> lock(m_mutex);
++            auto it = std::find_if(
++                m_fences.begin(), m_fences.end(),
++                [&identity](const PendingFence& fence) {
++                    return fence.slot == identity.slot &&
++                           fence.metadata.generation == identity.generation &&
++                           fence.metadata.sequence == identity.sequence &&
++                           fence.fence == identity.fence;
++                });
++            if (it == m_fences.end() || !slotOwnsFenceLocked(*it)) {
++                // stopWorker() may have moved the entry into its quarantine
++                // list while this worker was outside the lock.  A changed
++                // generation/sequence likewise means this wait cannot touch a
++                // recycled slot or destroy a fence it no longer owns.
++                continue;
++            }
++
++            if (result == EGL_CONDITION_SATISFIED_KHR) {
++                // Transfer ownership while the identity is protected.  No
++                // deque iterator survives the unlock; publish() receives the
++                // worker-owned value below.
++                ready.push_back(std::move(*it));
++                m_fences.erase(it);
++                continue;
++            }
++
++            if (result == EGL_FALSE || completionNow >= it->deadline) {
++                // Keep the fence and its slot quarantined until a later
++                // signalled poll or teardown.  Only a proven signalled result
++                // may permit recycle/destruction.
++                if (!it->noFrameReplied) {
++                    PendingFence& fence = *it;
++                    fence.noFrameReplied = true;
++                    if (result == EGL_FALSE) {
++                        fence.waitFailed = true;
++                        ++m_fenceFailures;
++                        GFXSTREAM_WARNING(
++                            "EGL IOSurface fence wait failed; slot %zu is quarantined "
++                            "until transport teardown",
++                            fence.slot);
+                     }
+-                    ++it;
+-                    continue;
+-                }
+-                ++it;
++                    if (completionNow >= it->deadline) {
++                        ++m_fenceTimeouts;
++                    }
++                    if (fence.event.kind != MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT) {
++                        m_fairness.normalCompleted();
++                    }
++                    m_slots[fence.slot].state = SlotState::Quarantined;
++                    const mm_surface_server_event_t event = fence.event;
++                    // The transport call runs after this lock scope.  The
++                    // copied event has no reply right in the retained fence.
++                    fence.event.reply_port = MACH_PORT_NULL;
++                    m_quarantinedReplies.push_back(event);
++                }
+             }
+         }
+ 
+@@ -1251,6 +1306,33 @@
+     }
+ 
+     void publish(PendingFence& fence) {
++        // pollFences moved this entry out of m_fences only after validating its
++        // identity.  Revalidate before destroying the sync and before touching
++        // the IOSurface because a concurrent stop/quarantine path may have
++        // changed ownership while the worker was outside m_mutex.
++        bool staleCompletion = false;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            staleCompletion = !slotOwnsFenceLocked(fence);
++            if (!staleCompletion) {
++                fence.abandonRequested =
++                    fence.abandonRequested || m_slots[fence.slot].abandonRequested;
++            }
++        }
++        if (staleCompletion) {
++            GFXSTREAM_WARNING(
++                "Dropping stale IOSurface fence completion for slot %zu", fence.slot);
++            replyNoFrame(fence.event);
++            // The completion result was EGL_CONDITION_SATISFIED_KHR, so this
++            // worker-owned sync can be destroyed even though its slot identity
++            // is no longer current.
++            if (fence.fence != EGL_NO_SYNC_KHR) {
++                s_egl.eglDestroySyncKHR(m_display, fence.fence);
++                fence.fence = EGL_NO_SYNC_KHR;
++            }
++            return;
++        }
++
+         if (fence.fence != EGL_NO_SYNC_KHR) {
+             s_egl.eglDestroySyncKHR(m_display, fence.fence);
+             fence.fence = EGL_NO_SYNC_KHR;
+@@ -1265,15 +1347,51 @@
+                 replyNoFrame(fence.event);
+             }
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            releaseSlotLocked(m_slots[fence.slot]);
++            if (slotOwnsFenceLocked(fence)) {
++                releaseSlotLocked(m_slots[fence.slot]);
++            }
+             return;
+         }
+ 
+-        mach_port_t surfacePort = IOSurfaceCreateMachPort(m_slots[fence.slot].surface);
++        IOSurfaceRef surface = nullptr;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (!slotOwnsFenceLocked(fence)) {
++                staleCompletion = true;
++            } else {
++                surface = m_slots[fence.slot].surface;
++                if (surface != nullptr) {
++                    CFRetain(surface);
++                }
++            }
++        }
++        if (staleCompletion || surface == nullptr) {
++            GFXSTREAM_WARNING(
++                "Dropping IOSurface fence completion without an owned surface for slot %zu",
++                fence.slot);
++            replyNoFrame(fence.event);
++            if (surface != nullptr) {
++                CFRelease(surface);
++            } else if (!staleCompletion) {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (slotOwnsFenceLocked(fence)) {
++                    releaseSlotLocked(m_slots[fence.slot]);
++                }
++            }
++            return;
++        }
++
++        // Retaining the CoreFoundation surface across the unlocked Mach-port
++        // conversion makes the surface lifetime explicit even if a future
++        // release path is added concurrently.
++        mach_port_t surfacePort = IOSurfaceCreateMachPort(surface);
++        CFRelease(surface);
+         if (surfacePort == MACH_PORT_NULL) {
+             replyNoFrame(fence.event);
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            releaseSlotLocked(m_slots[fence.slot]);
++            if (slotOwnsFenceLocked(fence)) {
++                releaseSlotLocked(m_slots[fence.slot]);
++            }
+             return;
+         }
+ 
+@@ -1301,6 +1419,11 @@
+         uint64_t residentBytes = 0;
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
++            if (!slotOwnsFenceLocked(fence)) {
++                // The reply path consumed the event, but an ownership change
++                // means this completion must not mutate a newer slot owner.
++                return;
++            }
+             Slot& slot = m_slots[fence.slot];
+             if (result == MM_SURFACE_RESULT_OK) {
+                 slot.state = SlotState::Leased;

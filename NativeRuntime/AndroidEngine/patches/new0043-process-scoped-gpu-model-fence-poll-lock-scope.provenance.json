@@ -1,0 +1,169 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model-fence-poll-lock-scope.patch",
+  "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+  "candidate": "GPU0043",
+  "change_scope": {
+    "capture_lock_scope_behavior_preserved": true,
+    "files": [
+      "host/include/gfxstream/host/guest_gpu_identity.h",
+      "host/render_control.cpp",
+      "host/meomeo_iosurface_capture.cpp"
+    ],
+    "identity_behavior_preserved": true,
+    "no_CPU_readback": true,
+    "no_current_request_protocol_change": true,
+    "no_fairness_policy_change": true,
+    "no_software_rendering_fallback": true,
+    "operations": [
+      "apply exact GPU0043 process-scoped identity patch to the GPU0042 baseline",
+      "apply exact GPU0043 fence-poll lock-scope patch to the same overlay",
+      "compile the dependency-closure union from one staged overlay",
+      "reuse only GPU0042 members whose source/object/depfile/dependency hashes pass the existing builder gate"
+    ],
+    "union_patch_non_overlapping": true
+  },
+  "files": [
+    {
+      "path": "host/include/gfxstream/host/guest_gpu_identity.h",
+      "postimage_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+      "postimage_size_bytes": 12488,
+      "preimage_present": true,
+      "preimage_sha256": "e52e8440fbc14665c425d8a55ce633b730fc279fb4e08df2e0dbd11a43d19ba1",
+      "source_clone_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff"
+    },
+    {
+      "path": "host/render_control.cpp",
+      "postimage_sha256": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59",
+      "postimage_size_bytes": 62794,
+      "preimage_present": true,
+      "preimage_sha256": "9139a61595c47c4e14a9ac777643620fdca3f2190f2d781aad8ed6f801e3b528",
+      "source_clone_sha256": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59"
+    },
+    {
+      "path": "host/meomeo_iosurface_capture.cpp",
+      "postimage_sha256": "0942b22733a45106e01eb6e5bb39bf525898666a8b0b63829b62c032a5d921e7",
+      "postimage_size_bytes": 73510,
+      "preimage_sha256": "8e3bfc8c97bca8b1683df65c721a3dc4388f43e2c694f52600c9fb5625273da3",
+      "source_clone_sha256": "0942b22733a45106e01eb6e5bb39bf525898666a8b0b63829b62c032a5d921e7"
+    }
+  ],
+  "limitations": [
+    "prepared_not_applied; no canonical source, VM, package, install, or runtime mutation",
+    "no native compile or link was run in this plan task",
+    "the plan verifies a single union overlay; it does not splice archives or relabel the existing GPU0043 candidate",
+    "runtime proof for process identity and fence ownership remains pending parent-authorized build and A/B tests",
+    "the fence wait may still block inside a graphics driver; moving it outside m_mutex is not a hard-hang guarantee"
+  ],
+  "native_identity_lineage": {
+    "identity_header_repo_path": "NativeRuntime/AndroidEngine/include/gpu0043/gfxstream/host/guest_gpu_identity.h",
+    "identity_header_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+    "invalid_or_unknown": "Automatic",
+    "latch": "first GL_RENDERER or GL_VENDOR query per render-control TLS connection",
+    "legacy_metadata_path": "Automatic until process metadata is verified",
+    "max_target_package_list_bytes": 4096,
+    "max_target_packages": 32,
+    "overrides": [
+      "GL_RENDERER",
+      "GL_VENDOR"
+    ],
+    "patch_sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c",
+    "postimage_sha256": {
+      "host/include/gfxstream/host/guest_gpu_identity.h": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+      "host/render_control.cpp": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59"
+    },
+    "puid_fence": "nonzero and not UINT64_MAX; PUID is never treated as a PID or package map",
+    "renderer_environment": "MEOMEOPLAYER_GUEST_GPU_RENDERER",
+    "scope": "android-package-list",
+    "scope_environment": "MEOMEOPLAYER_GUEST_GPU_IDENTITY_SCOPE",
+    "scope_value": "android-package-list",
+    "selection": "exact validated Android base package after optional single :service normalization",
+    "target_order": "strict lexicographic",
+    "target_packages_environment": "MEOMEOPLAYER_GUEST_GPU_TARGET_PACKAGES",
+    "target_separator": ":",
+    "vendor_environment": "MEOMEOPLAYER_GUEST_GPU_VENDOR"
+  },
+  "next_build_contract": {
+    "baseline_candidate": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025",
+    "baseline_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json",
+    "builder": "Scripts/build-gpu0043-candidate.py",
+    "candidate_output": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-fence-poll-union-built-20261025",
+    "command": "python3 /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Scripts/build-gpu0043-candidate.py --source-root /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source --baseline-candidate /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025 --baseline-receipt /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json --patch /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model-fence-poll-lock-scope.patch --provenance /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model-fence-poll-lock-scope.provenance.json --candidate-root /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-fence-poll-union-built-20261025 --build --jobs 1",
+    "compile_jobs": 1
+  },
+  "patch_components": [
+    {
+      "name": "process_scoped_gpu_model",
+      "normalized_paths": [
+        "host/include/gfxstream/host/guest_gpu_identity.h",
+        "host/render_control.cpp"
+      ],
+      "original_paths": [
+        "hardware/google/gfxstream/host/include/gfxstream/host/guest_gpu_identity.h",
+        "hardware/google/gfxstream/host/render_control.cpp"
+      ],
+      "path": "NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.patch",
+      "postimages": {
+        "host/include/gfxstream/host/guest_gpu_identity.h": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+        "host/render_control.cpp": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59"
+      },
+      "sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c"
+    },
+    {
+      "name": "iosurface_fence_poll_lock_scope",
+      "normalized_paths": [
+        "host/meomeo_iosurface_capture.cpp"
+      ],
+      "path": "NativeRuntime/AndroidEngine/patches/new0043-iosurface-fence-poll-lock-scope.patch",
+      "postimages": {
+        "host/meomeo_iosurface_capture.cpp": "0942b22733a45106e01eb6e5bb39bf525898666a8b0b63829b62c032a5d921e7"
+      },
+      "sha256": "f25e77f1ac164877e59e69e2cab70608f57d50e1ad9ae41f5f2bc923ca1bffe9"
+    }
+  ],
+  "patch_sha256": "52a714659130a28b9acdb14e0ec10f7aa7ee8c5f2c24453e52e6e248e3b19418",
+  "review_status": "parent_review_pending_no_build",
+  "schema": "meomeoplayer.android-engine.gpu0043-combined-process-scoped-fence-poll.v1",
+  "scope_status": "prepared_not_applied",
+  "source_clone": {
+    "capture_sha256": "0942b22733a45106e01eb6e5bb39bf525898666a8b0b63829b62c032a5d921e7",
+    "file_count": 21,
+    "identity_header_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+    "mode": "GPU0042 overlay plus GPU0043 identity and fence-poll patches in an external clone",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-fence-poll-union-plan-20261025/source-clone",
+    "render_control_sha256": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59",
+    "shared_source_modified": false,
+    "total_bytes": 726996
+  },
+  "source_lineage": {
+    "gfxstream_source_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "gpu0042_backend_sha256": "df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94",
+    "gpu0042_baseline_candidate": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025",
+    "gpu0042_baseline_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json",
+    "gpu0042_baseline_receipt_sha256": "c74816c7064ee6db778fcaa4b3632ddaf81b483b5f6cec7879eb5cdf5b53d6db",
+    "gpu0043_fence_patch_sha256": "f25e77f1ac164877e59e69e2cab70608f57d50e1ad9ae41f5f2bc923ca1bffe9",
+    "gpu0043_fence_provenance_sha256": "634a78445536715c1ed50cfb2b64683bc24962fa203cdb3eecf20df25dfd8a5b",
+    "gpu0043_identity_patch_sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c",
+    "gpu0043_identity_provenance_sha256": "b5776f57c223bd7c8ba3b08e8be3a1182cb72662d8ec804eef503182dc2d95e5"
+  },
+  "status": "prepared_not_applied",
+  "target": "hardware/google/gfxstream",
+  "target_project": "hardware/google/gfxstream",
+  "verification": {
+    "builder_plan": "pass",
+    "forward_apply": "pass",
+    "native_link": "not_run_by_scope",
+    "native_translation_unit_compile": "not_run_by_scope",
+    "non_overlap": "pass",
+    "patch_header_normalization": "only project-prefix path headers changed; hunk bodies unchanged",
+    "per_file_postimages": "pass",
+    "plan_output": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-fence-poll-union-plan-20261025/gpu0043-union-plan-v3.json",
+    "reverse_apply": "pass",
+    "runtime_launch": "not_run_by_scope",
+    "union_paths": [
+      "host/include/gfxstream/host/guest_gpu_identity.h",
+      "host/render_control.cpp",
+      "host/meomeo_iosurface_capture.cpp"
+    ],
+    "vm_adb_gui_attach": "not_used_by_scope"
+  }
+}

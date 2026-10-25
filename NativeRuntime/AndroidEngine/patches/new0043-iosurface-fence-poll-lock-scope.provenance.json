@@ -1,0 +1,150 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0043-iosurface-fence-poll-lock-scope.patch",
+  "change_scope": {
+    "files": [
+      "host/meomeo_iosurface_capture.cpp"
+    ],
+    "no_CPU_readback": true,
+    "no_current_request_protocol_change": true,
+    "no_fairness_policy_change": true,
+    "no_software_rendering_fallback": true,
+    "operations": [
+      "record slot.sequence at fence reservation",
+      "snapshot slot/generation/sequence/EGLSyncKHR identities under m_mutex",
+      "call eglClientWaitSyncKHR outside m_mutex",
+      "re-find and revalidate the exact pending fence before state changes or ownership transfer",
+      "retain IOSurface across unlocked Mach-port conversion",
+      "revalidate fence ownership before destruction, publication, and recycle"
+    ]
+  },
+  "focused_test_plan": {
+    "native_compile_after_parent_review": [
+      "compile only the capture translation unit with the existing GPU0043 arm64 command and depfile; --jobs 1",
+      "verify postimage dependency closure reaches the new capture source and no unrelated member is rebuilt",
+      "archive/link against the exact GPU0042 backend dependency closure plus the GPU0043 identity object set",
+      "verify arm64 Mach-O, exported symbols, load commands, strict codesign, and RTLD_NOW bindings"
+    ],
+    "runtime_AB": [
+      "run the same guest/display workload on current GPU0043 and this candidate",
+      "measure distinct sequence presentations and Metal callback rate",
+      "exercise ACK, ABANDON, stop, and resize separately; record fence timeout/failure counters",
+      "repeat DPI matrix only after the lock-scope A/B is isolated; do not infer DPI causality from the FPS A/B"
+    ],
+    "static_before_build": [
+      "git apply --check --whitespace=error new0043-iosurface-fence-poll-lock-scope.patch",
+      "git apply --reverse --check after applying the patch",
+      "assert pollFences contains exactly one active s_egl.eglClientWaitSyncKHR call after the snapshot scope and before the revalidation lock",
+      "assert every publish/recycle branch rechecks slotOwnsFenceLocked and current-request fairness symbols remain unchanged"
+    ]
+  },
+  "generated_from": {
+    "gfxstream_source_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "gpu0042_backend_sha256": "df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94",
+    "gpu0042_baseline_candidate": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025",
+    "gpu0042_baseline_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json",
+    "gpu0042_baseline_receipt_sha256": "c74816c7064ee6db778fcaa4b3632ddaf81b483b5f6cec7879eb5cdf5b53d6db",
+    "gpu0043_candidate_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-identity-20261025/candidate-receipt.json",
+    "gpu0043_candidate_receipt_sha256": "9aa0528c302295bb1a28cd1f892b9787bde5274c89d1b159a9f21680712649cc",
+    "gpu0043_candidate_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-process-scoped-identity-20261025",
+    "gpu0043_capture_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+    "gpu0043_capture_source_sha256": "8e3bfc8c97bca8b1683df65c721a3dc4388f43e2c694f52600c9fb5625273da3",
+    "gpu0043_identity_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.patch",
+    "gpu0043_identity_patch_sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c",
+    "gpu0043_identity_provenance": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.provenance.json",
+    "gpu0043_identity_provenance_sha256": "b5776f57c223bd7c8ba3b08e8be3a1182cb72662d8ec804eef503182dc2d95e5",
+    "prior_lock_scope_patch": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0017-iosurface-fence-poll-lock-scope.patch",
+      "postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+      "sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909"
+    },
+    "prior_quarantine_attach_patch": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.patch",
+      "postimage_sha256": "d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1",
+      "sha256": "1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf"
+    }
+  },
+  "lifetime_proof": {
+    "abandon": {
+      "proof": "ABANDON on a pending request releases before a fence exists; after reservation it only sets abandonRequested on Producing and/or PendingFence, and publication/recycle waits for EGL_CONDITION_SATISFIED_KHR or teardown quarantine.",
+      "source": "processEvent ABANDON path; submit fence handoff"
+    },
+    "ack": {
+      "proof": "ACK releases only a Leased slot after authenticated peer/session/request plus generation and sequence match; a pending fence slot is Producing or Quarantined, so ACK cannot free its surface or fence.",
+      "source": "processEvent ACK path"
+    },
+    "boundary": "This is a source/protocol proof only. It does not establish that a graphics-driver eglClientWaitSyncKHR call will return, nor does it prove the DPI hang cause or any runtime FPS result.",
+    "resize": {
+      "proof": "The current source has one m_pendingRequest. replaceSlotStorage is called under m_mutex only for that pending Producing slot before the EGL blit and before the PendingFence is inserted. A slot already present in m_fences is not the pending slot and is never selected for resize; Leased and Quarantined slots are not replaced.",
+      "source": "submit and replaceSlotStorage"
+    },
+    "status": "static_protocol_proof_for_current_single_worker_design",
+    "stop": {
+      "proof": "If stopWorker moves m_fences while pollFences waits outside m_mutex, the worker revalidation finds no matching deque entry and performs no destroy/recycle. stopWorker retains the moved PendingFence in m_quarantinedFences after join; destructor transfers remaining fence/context/slot handles to ProcessLifetimeIOSurfaceQuarantine. The driver wait itself may still block join.",
+      "source": "stopWorker, workerLoop, drainFencesForShutdown, Impl destructor"
+    },
+    "surface_lifetime": {
+      "proof": "publish validates the same slot/generation/sequence/fence identity under m_mutex and CFRetains the IOSurface before calling IOSurfaceCreateMachPort outside the lock."
+    },
+    "worker_ownership": {
+      "proof": "Only the worker waits or destroys a sync during normal operation. The only cross-thread transition while the worker is unlocked is a protected move into stop quarantine; no path destroys the raw EGLSyncKHR before worker join.",
+      "source": "pollFences, drainFencesForShutdown, stopWorker"
+    }
+  },
+  "limitations": [
+    "prepared_not_applied; no canonical source, VM, package, install, or runtime mutation",
+    "no native compile/link was run in this task",
+    "the patch does not change the current-request fairness policy or add producer lifetime state",
+    "the proof depends on the current single pending-request and single worker ownership protocol; a future multi-producer resize path requires a new audit",
+    "a driver call that spins or blocks inside eglClientWaitSyncKHR can still stall worker shutdown; moving it outside m_mutex prevents transport-lock convoying but is not a hard-hang cure"
+  ],
+  "next_build_contract": {
+    "baseline_candidate": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025",
+    "baseline_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json",
+    "builder": "Scripts/build-gpu0043-candidate.py",
+    "candidate_output": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-built-20261025",
+    "command_capture_only": "python3 /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/Scripts/build-gpu0043-candidate.py --source-root /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source --baseline-candidate /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025 --baseline-receipt /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0042-iosurface-request-current-20261025/candidate-receipt.json --patch /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-iosurface-fence-poll-lock-scope.patch --provenance /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-iosurface-fence-poll-lock-scope.provenance.json --candidate-root /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-built-20261025 --build --jobs 1",
+    "compile_jobs": 1,
+    "identity_integration_note": "The existing builder starts from GPU0042. The command above is a capture-only bounded delta and must be recomposed with the already verified GPU0043 process-scoped identity object/patch before any artifact is labeled as the complete GPU0043 runtime candidate. Do not present the capture-only output as GPU0043 identity-complete.",
+    "identity_integration_required": true,
+    "plan_output": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-20261025/gpu0043-capture-only-plan-v2.json",
+    "plan_output_sha256": "50798711f921ae598677066600638c96b33503b1c0a769ee42b81cd0ccf7c759"
+  },
+  "patch_sha256": "f25e77f1ac164877e59e69e2cab70608f57d50e1ad9ae41f5f2bc923ca1bffe9",
+  "postimage_sha256": "0942b22733a45106e01eb6e5bb39bf525898666a8b0b63829b62c032a5d921e7",
+  "preimage_sha256": "8e3bfc8c97bca8b1683df65c721a3dc4388f43e2c694f52600c9fb5625273da3",
+  "review_status": "parent_review_pending_no_build",
+  "schema": "meomeoplayer.android-engine.gpu0043-iosurface-fence-poll-lock-scope.v1",
+  "scope_status": "prepared_not_applied",
+  "source_clone": {
+    "capture_preimage_sha256": "8e3bfc8c97bca8b1683df65c721a3dc4388f43e2c694f52600c9fb5625273da3",
+    "capture_source_sha256": "8bb2f097f5a8e4fbeccbe9c3c43b1d4744a0afaf0b68216e27f05185d504a3c3",
+    "file_count": 1926,
+    "identity_header_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+    "mode": "copy_of_gfxstream_source_with_GPU0043_identity_overlay",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-20261025/source-clone",
+    "render_control_sha256": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59",
+    "shared_source_modified": false,
+    "total_bytes": 60395816
+  },
+  "target": "hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+  "target_project": "hardware/google/gfxstream",
+  "verification": {
+    "forward_apply_postimage_hash_match": "pass",
+    "forward_git_apply_check": "pass",
+    "native_compile": "not_run_by_scope",
+    "native_link": "not_run_by_scope",
+    "plan_affected_members": [
+      "meomeo_iosurface_capture.cpp.o"
+    ],
+    "plan_mode": "pass",
+    "plan_output": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-20261025/gpu0043-capture-only-plan-v2.json",
+    "plan_output_sha256": "50798711f921ae598677066600638c96b33503b1c0a769ee42b81cd0ccf7c759",
+    "plan_reused_members": 22,
+    "plan_total_members": 23,
+    "reverse_git_apply_check": "pass",
+    "runtime_launch": "not_run_by_scope",
+    "software_fallback": "not_introduced",
+    "static_contract_check": "pass",
+    "vm_adb_gui_attach": "not_used_by_scope"
+  }
+}
