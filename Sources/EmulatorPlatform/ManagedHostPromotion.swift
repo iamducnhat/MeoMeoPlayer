@@ -21,6 +21,11 @@ public enum ManagedHostPromotion {
     /// 0041 candidate and keeps its old backend/receipt/delta bindings.
     public static let gpu0042Schema = "meomeoplayer.managed-host-gpu0042-promotion.v3"
     public static let gpu0042PromotionSchema = gpu0042Schema
+    /// GPU0043 is a separate promotion family.  Its receipt and proof are
+    /// never interpreted as a GPU0042/CURRENT receipt, even when the package
+    /// contains the older lineage records.
+    public static let gpu0043Schema = "meomeoplayer.managed-host-gpu0043-promotion.v1"
+    public static let gpu0043PromotionSchema = gpu0043Schema
     private static let nativeLifecycleSchema = "meomeoplayer.managed-android-long-lifecycle.v1"
     private static let gpu0042ExecutionEnvelopeSchema = "meomeoplayer.gpu0042-native-execution-envelope.v1"
     private static let gpu0042ObserverIdentitySchema = "meomeoplayer.gpu0042-native-observer-identity.v1"
@@ -32,6 +37,16 @@ public enum ManagedHostPromotion {
     private static let gpu0042ProofBundleSchema = "meomeoplayer.gpu0042-proof-bundle.v1"
     private static let gpu0042LifecycleRunIdentitySchema = "meomeoplayer.gpu0042-lifecycle-run-identity.v1"
     private static let gpu0042DisplayRunIdentitySchema = "meomeoplayer.gpu0042-display-run-identity.v1"
+    private static let gpu0043ExecutionEnvelopeSchema = "meomeoplayer.gpu0043-native-execution-envelope.v1"
+    private static let gpu0043ObserverIdentitySchema = "meomeoplayer.gpu0043-native-observer-identity.v1"
+    private static let gpu0043ProofBundleSchema = "meomeoplayer.gpu0043-proof-bundle.v1"
+    private static let gpu0043LifecycleRunIdentitySchema = "meomeoplayer.gpu0043-lifecycle-run-identity.v1"
+    private static let gpu0043DisplayRunIdentitySchema = "meomeoplayer.gpu0043-display-run-identity.v1"
+    private static let gpu0043NativeProofSchema = "meomeoplayer.gpu0043-native-iosurface-proof.v1"
+    private static let gpu0043IdentityObservationSchema = "meomeoplayer.gpu0043-native-identity-observation.v1"
+    private static let gpu0043GraphicsObservationSchema = "meomeoplayer.gpu0043-native-graphics-observation.v1"
+    private static let gpu0043TransportObservationSchema = "meomeoplayer.gpu0043-native-transport-observation.v1"
+    private static let gpu0043TransportScope = "native-diagnostic-and-current-metrics"
     private static let imagePrefix = "system-images/"
     private static let imageDirectoryPath = "system-images/android-36/meomeo/arm64-v8a"
     private static let imageDigestPaths: [String: String] = [
@@ -90,6 +105,13 @@ public enum ManagedHostPromotion {
     private static let gpu0042ArchiveMemberCount = 23
     private static let gpu0042AffectedMemberCount = 14
     private static let gpu0042ReusedMemberCount = 9
+    private static let gpu0043BackendPath = "emulator/lib64/libgfxstream_backend.dylib"
+    private static let gpu0043LayerKey = "derived_gpu_model_0043_layer"
+    private static let gpu0043LayerSchema = "meomeoplayer.managed-android-host-gpu0043-candidate-reference.v1"
+    private static let gpu0043ReceiptPath = "provenance/host/new0043-gpu-model-candidate-receipt.json"
+    private static let gpu0043ReceiptSchema = "meomeoplayer.android-engine.gpu0043-candidate-build.v1"
+    private static let gpu0043DeltaPath = "provenance/host/new0043-gpu-model-candidate-delta.json"
+    private static let gpu0043DeltaSchema = "meomeoplayer.android-engine.gpu0043-candidate-system-delta.v1"
     private static let historicalIOSurfaceLayerKey = "derived_iosurface_transport_layer"
     private static let historicalIOSurfaceLayerSchema = "meomeoplayer.managed-android-host-iosurface-reference.v1"
     private static let historicalIOSurfaceDeltaPath = "provenance/host/iosurface-transport-delta-provenance.json"
@@ -477,6 +499,188 @@ public enum ManagedHostPromotion {
             nativeEvidence: GPU0042NativeEvidence?
         ) {
             self.schema = ManagedHostPromotion.gpu0042Schema
+            self.candidateManifestSHA256 = candidateManifestSHA256
+            self.hostProvenanceSHA256 = hostProvenanceSHA256
+            self.backendSHA256 = backendSHA256
+            self.backendReceiptSHA256 = backendReceiptSHA256
+            self.backendDeltaSHA256 = backendDeltaSHA256
+            self.runtime = runtime
+            self.nativeEvidence = nativeEvidence
+            self.eligible = runtime != nil && nativeEvidence != nil
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case schema
+            case candidateManifestSHA256 = "candidate_manifest_sha256"
+            case hostProvenanceSHA256 = "host_provenance_sha256"
+            case backendSHA256 = "backend_sha256"
+            case backendReceiptSHA256 = "backend_receipt_sha256"
+            case backendDeltaSHA256 = "backend_delta_sha256"
+            case runtime
+            case nativeEvidence = "native_evidence"
+            case eligible
+        }
+    }
+
+    /// Runtime evidence for the GPU0043 native transport.  The fields mirror
+    /// the concrete observations used by the producer, but the type and
+    /// schema are deliberately distinct from GPU0042 so an older receipt
+    /// cannot be upgraded by decoding or field inference.
+    public struct GPU0043NativeEvidence: Codable, Equatable, Sendable {
+        public let schema: String
+        public let proofManifestSHA256: String
+        public let proofHostProvenanceSHA256: String
+        public let proofBackendSHA256: String
+        public let nativeDiagnosticReceiptSHA256: String
+        public let nativeDiagnosticVerificationSHA256: String
+        public let rawCorrectnessSHA256: String
+        public let hostMetalMetricsSHA256: String
+        public let hostSurfaceMetricsSHA256: String
+        public let executionEnvelopeSHA256: String
+        public let secondNativeDiagnosticReceiptSHA256: String
+        public let secondNativeDiagnosticVerificationSHA256: String
+        public let secondRawCorrectnessSHA256: String
+        public let secondHostMetalMetricsSHA256: String
+        public let secondHostSurfaceMetricsSHA256: String
+        public let pixelSampleCount: Int
+        public let nonzeroPixelSampleCount: Int
+        public let cpuPixelBytesCopied: Int
+        public let stagingBytes: Int
+        public let fenceFailures: Int?
+        public let fenceTimeouts: Int?
+        public let unsignaledSlotRecycles: Int?
+        public let globalFenceCountersStatus: String?
+        public let globalFenceCountersReason: String?
+        public let surfaceFrames: Int
+        public let acknowledgementFailures: Int
+        public let identityFenceVerified: Bool
+        public let sameEngineProcess: Bool
+        public let samePlayerProcess: Bool
+        public let restartVerified: Bool
+
+        fileprivate init(
+            schema: String,
+            proofManifestSHA256: String,
+            proofHostProvenanceSHA256: String,
+            proofBackendSHA256: String,
+            nativeDiagnosticReceiptSHA256: String,
+            nativeDiagnosticVerificationSHA256: String,
+            rawCorrectnessSHA256: String,
+            hostMetalMetricsSHA256: String,
+            hostSurfaceMetricsSHA256: String,
+            executionEnvelopeSHA256: String,
+            secondNativeDiagnosticReceiptSHA256: String,
+            secondNativeDiagnosticVerificationSHA256: String,
+            secondRawCorrectnessSHA256: String,
+            secondHostMetalMetricsSHA256: String,
+            secondHostSurfaceMetricsSHA256: String,
+            pixelSampleCount: Int,
+            nonzeroPixelSampleCount: Int,
+            cpuPixelBytesCopied: Int,
+            stagingBytes: Int,
+            fenceFailures: Int?,
+            fenceTimeouts: Int?,
+            unsignaledSlotRecycles: Int?,
+            globalFenceCountersStatus: String?,
+            globalFenceCountersReason: String?,
+            surfaceFrames: Int,
+            acknowledgementFailures: Int,
+            identityFenceVerified: Bool,
+            sameEngineProcess: Bool,
+            samePlayerProcess: Bool,
+            restartVerified: Bool
+        ) {
+            self.schema = schema
+            self.proofManifestSHA256 = proofManifestSHA256
+            self.proofHostProvenanceSHA256 = proofHostProvenanceSHA256
+            self.proofBackendSHA256 = proofBackendSHA256
+            self.nativeDiagnosticReceiptSHA256 = nativeDiagnosticReceiptSHA256
+            self.nativeDiagnosticVerificationSHA256 = nativeDiagnosticVerificationSHA256
+            self.rawCorrectnessSHA256 = rawCorrectnessSHA256
+            self.hostMetalMetricsSHA256 = hostMetalMetricsSHA256
+            self.hostSurfaceMetricsSHA256 = hostSurfaceMetricsSHA256
+            self.executionEnvelopeSHA256 = executionEnvelopeSHA256
+            self.secondNativeDiagnosticReceiptSHA256 = secondNativeDiagnosticReceiptSHA256
+            self.secondNativeDiagnosticVerificationSHA256 = secondNativeDiagnosticVerificationSHA256
+            self.secondRawCorrectnessSHA256 = secondRawCorrectnessSHA256
+            self.secondHostMetalMetricsSHA256 = secondHostMetalMetricsSHA256
+            self.secondHostSurfaceMetricsSHA256 = secondHostSurfaceMetricsSHA256
+            self.pixelSampleCount = pixelSampleCount
+            self.nonzeroPixelSampleCount = nonzeroPixelSampleCount
+            self.cpuPixelBytesCopied = cpuPixelBytesCopied
+            self.stagingBytes = stagingBytes
+            self.fenceFailures = fenceFailures
+            self.fenceTimeouts = fenceTimeouts
+            self.unsignaledSlotRecycles = unsignaledSlotRecycles
+            self.globalFenceCountersStatus = globalFenceCountersStatus
+            self.globalFenceCountersReason = globalFenceCountersReason
+            self.surfaceFrames = surfaceFrames
+            self.acknowledgementFailures = acknowledgementFailures
+            self.identityFenceVerified = identityFenceVerified
+            self.sameEngineProcess = sameEngineProcess
+            self.samePlayerProcess = samePlayerProcess
+            self.restartVerified = restartVerified
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case schema
+            case proofManifestSHA256 = "proof_manifest_sha256"
+            case proofHostProvenanceSHA256 = "proof_host_provenance_sha256"
+            case proofBackendSHA256 = "proof_backend_sha256"
+            case nativeDiagnosticReceiptSHA256 = "native_diagnostic_receipt_sha256"
+            case nativeDiagnosticVerificationSHA256 = "native_diagnostic_verification_sha256"
+            case rawCorrectnessSHA256 = "raw_correctness_sha256"
+            case hostMetalMetricsSHA256 = "host_metal_metrics_sha256"
+            case hostSurfaceMetricsSHA256 = "host_surface_metrics_sha256"
+            case executionEnvelopeSHA256 = "execution_envelope_sha256"
+            case secondNativeDiagnosticReceiptSHA256 = "second_native_diagnostic_receipt_sha256"
+            case secondNativeDiagnosticVerificationSHA256 = "second_native_diagnostic_verification_sha256"
+            case secondRawCorrectnessSHA256 = "second_raw_correctness_sha256"
+            case secondHostMetalMetricsSHA256 = "second_host_metal_metrics_sha256"
+            case secondHostSurfaceMetricsSHA256 = "second_host_surface_metrics_sha256"
+            case pixelSampleCount = "pixel_sample_count"
+            case nonzeroPixelSampleCount = "nonzero_pixel_sample_count"
+            case cpuPixelBytesCopied = "cpu_pixel_bytes_copied"
+            case stagingBytes = "staging_bytes"
+            case fenceFailures = "fence_failures"
+            case fenceTimeouts = "fence_timeouts"
+            case unsignaledSlotRecycles = "unsignaled_slot_recycles"
+            case globalFenceCountersStatus = "global_fence_counters_status"
+            case globalFenceCountersReason = "global_fence_counters_reason"
+            case surfaceFrames = "surface_frames"
+            case acknowledgementFailures = "acknowledgement_failures"
+            case identityFenceVerified = "identity_fence_verified"
+            case sameEngineProcess = "same_engine_process"
+            case samePlayerProcess = "same_player_process"
+            case restartVerified = "restart_verified"
+        }
+    }
+
+    /// External review for the GPU0043 backend and its fresh native proof.
+    /// The receipt is a sidecar outside the managed package; package contents
+    /// remain immutable and are re-reviewed before an accepted capability is
+    /// exposed to the loader.
+    public struct GPU0043Review: Codable, Equatable, Sendable {
+        public let schema: String
+        public let candidateManifestSHA256: String
+        public let hostProvenanceSHA256: String
+        public let backendSHA256: String
+        public let backendReceiptSHA256: String
+        public let backendDeltaSHA256: String
+        public let runtime: RuntimeReview?
+        public let nativeEvidence: GPU0043NativeEvidence?
+        public let eligible: Bool
+
+        fileprivate init(
+            candidateManifestSHA256: String,
+            hostProvenanceSHA256: String,
+            backendSHA256: String,
+            backendReceiptSHA256: String,
+            backendDeltaSHA256: String,
+            runtime: RuntimeReview?,
+            nativeEvidence: GPU0043NativeEvidence?
+        ) {
+            self.schema = ManagedHostPromotion.gpu0043Schema
             self.candidateManifestSHA256 = candidateManifestSHA256
             self.hostProvenanceSHA256 = hostProvenanceSHA256
             self.backendSHA256 = backendSHA256
@@ -1172,6 +1376,158 @@ public enum ManagedHostPromotion {
         )
     }
 
+    /// Review the GPU0043 package and its fresh host-update evidence.  This
+    /// intentionally has its own candidate paths and release family; the
+    /// compatibility layer validates the GPU0042 lineage as part of the
+    /// candidate delta, but no GPU0042 receipt is treated as current.
+    private static func reviewGPU0043Package(
+        _ candidate: PackageSnapshot,
+        verification: inout GPU0042VerificationTransaction
+    ) throws -> (
+        backendSHA256: String,
+        backendReceiptSHA256: String,
+        backendDeltaSHA256: String
+    ) {
+        let hostPath = candidate.manifest.hostSourceProvenance.path
+        try requireRelativePath(
+            hostPath,
+            equals: hostProvenancePath,
+            field: "manifest.host_source_provenance.path"
+        )
+        let hostEntry = try requireRegularInventoryEntry(
+            hostPath,
+            in: candidate,
+            field: "gpu0043.host_provenance"
+        )
+        let hostData = try candidate.data(at: hostPath)
+        try requireDigest(digest(hostData), equals: hostEntry.sha256, field: "(hostPath).sha256")
+        try requireDigest(
+            digest(hostData),
+            equals: candidate.manifest.hostSourceProvenance.sha256,
+            field: "manifest.host_source_provenance.sha256"
+        )
+        let host = try candidate.jsonObject(at: hostPath)
+        try validateHistoricalIOSurfaceLineage(host, candidate: candidate)
+
+        guard candidate.manifest.releaseID.hasPrefix("gpu0043-") else {
+            throw Error.invalidLayer(edge: "gpu0043", reason: "candidate release_id must use the reviewed gpu0043- prefix")
+        }
+        guard let layer = host[gpu0043LayerKey] as? [String: Any] else {
+            throw Error.invalidLayer(edge: "gpu0043", reason: "missing \(gpu0043LayerKey)")
+        }
+        try requireString(
+            layer,
+            key: "schema",
+            equals: gpu0043LayerSchema,
+            path: "host.\(gpu0043LayerKey).schema"
+        )
+        try requireRelativePath(
+            try string(layer, key: "derived_backend_path", path: "host.\(gpu0043LayerKey).derived_backend_path"),
+            equals: gpu0043BackendPath,
+            field: "host.\(gpu0043LayerKey).derived_backend_path"
+        )
+        try requireRelativePath(
+            try string(layer, key: "candidate_receipt_path", path: "host.\(gpu0043LayerKey).candidate_receipt_path"),
+            equals: gpu0043ReceiptPath,
+            field: "host.\(gpu0043LayerKey).candidate_receipt_path"
+        )
+        try requireRelativePath(
+            try string(layer, key: "delta_provenance_path", path: "host.\(gpu0043LayerKey).delta_provenance_path"),
+            equals: gpu0043DeltaPath,
+            field: "host.\(gpu0043LayerKey).delta_provenance_path"
+        )
+
+        let backendEntry = try requireRegularInventoryEntry(
+            gpu0043BackendPath,
+            in: candidate,
+            field: "gpu0043.backend"
+        )
+        let receiptEntry = try requireRegularInventoryEntry(
+            gpu0043ReceiptPath,
+            in: candidate,
+            field: "gpu0043.receipt"
+        )
+        let deltaEntry = try requireRegularInventoryEntry(
+            gpu0043DeltaPath,
+            in: candidate,
+            field: "gpu0043.delta"
+        )
+        try requireDigest(
+            try string(layer, key: "derived_backend_sha256", path: "host.\(gpu0043LayerKey).derived_backend_sha256"),
+            equals: backendEntry.sha256,
+            field: "host.\(gpu0043LayerKey).derived_backend_sha256"
+        )
+        try requireDigest(
+            try string(layer, key: "candidate_receipt_sha256", path: "host.\(gpu0043LayerKey).candidate_receipt_sha256"),
+            equals: receiptEntry.sha256,
+            field: "host.\(gpu0043LayerKey).candidate_receipt_sha256"
+        )
+
+        let delta = try candidate.jsonObject(at: gpu0043DeltaPath)
+        let baseSystem = try object(delta, key: "base_system", path: "\(gpu0043DeltaPath).base_system")
+        let basePath = try string(baseSystem, key: "path", path: "\(gpu0043DeltaPath).base_system.path")
+        guard basePath.hasPrefix("/") else {
+            throw Error.invalidDelta(edge: "gpu0043", reason: "base_system.path must be an absolute local package path")
+        }
+        let baseURL = URL(fileURLWithPath: basePath).standardizedFileURL
+        guard baseURL != candidate.root.standardizedFileURL,
+              !isSymbolicLink(baseURL),
+              FileManager.default.fileExists(atPath: baseURL.path) else {
+            throw Error.invalidDelta(edge: "gpu0043", reason: "base_system.path must identify a distinct existing managed package")
+        }
+
+        let verifiedCandidateSystem = try verification.system(root: candidate.root)
+        let verifiedBaseSystem = try verification.system(root: baseURL)
+        let verifiedBase = try verification.load(root: baseURL)
+        try requireDigest(
+            verifiedBase.manifestSHA256,
+            equals: try string(baseSystem, key: "manifest_sha256", path: "\(gpu0043DeltaPath).base_system.manifest_sha256"),
+            field: "\(gpu0043DeltaPath).base_system.manifest_sha256"
+        )
+        try requireString(
+            baseSystem,
+            key: "backend_path",
+            equals: gpu0043BackendPath,
+            path: "\(gpu0043DeltaPath).base_system.backend_path"
+        )
+        guard let verifiedBaseBackend = verifiedBase.manifest.files.first(where: {
+            $0.path == gpu0043BackendPath && $0.kind == .regular
+        }) else {
+            throw Error.missingPath(package: baseURL.path, path: gpu0043BackendPath)
+        }
+        try requireDigest(
+            try string(baseSystem, key: "backend_sha256", path: "\(gpu0043DeltaPath).base_system.backend_sha256"),
+            equals: verifiedBaseBackend.sha256,
+            field: "\(gpu0043DeltaPath).base_system.backend_sha256"
+        )
+        _ = try AndroidHostUpdateCompatibility.review(
+            existing: verifiedBaseSystem.runtimeDistributionIdentity,
+            base: verifiedBaseSystem,
+            candidate: verifiedCandidateSystem
+        )
+
+        try requireDigest(
+            digest(try candidate.data(at: gpu0043BackendPath)),
+            equals: backendEntry.sha256,
+            field: "\(gpu0043BackendPath).sha256"
+        )
+        try requireDigest(
+            digest(try candidate.data(at: gpu0043ReceiptPath)),
+            equals: receiptEntry.sha256,
+            field: "\(gpu0043ReceiptPath).sha256"
+        )
+        try requireDigest(
+            digest(try candidate.data(at: gpu0043DeltaPath)),
+            equals: deltaEntry.sha256,
+            field: "\(gpu0043DeltaPath).sha256"
+        )
+        return (
+            backendSHA256: backendEntry.sha256.lowercased(),
+            backendReceiptSHA256: receiptEntry.sha256.lowercased(),
+            backendDeltaSHA256: deltaEntry.sha256.lowercased()
+        )
+    }
+
     /// Review the GPU0042 proof bundle.  The 900-second managed lifecycle and
     /// the native IOSurface diagnostic are intentionally separate component
     /// runs: the former proves Android/root/clean-stop behavior and the latter
@@ -1299,7 +1655,7 @@ public enum ManagedHostPromotion {
             )
             lifecycleObserved = nil
         }
-        let lifecycleIdentity = try parseGPU0042LifecycleRunIdentity(
+        let lifecycleIdentity = try parseNativeLifecycleRunIdentity(
             from: lifecycleRun,
             proof: lifecycleProof,
             path: "gpu0042_proof_bundle.lifecycle_run"
@@ -1378,7 +1734,7 @@ public enum ManagedHostPromotion {
             key: "first",
             path: "gpu0042_proof_bundle.display_run.first"
         )
-        try requireGPU0042ExecutionIdentity(
+        try requireNativeExecutionIdentity(
             displayFirst,
             equals: displayFirstIdentity,
             runID: displayRunID,
@@ -1390,7 +1746,7 @@ public enum ManagedHostPromotion {
             key: "second",
             path: "gpu0042_proof_bundle.display_run.second"
         )
-        try requireGPU0042ExecutionIdentity(
+        try requireNativeExecutionIdentity(
             displaySecond,
             equals: displayEnvelope.secondIdentity,
             runID: displayRunID,
@@ -1412,6 +1768,329 @@ public enum ManagedHostPromotion {
             displayTransport: lifecycle.displayTransport
         )
         return (runtime: bundleRuntime, nativeEvidence: nativeEvidence)
+    }
+
+    /// Review the GPU0043 proof bundle.  GPU0043 uses the same managed
+    /// lifecycle verifier and native diagnostic artifact checks, but all
+    /// outer schemas, run identities, and native envelope bindings are new.
+    /// This keeps a GPU0042 receipt from becoming GPU0043 evidence through a
+    /// field-preserving decode.
+    private static func reviewGPU0043ProofBundle(
+        at url: URL,
+        candidate: PackageSnapshot,
+        backendSHA256: String,
+        verification: inout GPU0042VerificationTransaction,
+        validatePackageContents: Bool = true
+    ) throws -> (runtime: RuntimeReview, nativeEvidence: GPU0043NativeEvidence) {
+        let bundleURL = try validatedExternalArtifactURL(
+            url.path,
+            candidate: candidate,
+            label: "GPU0043 proof bundle"
+        )
+        let bundleData = try boundedData(at: bundleURL, label: "GPU0043 proof bundle")
+        let bundle = try jsonObject(bundleData, label: "GPU0043 proof bundle")
+        try requireString(
+            bundle,
+            key: "schema",
+            equals: gpu0043ProofBundleSchema,
+            path: "gpu0043_proof_bundle.schema"
+        )
+        try requireDigest(
+            try string(bundle, key: "candidate_manifest_sha256", path: "gpu0043_proof_bundle.candidate_manifest_sha256"),
+            equals: candidate.manifestSHA256,
+            field: "gpu0043_proof_bundle.candidate_manifest_sha256"
+        )
+        try requireDigest(
+            try string(bundle, key: "host_provenance_sha256", path: "gpu0043_proof_bundle.host_provenance_sha256"),
+            equals: candidate.manifest.hostSourceProvenance.sha256,
+            field: "gpu0043_proof_bundle.host_provenance_sha256"
+        )
+        try requireDigest(
+            try string(bundle, key: "backend_sha256", path: "gpu0043_proof_bundle.backend_sha256"),
+            equals: backendSHA256,
+            field: "gpu0043_proof_bundle.backend_sha256"
+        )
+
+        let relationship = try object(bundle, key: "relationship", path: "gpu0043_proof_bundle.relationship")
+        try requireString(
+            relationship,
+            key: "identity_scope",
+            equals: "separate_component_runs",
+            path: "gpu0043_proof_bundle.relationship.identity_scope"
+        )
+        for key in ["candidate_bound", "host_provenance_bound", "backend_bound", "no_shared_process_identity_join"] {
+            try requireBool(relationship, key: key, equals: true, path: "gpu0043_proof_bundle.relationship.\(key)")
+        }
+
+        let lifecycleRun = try object(bundle, key: "lifecycle_run", path: "gpu0043_proof_bundle.lifecycle_run")
+        try requireString(
+            lifecycleRun,
+            key: "component",
+            equals: "managed-android-long-lifecycle",
+            path: "gpu0043_proof_bundle.lifecycle_run.component"
+        )
+        let lifecycleRunID = try string(lifecycleRun, key: "run_id", path: "gpu0043_proof_bundle.lifecycle_run.run_id")
+        let lifecycleDescriptor = try object(lifecycleRun, key: "proof", path: "gpu0043_proof_bundle.lifecycle_run.proof")
+        let lifecycleArtifact = try validatedGPU0042ProofDescriptor(
+            lifecycleDescriptor,
+            candidate: candidate,
+            label: "GPU0043 lifecycle proof"
+        )
+        let lifecycleProof = try jsonObject(lifecycleArtifact.data, label: "GPU0043 lifecycle proof")
+        let lifecycle: RuntimeReview
+        let lifecycleObserved: PackageSnapshot?
+        if validatePackageContents {
+            let observed = try loadGPU0042ObservedPackage(
+                from: lifecycleProof,
+                candidate: candidate,
+                label: "GPU0043 lifecycle proof",
+                verification: &verification
+            )
+            lifecycle = try reviewNativeLifecycleProof(
+                at: lifecycleArtifact.url,
+                candidate: candidate,
+                allowIdenticalPackageRelocation: true,
+                verifyRelocatedPackage: true,
+                verifiedRelocatedPackage: observed,
+                preloadedData: lifecycleArtifact.data,
+                preloadedProof: lifecycleProof
+            )
+            lifecycleObserved = observed
+        } else {
+            lifecycle = RuntimeReview(
+                proofPath: lifecycleArtifact.url.path,
+                proofSHA256: digest(lifecycleArtifact.data),
+                manifestSHA256: candidate.manifestSHA256,
+                requestedSeconds: 0,
+                workloadSeconds: 0,
+                displayTransport: "iosurface"
+            )
+            lifecycleObserved = nil
+        }
+        let lifecycleIdentity = try parseNativeLifecycleRunIdentity(
+            from: lifecycleRun,
+            proof: lifecycleProof,
+            path: "gpu0043_proof_bundle.lifecycle_run",
+            family: .gpu0043
+        )
+        guard lifecycleIdentity.runID == lifecycleRunID else {
+            throw Error.runtimeProof("GPU0043 lifecycle run identity is not bound to lifecycle_run.run_id")
+        }
+
+        let displayRun = try object(bundle, key: "display_run", path: "gpu0043_proof_bundle.display_run")
+        try requireString(
+            displayRun,
+            key: "component",
+            equals: "native-iosurface-diagnostic-gpu0043",
+            path: "gpu0043_proof_bundle.display_run.component"
+        )
+        let displayRunID = try string(displayRun, key: "run_id", path: "gpu0043_proof_bundle.display_run.run_id")
+        guard displayRunID != lifecycleRunID else {
+            throw Error.runtimeProof("GPU0043 lifecycle and display runs must have distinct run IDs")
+        }
+        try requireBool(displayRun, key: "identity_fence_verified", equals: true, path: "gpu0043_proof_bundle.display_run.identity_fence_verified")
+        let displayDescriptor = try object(displayRun, key: "proof", path: "gpu0043_proof_bundle.display_run.proof")
+        let displayArtifact = try validatedGPU0042ProofDescriptor(
+            displayDescriptor,
+            candidate: candidate,
+            label: "GPU0043 display proof"
+        )
+        guard displayArtifact.url.standardizedFileURL.path != lifecycleArtifact.url.standardizedFileURL.path else {
+            throw Error.runtimeProof("GPU0043 lifecycle and display proofs must be separate artifacts")
+        }
+        let displayProof = try jsonObject(displayArtifact.data, label: "GPU0043 display proof")
+        if validatePackageContents {
+            let displayObserved = try loadGPU0042ObservedPackage(
+                from: displayProof,
+                candidate: candidate,
+                label: "GPU0043 display proof",
+                verification: &verification
+            )
+            guard let lifecycleObserved,
+                  lifecycleObserved.manifestSHA256.caseInsensitiveCompare(displayObserved.manifestSHA256) == .orderedSame,
+                  lifecycleObserved.manifest == displayObserved.manifest,
+                  lifecycleObserved.inventory == displayObserved.inventory else {
+                throw Error.runtimeProof("GPU0043 lifecycle and display proofs observed different package contents")
+            }
+        }
+
+        let nativeReview = try reviewGPU0043NativeProof(
+            at: displayArtifact.url,
+            data: displayArtifact.data,
+            proof: displayProof,
+            candidate: candidate,
+            backendSHA256: backendSHA256
+        )
+        let displayFirst = try object(displayRun, key: "first", path: "gpu0043_proof_bundle.display_run.first")
+        try requireNativeExecutionIdentity(
+            displayFirst,
+            equals: nativeReview.firstIdentity,
+            runID: displayRunID,
+            path: "gpu0043_proof_bundle.display_run.first",
+            family: .gpu0043
+        )
+        let displaySecond = try object(displayRun, key: "second", path: "gpu0043_proof_bundle.display_run.second")
+        try requireNativeExecutionIdentity(
+            displaySecond,
+            equals: nativeReview.executionEnvelope.secondIdentity,
+            runID: displayRunID,
+            path: "gpu0043_proof_bundle.display_run.second",
+            family: .gpu0043
+        )
+        guard nativeReview.executionEnvelope.firstIdentity == nativeReview.firstIdentity else {
+            throw Error.runtimeProof("GPU0043 display proof first identity is not envelope-bound")
+        }
+
+        let bundleRuntime = RuntimeReview(
+            proofPath: bundleURL.path,
+            proofSHA256: digest(bundleData),
+            manifestSHA256: lifecycle.manifestSHA256,
+            requestedSeconds: lifecycle.requestedSeconds,
+            workloadSeconds: lifecycle.workloadSeconds,
+            displayTransport: lifecycle.displayTransport
+        )
+        return (runtime: bundleRuntime, nativeEvidence: nativeReview.evidence)
+    }
+
+    private static func reviewGPU0043NativeProof(
+        at url: URL,
+        data: Data,
+        proof: [String: Any],
+        candidate: PackageSnapshot,
+        backendSHA256: String
+    ) throws -> (
+        evidence: GPU0043NativeEvidence,
+        firstIdentity: GPU0042ExecutionIdentity,
+        executionEnvelope: GPU0042ExecutionEnvelope
+    ) {
+        let proofURL = url.standardizedFileURL
+        guard data.count <= 16 * 1024 * 1024 else {
+            throw Error.runtimeProof("GPU0043 native proof exceeds the 16 MiB bound")
+        }
+        let native = try object(proof, key: NativeProofFamily.gpu0043.nativeKey, path: NativeProofFamily.gpu0043.nativeKey)
+        try requireString(
+            native,
+            key: "schema",
+            equals: gpu0043NativeProofSchema,
+            path: "gpu0043_native.schema"
+        )
+        let proofManifestSHA256 = try string(native, key: "proof_manifest_sha256", path: "gpu0043_native.proof_manifest_sha256")
+        try requireDigest(proofManifestSHA256, equals: candidate.manifestSHA256, field: "gpu0043_native.proof_manifest_sha256")
+        let proofHostProvenanceSHA256 = try string(native, key: "proof_host_provenance_sha256", path: "gpu0043_native.proof_host_provenance_sha256")
+        try requireDigest(proofHostProvenanceSHA256, equals: candidate.manifest.hostSourceProvenance.sha256, field: "gpu0043_native.proof_host_provenance_sha256")
+        let proofBackendSHA256 = try string(native, key: "proof_backend_sha256", path: "gpu0043_native.proof_backend_sha256")
+        try requireDigest(proofBackendSHA256, equals: backendSHA256, field: "gpu0043_native.proof_backend_sha256")
+        try requireBool(native, key: "host_gpu", equals: true, path: "gpu0043_native.host_gpu")
+        try requireBool(native, key: "angle_metal", equals: true, path: "gpu0043_native.angle_metal")
+
+        let nativeDiagnostic = try loadGPU0042NativeDiagnosticArtifacts(from: native, candidate: candidate)
+        let iosurface = try object(native, key: "iosurface", path: "gpu0043_native.iosurface")
+        let transportMetrics = try reviewGPU0043IOSurfaceMetrics(iosurface)
+        let pixelSampleCount = transportMetrics.pixelSampleCount
+        let nonzeroPixelSampleCount = transportMetrics.nonzeroPixelSampleCount
+        let cpuPixelBytesCopied = transportMetrics.cpuPixelBytesCopied
+        let stagingBytes = transportMetrics.stagingBytes
+        let fenceFailures = transportMetrics.fenceFailures
+        let fenceTimeouts = transportMetrics.fenceTimeouts
+        let unsignaledSlotRecycles = transportMetrics.unsignaledSlotRecycles
+        let globalFenceCountersStatus = transportMetrics.globalFenceCountersStatus
+        let globalFenceCountersReason = transportMetrics.globalFenceCountersReason
+        let surfaceFrames = transportMetrics.surfaceFrames
+        let acknowledgementFailures = transportMetrics.acknowledgementFailures
+        let firstRawFrameCount = try array(nativeDiagnostic.rawCorrectness, key: "frames", path: "gpu0043_native.raw_correctness.frames").count
+        guard pixelSampleCount == firstRawFrameCount else {
+            throw Error.runtimeProof("GPU0043 pixel sample count is not bound to the first raw diagnostic")
+        }
+
+        let identity = try object(native, key: "identity", path: "gpu0043_native.identity")
+        try requireBool(identity, key: "identity_fence_verified", equals: true, path: "gpu0043_native.identity.identity_fence_verified")
+        try requireBool(identity, key: "same_engine_process", equals: true, path: "gpu0043_native.identity.same_engine_process")
+        try requireBool(identity, key: "same_player_process", equals: true, path: "gpu0043_native.identity.same_player_process")
+        let displayRunID = try string(identity, key: "run_id", path: "gpu0043_native.identity.run_id")
+        let firstIdentity = try parseGPU0042ExecutionIdentity(
+            identity,
+            path: "gpu0043_native.identity",
+            family: .gpu0043,
+            expectedRunID: displayRunID
+        )
+        try validateGPU0042NativeDiagnosticArtifacts(
+            nativeDiagnostic,
+            expectedServerPID: firstIdentity.enginePID,
+            expectedServiceName: firstIdentity.surfaceServiceName
+        )
+        let executionEnvelope = try loadNativeExecutionEnvelope(
+            from: native,
+            proof: proof,
+            proofPath: proofURL.path,
+            candidate: candidate,
+            firstArtifacts: nativeDiagnostic,
+            family: .gpu0043,
+            expectedRunID: displayRunID
+        )
+        guard executionEnvelope.firstIdentity == firstIdentity else {
+            throw Error.runtimeProof("GPU0043 execution envelope first identity does not match gpu0043_native.identity")
+        }
+
+        let restart = try object(native, key: "restart", path: "gpu0043_native.restart")
+        for key in ["restart_verified", "attempted", "clean_stop", "second_boot_fence_verified", "second_iosurface_frame_progressed", "session_epochs_distinct"] {
+            try requireBool(restart, key: key, equals: true, path: "gpu0043_native.restart.\(key)")
+        }
+        try requireInteger(restart, key: "first_exit_status", equals: 0, path: "gpu0043_native.restart.first_exit_status")
+        try requireInteger(restart, key: "second_exit_status", equals: 0, path: "gpu0043_native.restart.second_exit_status")
+        let secondPixelSampleCount = try integer(restart, key: "second_pixel_sample_count", path: "gpu0043_native.restart.second_pixel_sample_count")
+        let secondNonzeroPixelSampleCount = try integer(restart, key: "second_nonzero_pixel_sample_count", path: "gpu0043_native.restart.second_nonzero_pixel_sample_count")
+        guard secondPixelSampleCount > 0, secondNonzeroPixelSampleCount > 0, secondNonzeroPixelSampleCount <= secondPixelSampleCount else {
+            throw Error.runtimeProof("GPU0043 restart proof did not observe nonzero IOSurface pixels")
+        }
+        let secondRawFrameCount = try array(executionEnvelope.secondArtifacts.rawCorrectness, key: "frames", path: "gpu0043_native.execution_envelope.second.diagnostics.raw_correctness.frames").count
+        guard secondPixelSampleCount == secondRawFrameCount else {
+            throw Error.runtimeProof("GPU0043 restart pixel sample count is not bound to the second raw diagnostic")
+        }
+        let secondIdentity = executionEnvelope.secondIdentity
+        try requireInteger(restart, key: "second_engine_pid", equals: secondIdentity.enginePID, path: "gpu0043_native.restart.second_engine_pid")
+        try requireInteger(restart, key: "second_engine_pidversion", equals: secondIdentity.enginePIDVersion, path: "gpu0043_native.restart.second_engine_pidversion")
+        try requireInteger(restart, key: "second_player_pid", equals: secondIdentity.playerPID, path: "gpu0043_native.restart.second_player_pid")
+        try requireInteger(restart, key: "second_player_pidversion", equals: secondIdentity.playerPIDVersion, path: "gpu0043_native.restart.second_player_pidversion")
+        try requireString(restart, key: "second_session_epoch", equals: secondIdentity.sessionEpoch, path: "gpu0043_native.restart.second_session_epoch")
+        try requireString(restart, key: "second_boot_id", equals: secondIdentity.bootID, path: "gpu0043_native.restart.second_boot_id")
+        try requireString(restart, key: "second_surface_service_name", equals: secondIdentity.surfaceServiceName, path: "gpu0043_native.restart.second_surface_service_name")
+
+        return (
+            evidence: GPU0043NativeEvidence(
+                schema: gpu0043NativeProofSchema,
+                proofManifestSHA256: proofManifestSHA256.lowercased(),
+                proofHostProvenanceSHA256: proofHostProvenanceSHA256.lowercased(),
+                proofBackendSHA256: proofBackendSHA256.lowercased(),
+                nativeDiagnosticReceiptSHA256: nativeDiagnostic.receiptSHA256,
+                nativeDiagnosticVerificationSHA256: nativeDiagnostic.verificationSHA256,
+                rawCorrectnessSHA256: nativeDiagnostic.rawCorrectnessSHA256,
+                hostMetalMetricsSHA256: nativeDiagnostic.metalMetricsSHA256,
+                hostSurfaceMetricsSHA256: nativeDiagnostic.surfaceMetricsSHA256,
+                executionEnvelopeSHA256: executionEnvelope.sha256,
+                secondNativeDiagnosticReceiptSHA256: executionEnvelope.secondArtifacts.receiptSHA256,
+                secondNativeDiagnosticVerificationSHA256: executionEnvelope.secondArtifacts.verificationSHA256,
+                secondRawCorrectnessSHA256: executionEnvelope.secondArtifacts.rawCorrectnessSHA256,
+                secondHostMetalMetricsSHA256: executionEnvelope.secondArtifacts.metalMetricsSHA256,
+                secondHostSurfaceMetricsSHA256: executionEnvelope.secondArtifacts.surfaceMetricsSHA256,
+                pixelSampleCount: pixelSampleCount,
+                nonzeroPixelSampleCount: nonzeroPixelSampleCount,
+                cpuPixelBytesCopied: cpuPixelBytesCopied,
+                stagingBytes: stagingBytes,
+                fenceFailures: fenceFailures,
+                fenceTimeouts: fenceTimeouts,
+                unsignaledSlotRecycles: unsignaledSlotRecycles,
+                globalFenceCountersStatus: globalFenceCountersStatus,
+                globalFenceCountersReason: globalFenceCountersReason,
+                surfaceFrames: surfaceFrames,
+                acknowledgementFailures: acknowledgementFailures,
+                identityFenceVerified: true,
+                sameEngineProcess: true,
+                samePlayerProcess: true,
+                restartVerified: true
+            ),
+            firstIdentity: firstIdentity,
+            executionEnvelope: executionEnvelope
+        )
     }
 
     /// Review the native evidence that is specific to GPU0042.  The ordinary
@@ -1642,7 +2321,7 @@ public enum ManagedHostPromotion {
             expectedServiceName: surfaceServiceName
         )
 
-        let executionEnvelope = try loadGPU0042ExecutionEnvelope(
+        let executionEnvelope = try loadNativeExecutionEnvelope(
             from: native,
             proof: proof,
             proofPath: proofURL.path,
@@ -1888,6 +2567,118 @@ public enum ManagedHostPromotion {
               review.runtime != nil,
               review.nativeEvidence != nil else {
             throw Error.runtimeProof("a passed GPU0042 native IOSurface proof is required before promotion")
+        }
+        let destination = url.standardizedFileURL
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw Error.outputExists(destination)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try encoder.encode(review).write(to: destination, options: [.withoutOverwriting])
+        } catch {
+            throw Error.outputWriteFailed(destination, error.localizedDescription)
+        }
+    }
+
+    /// Review GPU0043 independently from GPU0042/CURRENT.  Static package
+    /// evidence is useful for inspection, but eligibility remains false until
+    /// a fresh GPU0043 proof bundle passes both the 900-second lifecycle and
+    /// the native IOSurface/restart gates.
+    public static func reviewGPU0043(
+        candidate: PackageSnapshot,
+        runtimeProof: URL? = nil
+    ) throws -> GPU0043Review {
+        var verification = GPU0042VerificationTransaction()
+        let verifiedCandidate = try verification.verify(candidate: candidate)
+        let package = try reviewGPU0043Package(
+            verifiedCandidate,
+            verification: &verification
+        )
+        let runtime: RuntimeReview?
+        let nativeEvidence: GPU0043NativeEvidence?
+        if let runtimeProof {
+            let bundle = try reviewGPU0043ProofBundle(
+                at: runtimeProof,
+                candidate: verifiedCandidate,
+                backendSHA256: package.backendSHA256,
+                verification: &verification
+            )
+            runtime = bundle.runtime
+            nativeEvidence = bundle.nativeEvidence
+        } else {
+            runtime = nil
+            nativeEvidence = nil
+        }
+        return GPU0043Review(
+            candidateManifestSHA256: verifiedCandidate.manifestSHA256,
+            hostProvenanceSHA256: verifiedCandidate.manifest.hostSourceProvenance.sha256,
+            backendSHA256: package.backendSHA256,
+            backendReceiptSHA256: package.backendReceiptSHA256,
+            backendDeltaSHA256: package.backendDeltaSHA256,
+            runtime: runtime,
+            nativeEvidence: nativeEvidence
+        )
+    }
+
+    /// Load a GPU0043 acceptance receipt when the sidecar explicitly names
+    /// this family.  Unknown schemas return nil so older loaders can inspect
+    /// their own receipts; a recognized malformed or ineligible GPU0043
+    /// receipt fails closed and cannot fall through to GPU0042/CURRENT.
+    public static func loadAcceptedGPU0043ReviewIfApplicable(
+        at url: URL,
+        for candidate: PackageSnapshot
+    ) throws -> GPU0043Review? {
+        let receiptURL = try validatedExternalReceiptURL(url, candidate: candidate)
+        let data = try boundedData(at: receiptURL, label: "GPU0043 acceptance receipt")
+        let object: [String: Any]
+        do {
+            guard let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any] else {
+                throw Error.runtimeProof("GPU0043 acceptance receipt top-level value is not an object")
+            }
+            object = value
+        } catch let error as Error {
+            throw error
+        } catch {
+            throw Error.runtimeProof("GPU0043 acceptance receipt JSON is invalid: \(error.localizedDescription)")
+        }
+        guard let receiptSchema = object["schema"] as? String, receiptSchema == gpu0043Schema else {
+            return nil
+        }
+
+        let review: GPU0043Review
+        do {
+            review = try JSONDecoder().decode(GPU0043Review.self, from: data)
+        } catch {
+            throw Error.runtimeProof("GPU0043 acceptance receipt is not a valid review: \(error.localizedDescription)")
+        }
+        guard review.schema == gpu0043Schema else {
+            throw Error.runtimeProof("GPU0043 acceptance receipt has an unsupported schema")
+        }
+        guard review.eligible, let runtime = review.runtime, review.nativeEvidence != nil else {
+            throw Error.runtimeProof("GPU0043 acceptance receipt is not eligible")
+        }
+        try requireDigest(review.candidateManifestSHA256, equals: candidate.manifestSHA256, field: "candidate_manifest_sha256")
+        try requireDigest(review.hostProvenanceSHA256, equals: candidate.manifest.hostSourceProvenance.sha256, field: "host_provenance_sha256")
+        try requireAbsoluteExternalProofURL(runtime.proofPath, candidate: candidate)
+        let fresh = try reviewGPU0043(
+            candidate: candidate,
+            runtimeProof: URL(fileURLWithPath: runtime.proofPath)
+        )
+        guard fresh == review else {
+            throw Error.runtimeProof("GPU0043 acceptance receipt no longer matches the package or native proof")
+        }
+        return fresh
+    }
+
+    /// Write a create-only GPU0043 sidecar.  No production marker, package
+    /// manifest, or native transport boolean is written by this method.
+    public static func writeGPU0043PromotionReceipt(_ review: GPU0043Review, to url: URL) throws {
+        guard review.schema == gpu0043Schema,
+              review.eligible,
+              review.runtime != nil,
+              review.nativeEvidence != nil else {
+            throw Error.runtimeProof("a passed GPU0043 native IOSurface proof is required before promotion")
         }
         let destination = url.standardizedFileURL
         guard !FileManager.default.fileExists(atPath: destination.path) else {
@@ -2690,6 +3481,37 @@ public enum ManagedHostPromotion {
         let secondArtifacts: GPU0042NativeDiagnosticArtifacts
     }
 
+    private struct GPU0043IOSurfaceMetrics {
+        let pixelSampleCount: Int
+        let nonzeroPixelSampleCount: Int
+        let cpuPixelBytesCopied: Int
+        let stagingBytes: Int
+        let fenceFailures: Int?
+        let fenceTimeouts: Int?
+        let unsignaledSlotRecycles: Int?
+        let globalFenceCountersStatus: String?
+        let globalFenceCountersReason: String?
+        let surfaceFrames: Int
+        let acknowledgementFailures: Int
+    }
+
+    /// The GPU0043 assembler records three per-run observer files alongside
+    /// the five native diagnostic artifacts.  Keep their parsed bytes and
+    /// descriptors together so the execution-envelope review cannot validate
+    /// only a path or a summary value while ignoring the external observation.
+    private struct GPU0043NativeObservationArtifacts {
+        let identity: [String: Any]
+        let graphics: [String: Any]
+        let transport: [String: Any]
+        let transportValues: [String: Any]
+        let identityPath: String
+        let identitySHA256: String
+        let graphicsPath: String
+        let graphicsSHA256: String
+        let transportPath: String
+        let transportSHA256: String
+    }
+
     private struct GPU0042NativeProofReview {
         let evidence: GPU0042NativeEvidence
         let firstIdentity: GPU0042ExecutionIdentity
@@ -2708,6 +3530,57 @@ public enum ManagedHostPromotion {
         let bootID: String
         let surfaceServerPID: Int
         let surfaceServiceName: String
+    }
+
+    /// The nested native proof and restart helpers are shared by the two
+    /// reviewed native families, but every family keeps its own schema and
+    /// object key.  This prevents a GPU0042 envelope from being accepted as
+    /// GPU0043 evidence while avoiding a second copy of the artifact parser.
+    private enum NativeProofFamily {
+        case gpu0042
+        case gpu0043
+
+        var nativeKey: String {
+            switch self {
+            case .gpu0042: return "gpu0042_native"
+            case .gpu0043: return "gpu0043_native"
+            }
+        }
+
+        var executionEnvelopeSchema: String {
+            switch self {
+            case .gpu0042: return gpu0042ExecutionEnvelopeSchema
+            case .gpu0043: return gpu0043ExecutionEnvelopeSchema
+            }
+        }
+
+        var observerIdentitySchema: String {
+            switch self {
+            case .gpu0042: return gpu0042ObserverIdentitySchema
+            case .gpu0043: return gpu0043ObserverIdentitySchema
+            }
+        }
+
+        var displayRunIdentitySchema: String {
+            switch self {
+            case .gpu0042: return gpu0042DisplayRunIdentitySchema
+            case .gpu0043: return gpu0043DisplayRunIdentitySchema
+            }
+        }
+
+        var lifecycleRunIdentitySchema: String {
+            switch self {
+            case .gpu0042: return gpu0042LifecycleRunIdentitySchema
+            case .gpu0043: return gpu0043LifecycleRunIdentitySchema
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .gpu0042: return "GPU0042"
+            case .gpu0043: return "GPU0043"
+            }
+        }
     }
 
     /// A short-lived verification transaction used only by one GPU0042
@@ -2828,6 +3701,471 @@ public enum ManagedHostPromotion {
         return GPU0042ProofArtifact(url: url, data: data)
     }
 
+    /// GPU0043 uses the native-v3 producer, which intentionally does not
+    /// expose global fence lifetime counters.  A proof may therefore carry
+    /// the explicit unavailable contract used by GPU0042 v2.  It must not
+    /// pair that claim with fabricated zero-valued global counters.
+    private static func reviewGPU0043IOSurfaceMetrics(
+        _ iosurface: [String: Any]
+    ) throws -> GPU0043IOSurfaceMetrics {
+        try requireString(
+            iosurface,
+            key: "transport",
+            equals: "iosurface",
+            path: "gpu0043_native.iosurface.transport"
+        )
+        try requireBool(
+            iosurface,
+            key: "native",
+            equals: true,
+            path: "gpu0043_native.iosurface.native"
+        )
+        let pixelSampleCount = try integer(
+            iosurface,
+            key: "pixel_sample_count",
+            path: "gpu0043_native.iosurface.pixel_sample_count"
+        )
+        let nonzeroPixelSampleCount = try integer(
+            iosurface,
+            key: "nonzero_pixel_sample_count",
+            path: "gpu0043_native.iosurface.nonzero_pixel_sample_count"
+        )
+        guard pixelSampleCount > 0,
+              nonzeroPixelSampleCount > 0,
+              nonzeroPixelSampleCount <= pixelSampleCount else {
+            throw Error.runtimeProof("GPU0043 native proof did not observe nonzero IOSurface pixels")
+        }
+        let cpuPixelBytesCopied = try integer(
+            iosurface,
+            key: "cpu_pixel_bytes_copied",
+            path: "gpu0043_native.iosurface.cpu_pixel_bytes_copied"
+        )
+        let stagingBytes = try integer(
+            iosurface,
+            key: "staging_bytes",
+            path: "gpu0043_native.iosurface.staging_bytes"
+        )
+        let fenceFailures: Int?
+        let fenceTimeouts: Int?
+        let unsignaledSlotRecycles: Int?
+        let globalFenceCountersStatus: String?
+        let globalFenceCountersReason: String?
+        let directFenceKeys = ["fence_failures", "fence_timeouts", "unsignaled_slot_recycles"]
+        let hasAnyDirectFenceCounter = directFenceKeys.contains { iosurface[$0] != nil }
+        if hasAnyDirectFenceCounter {
+            guard directFenceKeys.allSatisfy({ iosurface[$0] != nil }),
+                  iosurface["global_fence_counters"] == nil else {
+                throw Error.runtimeProof(
+                    "GPU0043 native proof must use either direct fence counters or explicit unavailable global counters"
+                )
+            }
+            fenceFailures = try integer(
+                iosurface,
+                key: "fence_failures",
+                path: "gpu0043_native.iosurface.fence_failures"
+            )
+            fenceTimeouts = try integer(
+                iosurface,
+                key: "fence_timeouts",
+                path: "gpu0043_native.iosurface.fence_timeouts"
+            )
+            unsignaledSlotRecycles = try integer(
+                iosurface,
+                key: "unsignaled_slot_recycles",
+                path: "gpu0043_native.iosurface.unsignaled_slot_recycles"
+            )
+            globalFenceCountersStatus = nil
+            globalFenceCountersReason = nil
+        } else {
+            guard iosurface["global_fence_counters"] != nil else {
+                throw Error.runtimeProof(
+                    "GPU0043 native proof must describe unavailable global fence counters"
+                )
+            }
+            let globalCounters = try object(
+                iosurface,
+                key: "global_fence_counters",
+                path: "gpu0043_native.iosurface.global_fence_counters"
+            )
+            try requireString(
+                globalCounters,
+                key: "status",
+                equals: "unavailable",
+                path: "gpu0043_native.iosurface.global_fence_counters.status"
+            )
+            try requireString(
+                globalCounters,
+                key: "scope",
+                equals: "native-diagnostic-and-current-metrics",
+                path: "gpu0043_native.iosurface.global_fence_counters.scope"
+            )
+            let reason = try string(
+                globalCounters,
+                key: "reason",
+                path: "gpu0043_native.iosurface.global_fence_counters.reason"
+            )
+            // Whitespace is only a nonempty validation condition.  Retain
+            // the observed reason byte-for-byte so the native evidence and
+            // transport summary keep the same descriptor value as the
+            // producer; do not canonicalize it here.
+            guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Error.runtimeProof(
+                    "GPU0043 unavailable global fence counters must have a reason"
+                )
+            }
+            fenceFailures = nil
+            fenceTimeouts = nil
+            unsignaledSlotRecycles = nil
+            globalFenceCountersStatus = "unavailable"
+            globalFenceCountersReason = reason
+        }
+
+        let surfaceFrames = try integer(
+            iosurface,
+            key: "surface_frames",
+            path: "gpu0043_native.iosurface.surface_frames"
+        )
+        let acknowledgementFailures = try integer(
+            iosurface,
+            key: "acknowledgement_failures",
+            path: "gpu0043_native.iosurface.acknowledgement_failures"
+        )
+        let lease = try object(
+            iosurface,
+            key: "lease_lifecycle",
+            path: "gpu0043_native.iosurface.lease_lifecycle"
+        )
+        try requireString(
+            lease,
+            key: "status",
+            equals: "passed",
+            path: "gpu0043_native.iosurface.lease_lifecycle.status"
+        )
+        try requireBool(
+            lease,
+            key: "full_lease_gate_passed",
+            equals: true,
+            path: "gpu0043_native.iosurface.lease_lifecycle.full_lease_gate_passed"
+        )
+
+        var zeroMetrics: [(String, Int)] = [
+            ("cpu_pixel_bytes_copied", cpuPixelBytesCopied),
+            ("staging_bytes", stagingBytes),
+            ("acknowledgement_failures", acknowledgementFailures),
+        ]
+        if let fenceFailures {
+            zeroMetrics.append(("fence_failures", fenceFailures))
+        }
+        if let fenceTimeouts {
+            zeroMetrics.append(("fence_timeouts", fenceTimeouts))
+        }
+        if let unsignaledSlotRecycles {
+            zeroMetrics.append(("unsignaled_slot_recycles", unsignaledSlotRecycles))
+        }
+        for (key, value) in zeroMetrics where value != 0 {
+            throw Error.runtimeProof("GPU0043 native proof requires \(key)=0, got \(value)")
+        }
+        guard surfaceFrames > 0 else {
+            throw Error.runtimeProof("GPU0043 native proof did not observe an IOSurface frame")
+        }
+        return GPU0043IOSurfaceMetrics(
+            pixelSampleCount: pixelSampleCount,
+            nonzeroPixelSampleCount: nonzeroPixelSampleCount,
+            cpuPixelBytesCopied: cpuPixelBytesCopied,
+            stagingBytes: stagingBytes,
+            fenceFailures: fenceFailures,
+            fenceTimeouts: fenceTimeouts,
+            unsignaledSlotRecycles: unsignaledSlotRecycles,
+            globalFenceCountersStatus: globalFenceCountersStatus,
+            globalFenceCountersReason: globalFenceCountersReason,
+            surfaceFrames: surfaceFrames,
+            acknowledgementFailures: acknowledgementFailures
+        )
+    }
+
+    private static func requireGPU0043IdentityObservation(
+        _ evidence: [String: Any],
+        equals expected: GPU0042ExecutionIdentity,
+        runID: String,
+        manifestSHA256: String,
+        path: String
+    ) throws {
+        try requireString(
+            evidence,
+            key: "schema",
+            equals: gpu0043IdentityObservationSchema,
+            path: "\(path).schema"
+        )
+        try requireDigest(
+            try string(evidence, key: "manifest_sha256", path: "\(path).manifest_sha256"),
+            equals: manifestSHA256,
+            field: "\(path).manifest_sha256"
+        )
+
+        // The observer may place the normalized process record under an
+        // `identity` object.  Merge it exactly as the native assembler does,
+        // while checking a nested schema independently so a GPU0042 record
+        // cannot be hidden by the outer GPU0043 observation schema.
+        var source = evidence
+        if let nested = evidence["identity"] as? [String: Any] {
+            if nested["schema"] != nil {
+                try requireString(
+                    nested,
+                    key: "schema",
+                    equals: gpu0043DisplayRunIdentitySchema,
+                    path: "\(path).identity.schema"
+                )
+            }
+            source.merge(nested) { _, nestedValue in nestedValue }
+        }
+        try requireString(source, key: "run_id", equals: runID, path: "\(path).run_id")
+        try requireBool(source, key: "identity_fence_verified", equals: true, path: "\(path).identity_fence_verified")
+        try requireBool(source, key: "same_engine_process", equals: true, path: "\(path).same_engine_process")
+        try requireBool(source, key: "same_player_process", equals: true, path: "\(path).same_player_process")
+        try requireInteger(source, key: "engine_pid", equals: expected.enginePID, path: "\(path).engine_pid")
+        try requireInteger(source, key: "engine_pidversion", equals: expected.enginePIDVersion, path: "\(path).engine_pidversion")
+        try requireInteger(source, key: "player_pid", equals: expected.playerPID, path: "\(path).player_pid")
+        try requireInteger(source, key: "player_pidversion", equals: expected.playerPIDVersion, path: "\(path).player_pidversion")
+        try requireString(source, key: "session_epoch", equals: expected.sessionEpoch, path: "\(path).session_epoch")
+        try requireString(source, key: "boot_id", equals: expected.bootID, path: "\(path).boot_id")
+        try requireString(source, key: "surface_service_name", equals: expected.surfaceServiceName, path: "\(path).surface_service_name")
+    }
+
+    private static func requireGPU0043GraphicsObservation(
+        _ evidence: [String: Any],
+        runID: String,
+        manifestSHA256: String,
+        path: String
+    ) throws {
+        try requireString(
+            evidence,
+            key: "schema",
+            equals: gpu0043GraphicsObservationSchema,
+            path: "\(path).schema"
+        )
+        try requireDigest(
+            try string(evidence, key: "manifest_sha256", path: "\(path).manifest_sha256"),
+            equals: manifestSHA256,
+            field: "\(path).manifest_sha256"
+        )
+        // The producer may omit this compatibility field, but when present
+        // it remains part of the per-run identity fence and must be a string
+        // matching the display run that loaded the descriptor.
+        try requireOptionalString(evidence, key: "run_id", equals: runID, path: "\(path).run_id")
+        try requireBool(evidence, key: "host_gpu", equals: true, path: "\(path).host_gpu")
+        try requireBool(evidence, key: "angle_metal", equals: true, path: "\(path).angle_metal")
+        _ = try string(evidence, key: "source", path: "\(path).source")
+        _ = try string(evidence, key: "renderer", path: "\(path).renderer")
+        _ = try string(evidence, key: "gpu_mode", path: "\(path).gpu_mode")
+    }
+
+    private static func gpu0043TransportSummary(
+        from values: [String: Any],
+        path: String
+    ) throws -> [String: Any] {
+        var synthetic = values
+        synthetic["transport"] = "iosurface"
+        synthetic["native"] = true
+        // The external transport record intentionally has no pixel sample or
+        // lease object.  The native proof and the five diagnostic artifacts
+        // validate those observations separately; this synthetic wrapper is
+        // only used to apply the exact fence/counter policy to the record.
+        synthetic["pixel_sample_count"] = 1
+        synthetic["nonzero_pixel_sample_count"] = 1
+        synthetic["lease_lifecycle"] = [
+            "status": "passed",
+            "full_lease_gate_passed": true,
+        ]
+        _ = try reviewGPU0043IOSurfaceMetrics(synthetic)
+
+        let keys = [
+            "cpu_pixel_bytes_copied",
+            "staging_bytes",
+            "surface_frames",
+            "acknowledgement_failures",
+        ]
+        var result: [String: Any] = [:]
+        for key in keys {
+            result[key] = try integer(values, key: key, path: "\(path).\(key)")
+        }
+        let directFenceKeys = ["fence_failures", "fence_timeouts", "unsignaled_slot_recycles"]
+        if directFenceKeys.contains(where: { values[$0] != nil }) {
+            for key in directFenceKeys {
+                result[key] = try integer(values, key: key, path: "\(path).\(key)")
+            }
+        } else {
+            result["global_fence_counters"] = try object(
+                values,
+                key: "global_fence_counters",
+                path: "\(path).global_fence_counters"
+            )
+        }
+        return result
+    }
+
+    private static func requireGPU0043TransportSummary(
+        _ actual: [String: Any],
+        equals expected: [String: Any],
+        path: String
+    ) throws {
+        let directFenceKeys = ["fence_failures", "fence_timeouts", "unsignaled_slot_recycles"]
+        let expectedUsesDirectFenceCounters = directFenceKeys.contains { expected[$0] != nil }
+        let actualUsesDirectFenceCounters = directFenceKeys.contains { actual[$0] != nil }
+        guard expectedUsesDirectFenceCounters == actualUsesDirectFenceCounters,
+              (expected["global_fence_counters"] != nil) == (actual["global_fence_counters"] != nil) else {
+            throw Error.runtimeProof("\(path) mixes or omits the GPU0043 fence-counter policy")
+        }
+        for key in [
+            "cpu_pixel_bytes_copied",
+            "staging_bytes",
+            "surface_frames",
+            "acknowledgement_failures",
+            "fence_failures",
+            "fence_timeouts",
+            "unsignaled_slot_recycles",
+        ] where expected[key] != nil {
+            try requireInteger(
+                actual,
+                key: key,
+                equals: try integer(expected, key: key, path: "\(path).expected.\(key)"),
+                path: "\(path).\(key)"
+            )
+        }
+        if let expectedGlobal = expected["global_fence_counters"] as? [String: Any] {
+            let actualGlobal = try object(actual, key: "global_fence_counters", path: "\(path).global_fence_counters")
+            try requireString(actualGlobal, key: "status", equals: "unavailable", path: "\(path).global_fence_counters.status")
+            try requireString(actualGlobal, key: "scope", equals: gpu0043TransportScope, path: "\(path).global_fence_counters.scope")
+            try requireString(
+                actualGlobal,
+                key: "reason",
+                equals: try string(expectedGlobal, key: "reason", path: "\(path).expected.global_fence_counters.reason"),
+                path: "\(path).global_fence_counters.reason"
+            )
+        }
+    }
+
+    private static func requireGPU0043TransportObservation(
+        _ evidence: [String: Any],
+        summary: [String: Any],
+        runID: String,
+        manifestSHA256: String,
+        metalMetrics: [String: Any],
+        surfaceMetrics: [String: Any],
+        path: String
+    ) throws {
+        try requireString(
+            evidence,
+            key: "schema",
+            equals: gpu0043TransportObservationSchema,
+            path: "\(path).schema"
+        )
+        try requireDigest(
+            try string(evidence, key: "manifest_sha256", path: "\(path).manifest_sha256"),
+            equals: manifestSHA256,
+            field: "\(path).manifest_sha256"
+        )
+        try requireOptionalString(evidence, key: "run_id", equals: runID, path: "\(path).run_id")
+        try requireString(evidence, key: "scope", equals: gpu0043TransportScope, path: "\(path).scope")
+
+        let transportSummary = try gpu0043TransportSummary(from: evidence, path: path)
+        for key in [
+            "cpu_pixel_bytes_copied",
+            "staging_bytes",
+            "surface_frames",
+            "acknowledgement_failures",
+        ] {
+            try requireInteger(
+                transportSummary,
+                key: key,
+                equals: try integer(
+                    key == "cpu_pixel_bytes_copied"
+                        ? metalMetrics
+                        : key == "staging_bytes"
+                            ? metalMetrics
+                            : surfaceMetrics,
+                    key: key == "cpu_pixel_bytes_copied"
+                        ? "cpuPixelBytesCopied"
+                        : key == "staging_bytes"
+                            ? "stagingBytes"
+                            : key == "surface_frames"
+                                ? "frames"
+                                : "acknowledgementFailures",
+                    path: "\(path).bound.\(key)"
+                ),
+                path: "\(path).\(key)"
+            )
+        }
+
+        let expectedSummary = try gpu0043TransportSummary(from: evidence, path: path)
+        try requireGPU0043TransportSummary(summary, equals: expectedSummary, path: "\(path).transport_values")
+    }
+
+    private static func loadGPU0043NativeObservationArtifacts(
+        from diagnostics: [String: Any],
+        candidate: PackageSnapshot,
+        expectedIdentity: GPU0042ExecutionIdentity,
+        runID: String,
+        metalMetrics: [String: Any],
+        surfaceMetrics: [String: Any],
+        path: String
+    ) throws -> GPU0043NativeObservationArtifacts {
+        func loadDescriptor(_ key: String, label: String) throws -> (path: String, sha256: String, object: [String: Any]) {
+            let descriptor = try object(diagnostics, key: key, path: "\(path).\(key)")
+            let artifact = try validatedGPU0042ProofDescriptor(
+                descriptor,
+                candidate: candidate,
+                label: "\(path).\(key)"
+            )
+            return (
+                path: artifact.url.path,
+                sha256: digest(artifact.data),
+                object: try jsonObject(artifact.data, label: label)
+            )
+        }
+
+        let identityDescriptor = try loadDescriptor("identity_observation", label: "\(path).identity_observation")
+        let identity = identityDescriptor.object
+        try requireGPU0043IdentityObservation(
+            identity,
+            equals: expectedIdentity,
+            runID: runID,
+            manifestSHA256: candidate.manifestSHA256,
+            path: "\(path).identity_observation"
+        )
+        let graphicsDescriptor = try loadDescriptor("graphics_observation", label: "\(path).graphics_observation")
+        let graphics = graphicsDescriptor.object
+        try requireGPU0043GraphicsObservation(
+            graphics,
+            runID: runID,
+            manifestSHA256: candidate.manifestSHA256,
+            path: "\(path).graphics_observation"
+        )
+        let transportDescriptor = try loadDescriptor("transport_observation", label: "\(path).transport_observation")
+        let transportValues = try object(diagnostics, key: "transport_values", path: "\(path).transport_values")
+        try requireGPU0043TransportObservation(
+            transportDescriptor.object,
+            summary: transportValues,
+            runID: runID,
+            manifestSHA256: candidate.manifestSHA256,
+            metalMetrics: metalMetrics,
+            surfaceMetrics: surfaceMetrics,
+            path: "\(path).transport_observation"
+        )
+
+        return GPU0043NativeObservationArtifacts(
+            identity: identity,
+            graphics: graphics,
+            transport: transportDescriptor.object,
+            transportValues: transportValues,
+            identityPath: identityDescriptor.path,
+            identitySHA256: identityDescriptor.sha256,
+            graphicsPath: graphicsDescriptor.path,
+            graphicsSHA256: graphicsDescriptor.sha256,
+            transportPath: transportDescriptor.path,
+            transportSHA256: transportDescriptor.sha256
+        )
+    }
+
     private static func loadGPU0042ObservedPackage(
         from proof: [String: Any],
         candidate: PackageSnapshot,
@@ -2851,17 +4189,18 @@ public enum ManagedHostPromotion {
         return observed
     }
 
-    private static func parseGPU0042LifecycleRunIdentity(
+    private static func parseNativeLifecycleRunIdentity(
         from run: [String: Any],
         proof: [String: Any],
-        path: String
+        path: String,
+        family: NativeProofFamily = .gpu0042
     ) throws -> GPU0042LifecycleRunIdentity {
         let identity = try object(run, key: "identity", path: "\(path).identity")
         let declaredRunID = try string(run, key: "run_id", path: "\(path).run_id")
         try requireString(
             identity,
             key: "schema",
-            equals: gpu0042LifecycleRunIdentitySchema,
+            equals: family.lifecycleRunIdentitySchema,
             path: "\(path).identity.schema"
         )
         try requireBool(
@@ -2899,13 +4238,14 @@ public enum ManagedHostPromotion {
         )
     }
 
-    private static func requireGPU0042ExecutionIdentity(
+    private static func requireNativeExecutionIdentity(
         _ object: [String: Any],
         equals expected: GPU0042ExecutionIdentity,
         runID: String,
-        path: String
+        path: String,
+        family: NativeProofFamily = .gpu0042
     ) throws {
-        try requireString(object, key: "schema", equals: gpu0042DisplayRunIdentitySchema, path: "\(path).schema")
+        try requireString(object, key: "schema", equals: family.displayRunIdentitySchema, path: "\(path).schema")
         try requireBool(object, key: "identity_fence_verified", equals: true, path: "\(path).identity_fence_verified")
         try requireString(object, key: "run_id", equals: runID, path: "\(path).run_id")
         try requireInteger(object, key: "engine_pid", equals: expected.enginePID, path: "\(path).engine_pid")
@@ -3241,8 +4581,29 @@ public enum ManagedHostPromotion {
 
     private static func parseGPU0042ExecutionIdentity(
         _ object: [String: Any],
-        path: String
+        path: String,
+        family: NativeProofFamily = .gpu0042,
+        expectedRunID: String? = nil
     ) throws -> GPU0042ExecutionIdentity {
+        if case .gpu0043 = family {
+            try requireString(
+                object,
+                key: "schema",
+                equals: family.displayRunIdentitySchema,
+                path: "\(path).schema"
+            )
+            try requireBool(
+                object,
+                key: "identity_fence_verified",
+                equals: true,
+                path: "\(path).identity_fence_verified"
+            )
+            if let expectedRunID {
+                try requireString(object, key: "run_id", equals: expectedRunID, path: "\(path).run_id")
+            } else {
+                _ = try string(object, key: "run_id", path: "\(path).run_id")
+            }
+        }
         let enginePID = try integer(object, key: "engine_pid", path: "\(path).engine_pid")
         let enginePIDVersion = try integer(object, key: "engine_pidversion", path: "\(path).engine_pidversion")
         let playerPID = try integer(object, key: "player_pid", path: "\(path).player_pid")
@@ -3292,130 +4653,164 @@ public enum ManagedHostPromotion {
         }
     }
 
-    private static func loadGPU0042ExecutionEnvelope(
+    private static func loadNativeExecutionEnvelope(
         from native: [String: Any],
         proof: [String: Any],
         proofPath: String,
         candidate: PackageSnapshot,
-        firstArtifacts: GPU0042NativeDiagnosticArtifacts
+        firstArtifacts: GPU0042NativeDiagnosticArtifacts,
+        family: NativeProofFamily = .gpu0042,
+        expectedRunID: String? = nil
     ) throws -> GPU0042ExecutionEnvelope {
         let descriptor = try object(
             native,
             key: "execution_envelope",
-            path: "gpu0042_native.execution_envelope"
+            path: "\(family.nativeKey).execution_envelope"
         )
-        let path = try string(descriptor, key: "path", path: "gpu0042_native.execution_envelope.path")
-        let expectedSHA256 = try string(descriptor, key: "sha256", path: "gpu0042_native.execution_envelope.sha256")
+        let path = try string(descriptor, key: "path", path: "\(family.nativeKey).execution_envelope.path")
+        let expectedSHA256 = try string(descriptor, key: "sha256", path: "\(family.nativeKey).execution_envelope.sha256")
         let envelopeURL = try validatedExternalArtifactURL(
             path,
             candidate: candidate,
-            label: "GPU0042 native execution envelope"
+            label: "\(family.label) native execution envelope"
         )
-        let envelopeData = try boundedData(at: envelopeURL, label: "GPU0042 native execution envelope")
+        let envelopeData = try boundedData(at: envelopeURL, label: "\(family.label) native execution envelope")
         try requireDigest(
             digest(envelopeData),
             equals: expectedSHA256,
-            field: "gpu0042_native.execution_envelope.sha256"
+            field: "\(family.nativeKey).execution_envelope.sha256"
         )
-        let envelope = try jsonObject(envelopeData, label: "GPU0042 native execution envelope")
+        let envelope = try jsonObject(envelopeData, label: "\(family.label) native execution envelope")
         try requireString(
             envelope,
             key: "schema",
-            equals: gpu0042ExecutionEnvelopeSchema,
-            path: "gpu0042_native.execution_envelope.schema"
+            equals: family.executionEnvelopeSchema,
+            path: "\(family.nativeKey).execution_envelope.schema"
         )
         try requireDigest(
-            try string(envelope, key: "candidate_manifest_sha256", path: "gpu0042_native.execution_envelope.candidate_manifest_sha256"),
+            try string(envelope, key: "candidate_manifest_sha256", path: "\(family.nativeKey).execution_envelope.candidate_manifest_sha256"),
             equals: candidate.manifestSHA256,
-            field: "gpu0042_native.execution_envelope.candidate_manifest_sha256"
+            field: "\(family.nativeKey).execution_envelope.candidate_manifest_sha256"
         )
         let proofPackagePath = try string(proof, key: "package_path", path: "package_path")
         try requirePath(
             envelope,
             key: "proof_path",
             equals: proofPath,
-            path: "gpu0042_native.execution_envelope.proof_path"
+            path: "\(family.nativeKey).execution_envelope.proof_path"
         )
         try requirePath(
             envelope,
             key: "package_path",
             equals: proofPackagePath,
-            path: "gpu0042_native.execution_envelope.package_path"
+            path: "\(family.nativeKey).execution_envelope.package_path"
         )
 
         let observer = try object(
             envelope,
             key: "observer_identity",
-            path: "gpu0042_native.execution_envelope.observer_identity"
+            path: "\(family.nativeKey).execution_envelope.observer_identity"
         )
         try requireString(
             observer,
             key: "schema",
-            equals: gpu0042ObserverIdentitySchema,
-            path: "gpu0042_native.execution_envelope.observer_identity.schema"
+            equals: family.observerIdentitySchema,
+            path: "\(family.nativeKey).execution_envelope.observer_identity.schema"
         )
         try requireString(
             observer,
             key: "source",
             equals: "native-runtime-observer",
-            path: "gpu0042_native.execution_envelope.observer_identity.source"
+            path: "\(family.nativeKey).execution_envelope.observer_identity.source"
         )
         try requireBool(
             observer,
             key: "identity_fence_verified",
             equals: true,
-            path: "gpu0042_native.execution_envelope.observer_identity.identity_fence_verified"
+            path: "\(family.nativeKey).execution_envelope.observer_identity.identity_fence_verified"
         )
 
-        let first = try object(envelope, key: "first", path: "gpu0042_native.execution_envelope.first")
-        let second = try object(envelope, key: "second", path: "gpu0042_native.execution_envelope.second")
+        let first = try object(envelope, key: "first", path: "\(family.nativeKey).execution_envelope.first")
+        let second = try object(envelope, key: "second", path: "\(family.nativeKey).execution_envelope.second")
         let firstIdentity = try parseGPU0042ExecutionIdentity(
-            try object(first, key: "identity", path: "gpu0042_native.execution_envelope.first.identity"),
-            path: "gpu0042_native.execution_envelope.first.identity"
+            try object(first, key: "identity", path: "\(family.nativeKey).execution_envelope.first.identity"),
+            path: "\(family.nativeKey).execution_envelope.first.identity",
+            family: family,
+            expectedRunID: expectedRunID
         )
         let secondIdentity = try parseGPU0042ExecutionIdentity(
-            try object(second, key: "identity", path: "gpu0042_native.execution_envelope.second.identity"),
-            path: "gpu0042_native.execution_envelope.second.identity"
+            try object(second, key: "identity", path: "\(family.nativeKey).execution_envelope.second.identity"),
+            path: "\(family.nativeKey).execution_envelope.second.identity",
+            family: family,
+            expectedRunID: expectedRunID
         )
         guard firstIdentity.sessionEpoch != secondIdentity.sessionEpoch else {
-            throw Error.runtimeProof("GPU0042 restart identities reuse the same session epoch")
+            throw Error.runtimeProof("\(family.label) restart identities reuse the same session epoch")
+        }
+        if case .gpu0043 = family, firstIdentity.bootID == secondIdentity.bootID {
+            throw Error.runtimeProof("GPU0043 restart identities reuse the same boot ID")
         }
         guard firstIdentity.enginePID != secondIdentity.enginePID ||
               firstIdentity.enginePIDVersion != secondIdentity.enginePIDVersion else {
-            throw Error.runtimeProof("GPU0042 restart identities reuse the same engine PID identity")
+            throw Error.runtimeProof("\(family.label) restart identities reuse the same engine PID identity")
         }
         guard firstIdentity.playerPID != secondIdentity.playerPID ||
               firstIdentity.playerPIDVersion != secondIdentity.playerPIDVersion else {
-            throw Error.runtimeProof("GPU0042 restart identities reuse the same player PID identity")
+            throw Error.runtimeProof("\(family.label) restart identities reuse the same player PID identity")
         }
 
         let observerFirst = try parseGPU0042ExecutionIdentity(
-            try object(observer, key: "first", path: "gpu0042_native.execution_envelope.observer_identity.first"),
-            path: "gpu0042_native.execution_envelope.observer_identity.first"
+            try object(observer, key: "first", path: "\(family.nativeKey).execution_envelope.observer_identity.first"),
+            path: "\(family.nativeKey).execution_envelope.observer_identity.first",
+            family: family,
+            expectedRunID: expectedRunID
         )
         let observerSecond = try parseGPU0042ExecutionIdentity(
-            try object(observer, key: "second", path: "gpu0042_native.execution_envelope.observer_identity.second"),
-            path: "gpu0042_native.execution_envelope.observer_identity.second"
+            try object(observer, key: "second", path: "\(family.nativeKey).execution_envelope.observer_identity.second"),
+            path: "\(family.nativeKey).execution_envelope.observer_identity.second",
+            family: family,
+            expectedRunID: expectedRunID
         )
         guard observerFirst == firstIdentity, observerSecond == secondIdentity else {
-            throw Error.runtimeProof("GPU0042 observer identity does not match the execution identities")
+            throw Error.runtimeProof("\(family.label) observer identity does not match the execution identities")
         }
 
         let firstDiagnostics = try object(
             first,
             key: "diagnostics",
-            path: "gpu0042_native.execution_envelope.first.diagnostics"
+            path: "\(family.nativeKey).execution_envelope.first.diagnostics"
         )
         let secondDiagnostics = try object(
             second,
             key: "diagnostics",
-            path: "gpu0042_native.execution_envelope.second.diagnostics"
+            path: "\(family.nativeKey).execution_envelope.second.diagnostics"
         )
         try requireMatchingGPU0042NativeDiagnosticDescriptorValues(
             firstArtifacts,
             from: firstDiagnostics,
-            path: "gpu0042_native.execution_envelope.first.diagnostics"
+            path: "\(family.nativeKey).execution_envelope.first.diagnostics"
         )
+        if case .gpu0043 = family {
+            guard let expectedRunID else {
+                throw Error.runtimeProof("GPU0043 execution envelope requires a display run ID")
+            }
+            let firstObservations = try loadGPU0043NativeObservationArtifacts(
+                from: firstDiagnostics,
+                candidate: candidate,
+                expectedIdentity: firstIdentity,
+                runID: expectedRunID,
+                metalMetrics: firstArtifacts.metalMetrics,
+                surfaceMetrics: firstArtifacts.surfaceMetrics,
+                path: "\(family.nativeKey).execution_envelope.first.diagnostics"
+            )
+            let iosurface = try object(native, key: "iosurface", path: "\(family.nativeKey).iosurface")
+            let nativeSummary = try gpu0043TransportSummary(from: iosurface, path: "\(family.nativeKey).iosurface")
+            try requireGPU0043TransportSummary(
+                firstObservations.transportValues,
+                equals: nativeSummary,
+                path: "\(family.nativeKey).execution_envelope.first.diagnostics.transport_values"
+            )
+        }
         let secondArtifacts = try loadGPU0042NativeDiagnosticArtifacts(
             from: secondDiagnostics,
             candidate: candidate
@@ -3425,6 +4820,20 @@ public enum ManagedHostPromotion {
             expectedServerPID: secondIdentity.enginePID,
             expectedServiceName: secondIdentity.surfaceServiceName
         )
+        if case .gpu0043 = family {
+            guard let expectedRunID else {
+                throw Error.runtimeProof("GPU0043 execution envelope requires a display run ID")
+            }
+            _ = try loadGPU0043NativeObservationArtifacts(
+                from: secondDiagnostics,
+                candidate: candidate,
+                expectedIdentity: secondIdentity,
+                runID: expectedRunID,
+                metalMetrics: secondArtifacts.metalMetrics,
+                surfaceMetrics: secondArtifacts.surfaceMetrics,
+                path: "\(family.nativeKey).execution_envelope.second.diagnostics"
+            )
+        }
         return GPU0042ExecutionEnvelope(
             sha256: expectedSHA256.lowercased(),
             firstIdentity: firstIdentity,
@@ -3460,7 +4869,7 @@ public enum ManagedHostPromotion {
             expectedServerPID: firstIdentity.enginePID,
             expectedServiceName: firstIdentity.surfaceServiceName
         )
-        let envelope = try loadGPU0042ExecutionEnvelope(
+        let envelope = try loadNativeExecutionEnvelope(
             from: native,
             proof: proof,
             proofPath: url.standardizedFileURL.path,
@@ -3489,6 +4898,75 @@ public enum ManagedHostPromotion {
             backendSHA256: backendSHA256,
             verification: &verification,
             validatePackageContents: false
+        )
+    }
+
+    /// Focused contract hook for GPU0043 proof-bundle tests.  It skips only
+    /// the expensive package/lifecycle contents pass; outer family schema,
+    /// external artifact fencing, and native proof validation remain strict.
+    internal static func validateGPU0043ProofBundleForTesting(
+        at url: URL,
+        candidate: PackageSnapshot,
+        backendSHA256: String
+    ) throws {
+        var verification = GPU0042VerificationTransaction()
+        _ = try reviewGPU0043ProofBundle(
+            at: url,
+            candidate: candidate,
+            backendSHA256: backendSHA256,
+            verification: &verification,
+            validatePackageContents: false
+        )
+    }
+
+    /// Focused metric-policy hook for GPU0043 tests.  This is the same
+    /// production parser used by the native proof review; it does not accept
+    /// a test-only boolean or bypass the lease/fence checks.
+    internal static func validateGPU0043IOSurfaceMetricsForTesting(
+        _ iosurface: [String: Any]
+    ) throws -> String? {
+        try reviewGPU0043IOSurfaceMetrics(iosurface).globalFenceCountersReason
+    }
+
+    /// Focused GPU0043 observer hook.  It retains the production descriptor
+    /// hashing, schema, manifest, process-run, graphics, and transport-value
+    /// checks while allowing contract tests to use small synthetic JSON files.
+    internal static func validateGPU0043ObservationDescriptorsForTesting(
+        _ diagnostics: [String: Any],
+        candidate: PackageSnapshot,
+        expectedIdentity: [String: Any],
+        runID: String,
+        metalMetrics: [String: Any],
+        surfaceMetrics: [String: Any]
+    ) throws {
+        let identity = try parseGPU0042ExecutionIdentity(
+            expectedIdentity,
+            path: "gpu0043_test.identity",
+            family: .gpu0043,
+            expectedRunID: runID
+        )
+        _ = try loadGPU0043NativeObservationArtifacts(
+            from: diagnostics,
+            candidate: candidate,
+            expectedIdentity: identity,
+            runID: runID,
+            metalMetrics: metalMetrics,
+            surfaceMetrics: surfaceMetrics,
+            path: "gpu0043_test.diagnostics"
+        )
+    }
+
+    /// Focused nested identity hook for mutations that do not require a
+    /// complete package or external observer directory.
+    internal static func validateGPU0043ExecutionIdentityForTesting(
+        _ identity: [String: Any],
+        runID: String
+    ) throws {
+        _ = try parseGPU0042ExecutionIdentity(
+            identity,
+            path: "gpu0043_test.execution_identity",
+            family: .gpu0043,
+            expectedRunID: runID
         )
     }
 #endif

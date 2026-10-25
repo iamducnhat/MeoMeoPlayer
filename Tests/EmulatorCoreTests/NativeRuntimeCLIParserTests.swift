@@ -103,6 +103,54 @@ final class NativeRuntimeCLIParserTests: XCTestCase {
         XCTAssertTrue(result.stderr.contains("must not be redirected by a symbolic link"), result.stderr)
     }
 
+    func testGPU0043PromotionReviewRejectsMissingArgumentsBeforePackageLoad() throws {
+        let result = try runRuntime(["gpu0043-host-promotion-review"])
+
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(result.stderr.contains("Usage: MeoMeoRuntime"), result.stderr)
+        XCTAssertFalse(result.stderr.contains("candidate system is missing"), result.stderr)
+    }
+
+    func testGPU0043PromotionReviewRejectsRelativeCandidateBeforePackageLoad() throws {
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeo-gpu0043-relative-candidate-(UUID().uuidString).json")
+
+        let result = try runRuntime([
+            "gpu0043-host-promotion-review", "relative-candidate",
+            "/tmp/meomeo-gpu0043-missing-proof.json", output.path
+        ])
+
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(result.stderr.contains("candidate accepts only absolute local filesystem paths"), result.stderr)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    func testGPU0043PromotionReviewRejectsRelativeProofBeforePackageLoad() throws {
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeo-gpu0043-relative-proof-(UUID().uuidString).json")
+
+        let result = try runRuntime([
+            "gpu0043-host-promotion-review", "/tmp/meomeo-gpu0043-missing-candidate.meomeosystem",
+            "relative-proof", output.path
+        ])
+
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(result.stderr.contains("runtime proof accepts only absolute local filesystem paths"), result.stderr)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    func testGPU0043PromotionReviewRejectsRelativeOutputBeforePackageLoad() throws {
+        let relativeOutput = "meomeo-gpu0043-relative-output-(UUID().uuidString).json"
+        let result = try runRuntime([
+            "gpu0043-host-promotion-review", "/tmp/meomeo-gpu0043-missing-candidate.meomeosystem",
+            "/tmp/meomeo-gpu0043-missing-proof.json", relativeOutput
+        ])
+
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(result.stderr.contains("output receipt accepts only absolute local filesystem paths"), result.stderr)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: relativeOutput))
+    }
+
     private struct RuntimeResult {
         let status: Int32
         let stdout: String
