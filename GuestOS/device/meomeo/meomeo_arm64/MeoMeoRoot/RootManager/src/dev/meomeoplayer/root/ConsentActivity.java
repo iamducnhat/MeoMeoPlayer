@@ -398,7 +398,7 @@ public final class ConsentActivity extends Activity {
         callerName.setEllipsize(null);
         callerName.setContentDescription("Requesting app: " + caller.label);
         callerCopy.addView(callerName);
-        TextView request = text("is requesting elevated access", 15,
+        TextView request = text("is requesting root access", 15,
                 color(android.R.attr.textColorSecondary, Color.GRAY));
         request.setPaddingRelative(0, dp(4), 0, 0);
         callerCopy.addView(request);
@@ -421,7 +421,7 @@ public final class ConsentActivity extends Activity {
         content.addView(uid);
 
         TextView explanation = text(
-                "Allow once approves only this waiting command. Always allow stores a grant for this UID until you revoke it.",
+                "Allow once applies only to this command. Always allow saves access for this UID until you revoke it.",
                 14, color(android.R.attr.textColorPrimary, Color.WHITE));
         explanation.setPaddingRelative(0, dp(18), 0, 0);
         explanation.setLineSpacing(0f, 1.12f);

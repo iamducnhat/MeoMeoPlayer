@@ -44,14 +44,14 @@ enum ControlTool: String, CaseIterable, Codable, Identifiable, Sendable {
     /// The short copy used in a palette row.
     var summary: String {
         switch self {
-        case .tap: return "Press a key at one point"
-        case .repeatedTap: return "Repeat a tap from one key"
-        case .hold: return "Hold a touch while a key is down"
+        case .tap: return "Use a trigger to tap a point"
+        case .repeatedTap: return "Use a trigger to repeat a tap"
+        case .hold: return "Hold a touch while the trigger is held"
         case .analogStick: return "Drive a stick with W, A, S and D"
         case .dpad: return "Drive four directions with W, A, S and D"
-        case .aim: return "Move an aim area with pointer input"
+        case .aim: return "Move the aim area with the pointer"
         case .swipe: return "Send a touch between two points"
-        case .scroll: return "Send a scroll delta at a point"
+        case .scroll: return "Scroll at the marker"
         case .pinch: return "Send a two-finger scale gesture"
         case .skill: return "Press a skill point and aim it"
         case .key: return "Send an Android key event"
@@ -63,11 +63,11 @@ enum ControlTool: String, CaseIterable, Codable, Identifiable, Sendable {
     var details: String {
         switch self {
         case .tap:
-            return "Place the marker on the guest display, then assign one physical key or mouse button."
+            return "Place the marker on the Android screen, then assign a physical key or mouse button."
         case .repeatedTap:
-            return "A single trigger emits three taps using the runtime's repeated-tap action."
+            return "One trigger sends the configured number of taps at the marker."
         case .hold:
-            return "The guest contact stays down for as long as its physical trigger remains active."
+            return "The touch stays down while its trigger is held."
         case .analogStick:
             return "The four WASD keys drive one continuous contact around the marker's center."
         case .dpad:
@@ -75,13 +75,13 @@ enum ControlTool: String, CaseIterable, Codable, Identifiable, Sendable {
         case .aim:
             return "Pointer motion controls the active aim contact while the assigned trigger is held."
         case .swipe:
-            return "Place the start and end points on the guest display and choose a trigger."
+            return "Place the start and end points on the Android screen, then choose a trigger."
         case .scroll:
-            return "The configured delta is emitted at the marker when its trigger fires."
+            return "The configured scroll distance is sent at the marker when triggered."
         case .pinch:
-            return "The configured scale is emitted as a guest pinch gesture at the marker."
+            return "The configured pinch scale is sent at the marker when triggered."
         case .skill:
-            return "The runtime holds a skill contact while pointer movement controls its aim."
+            return "The trigger holds a skill touch while the pointer controls its aim."
         case .key:
             return "The physical trigger is kept separate from the Android key that it sends."
         case .systemKey:

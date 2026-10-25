@@ -129,7 +129,7 @@ struct GameControlsEditorView: View {
             } header: {
                 Text("Supported controls")
             } footer: {
-                Text("Start the Android device, then drag a control onto its display. Edit the key and behavior here.")
+                Text("Start the Android device, then drag a control onto its screen. Edit its trigger and behavior here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 6)
@@ -276,7 +276,7 @@ struct GameControlsEditorView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Label { Text("Drag onto the running Android display") } icon: {
+            Label { Text("Drag onto the running Android screen") } icon: {
                 MeoIcon("cursor-click", size: 15)
             }
             .foregroundStyle(.secondary)
@@ -291,9 +291,9 @@ struct GameControlsEditorView: View {
     private func toolDetails(for tool: ControlTool) -> String {
         switch tool {
         case .scroll:
-            return "Place the marker where scrolling should land. Native scroll follows live trackpad or wheel deltas; a keyboard or mouse trigger uses the saved horizontal and vertical delta."
+            return "Place the marker where scrolling should land. Trackpad and wheel input use this marker; a keyboard or mouse trigger uses the saved horizontal and vertical distance."
         case .pinch:
-            return "Place the marker at the gesture center. Native pinch follows physical magnification; a keyboard or mouse trigger uses the saved scale."
+            return "Place the marker at the gesture center. Trackpad pinch uses physical magnification; a keyboard or mouse trigger uses the saved scale."
         default:
             return tool.details
         }
@@ -304,7 +304,7 @@ struct GameControlsEditorView: View {
             ContentUnavailableView {
                 Label { Text("Choose a control") } icon: { MeoIcon("cursor-click", size: 24) }
             } description: {
-                Text("Select a control from the list, or drag one onto the Android display to begin.")
+                Text("Select a control from the list, or drag one onto the Android screen to begin.")
             }
         }
     }
@@ -440,7 +440,7 @@ struct GameControlsEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .scroll:
-                Label { Text("Native scroll gesture") } icon: {
+                Label { Text("Trackpad or wheel gesture") } icon: {
                     MeoIcon("arrow-line-down", size: 15)
                 }
                     .foregroundStyle(.secondary)
@@ -448,7 +448,7 @@ struct GameControlsEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .pinch:
-                Label { Text("Native pinch gesture") } icon: {
+                Label { Text("Trackpad pinch gesture") } icon: {
                     MeoIcon("arrows-in", size: 15)
                 }
                     .foregroundStyle(.secondary)
@@ -470,8 +470,8 @@ struct GameControlsEditorView: View {
 
     private func triggerSummary(for binding: HostControlBinding) -> String {
         switch binding.trigger {
-        case .scroll: return "Native scroll gesture"
-        case .pinch: return "Native pinch gesture"
+        case .scroll: return "Trackpad or wheel gesture"
+        case .pinch: return "Trackpad pinch gesture"
         case .keyboard:
             return binding.triggerValue.isEmpty ? "Assign a key" : binding.triggerValue.uppercased()
         default:
@@ -869,7 +869,7 @@ private struct ControlToolPaletteRow: View {
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tool.title)
-        .accessibilityHint("Drag this control onto the Android display to place it.")
+        .accessibilityHint("Drag this control onto the Android screen to place it.")
     }
 }
 

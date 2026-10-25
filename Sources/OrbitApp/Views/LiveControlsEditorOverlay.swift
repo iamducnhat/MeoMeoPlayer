@@ -65,8 +65,8 @@ struct LiveControlsEditorOverlay: View {
             } isTargeted: { targeted in
                 isDropTargeted = targeted
             }
-            .accessibilityLabel("Android control placement surface")
-            .accessibilityHint("Drag a control from the editor list onto the Android display. Use the arrow keys to nudge the selected control and Delete to remove it.")
+            .accessibilityLabel("Android control placement")
+            .accessibilityHint("Drag a control from the editor onto the Android screen. Use the arrow keys to move the selected control and Delete to remove it.")
         }
         .allowsHitTesting(placementEnabled)
         .opacity(placementEnabled ? 1 : 0)
@@ -240,7 +240,7 @@ private struct LiveControlMarker: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(binding.label.isEmpty ? (tool?.title ?? binding.action.title) : binding.label)
         .accessibilityValue(controlAccessibilityValue(tool: tool))
-        .accessibilityHint("Drag to reposition this control. Its properties appear in the information pane.")
+        .accessibilityHint("Drag to reposition this control. Edit its properties in the editor.")
         .accessibilityAction { onSelect() }
     }
 
