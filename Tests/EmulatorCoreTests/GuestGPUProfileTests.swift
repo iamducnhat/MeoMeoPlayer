@@ -172,7 +172,7 @@ final class GuestGPUProfileTests: XCTestCase {
         }
     }
 
-    func testTargetPackageBoundsAndAutomaticCannotCarryTargets() throws {
+    func testTargetPackageBoundsAndAutomaticRetainsTargetsWithoutActivatingThem() throws {
         let tooMany = (0..<GuestGPUProfile.maxTargetPackageCount + 1).map {
             "com.example.game\($0)"
         }
@@ -189,14 +189,18 @@ final class GuestGPUProfileTests: XCTestCase {
             )
         }
 
+        let automaticWithPreference = GuestGPUProfile(
+            targetPackages: ["com.example.game"]
+        )
+        XCTAssertEqual(try automaticWithPreference.validatedTargetPackages(), ["com.example.game"])
+        XCTAssertEqual(try automaticWithPreference.validatedActivation().status, .automatic)
+
         XCTAssertThrowsError(
-            try GuestGPUProfile(
-                targetPackages: ["com.example.game"]
-            ).validatedActivation()
+            try GuestGPUProfile(targetPackages: ["not-a-package"]).validatedActivation()
         ) { error in
             XCTAssertEqual(
                 error as? GuestGPUProfileValidationError,
-                .targetPackagesRequireExplicitProfile
+                .invalidTargetPackage("not-a-package")
             )
         }
 

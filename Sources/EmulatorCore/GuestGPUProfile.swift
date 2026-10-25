@@ -309,14 +309,13 @@ public struct GuestGPUProfile: Codable, Equatable, Sendable {
     }
 
     /// Resolve the profile without ever treating a legacy explicit profile as
-    /// a global override. A non-empty target list is required before any
-    /// renderer/vendor string can be passed to the native scoped layer.
+    /// a global override. Automatic mode may retain a validated target list as
+    /// a user preference, but it deliberately does not activate any scoped
+    /// renderer/vendor identity; only an explicit renderer profile can target
+    /// packages.
     public func validatedActivation() throws -> IdentityActivation {
         let packages = try validatedTargetPackages()
         guard let override = try validatedOverride() else {
-            guard packages.isEmpty else {
-                throw GuestGPUProfileValidationError.targetPackagesRequireExplicitProfile
-            }
             return .automatic
         }
         guard !packages.isEmpty else { return .inactiveNoTargets }
@@ -372,7 +371,6 @@ public enum GuestGPUProfileValidationError: Error, LocalizedError, Equatable, Se
     case duplicateTargetPackage(String)
     case tooManyTargetPackages(maximum: Int)
     case targetPackageListTooLong(maximumBytes: Int)
-    case targetPackagesRequireExplicitProfile
 
     public var errorDescription: String? {
         switch self {
@@ -396,8 +394,6 @@ public enum GuestGPUProfileValidationError: Error, LocalizedError, Equatable, Se
             return "GPU identity supports at most \(maximum) target application packages."
         case let .targetPackageListTooLong(maximumBytes):
             return "GPU identity target packages exceed the \(maximumBytes)-byte launch limit."
-        case .targetPackagesRequireExplicitProfile:
-            return "Target application packages require an explicit GPU identity profile; switch from Automatic or clear the targets."
         }
     }
 }
