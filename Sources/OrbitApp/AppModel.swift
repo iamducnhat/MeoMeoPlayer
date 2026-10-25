@@ -18,6 +18,33 @@ struct ManagedRootPackage: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Startup may preserve a verified installed Home when the bundled resource
+/// is intentionally older or is a same-version byte variant without fresh
+/// strict provenance. These are the only updater outcomes that leave startup
+/// usable; all other updater errors remain fatal to the boot job.
+enum GuestHomeStartupDecision: Equatable, Sendable {
+    case keptNewerInstalled(versionCode: UInt64, versionName: String)
+    case keptSameVersionInstalled(versionCode: UInt64, versionName: String)
+
+    var progressMessage: String {
+        switch self {
+        case .keptNewerInstalled:
+            return "Kept the newer installed Android home."
+        case .keptSameVersionInstalled:
+            return "Kept the installed Android home version."
+        }
+    }
+
+    var logMessage: String {
+        switch self {
+        case .keptNewerInstalled(let versionCode, let versionName):
+            return "Managed Android Home: kept newer installed Home \(versionName) (version \(versionCode)); bundled Home was not installed."
+        case .keptSameVersionInstalled(let versionCode, let versionName):
+            return "Managed Android Home: kept installed distribution Home \(versionName) (version \(versionCode)); same-version bundled bytes were not installed."
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let role: OrbitAppRole
@@ -2230,7 +2257,15 @@ final class AppModel: ObservableObject {
                 }
                 if let homeAPK = self.bundledGuestResource("MeoMeoHome", extension: "apk") {
                     self.progress[id] = "Updating your Android home…"
-                    _ = try await GuestHomeUpdate().updateIfNeeded(from: homeAPK, to: client, instanceID: id)
+                    do {
+                        _ = try await GuestHomeUpdate().updateIfNeeded(from: homeAPK, to: client, instanceID: id)
+                    } catch let error as GuestHomeUpdateError {
+                        guard let decision = Self.guestHomeStartupDecision(for: error) else {
+                            throw error
+                        }
+                        self.progress[id] = decision.progressMessage
+                        self.log(id, decision.logMessage, level: "warning")
+                    }
                 }
                 if let policy = self.bundledGuestResource("lightweight-policy", extension: "json") {
                     self.progress[id] = "Preparing lightweight Android…"
@@ -3306,6 +3341,30 @@ final class AppModel: ObservableObject {
         else { return fallback }
 
         return "Not enough space to start Android. Available: \(match.available) MB; required: \(match.required) MB. Free at least \(match.shortfall) MB, then try again. Open Runtime Log for details."
+    }
+
+    /// Classify only the two updater outcomes where retaining the installed
+    /// signed Home is safe. Install, digest, signer, metadata, and session
+    /// failures return nil so the startup task still fails loudly.
+    nonisolated static func guestHomeStartupDecision(
+        for error: GuestHomeUpdateError
+    ) -> GuestHomeStartupDecision? {
+        switch error {
+        case .installedPackageIsNewer(
+            let installedVersionCode,
+            let installedVersionName,
+            _,
+            _
+        ):
+            return .keptNewerInstalled(
+                versionCode: installedVersionCode,
+                versionName: installedVersionName
+            )
+        case .sameVersionDifferentDigest(let versionCode, let versionName):
+            return .keptSameVersionInstalled(versionCode: versionCode, versionName: versionName)
+        default:
+            return nil
+        }
     }
 
     private struct DiskSpaceFailureMatch: Sendable {

@@ -34,4 +34,50 @@ final class StartupFailureTests: XCTestCase {
 
         XCTAssertEqual(message, "The managed Android artifact could not be verified.")
     }
+
+    func testHomeStartupDecisionPreservesOnlySafeInstalledVariants() {
+        let newer = AppModel.guestHomeStartupDecision(
+            for: .installedPackageIsNewer(
+                installedVersionCode: 2026102506,
+                installedVersionName: "0.9.25",
+                bundledVersionCode: 2026102505,
+                bundledVersionName: "0.9.24"
+            )
+        )
+        XCTAssertEqual(
+            newer,
+            .keptNewerInstalled(versionCode: 2026102506, versionName: "0.9.25")
+        )
+        XCTAssertEqual(
+            newer?.progressMessage,
+            "Kept the newer installed Android home."
+        )
+        XCTAssertEqual(
+            newer?.logMessage,
+            "Managed Android Home: kept newer installed Home 0.9.25 (version 2026102506); bundled Home was not installed."
+        )
+
+        let sameVersion = AppModel.guestHomeStartupDecision(
+            for: .sameVersionDifferentDigest(versionCode: 2026102505, versionName: "0.9.24")
+        )
+        XCTAssertEqual(
+            sameVersion,
+            .keptSameVersionInstalled(versionCode: 2026102505, versionName: "0.9.24")
+        )
+        XCTAssertEqual(
+            sameVersion?.progressMessage,
+            "Kept the installed Android home version."
+        )
+
+        XCTAssertNil(
+            AppModel.guestHomeStartupDecision(
+                for: .packageVerificationFailed("sha256sum did not match")
+            )
+        )
+        XCTAssertNil(
+            AppModel.guestHomeStartupDecision(
+                for: .sessionFenceMissing
+            )
+        )
+    }
 }
