@@ -18,6 +18,24 @@ final class HostGraphicsPolicyTests: XCTestCase {
         )
     }
 
+    func testAutomaticTargetPreferencesNeverEmitScopedIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let profile = GuestGPUProfile(targetPackages: ["com.example.game"])
+        XCTAssertEqual(
+            try HostGraphicsPolicy.environment(
+                renderer: "host",
+                gpuProfile: profile,
+                engineDirectory: root
+            ),
+            [
+                HostGraphicsPolicy.guestRendererEnvironmentKey: "",
+                HostGraphicsPolicy.guestVendorEnvironmentKey: "",
+                HostGraphicsPolicy.guestTargetPackagesEnvironmentKey: "",
+                HostGraphicsPolicy.guestIdentityScopeEnvironmentKey: ""
+            ]
+        )
+    }
+
     #if os(macOS) && arch(arm64)
     func testPatchedHostSelectsMetalWithoutSoftwareFallback() throws {
         let root = try fixture()
@@ -45,6 +63,7 @@ final class HostGraphicsPolicyTests: XCTestCase {
     func testExplicitProfileSelectsOnlyValidatedGuestStrings() throws {
         let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        try GuestGPUProcessMetadataTestFixture.install(in: root)
         let profile = GuestGPUProfile(
             mode: .ultra,
             presetID: "adreno_850",
@@ -53,7 +72,9 @@ final class HostGraphicsPolicyTests: XCTestCase {
         let environment = try HostGraphicsPolicy.environment(
             renderer: "host",
             gpuProfile: profile,
-            engineDirectory: root
+            engineDirectory: root,
+            managedSystemRoot: root,
+            imageDirectory: root.appendingPathComponent(GuestGPUProcessMetadataCapability.expectedImagePath)
         )
         XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "Adreno (TM) 850")
         XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "Qualcomm")
@@ -127,6 +148,7 @@ final class HostGraphicsPolicyTests: XCTestCase {
     func testCustomProfileWithEmptyVendorClearsInheritedVendor() throws {
         let root = try fixture(includeScoped: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        try GuestGPUProcessMetadataTestFixture.install(in: root)
         let profile = GuestGPUProfile(
             mode: .custom,
             customRenderer: "Meo Custom GLES",
@@ -136,7 +158,9 @@ final class HostGraphicsPolicyTests: XCTestCase {
         let environment = try HostGraphicsPolicy.environment(
             renderer: "host",
             gpuProfile: profile,
-            engineDirectory: root
+            engineDirectory: root,
+            managedSystemRoot: root,
+            imageDirectory: root.appendingPathComponent(GuestGPUProcessMetadataCapability.expectedImagePath)
         )
         XCTAssertEqual(environment[HostGraphicsPolicy.guestRendererEnvironmentKey], "Meo Custom GLES")
         XCTAssertEqual(environment[HostGraphicsPolicy.guestVendorEnvironmentKey], "")
@@ -165,6 +189,59 @@ final class HostGraphicsPolicyTests: XCTestCase {
             presetID: "adreno_740",
             targetPackages: ["com.example.game"]
         )
+        XCTAssertThrowsError(
+            try HostGraphicsPolicy.environment(
+                renderer: "host",
+                gpuProfile: profile,
+                engineDirectory: root
+            )
+        )
+    }
+
+    func testTargetedProfileRequiresManagedGuestBinding() throws {
+        let root = try fixture(includeScoped: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
+        XCTAssertThrowsError(
+            try HostGraphicsPolicy.environment(
+                renderer: "host",
+                gpuProfile: profile,
+                engineDirectory: root
+            )
+        ) { error in
+            XCTAssertTrue(error.localizedDescription.contains("selected Android system could not be verified"), error.localizedDescription)
+        }
+    }
+
+    func testScopedMarkerRequiresExactIdentityScopeEnvironment() throws {
+        let root = try fixture(includeScoped: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = root.appendingPathComponent("lib64/meomeo-gpu-model-scope.json")
+        let original = try String(contentsOf: marker, encoding: .utf8)
+        let profile = GuestGPUProfile(
+            mode: .high,
+            presetID: "adreno_740",
+            targetPackages: ["com.example.game"]
+        )
+        try original.replacingOccurrences(
+            of: "\"identity_scope_environment\": \"\(HostGraphicsPolicy.guestIdentityScopeEnvironmentKey)\",",
+            with: ""
+        ).data(using: .utf8)!.write(to: marker, options: .atomic)
+        XCTAssertThrowsError(
+            try HostGraphicsPolicy.environment(
+                renderer: "host",
+                gpuProfile: profile,
+                engineDirectory: root
+            )
+        )
+        try original.replacingOccurrences(
+            of: HostGraphicsPolicy.guestIdentityScopeEnvironmentKey,
+            with: "MEOMEOPLAYER_WRONG_SCOPE"
+        ).data(using: .utf8)!.write(to: marker, options: .atomic)
         XCTAssertThrowsError(
             try HostGraphicsPolicy.environment(
                 renderer: "host",
@@ -219,6 +296,7 @@ final class HostGraphicsPolicyTests: XCTestCase {
                   "backend": "gfxstream",
                   "scope": "\(HostGraphicsPolicy.guestIdentityScopeValue)",
                   "target_packages_environment": "\(HostGraphicsPolicy.guestTargetPackagesEnvironmentKey)",
+                  "identity_scope_environment": "\(HostGraphicsPolicy.guestIdentityScopeEnvironmentKey)",
                   "renderer_environment": "\(HostGraphicsPolicy.guestRendererEnvironmentKey)",
                   "vendor_environment": "\(HostGraphicsPolicy.guestVendorEnvironmentKey)",
                   "max_target_packages": \(GuestGPUProfile.maxTargetPackageCount),

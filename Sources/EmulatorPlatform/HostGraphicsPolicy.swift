@@ -45,7 +45,9 @@ public enum HostGraphicsPolicy {
     public static func environment(
         renderer: String,
         gpuProfile: GuestGPUProfile,
-        engineDirectory: URL
+        engineDirectory: URL,
+        managedSystemRoot: URL? = nil,
+        imageDirectory: URL? = nil
     ) throws -> [String: String] {
         let activation = try gpuProfile.validatedActivation()
 
@@ -66,6 +68,19 @@ public enum HostGraphicsPolicy {
                 requireDeclaration: true
             )
             try validateScopedGPUModelEngine(engineDirectory: engineDirectory)
+            guard let managedSystemRoot, let imageDirectory else {
+                throw OrbitError.message(
+                    "The selected Android system could not be verified for this GPU profile. The package or image binding was not supplied. Choose Actual Host GPU or install the updated system."
+                )
+            }
+            do {
+                _ = try GuestGPUProcessMetadataCapability.validate(
+                    packageRoot: managedSystemRoot,
+                    imageDirectory: imageDirectory
+                )
+            } catch {
+                throw OrbitError.message(error.localizedDescription)
+            }
             values[guestRendererEnvironmentKey] = override.renderer
             // An empty vendor clears inherited state and lets the engine keep
             // its native vendor string.
@@ -225,6 +240,7 @@ public enum HostGraphicsPolicy {
               declaration.backend == "gfxstream",
               declaration.scope == guestIdentityScopeValue,
               declaration.targetPackagesEnvironment == guestTargetPackagesEnvironmentKey,
+              declaration.identityScopeEnvironment == guestIdentityScopeEnvironmentKey,
               declaration.rendererEnvironment == guestRendererEnvironmentKey,
               declaration.vendorEnvironment == guestVendorEnvironmentKey,
               declaration.maxTargetPackages == GuestGPUProfile.maxTargetPackageCount,
@@ -260,6 +276,7 @@ public enum HostGraphicsPolicy {
         let backend: String
         let scope: String
         let targetPackagesEnvironment: String
+        let identityScopeEnvironment: String
         let rendererEnvironment: String
         let vendorEnvironment: String
         let maxTargetPackages: Int
@@ -271,6 +288,7 @@ public enum HostGraphicsPolicy {
             case backend
             case scope
             case targetPackagesEnvironment = "target_packages_environment"
+            case identityScopeEnvironment = "identity_scope_environment"
             case rendererEnvironment = "renderer_environment"
             case vendorEnvironment = "vendor_environment"
             case maxTargetPackages = "max_target_packages"

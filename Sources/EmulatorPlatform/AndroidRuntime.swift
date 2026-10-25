@@ -1106,7 +1106,9 @@ public final class AndroidRuntime: ObservableObject {
         _ = try HostGraphicsPolicy.environment(
             renderer: instance.configuration.graphics,
             gpuProfile: instance.configuration.gpuProfile,
-            engineDirectory: sdk.emulator.deletingLastPathComponent()
+            engineDirectory: sdk.emulator.deletingLastPathComponent(),
+            managedSystemRoot: sdk.root,
+            imageDirectory: image.directory
         )
         try AndroidRuntimeIOSurfacePreflight.validate(
             width: instance.configuration.displayWidth,
@@ -2312,7 +2314,9 @@ public final class AndroidRuntime: ObservableObject {
         launchEnvironment.merge(try HostGraphicsPolicy.environment(
             renderer: instance.configuration.graphics,
             gpuProfile: instance.configuration.gpuProfile,
-            engineDirectory: sdk.emulator.deletingLastPathComponent()
+            engineDirectory: sdk.emulator.deletingLastPathComponent(),
+            managedSystemRoot: sdk.root,
+            imageDirectory: image.directory
         )) { _, graphicsValue in graphicsValue }
         try AndroidRuntimeIOSurfacePreflight.validate(
             width: instance.configuration.displayWidth,
