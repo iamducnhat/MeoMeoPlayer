@@ -291,6 +291,36 @@ internal enum AndroidRuntimeGPUProfilePolicy {
     }
 }
 
+/// A session-local QEMU memory-floor experiment for matched QA runs.
+///
+/// The emulator's `-lowram` option is deliberately not a product setting:
+/// it removes QEMU's API/large-screen minimum RAM guard and can change the
+/// effective `-m` value without changing the saved AVD configuration. Keep
+/// the opt-in bound to one exact device UUID and compile it out of release
+/// builds. The UUID is read by the host argument builder only; the child
+/// launch environment is left unchanged and the selector is not exposed to
+/// SwiftUI. `ProcessRunner` may still carry ambient process environment
+/// values into a child, so this policy makes no environment-stripping claim.
+internal enum AndroidRuntimeQALowRAMPolicy {
+    internal static let environmentKey = "MEOMEOPLAYER_QA_EXACT_MEMORY_DEVICE_ID"
+
+    internal static func launchArguments(
+        for deviceID: UUID,
+        environment: [String: String]
+    ) -> [String] {
+#if DEBUG
+        guard let rawID = environment[environmentKey],
+              let selectedID = UUID(uuidString: rawID),
+              selectedID == deviceID else {
+            return []
+        }
+        return ["-lowram"]
+#else
+        return []
+#endif
+    }
+}
+
 /// The Android Emulator's `-android-serialno` contract.  This is deliberately
 /// separate from the ADB transport serial (`emulator-<console port>`): the
 /// former becomes a guest boot property, while the latter selects the private
@@ -5026,6 +5056,13 @@ public final class AndroidRuntime: ObservableObject {
         if configuration.networkLatency != "none" {
             arguments += ["-netdelay", configuration.networkLatency]
         }
+        // QA-only memory-floor A/B. Read the selector in the host process and
+        // append only the QEMU flag. Do not add the selector to the explicit
+        // child launch environment; ProcessRunner owns ambient inheritance.
+        arguments += AndroidRuntimeQALowRAMPolicy.launchArguments(
+            for: instance.id,
+            environment: ProcessInfo.processInfo.environment
+        )
         return arguments
     }
 

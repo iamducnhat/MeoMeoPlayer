@@ -166,6 +166,52 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
     }
 
     @MainActor
+    func testQALowRAMOverrideRequiresExactDeviceID() {
+        let deviceID = UUID(uuidString: "D53B5E9D-2953-4C9F-AAB0-2B74824B9E73")!
+        let otherDeviceID = UUID(uuidString: "A53B5E9D-2953-4C9F-AAB0-2B74824B9E73")!
+        let key = AndroidRuntimeQALowRAMPolicy.environmentKey
+
+        XCTAssertEqual(
+            AndroidRuntimeQALowRAMPolicy.launchArguments(
+                for: deviceID,
+                environment: [:]
+            ),
+            [],
+            "The QA selector must be opt-in and absent by default."
+        )
+        XCTAssertEqual(
+            AndroidRuntimeQALowRAMPolicy.launchArguments(
+                for: deviceID,
+                environment: [key: "not-a-uuid"]
+            ),
+            [],
+            "Malformed selectors must fail closed."
+        )
+        XCTAssertEqual(
+            AndroidRuntimeQALowRAMPolicy.launchArguments(
+                for: deviceID,
+                environment: [key: otherDeviceID.uuidString]
+            ),
+            [],
+            "A selector for another device must not affect this launch."
+        )
+
+        let matching = AndroidRuntimeQALowRAMPolicy.launchArguments(
+            for: deviceID,
+            environment: [key: deviceID.uuidString]
+        )
+#if DEBUG
+        XCTAssertEqual(matching, ["-lowram"])
+#else
+        XCTAssertEqual(
+            matching,
+            [],
+            "The QA memory-floor override must be compiled out of release builds."
+        )
+#endif
+    }
+
+    @MainActor
     func testManagedLaunchEnvironmentPinsPrivateADBEndpointForChildHelper() async throws {
         let fixture = try ManagedPrepareFixture()
         defer { fixture.remove() }
@@ -188,6 +234,10 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         XCTAssertEqual(
             selected["ADB_SERVER_SOCKET"],
             "tcp:127.0.0.1:\(selectedPort)"
+        )
+        XCTAssertNil(
+            selected[AndroidRuntimeQALowRAMPolicy.environmentKey],
+            "The host-only QA selector must not be added to the child launch environment."
         )
 
         // ProcessRunner.launch merges its per-child environment over the
