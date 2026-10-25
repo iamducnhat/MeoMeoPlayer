@@ -401,6 +401,9 @@ fi
 OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
 GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
+GUEST_HOME_EXPECTED_VERSION_CODE="2026102506"
+GUEST_HOME_EXPECTED_VERSION_NAME="0.9.25"
+GUEST_HOME_EXPECTED_INSTALL_RELATIVE="product/priv-app/MeoMeoHome/MeoMeoHome.apk"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
 VOLUME_PANEL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/patch-volume-panel.py"
 PERMISSION_DIALOG_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-permission-dialog.py"
@@ -438,6 +441,13 @@ GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES1="3ddde4846c075d05252a543dfd447adea40e7dedc
 GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES1="100ec9f9174f0ec7a81862dbf1e4f38925cfa1a1e2c320643e1b085a35763afa"
 GFXSTREAM_BIND_SYNC_BEFORE_HASH_GLES2="861e9b962019c1b4e935e5ada0307803c4b89fbc1948c0e248e12f47542af9ab"
 GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2="15152d032e682feddbbac103cc824fe8e619af3fc6eedd3b33a016edc6033d21"
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/patches/apply-gfxstream-process-metadata-patch.py"
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_EXPECTED_SHA256="dbbfca4cee8015715cbce946051fc4e7c02444a725592d86bc0af827dc2586a6"
+GFXSTREAM_PROCESS_METADATA_PATCH="${REPO_ROOT}/GuestOS/patches/new0010-gfxstream-process-metadata.patch"
+GFXSTREAM_PROCESS_METADATA_PATCH_EXPECTED_SHA256="6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d"
+GFXSTREAM_PROCESS_METADATA_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
+GFXSTREAM_PROCESS_METADATA_BEFORE_HASH="63f95b3cc56085a35dc1736639dc7aacd7dda2c76d29d727e84a90e941eb08b3"
+GFXSTREAM_PROCESS_METADATA_AFTER_HASH="6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
 [[ -f "${OVERLAY_SRC}/AndroidProducts.mk" ]] || die "missing guest overlay: ${OVERLAY_SRC}/AndroidProducts.mk"
 [[ -f "${OVERLAY_SRC}/meomeo_arm64.mk" ]] || die "missing guest product: ${OVERLAY_SRC}/meomeo_arm64.mk"
 [[ -f "${OVERLAY_SRC}/Android.bp" ]] || die "missing guest Soong definition: ${OVERLAY_SRC}/Android.bp"
@@ -486,6 +496,12 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
+[[ -f "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT" && ! -L "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT" ]] || die "missing gfxstream process metadata patch helper: ${GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT}"
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256" == "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "gfxstream process metadata patch helper hash changed: ${GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256}"
+[[ -f "$GFXSTREAM_PROCESS_METADATA_PATCH" && ! -L "$GFXSTREAM_PROCESS_METADATA_PATCH" ]] || die "missing gfxstream process metadata patch: ${GFXSTREAM_PROCESS_METADATA_PATCH}"
+GFXSTREAM_PROCESS_METADATA_PATCH_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_PATCH" | awk '{print $1}')"
+[[ "$GFXSTREAM_PROCESS_METADATA_PATCH_SHA256" == "$GFXSTREAM_PROCESS_METADATA_PATCH_EXPECTED_SHA256" ]] || die "gfxstream process metadata patch hash changed: ${GFXSTREAM_PROCESS_METADATA_PATCH_SHA256}"
 
 mkdir -p "$AOSP_ROOT"
 cd "$AOSP_ROOT"
@@ -694,6 +710,33 @@ done <<< "$GFXSTREAM_BIND_SYNC_INFO"
 [[ "$GFXSTREAM_BIND_SYNC_STATUS" == "applied" || "$GFXSTREAM_BIND_SYNC_STATUS" == "already_applied" ]] || die "gfxstream ColorBuffer patch did not report a verified status"
 GFXSTREAM_BIND_SYNC_REPORT_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_REPORT" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the gfxstream ColorBuffer patch receipt"
+
+# The legacy HostConnection path does not carry the process metadata emitted
+# by modern GfxStreamRenderControl. Apply the separately reviewed, exact-byte
+# guest patch after bind-sync and attest its source revision/bytes before any
+# Ninja target. The helper is idempotent and leaves PUID=0 as the failure
+# sentinel; it does not spoof a package identity or Vulkan device name.
+GFXSTREAM_PROCESS_METADATA_REPORT="${AOSP_ROOT}/.meomeoplayer-gfxstream-process-metadata-patch.json"
+GFXSTREAM_PROCESS_METADATA_INFO="$(python3 "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --patch "$GFXSTREAM_PROCESS_METADATA_PATCH" \
+    --report "$GFXSTREAM_PROCESS_METADATA_REPORT")" \
+    || die "could not apply the reviewed gfxstream process metadata patch"
+GFXSTREAM_PROCESS_METADATA_STATUS=""
+GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION=""
+GFXSTREAM_PROCESS_METADATA_SOURCE_SHA256=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) GFXSTREAM_PROCESS_METADATA_STATUS="$value" ;;
+        source_revision) GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION="$value" ;;
+        source_sha256) GFXSTREAM_PROCESS_METADATA_SOURCE_SHA256="$value" ;;
+    esac
+done <<< "$GFXSTREAM_PROCESS_METADATA_INFO"
+[[ "$GFXSTREAM_PROCESS_METADATA_STATUS" == "applied" || "$GFXSTREAM_PROCESS_METADATA_STATUS" == "already_applied" ]] || die "gfxstream process metadata patch did not report a verified status"
+[[ "$GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION" == "$GFXSTREAM_PROCESS_METADATA_EXPECTED_SOURCE_REVISION" ]] || die "gfxstream process metadata patch source revision is not pinned"
+[[ "$GFXSTREAM_PROCESS_METADATA_SOURCE_SHA256" == "$GFXSTREAM_PROCESS_METADATA_AFTER_HASH" ]] || die "gfxstream process metadata patch source bytes are not pinned"
+GFXSTREAM_PROCESS_METADATA_REPORT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_REPORT" | awk '{print $1}')"
+[[ "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the gfxstream process metadata patch receipt"
 
 GOLDFISH_COMMIT_SHA="$(git -C device/generic/goldfish rev-parse HEAD 2>/dev/null || true)"
 [[ "$GOLDFISH_COMMIT_SHA" == "$AOSP_GOLDFISH_COMMIT_SHA" ]] || die "goldfish checkout is ${GOLDFISH_COMMIT_SHA:-missing}; expected ${AOSP_TAG} commit ${AOSP_GOLDFISH_COMMIT_SHA}"
@@ -1091,6 +1134,13 @@ if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     [[ "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" == "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" ]] || die "gfxstream ColorBuffer patch export receipt does not match the checkout receipt"
 fi
 
+GFXSTREAM_PROCESS_METADATA_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-process-metadata-patch.json"
+[[ -f "$GFXSTREAM_PROCESS_METADATA_REPORT" && ! -L "$GFXSTREAM_PROCESS_METADATA_REPORT" ]] || die "gfxstream process metadata patch receipt is missing or a symlink: ${GFXSTREAM_PROCESS_METADATA_REPORT}"
+[[ ! -L "$GFXSTREAM_PROCESS_METADATA_EXPORT" ]] || die "refusing a symlink at the gfxstream process metadata patch export path: ${GFXSTREAM_PROCESS_METADATA_EXPORT}"
+cp -- "$GFXSTREAM_PROCESS_METADATA_REPORT" "$GFXSTREAM_PROCESS_METADATA_EXPORT"
+GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256="$(sha256sum "$GFXSTREAM_PROCESS_METADATA_EXPORT" | awk '{print $1}')"
+[[ "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256" == "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" ]] || die "gfxstream process metadata patch export receipt does not match the checkout receipt"
+
 FRAMEWORK_RES_APK="${PRODUCT_OUT}/system/framework/framework-res.apk"
 # DEVICE_PACKAGE_OVERLAYS is enforced as a Runtime Resource Overlay on this
 # product.  The base framework-res.apk intentionally retains AOSP resources;
@@ -1118,12 +1168,16 @@ WALLPAPER_RESOURCE_PROOF_SHA256="$(sha256sum "$WALLPAPER_RESOURCE_PROOF" | awk '
 # source-tree copies are deliberately excluded from this gate.
 find_installed_apk() {
     local module_name="$1"
+    local expected_relative="${2:-}"
     local expected_name="${module_name}.apk"
     local candidate relative
     local -a matches=()
     while IFS= read -r -d '' candidate; do
         [[ -L "$candidate" ]] && continue
         relative="${candidate#"$PRODUCT_OUT"/}"
+        if [[ -n "$expected_relative" && "$relative" != "$expected_relative" ]]; then
+            continue
+        fi
         case "$relative" in
             product/app/${module_name}/${expected_name}|\
             product/priv-app/${module_name}/${expected_name}|\
@@ -1143,7 +1197,7 @@ find_installed_apk() {
     printf '%s\n' "${matches[0]}"
 }
 
-HOME_APK_PATH="$(find_installed_apk MeoMeoHome)"
+HOME_APK_PATH="$(find_installed_apk MeoMeoHome "$GUEST_HOME_EXPECTED_INSTALL_RELATIVE")"
 ROOT_APK_PATH="$(find_installed_apk MeoMeoRoot)"
 APP_RESOURCE_PROOF="${PRODUCT_OUT}/meomeoplayer-app-resources.json"
 log "validating compiled MeoMeoHome/MeoMeoRoot APK resources and platform signer"
@@ -1158,6 +1212,47 @@ python3 "${REPO_ROOT}/Scripts/validate-meomeo-app-resources.py" \
     --output "$APP_RESOURCE_PROOF" \
     >/dev/null
 [[ -s "$APP_RESOURCE_PROOF" ]] || die "APK resource validator returned without a proof: ${APP_RESOURCE_PROOF}"
+python3 - "$APP_RESOURCE_PROOF" "$GUEST_HOME_EXPECTED_VERSION_CODE" "$GUEST_HOME_EXPECTED_VERSION_NAME" "$GUEST_HOME_EXPECTED_INSTALL_RELATIVE" "$PRODUCT_OUT" <<'PY' || die "compiled MeoMeoHome did not satisfy the explicit privileged HOME version/path contract"
+import json
+from pathlib import Path
+import sys
+
+proof_path = Path(sys.argv[1])
+expected_version_code = int(sys.argv[2])
+expected_version_name = sys.argv[3]
+expected_install_relative = sys.argv[4]
+product_out = Path(sys.argv[5]).resolve()
+try:
+    proof = json.loads(proof_path.read_text(encoding="utf-8"))
+    home = proof["apps"]["home"]
+    actual_path = Path(home["apk_path"]).resolve()
+    actual_relative = actual_path.relative_to(product_out).as_posix()
+except (OSError, ValueError, KeyError, TypeError) as exc:
+    raise SystemExit(f"malformed MeoMeoHome resource proof: {exc}")
+
+if home.get("version_code") != expected_version_code or home.get("version_name") != expected_version_name:
+    raise SystemExit(
+        "MeoMeoHome version mismatch: "
+        f"expected {expected_version_code}/{expected_version_name}, "
+        f"got {home.get('version_code')}/{home.get('version_name')}"
+    )
+if actual_relative != expected_install_relative:
+    raise SystemExit(
+        "MeoMeoHome install path mismatch: "
+        f"expected {expected_install_relative}, got {actual_relative}"
+    )
+source_home = proof.get("source_contracts", {}).get("home", {})
+if source_home.get("version_code") != expected_version_code or source_home.get("version_name") != expected_version_name:
+    raise SystemExit(
+        "MeoMeoHome source manifest version mismatch: "
+        f"expected {expected_version_code}/{expected_version_name}, "
+        f"got {source_home.get('version_code')}/{source_home.get('version_name')}"
+    )
+print(
+    f"MeoMeoHome contract={expected_version_code}/{expected_version_name} "
+    f"install={actual_relative}"
+)
+PY
 
 EMULATOR_PACKAGE_ZIP="${PRODUCT_OUT}/sdk-repo-linux-system-images.zip"
 EMULATOR_PACKAGE_DIR="${PRODUCT_OUT}/emulator"
@@ -1247,6 +1342,10 @@ hash_tree() {
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
+    printf 'gfxstream-process-metadata-patch-script %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256" "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT"
+    printf 'gfxstream-process-metadata-patch %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SHA256" "$GFXSTREAM_PROCESS_METADATA_PATCH"
+    printf 'gfxstream-process-metadata-report %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256" "$GFXSTREAM_PROCESS_METADATA_REPORT"
+    printf 'gfxstream-process-metadata-report-export %s  %s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256" "$GFXSTREAM_PROCESS_METADATA_EXPORT"
     printf 'safety-center-config %s  %s\n' "$SAFETY_CENTER_CONFIG_SHA256" "${SAFETY_CENTER_CONFIG_PATH#"$AOSP_ROOT"/}"
     printf 'safety-center-strings %s  %s\n' "$SAFETY_CENTER_STRINGS_SHA256" "${SAFETY_CENTER_STRINGS_PATH#"$AOSP_ROOT"/}"
     printf 'permission-dialog-styles %s  %s\n' "$PERMISSION_DIALOG_STYLES_SHA256" "${PERMISSION_DIALOG_STYLES_PATH#"$AOSP_ROOT"/}"
@@ -1271,6 +1370,7 @@ for artifact in \
     meomeoplayer-systemui-compact-notification-width-patch.json \
     meomeoplayer-systemui-compact-notification-scroll-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
+    meomeoplayer-gfxstream-process-metadata-patch.json \
     boot.img \
     ramdisk.img \
     system.img \
@@ -1387,6 +1487,18 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'gfxstream_bind_sync_report_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256"
     printf 'gfxstream_bind_sync_report_export=%s\n' "$GFXSTREAM_BIND_SYNC_EXPORT"
     printf 'gfxstream_bind_sync_report_export_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256"
+    printf 'gfxstream_process_metadata_patch_script=%s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT"
+    printf 'gfxstream_process_metadata_patch_script_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256"
+    printf 'gfxstream_process_metadata_patch=%s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH"
+    printf 'gfxstream_process_metadata_patch_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_PATCH_SHA256"
+    printf 'gfxstream_process_metadata_status=%s\n' "$GFXSTREAM_PROCESS_METADATA_STATUS"
+    printf 'gfxstream_process_metadata_source_revision=%s\n' "$GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION"
+    printf 'gfxstream_process_metadata_source_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_SOURCE_SHA256"
+    printf 'gfxstream_process_metadata_report=%s\n' "$GFXSTREAM_PROCESS_METADATA_REPORT"
+    printf 'gfxstream_process_metadata_report_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_REPORT_SHA256"
+    printf 'gfxstream_process_metadata_report_export=%s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT"
+    printf 'gfxstream_process_metadata_report_export_sha256=%s\n' "$GFXSTREAM_PROCESS_METADATA_EXPORT_SHA256"
+    printf 'gfxstream_process_metadata_runtime_verified=false\n'
     printf 'manifest_lock=%s\n' "$MANIFEST_LOCK"
     printf 'product=%s\n' "$TARGET_PRODUCT"
     printf 'device=%s\n' "$TARGET_DEVICE"

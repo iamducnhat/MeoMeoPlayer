@@ -350,6 +350,58 @@ SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES = frozenset(
         "volume-panel-patch-report-export",
     }
 )
+GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-gfxstream-process-metadata-patch.json"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.gfxstream-process-metadata-patch.v1"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE = (
+    "GuestOS/patches/new0010-gfxstream-process-metadata.patch"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/patches/apply-gfxstream-process-metadata-patch.py"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_REPORT_RELATIVE = (
+    ".meomeoplayer-gfxstream-process-metadata-patch.json"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SHA256 = (
+    "6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256 = (
+    "dbbfca4cee8015715cbce946051fc4e7c02444a725592d86bc0af827dc2586a6"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_PROJECT = "hardware/google/gfxstream"
+GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION = (
+    "7e9d595b097b23f5fa5c114088245c819e29a9af"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_FILE = (
+    "hardware/google/gfxstream/guest/OpenglSystemCommon/HostConnection.cpp"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_BEFORE_SHA256 = (
+    "63f95b3cc56085a35dc1736639dc7aacd7dda2c76d29d727e84a90e941eb08b3"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256 = (
+    "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_INVENTORY_ROLES = {
+    "patch": "gfxstream-process-metadata-patch",
+    "helper": "gfxstream-process-metadata-patch-script",
+    "checkout_report": "gfxstream-process-metadata-report",
+    "exported_report": "gfxstream-process-metadata-report-export",
+}
+GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA = {
+    "key": "process_name",
+    "source": "gfxstream::guest::getProcessName()",
+    "max_utf8_bytes": 255,
+    "rejects": ["empty", "NUL", "invalid UTF-8", "overlong UTF-8", "surrogates"],
+    "packet_order": "after_rcSetPuid_before_first_GL_string_query",
+    "puid_zero_remains_failure_sentinel": True,
+    "vulkan_device_name_override": False,
+}
+GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES = frozenset(
+    GFXSTREAM_PROCESS_METADATA_SOURCE_INVENTORY_ROLES.values()
+)
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -409,6 +461,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "volume_panel_patch_report_export",
         "volume_panel_patch_report_export",
         SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "gfxstream_process_metadata_report_export",
+        "gfxstream_process_metadata_report_export",
+        GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1490,6 +1547,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
+    "gfxstream-process-metadata-patch": GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE,
+    "gfxstream-process-metadata-patch-script": GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE,
+    "gfxstream-process-metadata-report": GFXSTREAM_PROCESS_METADATA_PATCH_REPORT_RELATIVE,
+    "gfxstream-process-metadata-report-export": GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
 }
 GUEST_SOURCE_SUFFIX_PATHS = {
     "safety-center-patch-script",
@@ -1526,6 +1587,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
+    "gfxstream-process-metadata-patch",
+    "gfxstream-process-metadata-patch-script",
+    "gfxstream-process-metadata-report",
+    "gfxstream-process-metadata-report-export",
 }
 QUICKSTEP_SOURCE_ROLES = frozenset(
     {
@@ -1684,6 +1749,18 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes Permission dialog records must be complete; "
             f"missing {missing_permission[0]}"
+        )
+    gfxstream_process_present = GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES & set(result)
+    if (
+        gfxstream_process_present
+        and gfxstream_process_present != GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES
+    ):
+        missing_gfxstream_process = sorted(
+            GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES - gfxstream_process_present
+        )
+        fail(
+            "guest source hashes gfxstream process-metadata records must be complete; "
+            f"missing {missing_gfxstream_process[0]}"
         )
     return result
 
@@ -2736,6 +2813,143 @@ def validate_systemui_volume_panel_patch_receipt(
     return value
 
 
+def validate_gfxstream_process_metadata_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the exact gfxstream process metadata source boundary.
+
+    The exported report is generated by the pinned helper.  Bind all four
+    source roles, the raw/provenance hashes, and the report's source revision
+    and before/after file hashes so a helper or patch drift cannot cross into a
+    managed package as a merely self-consistent JSON file.
+    """
+    receipt = named_guest_input(
+        path,
+        GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+        "gfxstream process-metadata receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    for role, field in (
+        (
+            "gfxstream-process-metadata-patch-script",
+            "gfxstream_process_metadata_patch_script_sha256",
+        ),
+        (
+            "gfxstream-process-metadata-patch",
+            "gfxstream_process_metadata_patch_sha256",
+        ),
+        (
+            "gfxstream-process-metadata-report",
+            "gfxstream_process_metadata_report_sha256",
+        ),
+        (
+            "gfxstream-process-metadata-report-export",
+            "gfxstream_process_metadata_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(guest_fields.get(field), f"guest provenance {field}")
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        if role == "gfxstream-process-metadata-patch-script" and source_hash != GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256:
+            fail("guest source hashes gfxstream process-metadata helper does not match the reviewed helper")
+        if role == "gfxstream-process-metadata-patch" and source_hash != GFXSTREAM_PROCESS_METADATA_PATCH_SHA256:
+            fail("guest source hashes gfxstream process-metadata patch does not match the reviewed patch")
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+    if required_hash(
+        guest_fields.get("gfxstream_process_metadata_report_export_sha256"),
+        "guest provenance gfxstream_process_metadata_report_export_sha256",
+    ) != actual_receipt_sha:
+        fail("gfxstream process-metadata receipt does not match guest provenance")
+    if required_hash(
+        source_records.get("gfxstream-process-metadata-report-export"),
+        "guest source hashes gfxstream-process-metadata-report-export",
+    ) != actual_receipt_sha:
+        fail("gfxstream process-metadata receipt does not match the source inventory")
+    if required_hash(
+        source_records.get("gfxstream-process-metadata-report"),
+        "guest source hashes gfxstream-process-metadata-report",
+    ) != actual_receipt_sha:
+        fail("gfxstream process-metadata checkout report does not match the exported receipt")
+    artifact_sha = artifact_hashes.get(GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail("gfxstream process-metadata receipt does not match the artifact inventory")
+
+    value = load_json(receipt, "gfxstream process-metadata receipt")
+    expected_keys = {
+        "schema",
+        "status",
+        "patch",
+        "source_project",
+        "source_revision",
+        "expected_source_revision",
+        "source_revision_match",
+        "changed_files",
+        "metadata",
+        "verification",
+    }
+    if set(value) != expected_keys:
+        fail("gfxstream process-metadata receipt has unexpected fields")
+    if value.get("schema") != GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_SCHEMA:
+        fail("gfxstream process-metadata receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("gfxstream process-metadata receipt does not report an applied patch")
+    patch = value.get("patch")
+    if not isinstance(patch, dict) or set(patch) != {"path", "sha256"}:
+        fail("gfxstream process-metadata receipt patch record is malformed")
+    patch_path = patch.get("path")
+    patch_posix = PurePosixPath(patch_path) if isinstance(patch_path, str) else None
+    if (
+        patch_posix is None
+        or not patch_posix.is_absolute()
+        or ".." in patch_posix.parts
+        or "\\" in patch_path
+        or "\x00" in patch_path
+        or any(character.isspace() for character in patch_path)
+        or patch_posix.name != Path(GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE).name
+    ):
+        fail("gfxstream process-metadata receipt patch path is invalid")
+    if patch.get("sha256") != GFXSTREAM_PROCESS_METADATA_PATCH_SHA256:
+        fail("gfxstream process-metadata receipt patch hash does not match the reviewed patch")
+    if (
+        value.get("source_project") != GFXSTREAM_PROCESS_METADATA_SOURCE_PROJECT
+        or value.get("source_revision") != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION
+        or value.get("expected_source_revision") != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION
+        or value.get("source_revision_match") is not True
+    ):
+        fail("gfxstream process-metadata receipt source revision is not the reviewed revision")
+    if value.get("changed_files") != [
+        {
+            "path": GFXSTREAM_PROCESS_METADATA_SOURCE_FILE,
+            "before_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_BEFORE_SHA256,
+            "after_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+        }
+    ]:
+        fail("gfxstream process-metadata receipt changed source does not match the reviewed boundary")
+    if value.get("metadata") != GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA:
+        fail("gfxstream process-metadata receipt metadata does not match the reviewed contract")
+    if value.get("verification") != {
+        "source_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+        "structural_checks": "passed",
+        "runtime_verified": False,
+    }:
+        fail("gfxstream process-metadata receipt verification is not the reviewed result")
+    if guest_fields.get("gfxstream_process_metadata_status") != value.get("status"):
+        fail("guest provenance gfxstream process-metadata status does not match the receipt")
+    if guest_fields.get("gfxstream_process_metadata_source_revision") != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION:
+        fail("guest provenance gfxstream process-metadata source revision does not match the receipt")
+    if guest_fields.get("gfxstream_process_metadata_source_sha256") != GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256:
+        fail("guest provenance gfxstream process-metadata source hash does not match the receipt")
+    if guest_fields.get("gfxstream_process_metadata_runtime_verified") != "false":
+        fail("guest provenance gfxstream process-metadata runtime verification must be false")
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -3210,6 +3424,87 @@ def require_guest_provenance(
             fields.get("volume_panel_patch_report_export_sha256"),
             "guest provenance volume_panel_patch_report_export_sha256",
         )
+    gfxstream_process_fields = (
+        "gfxstream_process_metadata_patch_script",
+        "gfxstream_process_metadata_patch_script_sha256",
+        "gfxstream_process_metadata_patch",
+        "gfxstream_process_metadata_patch_sha256",
+        "gfxstream_process_metadata_status",
+        "gfxstream_process_metadata_source_revision",
+        "gfxstream_process_metadata_source_sha256",
+        "gfxstream_process_metadata_report",
+        "gfxstream_process_metadata_report_sha256",
+        "gfxstream_process_metadata_report_export",
+        "gfxstream_process_metadata_report_export_sha256",
+        "gfxstream_process_metadata_runtime_verified",
+    )
+    gfxstream_process_present = [
+        fields.get(field) is not None for field in gfxstream_process_fields
+    ]
+    if any(gfxstream_process_present) and not all(gfxstream_process_present):
+        fail(
+            "guest provenance gfxstream process-metadata fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(gfxstream_process_present):
+        recorded_guest_path(
+            fields.get("gfxstream_process_metadata_patch_script"),
+            "gfxstream_process_metadata_patch_script",
+            GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("gfxstream_process_metadata_patch_script_sha256"),
+            "guest provenance gfxstream_process_metadata_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("gfxstream_process_metadata_patch"),
+            "gfxstream_process_metadata_patch",
+            GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("gfxstream_process_metadata_patch_sha256"),
+            "guest provenance gfxstream_process_metadata_patch_sha256",
+        )
+        if fields.get("gfxstream_process_metadata_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance gfxstream_process_metadata_status must be applied "
+                "or already_applied"
+            )
+        if fields.get("gfxstream_process_metadata_source_revision") != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION:
+            fail(
+                "guest provenance gfxstream_process_metadata_source_revision does not "
+                "match the reviewed gfxstream revision"
+            )
+        required_hash(
+            fields.get("gfxstream_process_metadata_source_sha256"),
+            "guest provenance gfxstream_process_metadata_source_sha256",
+        )
+        recorded_guest_path(
+            fields.get("gfxstream_process_metadata_report"),
+            "gfxstream_process_metadata_report",
+            GFXSTREAM_PROCESS_METADATA_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("gfxstream_process_metadata_report_sha256"),
+            "guest provenance gfxstream_process_metadata_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("gfxstream_process_metadata_report_export"),
+            "gfxstream_process_metadata_report_export",
+            GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("gfxstream_process_metadata_report_export_sha256"),
+            "guest provenance gfxstream_process_metadata_report_export_sha256",
+        )
+        if fields.get("gfxstream_process_metadata_runtime_verified") != "false":
+            fail(
+                "guest provenance gfxstream_process_metadata_runtime_verified must be "
+                "false for the not-boot-verified guest export"
+            )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -4011,6 +4306,9 @@ def write_guest_wrapper(
     volume_panel_receipt_path: str | None = None,
     volume_panel_receipt_sha256: str | None = None,
     volume_panel_source_hashes: dict[str, str] | None = None,
+    gfxstream_process_metadata_receipt_path: str | None = None,
+    gfxstream_process_metadata_receipt_sha256: str | None = None,
+    gfxstream_process_metadata_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -4178,6 +4476,22 @@ def write_guest_wrapper(
         }
     elif volume_panel_receipt_sha256 is not None or volume_panel_source_hashes is not None:
         fail("SystemUI Volume Panel patch hash bindings require a receipt path")
+    if gfxstream_process_metadata_receipt_path is not None:
+        if (
+            gfxstream_process_metadata_receipt_sha256 is None
+            or gfxstream_process_metadata_source_hashes is None
+        ):
+            fail("gfxstream process-metadata receipt is missing its hash bindings")
+        wrapper["gfxstream_process_metadata_patch"] = {
+            "receipt_path": gfxstream_process_metadata_receipt_path,
+            "receipt_sha256": gfxstream_process_metadata_receipt_sha256,
+            "source_hashes": gfxstream_process_metadata_source_hashes,
+        }
+    elif (
+        gfxstream_process_metadata_receipt_sha256 is not None
+        or gfxstream_process_metadata_source_hashes is not None
+    ):
+        fail("gfxstream process-metadata hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -4418,6 +4732,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest SystemUI Volume Panel source inventory and provenance "
                 "records must be present together"
             )
+        gfxstream_process_source_recorded = bool(
+            GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES & set(guest_source_records)
+        )
+        gfxstream_process_provenance_recorded = (
+            "gfxstream_process_metadata_report_export" in guest_fields
+        )
+        if gfxstream_process_source_recorded != gfxstream_process_provenance_recorded:
+            fail(
+                "guest gfxstream process-metadata source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -4606,6 +4931,24 @@ def package(args: argparse.Namespace) -> Path:
                 role: guest_source_records[role]
                 for role in sorted(SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES)
             }
+        gfxstream_process_receipt_path: Path | None = None
+        gfxstream_process_source_hashes: dict[str, str] | None = None
+        if "gfxstream_process_metadata_report_export" in guest_fields:
+            gfxstream_process_receipt_path = named_guest_input(
+                guest_product / GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+                GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+                "gfxstream process-metadata receipt",
+            )
+            validate_gfxstream_process_metadata_receipt(
+                gfxstream_process_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            gfxstream_process_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES)
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -4650,6 +4993,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths["permission_dialog_patch_report_export"] = permission_dialog_receipt_path
         if volume_panel_receipt_path is not None:
             guest_input_paths["volume_panel_patch_report_export"] = volume_panel_receipt_path
+        if gfxstream_process_receipt_path is not None:
+            guest_input_paths[
+                "gfxstream_process_metadata_report_export"
+            ] = gfxstream_process_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -4754,6 +5101,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_compact_notification_scroll_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
         guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
         guest_volume_panel_dest = staging / "provenance" / "guest" / SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME
+        guest_gfxstream_process_dest = staging / "provenance" / "guest" / GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -4844,6 +5192,14 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI Volume Panel patch receipt",
                 )
             )
+        if gfxstream_process_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    gfxstream_process_receipt_path,
+                    guest_gfxstream_process_dest,
+                    "gfxstream process-metadata receipt",
+                )
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -4897,6 +5253,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "volume_panel_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME}"
+        if gfxstream_process_receipt_path is not None:
+            package_input_paths[
+                "gfxstream_process_metadata_report_export"
+            ] = f"provenance/guest/{GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -4933,6 +5293,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "volume_panel_patch_report_export"
             ] = guest_volume_panel_dest
+        if gfxstream_process_receipt_path is not None:
+            package_input_destinations[
+                "gfxstream_process_metadata_report_export"
+            ] = guest_gfxstream_process_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -5028,6 +5392,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_volume_panel_dest),
             volume_panel_source_hashes,
+            (
+                f"provenance/guest/{GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME}"
+                if gfxstream_process_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_gfxstream_process_dest),
+            gfxstream_process_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(

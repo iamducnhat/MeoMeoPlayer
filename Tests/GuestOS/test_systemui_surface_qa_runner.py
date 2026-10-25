@@ -11,6 +11,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 
@@ -1394,6 +1395,172 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                 activity_dump(component, 10120),
                 hierarchy.replace(b"action_screenshot", b"foreign_action"),
             )
+
+    def test_recents_poll_retries_malformed_xml_then_accepts_post_xml_bracket(self) -> None:
+        hierarchy = xml(
+            '<node package="com.android.launcher3" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.launcher3", bounds="[0,0][1600,900]",
+                resource_id="com.android.launcher3:id/overview_panel",
+                class_name="android.widget.ListView", scrollable="true",
+            ).replace(" />", ">")
+            + node(
+                "com.android.launcher3", bounds="[20,100][500,700]",
+                resource_id="com.android.launcher3:id/task_view_single",
+            )
+            + node(
+                "com.android.launcher3", text="Screenshot",
+                bounds="[668,753][931,849]",
+                resource_id="com.android.launcher3:id/action_screenshot",
+                class_name="android.widget.Button", clickable="true",
+            )
+            + "</node></node>"
+        )
+        component = f"{MODULE.RECENTS_PACKAGE}/{MODULE.RECENTS_ACTIVITY}"
+        runner = object.__new__(MODULE.GuestQA)
+        ui_calls = 0
+        state_index = 0
+        window_states = [
+            component_window("dev.meomeoplayer.home/.MainActivity"),
+            component_window(component),
+        ]
+        activity_states = [
+            activity_dump("dev.meomeoplayer.home/.MainActivity", 10109),
+            activity_dump(component, 10120),
+        ]
+
+        def ui_dump(_name: str) -> bytes:
+            nonlocal ui_calls
+            ui_calls += 1
+            if ui_calls == 1:
+                raise MODULE.SurfaceError("UiAutomator dump is not XML for transient poll")
+            return hierarchy
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            nonlocal state_index
+            if args[:2] == ("dumpsys", "window"):
+                return window_states[state_index]
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                result = activity_states[state_index]
+                state_index += 1
+                return result
+            raise AssertionError(args)
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        with mock.patch.object(MODULE.time, "sleep", lambda _seconds: None):
+            _xml, observed_window, observed_activity, match = runner.wait_for_recents_surface(
+                seconds=1,
+            )
+
+        self.assertEqual(match.focused_component, component)
+        self.assertEqual(observed_window, window_states[1])
+        self.assertEqual(observed_activity, activity_states[1])
+        self.assertEqual(ui_calls, 2)
+        observations = runner._last_recents_poll_observations
+        self.assertEqual(len(observations), 2)
+        self.assertFalse(observations[0]["xml_valid"])
+        self.assertTrue(observations[1]["xml_valid"])
+        self.assertEqual(observations[1]["xml_package"], MODULE.RECENTS_PACKAGE)
+        self.assertEqual(
+            observations[1]["recents_anchor_counts"],
+            {
+                MODULE.RECENTS_OVERVIEW_RESOURCE_ID: 1,
+                MODULE.RECENTS_TASK_RESOURCE_ID: 1,
+                MODULE.RECENTS_SCREENSHOT_RESOURCE_ID: 1,
+            },
+        )
+        self.assertTrue(observations[1]["owner_state"]["window_recents_owner"])
+        self.assertTrue(observations[1]["owner_state"]["activity_recents_owner"])
+        self.assertTrue(all(item["observed_at_utc"] for item in observations))
+
+    def test_recents_poll_records_brief_hierarchy_then_home_as_incomplete(self) -> None:
+        recents_hierarchy = xml(
+            '<node package="com.android.launcher3" bounds="[0,0][1600,900]">'
+            + node(
+                "com.android.launcher3", bounds="[0,0][1600,900]",
+                resource_id="com.android.launcher3:id/overview_panel",
+            )
+            + node(
+                "com.android.launcher3", bounds="[20,100][500,700]",
+                resource_id="com.android.launcher3:id/task_view_single",
+            )
+            + node(
+                "com.android.launcher3", text="Screenshot",
+                resource_id="com.android.launcher3:id/action_screenshot",
+                bounds="[668,753][931,849]", clickable="true",
+            )
+            + "</node>"
+        )
+        home_hierarchy = xml(
+            '<node package="dev.meomeoplayer.home" bounds="[0,0][1600,900]">'
+            + node(
+                "dev.meomeoplayer.home", content_desc="Open Files",
+                text="Files", bounds="[96,328][544,617]",
+            )
+            + "</node>"
+        )
+        home_component = "dev.meomeoplayer.home/.MainActivity"
+        runner = object.__new__(MODULE.GuestQA)
+        ui_values = iter([recents_hierarchy, home_hierarchy])
+        state_index = 0
+        window_states = [component_window(home_component), component_window(home_component)]
+        activity_states = [
+            activity_dump(home_component, 10109),
+            activity_dump(home_component, 10109),
+        ]
+
+        def ui_dump(_name: str) -> bytes:
+            return next(ui_values)
+
+        def shell(*args: str, **_kwargs: object) -> str:
+            nonlocal state_index
+            if args[:2] == ("dumpsys", "window"):
+                return window_states[min(state_index, len(window_states) - 1)]
+            if args[:3] == ("dumpsys", "activity", "activities"):
+                result = activity_states[min(state_index, len(activity_states) - 1)]
+                state_index += 1
+                return result
+            raise AssertionError(args)
+
+        runner.ui_dump = ui_dump
+        runner.shell = shell
+        clock = iter([0.0, 0.01, 0.02, 0.2])
+        with mock.patch.object(MODULE.time, "monotonic", lambda: next(clock)):
+            with mock.patch.object(MODULE.time, "sleep", lambda _seconds: None):
+                with self.assertRaises(MODULE.RecentsSurfaceError) as raised:
+                    runner.wait_for_recents_surface(seconds=0.1)
+
+        observations = raised.exception.poll_observations
+        self.assertEqual(len(observations), 2)
+        self.assertEqual(observations[0]["xml_package"], MODULE.RECENTS_PACKAGE)
+        self.assertEqual(observations[0]["recents_anchor_counts"][MODULE.RECENTS_OVERVIEW_RESOURCE_ID], 1)
+        self.assertEqual(
+            observations[0]["owner_state"]["focused_component"], home_component,
+        )
+        self.assertEqual(observations[1]["xml_package"], "dev.meomeoplayer.home")
+        self.assertEqual(
+            observations[1]["owner_state"]["focused_component"], home_component,
+        )
+        self.assertFalse(any(item["accepted"] for item in observations))
+        self.assertIn("dev.meomeoplayer.home/.MainActivity", str(raised.exception))
+
+    def test_recents_poll_does_not_retry_fence_error(self) -> None:
+        runner = object.__new__(MODULE.GuestQA)
+        ui_calls = 0
+
+        def ui_dump(_name: str) -> bytes:
+            nonlocal ui_calls
+            ui_calls += 1
+            raise MODULE.FenceError("runtime session identity changed")
+
+        runner.ui_dump = ui_dump
+        runner.shell = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("post-XML bracket must not run after a fence error")
+        )
+        with self.assertRaises(MODULE.FenceError):
+            runner.wait_for_recents_surface(seconds=1)
+        self.assertEqual(ui_calls, 1)
 
     def test_owned_notification_and_media_cleanup_are_fail_closed(self) -> None:
         self.assertTrue(MODULE.owned_notification_state_clean("NotificationManager: no active records"))

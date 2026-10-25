@@ -73,6 +73,7 @@ public final class ConsentActivity extends Activity {
     private Button allowOnceButton;
     private Button alwaysAllowButton;
     private ConsentScrollView consentScroll;
+    private LinearLayout consentShell;
     private boolean decisionSubmitted;
     private boolean destroyed;
     private boolean receiverRegistered;
@@ -281,6 +282,10 @@ public final class ConsentActivity extends Activity {
             // the scroll view owns the complete title/caller/action surface.
             int contentHeight = Math.max(dp(1), availableHeight - dp(16));
             if (consentScroll != null) consentScroll.setMaxHeight(contentHeight);
+            if (consentShell != null) {
+                consentShell.setMinimumHeight(
+                        isShortLandscapeConsentLayout() ? contentHeight : 0);
+            }
             if (width > 0) {
                 if (shortWindow) {
                     // Keep a small edge margin while respecting a genuinely
@@ -337,10 +342,19 @@ public final class ConsentActivity extends Activity {
         scroll.setFocusableInTouchMode(true);
 
         boolean compact = isCompactConsentLayout();
+        boolean shortLandscape = isShortLandscapeConsentLayout();
         int edgeInset = consentEdgeInset();
 
         LinearLayout shell = new LinearLayout(this);
-        shell.setOrientation(LinearLayout.VERTICAL);
+        consentShell = shell;
+        shell.setOrientation(shortLandscape
+                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (compact) {
+            // Compact layouts keep the spoken context as the native pane
+            // title while omitting a duplicate visible heading that would
+            // otherwise consume the small details viewport.
+            shell.setAccessibilityPaneTitle("Root access request");
+        }
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -348,25 +362,33 @@ public final class ConsentActivity extends Activity {
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        shell.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (shortLandscape) {
+            shell.addView(scroll, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        } else {
+            shell.addView(scroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
 
-        // Keep the title in the same bounded scroll surface as the caller and
-        // explanation. The platform AlertDialog title panel
-        // is a sibling of the custom ScrollView and can ellipsize a long
-        // title at large font scales before the user can scroll to it.
-        TextView title = text("Root access request", compact ? 16 : 20,
-                color(android.R.attr.textColorPrimary, Color.WHITE));
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setSingleLine(false);
-        title.setMaxLines(Integer.MAX_VALUE);
-        title.setEllipsize(null);
-        title.setHorizontallyScrolling(false);
-        title.setContentDescription("Root access request");
-        title.setAccessibilityHeading(true);
-        title.setPaddingRelative(0, dp(compact ? 0 : 4), 0, dp(compact ? 8 : 16));
-        content.addView(title, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Keep the regular title in the same bounded scroll surface as the
+        // caller and explanation. The platform AlertDialog title panel is a
+        // sibling of the custom ScrollView and can ellipsize a long title at
+        // large font scales before the user can scroll to it. Compact panes
+        // expose the same context through accessibilityPaneTitle instead.
+        if (!compact) {
+            TextView title = text("Root access request", 20,
+                    color(android.R.attr.textColorPrimary, Color.WHITE));
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            title.setSingleLine(false);
+            title.setMaxLines(Integer.MAX_VALUE);
+            title.setEllipsize(null);
+            title.setHorizontallyScrolling(false);
+            title.setContentDescription("Root access request");
+            title.setAccessibilityHeading(true);
+            title.setPaddingRelative(0, dp(4), 0, dp(16));
+            content.addView(title, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         boolean stackIdentity = shouldStackIdentity();
         LinearLayout identity = new LinearLayout(this);
@@ -441,22 +463,35 @@ public final class ConsentActivity extends Activity {
         // large-text window, while the caller identity and explanation retain
         // their own scrolling viewport. The broker still owns the decision.
         LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(shouldStackButtons()
+        boolean stackButtons = shortLandscape || shouldStackButtons();
+        actions.setOrientation(stackButtons
                 ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END);
-        actions.setPaddingRelative(edgeInset, dp(compact ? 4 : 20),
-                edgeInset, dp(compact ? 4 : 8));
-        shell.addView(actions, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        actions.setGravity(shortLandscape
+                ? Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL : Gravity.END);
         denyButton = decisionButton("Deny", 0, pending, "deny");
         allowOnceButton = decisionButton("Allow once", 1, pending, "allow-once");
         alwaysAllowButton = decisionButton("Always allow", 2, pending, "allow-always");
-        if (actions.getOrientation() == LinearLayout.VERTICAL) {
+        if (shortLandscape) {
+            int actionWidth = actionColumnWidth();
+            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                    actionWidth, ViewGroup.LayoutParams.MATCH_PARENT);
+            actionParams.setMarginStart(dp(4));
+            actionParams.setMarginEnd(edgeInset);
+            shell.addView(actions, actionParams);
+            addCompactLandscapeAction(actions, denyButton, true);
+            addCompactLandscapeAction(actions, allowOnceButton, false);
+            addCompactLandscapeAction(actions, alwaysAllowButton, false);
+        } else {
+            actions.setPaddingRelative(edgeInset, dp(compact ? 4 : 20),
+                    edgeInset, dp(compact ? 4 : 8));
+            shell.addView(actions, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (!shortLandscape && actions.getOrientation() == LinearLayout.VERTICAL) {
             addStackedAction(actions, denyButton);
             addStackedAction(actions, allowOnceButton);
             addStackedAction(actions, alwaysAllowButton);
-        } else {
+        } else if (!shortLandscape) {
             addInlineAction(actions, denyButton);
             addInlineAction(actions, allowOnceButton);
             addInlineAction(actions, alwaysAllowButton);
@@ -467,6 +502,22 @@ public final class ConsentActivity extends Activity {
     private boolean isCompactConsentLayout() {
         float fontScale = getResources().getConfiguration().fontScale;
         return fontScale >= 1.7f || consentWidthDp() < 320f;
+    }
+
+    private boolean isShortLandscapeConsentLayout() {
+        WindowManager manager = getSystemService(WindowManager.class);
+        if (manager == null) return false;
+        WindowMetrics metrics = manager.getCurrentWindowMetrics();
+        int width = metrics.getBounds().width();
+        int height = metrics.getBounds().height();
+        Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        width -= insets.left + insets.right;
+        height -= insets.top + insets.bottom;
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f || width <= height) return false;
+        float heightDp = height / density;
+        return heightDp < 320f && isCompactConsentLayout();
     }
 
     private float consentWidthDp() {
@@ -536,6 +587,27 @@ public final class ConsentActivity extends Activity {
         params.setMarginStart(dp(2));
         params.setMarginEnd(dp(2));
         actions.addView(button, params);
+    }
+
+    private void addCompactLandscapeAction(LinearLayout actions, Button button,
+            boolean first) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!first) params.topMargin = dp(4);
+        actions.addView(button, params);
+    }
+
+    private int actionColumnWidth() {
+        int width = dp(48);
+        int widthSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        int heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        Button[] buttons = {denyButton, allowOnceButton, alwaysAllowButton};
+        for (Button button : buttons) {
+            if (button == null) continue;
+            button.measure(widthSpec, heightSpec);
+            width = Math.max(width, button.getMeasuredWidth());
+        }
+        return width;
     }
 
     private TextView text(String value, int size, int color) {

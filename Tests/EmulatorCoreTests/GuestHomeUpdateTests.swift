@@ -32,14 +32,14 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
     private var commands: [String] = []
 
     init(
-        packagePath: String = "/system/product/app/MeoMeoHome/MeoMeoHome.apk",
+        packagePath: String = "/system/product/priv-app/MeoMeoHome/MeoMeoHome.apk",
         recordedDigest: String?,
         installedDigest: String,
         replacementDigest: String,
-        installedVersionCode: UInt64 = 2026102505,
-        installedVersionName: String = "0.9.24",
-        replacementVersionCode: UInt64 = 2026102505,
-        replacementVersionName: String = "0.9.24",
+        installedVersionCode: UInt64 = 2026102506,
+        installedVersionName: String = "0.9.25",
+        replacementVersionCode: UInt64 = 2026102506,
+        replacementVersionName: String = "0.9.25",
         packageInstalled: Bool = true,
         blockHash: Bool = false,
         initializedHome: Bool = true,
@@ -190,8 +190,8 @@ final class GuestHomeUpdateTests: XCTestCase {
                     "package": GuestHomeUpdate.packageName,
                     "signer_cert_sha256": String(repeating: "c", count: 64),
                     "v3_verified": true,
-                    "version_code": 2026102505,
-                    "version_name": "0.9.24"
+                    "version_code": 2026102506,
+                    "version_name": "0.9.25"
                 ]
             ],
             "source_contracts": [
@@ -199,8 +199,8 @@ final class GuestHomeUpdateTests: XCTestCase {
                     "manifest_path": "/fixture/GuestTools/MeoMeoHome/AndroidManifest.xml",
                     "manifest_sha256": String(repeating: "d", count: 64),
                     "package": GuestHomeUpdate.packageName,
-                    "version_code": 2026102505,
-                    "version_name": "0.9.24"
+                    "version_code": 2026102506,
+                    "version_name": "0.9.25"
                 ]
             ]
         ]
@@ -258,7 +258,7 @@ final class GuestHomeUpdateTests: XCTestCase {
         XCTAssertTrue(result.installedAPK)
         XCTAssertEqual(result.apkSHA256, expected)
         XCTAssertEqual(result.installedPackagePaths, [
-            "/system/product/app/MeoMeoHome/MeoMeoHome.apk"
+            "/system/product/priv-app/MeoMeoHome/MeoMeoHome.apk"
         ])
         let hashCount = await runner.hashCallCount()
         let installCount = await runner.installCallCount()
@@ -431,8 +431,8 @@ final class GuestHomeUpdateTests: XCTestCase {
             recordedDigest: String(repeating: "a", count: 64),
             installedDigest: String(repeating: "b", count: 64),
             replacementDigest: expected,
-            installedVersionCode: 2026102506,
-            installedVersionName: "0.9.25"
+            installedVersionCode: 2026102507,
+            installedVersionName: "0.9.26"
         )
         let client = await client(runner: runner)
 
@@ -447,10 +447,10 @@ final class GuestHomeUpdateTests: XCTestCase {
             XCTAssertEqual(
                 error,
                 .installedPackageIsNewer(
-                    installedVersionCode: 2026102506,
-                    installedVersionName: "0.9.25",
-                    bundledVersionCode: 2026102505,
-                    bundledVersionName: "0.9.24"
+                    installedVersionCode: 2026102507,
+                    installedVersionName: "0.9.26",
+                    bundledVersionCode: 2026102506,
+                    bundledVersionName: "0.9.25"
                 )
             )
         }
@@ -480,7 +480,7 @@ final class GuestHomeUpdateTests: XCTestCase {
         } catch let error as GuestHomeUpdateError {
             XCTAssertEqual(
                 error,
-                .sameVersionDifferentDigest(versionCode: 2026102505, versionName: "0.9.24")
+                .sameVersionDifferentDigest(versionCode: 2026102506, versionName: "0.9.25")
             )
         }
         let installCount = await runner.installCallCount()

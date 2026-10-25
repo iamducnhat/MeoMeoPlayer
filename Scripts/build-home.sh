@@ -23,12 +23,17 @@ output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
 platform_cert="${MEOMEO_PLATFORM_CERT:-}"
 expected_cert_sha256="${MEOMEO_EXPECTED_CERT_SHA256:-}"
-# Keep the launcher upgradeable over the image's Android 16 MeoMeoHome while
-# making every host build use the same monotonic release value.
-# This is passed to aapt2 with --replace-version so a stale manifest cannot
-# silently produce a downgrade APK again.
-home_version_code="${MEOMEO_HOME_VERSION_CODE:-2026102505}"
-home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-0.9.24}"
+# The checked-in manifest is the canonical release source.  Environment and
+# command-line overrides remain available for fixtures and controlled recovery
+# builds, but the default cannot silently drift behind the guest product.
+manifest_version_code="$(sed -n 's/^[[:space:]]*android:versionCode="\([^"]*\)".*/\1/p' "$source_dir/AndroidManifest.xml")"
+manifest_version_name="$(sed -n 's/^[[:space:]]*android:versionName="\([^"]*\)".*/\1/p' "$source_dir/AndroidManifest.xml")"
+if [[ ! "$manifest_version_code" =~ ^[1-9][0-9]*$ || -z "$manifest_version_name" ]]; then
+    echo "The Home manifest must declare one positive versionCode and one non-empty versionName." >&2
+    exit 2
+fi
+home_version_code="${MEOMEO_HOME_VERSION_CODE:-$manifest_version_code}"
+home_version_name="${MEOMEOPLAYER_HOME_VERSION_NAME:-$manifest_version_name}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

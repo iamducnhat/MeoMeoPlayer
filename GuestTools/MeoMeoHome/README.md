@@ -47,8 +47,8 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.24, version code
-2026102505. While the app drawer is open, the Home grid is made invisible
+The current development package is MeoMeoHome 0.9.25, version code
+2026102506. While the app drawer is open, the Home grid is made invisible
 while retaining its measured bounds and outer scroll position; this keeps
 recycled Home tile descendants out of the native accessibility hierarchy.
 Dismissal restores the grid and gives the Search pill first refusal for focus.

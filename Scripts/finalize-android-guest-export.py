@@ -178,6 +178,63 @@ PERMISSION_DIALOG_SOURCE_PATHS = {
 }
 PERMISSION_DIALOG_SOURCE_ROLES = frozenset(PERMISSION_DIALOG_SOURCE_PATHS)
 
+# The gfxstream process-name metadata receipt is emitted by the reviewed
+# GuestOS helper.  Unlike the older optional UI receipts, its JSON contents
+# are part of the engine/guest process-metadata boundary and therefore need a
+# strict validation here rather than a schema-only check.
+GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-gfxstream-process-metadata-patch.json"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.gfxstream-process-metadata-patch.v1"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE = (
+    "GuestOS/patches/new0010-gfxstream-process-metadata.patch"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/patches/apply-gfxstream-process-metadata-patch.py"
+)
+GFXSTREAM_PROCESS_METADATA_REPORT_RELATIVE = (
+    ".meomeoplayer-gfxstream-process-metadata-patch.json"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SHA256 = (
+    "6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d"
+)
+GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256 = (
+    "dbbfca4cee8015715cbce946051fc4e7c02444a725592d86bc0af827dc2586a6"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_PROJECT = "hardware/google/gfxstream"
+GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION = (
+    "7e9d595b097b23f5fa5c114088245c819e29a9af"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_FILE = (
+    "hardware/google/gfxstream/guest/OpenglSystemCommon/HostConnection.cpp"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_BEFORE_SHA256 = (
+    "63f95b3cc56085a35dc1736639dc7aacd7dda2c76d29d727e84a90e941eb08b3"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256 = (
+    "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
+)
+GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS = {
+    "gfxstream-process-metadata-patch": GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE,
+    "gfxstream-process-metadata-patch-script": GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_RELATIVE,
+    "gfxstream-process-metadata-report": GFXSTREAM_PROCESS_METADATA_REPORT_RELATIVE,
+    "gfxstream-process-metadata-report-export": GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+}
+GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES = frozenset(
+    GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS
+)
+GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA = {
+    "key": "process_name",
+    "source": "gfxstream::guest::getProcessName()",
+    "max_utf8_bytes": 255,
+    "rejects": ["empty", "NUL", "invalid UTF-8", "overlong UTF-8", "surrogates"],
+    "packet_order": "after_rcSetPuid_before_first_GL_string_query",
+    "puid_zero_remains_failure_sentinel": True,
+    "vulkan_device_name_override": False,
+}
+
 # The remote delta receipt uses AOSP paths, while the archive carries the
 # separately-owned source paths.  Refuse any other mapping rather than
 # allowing an archive to write an arbitrary source file.
@@ -508,6 +565,161 @@ def optional_source_receipt_contract(
             "receipt_sha256": receipt_sha256,
         }
     fail(f"artifact inventory does not contain the exported {label} receipt")
+
+
+def gfxstream_process_metadata_contract(
+    product: Path, *, require: bool = False
+) -> dict[str, Any]:
+    """Validate the complete gfxstream process-metadata source/receipt group.
+
+    The helper's report contains the source revision and before/after hashes
+    that explain exactly which guest boundary was patched.  Checking only the
+    receipt schema would allow a self-consistent report from a different
+    helper or source tree to cross the export boundary, so this group binds
+    the report contents to the pinned patch/helper hashes and all four source
+    inventory roles.
+    """
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"gfxstream process-metadata source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        if not _valid_sha256(digest):
+            fail(f"gfxstream process-metadata source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(
+            recorded_path, GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS[role]
+        ):
+            fail(f"gfxstream process-metadata source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"gfxstream process-metadata source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail(
+                "current guest export requires the complete gfxstream process-metadata "
+                "source/receipt group"
+            )
+        return {"required": require, "present": False, "roles": [], "receipt": None}
+    if present != GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES:
+        missing = sorted(GFXSTREAM_PROCESS_METADATA_SOURCE_ROLES - present)
+        fail(
+            "gfxstream process-metadata source group is incomplete; "
+            f"missing {missing[0]}"
+        )
+    if records["gfxstream-process-metadata-patch"] != GFXSTREAM_PROCESS_METADATA_PATCH_SHA256:
+        fail("gfxstream process-metadata patch source hash does not match the pinned patch")
+    if records["gfxstream-process-metadata-patch-script"] != GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256:
+        fail("gfxstream process-metadata helper source hash does not match the pinned helper")
+
+    receipt = regular_file(
+        product / GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+        "gfxstream process-metadata exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read gfxstream process-metadata exported receipt: {exc}")
+    if not isinstance(receipt_value, dict):
+        fail("gfxstream process-metadata exported receipt must be a JSON object")
+    expected_keys = {
+        "schema",
+        "status",
+        "patch",
+        "source_project",
+        "source_revision",
+        "expected_source_revision",
+        "source_revision_match",
+        "changed_files",
+        "metadata",
+        "verification",
+    }
+    if set(receipt_value) != expected_keys:
+        fail("gfxstream process-metadata exported receipt has unexpected fields")
+    if receipt_value["schema"] != GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_SCHEMA:
+        fail("gfxstream process-metadata exported receipt has an unexpected schema")
+    if receipt_value["status"] not in {"applied", "already_applied"}:
+        fail("gfxstream process-metadata exported receipt does not report an applied patch")
+    patch = receipt_value["patch"]
+    if not isinstance(patch, dict) or set(patch) != {"path", "sha256"}:
+        fail("gfxstream process-metadata receipt patch record is malformed")
+    patch_path = patch["path"]
+    if (
+        not isinstance(patch_path, str)
+        or "\x00" in patch_path
+        or "\\" in patch_path
+        or any(character.isspace() for character in patch_path)
+        or not PurePosixPath(patch_path).is_absolute()
+        or ".." in PurePosixPath(patch_path).parts
+        or PurePosixPath(patch_path).name != Path(GFXSTREAM_PROCESS_METADATA_PATCH_RELATIVE).name
+    ):
+        fail("gfxstream process-metadata receipt patch path is invalid")
+    if patch["sha256"] != GFXSTREAM_PROCESS_METADATA_PATCH_SHA256:
+        fail("gfxstream process-metadata receipt patch hash does not match the pinned patch")
+    if (
+        receipt_value["source_project"] != GFXSTREAM_PROCESS_METADATA_SOURCE_PROJECT
+        or receipt_value["source_revision"] != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION
+        or receipt_value["expected_source_revision"] != GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION
+        or receipt_value["source_revision_match"] is not True
+    ):
+        fail("gfxstream process-metadata receipt source revision is not the pinned revision")
+    changed_files = receipt_value["changed_files"]
+    if not isinstance(changed_files, list) or len(changed_files) != 1:
+        fail("gfxstream process-metadata receipt changed_files is malformed")
+    changed = changed_files[0]
+    if changed != {
+        "path": GFXSTREAM_PROCESS_METADATA_SOURCE_FILE,
+        "before_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_BEFORE_SHA256,
+        "after_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+    }:
+        fail("gfxstream process-metadata receipt changed source does not match the pinned boundary")
+    if receipt_value["metadata"] != GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA:
+        fail("gfxstream process-metadata receipt metadata does not match the reviewed contract")
+    if receipt_value["verification"] != {
+        "source_sha256": GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+        "structural_checks": "passed",
+        "runtime_verified": False,
+    }:
+        fail("gfxstream process-metadata receipt verification is not the reviewed result")
+
+    receipt_sha256 = sha256_file(receipt)
+    if records["gfxstream-process-metadata-report"] != receipt_sha256:
+        fail("gfxstream process-metadata checkout report does not match the exported receipt")
+    if records["gfxstream-process-metadata-report-export"] != receipt_sha256:
+        fail("gfxstream process-metadata exported receipt does not match its source inventory digest")
+    artifact_inventory = regular_file(
+        product / "meomeoplayer-artifacts.sha256", "artifact inventory"
+    )
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(f"artifact inventory gfxstream process-metadata receipt digest mismatch at line {number}")
+        return {
+            "required": require,
+            "present": True,
+            "roles": sorted(present),
+            "receipt": GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+            "receipt_sha256": receipt_sha256,
+            "source_hashes": dict(sorted(records.items())),
+        }
+    fail("artifact inventory does not contain the exported gfxstream process-metadata receipt")
 
 
 def volume_panel_contract(product: Path, *, require: bool = False) -> dict[str, Any]:
@@ -970,6 +1182,7 @@ def selected_file_paths(
     compact_notification_scroll: dict[str, Any],
     volume_panel: dict[str, Any],
     permission_dialog: dict[str, Any],
+    gfxstream_process_metadata: dict[str, Any] | None = None,
 ) -> list[str]:
     """Return the one explicit selected-file contract for this product.
 
@@ -985,6 +1198,10 @@ def selected_file_paths(
         (compact_notification_scroll, SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME),
         (volume_panel, SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME),
         (permission_dialog, PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME),
+        (
+            gfxstream_process_metadata or {"present": False},
+            GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+        ),
     )
     for contract, receipt_filename in optional_contracts:
         if contract["present"]:
@@ -1001,6 +1218,9 @@ def selected_file_count(inventory: dict[str, Any]) -> int:
             compact_notification_scroll=inventory["compact_notification_scroll"],
             volume_panel=inventory["volume_panel"],
             permission_dialog=inventory["permission_dialog"],
+            gfxstream_process_metadata=inventory.get(
+                "gfxstream_process_metadata", {"present": False}
+            ),
         )
     )
 
@@ -1012,6 +1232,7 @@ def selected_inventory(
     require_compact_notification_width: bool = False,
     require_compact_notification_scroll: bool = False,
     require_volume_panel: bool = False,
+    require_gfxstream_process_metadata: bool = False,
 ) -> dict[str, Any]:
     battery = statusbar_battery_contract(product, require=require_statusbar_battery)
     width = compact_notification_width_contract(
@@ -1022,12 +1243,16 @@ def selected_inventory(
     )
     volume_panel = volume_panel_contract(product, require=require_volume_panel)
     permission_dialog = permission_dialog_contract(product)
+    gfxstream_process_metadata = gfxstream_process_metadata_contract(
+        product, require=require_gfxstream_process_metadata
+    )
     selected_files = selected_file_paths(
         statusbar_battery=battery,
         compact_notification_width=width,
         compact_notification_scroll=scroll,
         volume_panel=volume_panel,
         permission_dialog=permission_dialog,
+        gfxstream_process_metadata=gfxstream_process_metadata,
     )
     files: list[dict[str, Any]] = []
     for relative in selected_files:
@@ -1054,6 +1279,7 @@ def selected_inventory(
         "compact_notification_scroll": scroll,
         "volume_panel": volume_panel,
         "permission_dialog": permission_dialog,
+        "gfxstream_process_metadata": gfxstream_process_metadata,
     }
 
 
@@ -1109,6 +1335,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=(
             "require the complete typed Volume Panel source/receipt group; "
             "without this flag, an absent group remains legacy-compatible"
+        ),
+    )
+    parser.add_argument(
+        "--require-gfxstream-process-metadata",
+        action="store_true",
+        help=(
+            "require the complete typed gfxstream process-metadata source/receipt "
+            "group; without this flag, an absent group remains legacy-compatible"
         ),
     )
     parser.add_argument("--json", action="store_true")
@@ -1184,6 +1418,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             require_compact_notification_width=args.require_compact_notification_width,
             require_compact_notification_scroll=args.require_compact_notification_scroll,
             require_volume_panel=args.require_volume_panel,
+            require_gfxstream_process_metadata=args.require_gfxstream_process_metadata,
         )
         expected_file_count = selected_file_count(inventory)
         if len(inventory["payload"]["files"]) != expected_file_count:
@@ -1200,6 +1435,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             require_compact_notification_width=args.require_compact_notification_width,
             require_compact_notification_scroll=args.require_compact_notification_scroll,
             require_volume_panel=args.require_volume_panel,
+            require_gfxstream_process_metadata=args.require_gfxstream_process_metadata,
         )
         if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
             fail("selected export inventory changed after copy")
@@ -1225,6 +1461,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "compact_notification_scroll": inventory["compact_notification_scroll"],
             "volume_panel": inventory["volume_panel"],
             "permission_dialog": inventory["permission_dialog"],
+            "gfxstream_process_metadata": inventory["gfxstream_process_metadata"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)
         return receipt

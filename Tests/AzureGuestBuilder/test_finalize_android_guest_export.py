@@ -76,6 +76,50 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_gfxstream_process_group(self, root: Path) -> None:
+        receipt_value = {
+            "schema": MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_SCHEMA,
+            "status": "applied",
+            "patch": {
+                "path": "/srv/source/new0010-gfxstream-process-metadata.patch",
+                "sha256": MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_SHA256,
+            },
+            "source_project": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_PROJECT,
+            "source_revision": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION,
+            "expected_source_revision": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_REVISION,
+            "source_revision_match": True,
+            "changed_files": [
+                {
+                    "path": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_FILE,
+                    "before_sha256": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_BEFORE_SHA256,
+                    "after_sha256": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+                }
+            ],
+            "metadata": dict(MODULE.GFXSTREAM_PROCESS_METADATA_RECEIPT_METADATA),
+            "verification": {
+                "source_sha256": MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_AFTER_SHA256,
+                "structural_checks": "passed",
+                "runtime_verified": False,
+            },
+        }
+        receipt = root / MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME
+        receipt.write_text(json.dumps(receipt_value, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = digest(receipt)
+        source_lines = []
+        for role, suffix in MODULE.GFXSTREAM_PROCESS_METADATA_SOURCE_PATHS.items():
+            if role == "gfxstream-process-metadata-patch":
+                value = MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_SHA256
+            elif role == "gfxstream-process-metadata-patch-script":
+                value = MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256
+            else:
+                value = receipt_sha
+            source_lines.append(f"{role} {value}  /srv/source/{suffix}\n")
+        (root / "meomeoplayer-source.sha256").write_text("".join(source_lines), encoding="utf-8")
+        (root / "meomeoplayer-artifacts.sha256").write_text(
+            f"{receipt_sha}  /srv/out/{MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME}\n",
+            encoding="utf-8",
+        )
+
     def _write_all_optional_groups(self, root: Path) -> None:
         permission_receipt = {
             "schema": MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA,
@@ -238,6 +282,80 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             root = self._selected_fixture(Path(directory))
             with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
                 MODULE.selected_inventory(root, require_compact_notification_scroll=True)
+
+    def test_complete_gfxstream_process_group_adds_receipt_and_requires_exact_report(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-gfxstream-process-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_gfxstream_process_group(root)
+            inventory = MODULE.selected_inventory(
+                root, require_gfxstream_process_metadata=True
+            )
+            self.assertEqual(len(inventory["payload"]["files"]), 34)
+            self.assertTrue(inventory["gfxstream_process_metadata"]["present"])
+            self.assertIn(
+                MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME,
+                MODULE.selected_file_paths(
+                    statusbar_battery=inventory["statusbar_battery"],
+                    compact_notification_width=inventory["compact_notification_width"],
+                    compact_notification_scroll=inventory["compact_notification_scroll"],
+                    volume_panel=inventory["volume_panel"],
+                    permission_dialog=inventory["permission_dialog"],
+                    gfxstream_process_metadata=inventory["gfxstream_process_metadata"],
+                ),
+            )
+
+    def test_gfxstream_process_group_required_rejects_legacy_absence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-gfxstream-process-required-") as directory:
+            root = self._selected_fixture(Path(directory))
+            with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
+                MODULE.selected_inventory(root, require_gfxstream_process_metadata=True)
+
+    def test_gfxstream_process_group_rejects_tampered_helper_or_report(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-gfxstream-process-tampered-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_gfxstream_process_group(root)
+            source = root / "meomeoplayer-source.sha256"
+            source.write_text(
+                source.read_text(encoding="utf-8").replace(
+                    MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_SCRIPT_SHA256,
+                    "a" * 64,
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(MODULE.FinalizationError, "helper source hash"):
+                MODULE.selected_inventory(root)
+
+            self._write_gfxstream_process_group(root)
+            receipt = root / MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME
+            value = json.loads(receipt.read_text(encoding="utf-8"))
+            value["metadata"]["vulkan_device_name_override"] = True
+            receipt.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+            receipt_sha = digest(receipt)
+            source_text = source.read_text(encoding="utf-8")
+            source.write_text(
+                source_text.replace(
+                    next(
+                        line.split()[1]
+                        for line in source_text.splitlines()
+                        if line.startswith("gfxstream-process-metadata-report ")
+                    ),
+                    receipt_sha,
+                ).replace(
+                    next(
+                        line.split()[1]
+                        for line in source_text.splitlines()
+                        if line.startswith("gfxstream-process-metadata-report-export ")
+                    ),
+                    receipt_sha,
+                ),
+                encoding="utf-8",
+            )
+            (root / "meomeoplayer-artifacts.sha256").write_text(
+                f"{receipt_sha}  /srv/out/{MODULE.GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(MODULE.FinalizationError, "metadata"):
+                MODULE.selected_inventory(root)
 
     def test_delta_archive_extracts_only_expected_regular_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-archive-") as directory:

@@ -145,6 +145,19 @@ class SurfaceError(QAError):
     """A real native surface did not expose the required semantic state."""
 
 
+class RecentsSurfaceError(SurfaceError):
+    """Recents did not reach a complete native observation bracket.
+
+    The bounded poll observations are retained on the exception so a failed
+    physical-navigation check can distinguish a malformed XML sample from a
+    real Home/Recents transition without treating either as a pass.
+    """
+
+    def __init__(self, message: str, observations: Sequence[Mapping[str, Any]]) -> None:
+        super().__init__(message)
+        self.poll_observations = [dict(observation) for observation in observations]
+
+
 class ADBTimeout(QAError):
     """An ADB command exceeded its bounded dispatch deadline."""
 
@@ -2114,6 +2127,38 @@ def recents_surface_acceptance(
     )
 
 
+def recents_anchor_counts(xml_bytes: bytes) -> dict[str, int]:
+    """Count native Recents anchors in one parsed hierarchy.
+
+    This is diagnostic metadata only.  Readiness continues to use
+    :func:`recents_surface_acceptance`, including its exact focus, activity,
+    package, viewport, containment, and enabled-action checks.
+    """
+    counts = {
+        RECENTS_OVERVIEW_RESOURCE_ID: 0,
+        RECENTS_TASK_RESOURCE_ID: 0,
+        RECENTS_SCREENSHOT_RESOURCE_ID: 0,
+    }
+    root = xml_root(xml_bytes)
+    for node in root.iter():
+        if node.attrib.get("package", "").casefold() != RECENTS_PACKAGE.casefold():
+            continue
+        resource_id = _resource_id(node)
+        if resource_id in counts:
+            counts[resource_id] += 1
+    return counts
+
+
+def xml_packages(xml_bytes: bytes) -> list[str]:
+    """Return the distinct package names emitted in one UI hierarchy."""
+    root = xml_root(xml_bytes)
+    return sorted({
+        node.attrib["package"]
+        for node in root.iter()
+        if node.attrib.get("package")
+    })
+
+
 def permission_dialog_attributed_to_probe(activity_dump: str,
                                           expected_uid: int | None = None) -> bool:
     """Bind the *current* GrantPermissionsActivity to this installed probe.
@@ -3394,19 +3439,102 @@ class GuestQA:
     def wait_for_recents_surface(
         self, name: str = "recents", seconds: float = 10.0,
     ) -> tuple[bytes, str, str, RecentsSurfaceMatch]:
-        """Wait for Quickstep's exact RecentsActivity native anchors."""
+        """Wait for Quickstep's exact RecentsActivity native anchors.
+
+        UiAutomator dumps can take seconds while an app-switch transition is
+        settling.  Read the hierarchy first, then take WindowManager and
+        ActivityManager observations as a post-XML bracket.  This prevents a
+        pre-transition focus sample from being paired with a post-transition
+        hierarchy.  A malformed XML sample is retried within the same bounded
+        wait, while a session fence error still propagates immediately.
+        """
         deadline, last_reason = time.monotonic() + seconds, ""
+        observations: list[dict[str, Any]] = []
+        self._last_recents_poll_observations = observations
+        poll_index = 0
         while time.monotonic() < deadline:
-            window = self.shell("dumpsys", "window", label="read-window")
-            xml = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
-            activity = self.shell("dumpsys", "activity", "activities", label="read-activity")
+            poll_index += 1
+            poll_started_at = utc_now()
+            xml: bytes | None = None
+            xml_error: str | None = None
+            try:
+                candidate = self.ui_dump(f"poll-{name}-{uuid.uuid4().hex}")
+                # ui_dump validates the producer marker, but parsing here is
+                # the actual XML-validity check used by this observer.
+                xml_root(candidate)
+                xml = candidate
+            except SurfaceError as exc:
+                # Do not catch QAError/FenceError: a dead or replaced session
+                # must never be hidden behind a retryable surface failure.
+                xml_error = str(exc)
+
+            # These reads deliberately happen after the XML command.  They
+            # are the owner/focus bracket for the hierarchy just observed.
+            window = self.shell("dumpsys", "window", label="read-window-post-xml")
+            activity = self.shell(
+                "dumpsys", "activity", "activities", label="read-activity-post-xml",
+            )
+            focused = focused_component(window)
+            top = top_resumed_activity_snapshot(activity)
+            expected_component = f"{RECENTS_PACKAGE}/{RECENTS_ACTIVITY}"
+            observation: dict[str, Any] = {
+                "poll": poll_index,
+                "poll_started_at_utc": poll_started_at,
+                "observed_at_utc": utc_now(),
+                "xml_valid": xml is not None,
+                "xml_error": xml_error,
+                "owner_state": {
+                    "focused_component": focused,
+                    "focused_package": focused_package(window),
+                    "top_resumed": top,
+                    "window_recents_owner": (
+                        focused is not None
+                        and _normalized_component(focused) == expected_component
+                    ),
+                    "activity_recents_owner": (
+                        _normalized_component(top.get("component") or "")
+                        == expected_component
+                    ),
+                },
+            }
+            if xml is not None:
+                packages = xml_packages(xml)
+                observation["xml_packages"] = packages
+                observation["xml_package"] = packages[0] if len(packages) == 1 else None
+                observation["recents_anchor_counts"] = recents_anchor_counts(xml)
+            else:
+                observation["xml_packages"] = []
+                observation["xml_package"] = None
+                observation["recents_anchor_counts"] = {
+                    RECENTS_OVERVIEW_RESOURCE_ID: 0,
+                    RECENTS_TASK_RESOURCE_ID: 0,
+                    RECENTS_SCREENSHOT_RESOURCE_ID: 0,
+                }
+
+            if xml is None:
+                last_reason = xml_error or "UiAutomator hierarchy was unavailable"
+                observation["accepted"] = False
+                observation["reason"] = last_reason
+                observations.append(observation)
+                time.sleep(0.35)
+                continue
             try:
                 match = recents_surface_acceptance(window, activity, xml)
+                observation["accepted"] = True
+                observation["reason"] = None
+                observations.append(observation)
+                self._last_recents_poll_observations = observations
                 return xml, window, activity, match
             except SurfaceError as exc:
                 last_reason = str(exc)
+                observation["accepted"] = False
+                observation["reason"] = last_reason
+                observations.append(observation)
             time.sleep(0.35)
-        raise SurfaceError(f"surface {name} did not reach native Recents readiness: {last_reason}")
+        raise RecentsSurfaceError(
+            f"surface {name} did not reach native Recents readiness: {last_reason}",
+            observations,
+        )
 
     def wait_for_notification_surface(
         self, name: str, *, media: bool = False, seconds: float = 10.0,
@@ -4012,10 +4140,14 @@ class GuestQA:
                     ["shell", "input", "keyevent", keycode],
                     label=KEYEVENT_LABELS[keycode], mutate=True,
                 )
+                recents_poll_observations: list[dict[str, Any]] | None = None
                 if after_expected == "home":
                     self.wait_for_surface(HOME_SURFACE_SPEC, f"physical-{gesture}")
                 else:
                     self.wait_for_recents_surface(f"physical-{gesture}")
+                    recents_poll_observations = list(
+                        getattr(self, "_last_recents_poll_observations", [])
+                    )
                 after = self._capture_navigation_snapshot(
                     profile, gesture, "after", after_expected,
                 )
@@ -4035,6 +4167,8 @@ class GuestQA:
                     "expected_after": after_expected,
                     "navigation_window_hidden_after": True,
                 }
+                if recents_poll_observations is not None:
+                    evidence["recents_poll_observations"] = recents_poll_observations
                 profile_report["key_controls"].append({
                     "keycode": keycode, "status": "captured", "evidence": evidence,
                 })
@@ -4047,6 +4181,9 @@ class GuestQA:
                     details["before_capture"] = before.get("path")
                 if after is not None:
                     details["after_capture"] = after.get("path")
+                poll_observations = getattr(exc, "poll_observations", None)
+                if poll_observations is not None:
+                    details["recents_poll_observations"] = list(poll_observations)
                 self.record_failure(profile, surface, exc, details=details)
                 profile_report["key_controls"].append({
                     "keycode": keycode, "status": "incomplete", "reason": str(exc),

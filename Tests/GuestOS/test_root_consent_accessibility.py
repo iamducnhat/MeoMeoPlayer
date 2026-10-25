@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,7 @@ CONSENT_ACTIVITY = (
     / "GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager"
     / "src/dev/meomeoplayer/root/ConsentActivity.java"
 )
+ROOT_MANIFEST = CONSENT_ACTIVITY.parents[4] / "AndroidManifest.xml"
 
 
 def consent_source() -> str:
@@ -32,6 +34,12 @@ def method_source(source: str, signature: str, next_signature: str) -> str:
 
 
 class RootConsentAccessibilityTests(unittest.TestCase):
+    def test_root_manifest_is_bumped_for_compact_consent_fix(self) -> None:
+        root = ET.parse(ROOT_MANIFEST).getroot()
+        android = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(root.attrib[f"{android}versionCode"], "2026102503")
+        self.assertEqual(root.attrib[f"{android}versionName"], "0.5.13")
+
     def test_details_scroll_and_native_actions_are_separate(self) -> None:
         source = consent_source()
         method = method_source(
@@ -42,7 +50,8 @@ class RootConsentAccessibilityTests(unittest.TestCase):
         scroll_add = method.index("shell.addView(scroll")
         action_add = method.index("shell.addView(actions")
         self.assertLess(scroll_add, action_add)
-        self.assertIn("new LinearLayout.LayoutParams(\n                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)", method)
+        self.assertIn("ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f", method)
+        self.assertIn("0, ViewGroup.LayoutParams.MATCH_PARENT, 1f", method)
         self.assertNotIn("content.addView(actions", method)
         self.assertIn("decision footer outside the details ScrollView", method)
         self.assertIn("actions.setPaddingRelative(edgeInset", method)
@@ -57,7 +66,9 @@ class RootConsentAccessibilityTests(unittest.TestCase):
         self.assertIn("fontScale >= 1.7f", compact)
         self.assertNotIn("Math.min", compact)
         self.assertIn("setTextSize(isCompactConsentLayout() ? 12 : 14)", source)
-        self.assertIn("text(\"Root access request\", compact ? 16 : 20", source)
+        self.assertIn('shell.setAccessibilityPaneTitle("Root access request");', source)
+        self.assertIn("if (!compact) {", source)
+        self.assertNotIn("text(\"Root access request\", compact ? 16 : 20", source)
         self.assertIn("text(caller.label, compact ? 16 : 20", source)
 
     def test_narrow_window_uses_adaptive_insets_and_48dp_targets(self) -> None:
@@ -73,6 +84,19 @@ class RootConsentAccessibilityTests(unittest.TestCase):
         self.assertIn("button.setMinHeight(dp(48));", source)
         self.assertIn("button.setMinWidth(dp(48));", source)
         self.assertIn("setMaxHeight(contentHeight)", source)
+
+    def test_short_landscape_uses_measured_two_pane_compact_layout(self) -> None:
+        source = consent_source()
+        self.assertIn("private boolean isShortLandscapeConsentLayout()", source)
+        self.assertIn(
+            "shell.setOrientation(shortLandscape\n                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);",
+            source,
+        )
+        self.assertIn("0, ViewGroup.LayoutParams.MATCH_PARENT, 1f", source)
+        self.assertIn("int actionWidth = actionColumnWidth();", source)
+        self.assertIn("View.MeasureSpec.UNSPECIFIED", source)
+        self.assertIn("addCompactLandscapeAction(actions, denyButton, true);", source)
+        self.assertIn("params.topMargin = dp(4);", source)
 
 
 if __name__ == "__main__":

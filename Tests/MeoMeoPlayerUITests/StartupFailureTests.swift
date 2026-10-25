@@ -38,15 +38,15 @@ final class StartupFailureTests: XCTestCase {
     func testHomeStartupDecisionPreservesOnlySafeInstalledVariants() {
         let newer = AppModel.guestHomeStartupDecision(
             for: .installedPackageIsNewer(
-                installedVersionCode: 2026102506,
-                installedVersionName: "0.9.25",
-                bundledVersionCode: 2026102505,
-                bundledVersionName: "0.9.24"
+                installedVersionCode: 2026102507,
+                installedVersionName: "0.9.26",
+                bundledVersionCode: 2026102506,
+                bundledVersionName: "0.9.25"
             )
         )
         XCTAssertEqual(
             newer,
-            .keptNewerInstalled(versionCode: 2026102506, versionName: "0.9.25")
+            .keptNewerInstalled(versionCode: 2026102507, versionName: "0.9.26")
         )
         XCTAssertEqual(
             newer?.progressMessage,
@@ -54,15 +54,15 @@ final class StartupFailureTests: XCTestCase {
         )
         XCTAssertEqual(
             newer?.logMessage,
-            "Managed Android Home: kept newer installed Home 0.9.25 (version 2026102506); bundled Home was not installed."
+            "Managed Android Home: kept newer installed Home 0.9.26 (version 2026102507); bundled Home was not installed."
         )
 
         let sameVersion = AppModel.guestHomeStartupDecision(
-            for: .sameVersionDifferentDigest(versionCode: 2026102505, versionName: "0.9.24")
+            for: .sameVersionDifferentDigest(versionCode: 2026102506, versionName: "0.9.25")
         )
         XCTAssertEqual(
             sameVersion,
-            .keptSameVersionInstalled(versionCode: 2026102505, versionName: "0.9.24")
+            .keptSameVersionInstalled(versionCode: 2026102506, versionName: "0.9.25")
         )
         XCTAssertEqual(
             sameVersion?.progressMessage,
