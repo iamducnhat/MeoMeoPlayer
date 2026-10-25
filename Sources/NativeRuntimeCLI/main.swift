@@ -28,8 +28,8 @@ struct MeoMeoRuntimeCLI {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "current-host-promotion-review", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
-                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE [--promotion-receipt RECEIPT] [--data-directory ABSOLUTE_DIRECTORY] | current-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
+            guard args.count >= 2, ["verify", "smoke", "disk-smoke", "android-verify", "android-cleanup", "system-verify", "system-install", "current-host-promotion-review", "gpu0042-host-promotion-review", "guest-upgrade-adopt", "surface-snapshot"].contains(args[0]) else {
+                throw RuntimeFailure(message: "Usage: MeoMeoRuntime verify MANIFEST | smoke MANIFEST REPORT | disk-smoke MANIFEST REPORT | android-verify RECEIPT ACCEPTANCE | android-cleanup SMOKE_REPORT | system-verify SYSTEM_PACKAGE | system-install SYSTEM_PACKAGE [--promotion-receipt RECEIPT] [--data-directory ABSOLUTE_DIRECTORY] | current-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | gpu0042-host-promotion-review CANDIDATE_SYSTEM RUNTIME_PROOF OUTPUT_RECEIPT | surface-snapshot SERVICE PID NEW_ABSOLUTE_PNG | guest-upgrade-adopt stage RECEIPT FULL_BACKUP CURRENT_SYSTEM CANDIDATE_SYSTEM INSTANCE_UUID TRANSACTION_JSON | guest-upgrade-adopt commit TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID | guest-upgrade-adopt recover TRANSACTION_JSON INSTANCE_UUID | guest-upgrade-adopt rollback-package TRANSACTION_JSON PRESERVED_BASE_SYSTEM INSTANCE_UUID")
             }
             if args[0] == "surface-snapshot" {
                 guard args.count == 4 else {
@@ -138,6 +138,17 @@ struct MeoMeoRuntimeCLI {
                     throw RuntimeFailure(message: "current-host-promotion-review requires candidate system, runtime proof, and new output receipt paths")
                 }
                 try await reviewCurrentHostPromotion(
+                    candidate: args[1],
+                    runtimeProof: args[2],
+                    outputReceipt: args[3]
+                )
+                return
+            }
+            if args[0] == "gpu0042-host-promotion-review" {
+                guard args.count == 4 else {
+                    throw RuntimeFailure(message: "gpu0042-host-promotion-review requires candidate system, runtime proof, and new output receipt paths")
+                }
+                try await reviewGPU0042HostPromotion(
                     candidate: args[1],
                     runtimeProof: args[2],
                     outputReceipt: args[3]
@@ -546,6 +557,44 @@ struct MeoMeoRuntimeCLI {
             "runtime_proof": runtimeProofURL.path,
             "receipt": outputReceiptURL.path,
             "scope": "Current host promotion review and create-only receipt publication; no package installation, guest boot, or service acceptance claim."
+        ])
+    }
+
+    /// Review the GPU0042 host candidate against its strict native IOSurface
+    /// proof and publish a create-only v3 receipt.  This command never starts
+    /// Android, installs a package, or changes the production rollout marker.
+    private static func reviewGPU0042HostPromotion(
+        candidate candidateArgument: String,
+        runtimeProof runtimeProofArgument: String,
+        outputReceipt outputReceiptArgument: String
+    ) async throws {
+        let candidateURL = try absoluteLocalPath(candidateArgument, label: "gpu0042-host-promotion-review candidate")
+        let runtimeProofURL = try absoluteLocalPath(runtimeProofArgument, label: "gpu0042-host-promotion-review runtime proof")
+        let outputReceiptURL = try absoluteLocalPath(outputReceiptArgument, label: "gpu0042-host-promotion-review output receipt")
+        let candidate = try ManagedHostPromotion.PackageSnapshot.load(from: candidateURL)
+        let review = try ManagedHostPromotion.reviewGPU0042(
+            candidate: candidate,
+            runtimeProof: runtimeProofURL
+        )
+        guard review.eligible else {
+            throw RuntimeFailure(message: "The GPU0042 host promotion review is not eligible; no acceptance receipt was written.")
+        }
+        try ManagedHostPromotion.writeGPU0042PromotionReceipt(review, to: outputReceiptURL)
+        guard (try ManagedHostPromotion.loadAcceptedGPU0042ReviewIfApplicable(
+            at: outputReceiptURL,
+            for: candidate
+        )) != nil else {
+            throw RuntimeFailure(message: "The GPU0042 promotion receipt could not be revalidated after writing.")
+        }
+        try emit([
+            "status": "accepted",
+            "schema": review.schema,
+            "candidate": candidate.root.path,
+            "candidate_manifest_sha256": candidate.manifestSHA256,
+            "backend_sha256": review.backendSHA256,
+            "runtime_proof": runtimeProofURL.path,
+            "receipt": outputReceiptURL.path,
+            "scope": "GPU0042 host package and strict native IOSurface proof review; no package installation, guest boot, or production rollout claim."
         ])
     }
 

@@ -518,6 +518,30 @@ private enum ManagedAndroidSystemLoader {
         }
 
         let candidate = ManagedHostPromotion.PackageSnapshot(verified: unpromoted)
+        if let gpu0042Review = try ManagedHostPromotion.loadAcceptedGPU0042ReviewIfApplicable(
+            at: acceptedPromotionReceipt,
+            for: candidate
+        ) {
+            guard gpu0042Review.eligible else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: hostProvenance.path,
+                    reason: "an accepted GPU0042 promotion receipt must include a passed native IOSurface proof"
+                )
+            }
+            // GPU0042 has its own current backend receipt/delta and v3 native
+            // proof.  The historical IOSurface layer remains lineage only;
+            // the accepted review is the sole source of this capability.
+            return VerifiedManagedAndroidSystem(
+                releaseID: unpromoted.releaseID,
+                sdk: unpromoted.sdk,
+                image: unpromoted.image,
+                root: unpromoted.root,
+                engineSHA256: unpromoted.engineSHA256,
+                manifestSHA256: unpromoted.manifestSHA256,
+                manifest: unpromoted.manifest,
+                nativeIOSurfaceTransportVerified: true
+            )
+        }
         if let currentReview = try ManagedHostPromotion.loadAcceptedCurrentReviewIfApplicable(
             at: acceptedPromotionReceipt,
             for: candidate
