@@ -10,11 +10,15 @@ import EmulatorCore
 private actor GuestHomeFixtureRunner: ADBProcessRunner {
     private let packagePath: String
     private let replacementDigest: String
+    private let replacementVersionCode: UInt64
+    private let replacementVersionName: String
     private let blockHash: Bool
     private let failHomeDispatch: Bool
 
     private var recordedDigest: String?
     private var installedDigest: String
+    private var installedVersionCode: UInt64
+    private var installedVersionName: String
     private var packageInstalled: Bool
     private var initializedHome: Bool
     private var installCount = 0
@@ -32,6 +36,10 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         recordedDigest: String?,
         installedDigest: String,
         replacementDigest: String,
+        installedVersionCode: UInt64 = 2026102505,
+        installedVersionName: String = "0.9.24",
+        replacementVersionCode: UInt64 = 2026102505,
+        replacementVersionName: String = "0.9.24",
         packageInstalled: Bool = true,
         blockHash: Bool = false,
         initializedHome: Bool = true,
@@ -41,6 +49,10 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         self.recordedDigest = recordedDigest
         self.installedDigest = installedDigest
         self.replacementDigest = replacementDigest
+        self.installedVersionCode = installedVersionCode
+        self.installedVersionName = installedVersionName
+        self.replacementVersionCode = replacementVersionCode
+        self.replacementVersionName = replacementVersionName
         self.packageInstalled = packageInstalled
         self.blockHash = blockHash
         self.initializedHome = initializedHome
@@ -52,6 +64,8 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
             installCount += 1
             packageInstalled = true
             installedDigest = replacementDigest
+            installedVersionCode = replacementVersionCode
+            installedVersionName = replacementVersionName
             return ADBProcessResult(exitCode: 0, stdout: Data("Success\n".utf8))
         }
 
@@ -85,6 +99,15 @@ private actor GuestHomeFixtureRunner: ADBProcessRunner {
         }
         if command.contains("'pm' 'path' '\(GuestHomeUpdate.packageName)'") {
             let output = packageInstalled ? "package:\(packagePath)\n" : "package not found\n"
+            return ADBProcessResult(exitCode: 0, stdout: Data(output.utf8))
+        }
+        if command.contains("'dumpsys' 'package' '\(GuestHomeUpdate.packageName)'") {
+            let output = """
+            Packages:
+              Package [\(GuestHomeUpdate.packageName)] (fixture):
+                versionCode=\(installedVersionCode) minSdk=27 targetSdk=36
+                versionName=\(installedVersionName)
+            """
             return ADBProcessResult(exitCode: 0, stdout: Data(output.utf8))
         }
         if command.contains("'cmd' 'package' 'set-home-activity'") {
@@ -150,10 +173,43 @@ final class GuestHomeUpdateTests: XCTestCase {
     private let sessionEpoch = UUID(uuidString: "B8D42B6D-2E96-4B4F-9A3C-8BFA8E64C76A")!
 
     private func apk() throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meomeo-home-\(UUID().uuidString).apk")
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeo-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let url = directory.appendingPathComponent("MeoMeoHome.apk")
         try Data("home-v2-fixture\n".utf8).write(to: url, options: .atomic)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let digest = try digest(of: url)
+        let receipt: [String: Any] = [
+            "schema": "meomeoplayer.android-app-resource-proof.v1",
+            "status": "PASSED",
+            "platform_cert_sha256": String(repeating: "c", count: 64),
+            "apps": [
+                "home": [
+                    "apk_sha256": digest,
+                    "package": GuestHomeUpdate.packageName,
+                    "signer_cert_sha256": String(repeating: "c", count: 64),
+                    "v3_verified": true,
+                    "version_code": 2026102505,
+                    "version_name": "0.9.24"
+                ]
+            ],
+            "source_contracts": [
+                "home": [
+                    "manifest_path": "/fixture/GuestTools/MeoMeoHome/AndroidManifest.xml",
+                    "manifest_sha256": String(repeating: "d", count: 64),
+                    "package": GuestHomeUpdate.packageName,
+                    "version_code": 2026102505,
+                    "version_name": "0.9.24"
+                ]
+            ]
+        ]
+        let receiptData = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
+        try receiptData.write(
+            to: directory.appendingPathComponent("MeoMeoAppResourceValidation.json"),
+            options: .atomic
+        )
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return url
     }
 
@@ -187,7 +243,9 @@ final class GuestHomeUpdateTests: XCTestCase {
         let runner = GuestHomeFixtureRunner(
             recordedDigest: expected,
             installedDigest: fallbackDigest,
-            replacementDigest: expected
+            replacementDigest: expected,
+            installedVersionCode: 2026102504,
+            installedVersionName: "0.9.23"
         )
         let client = await client(runner: runner)
 
@@ -220,6 +278,8 @@ final class GuestHomeUpdateTests: XCTestCase {
             recordedDigest: expected,
             installedDigest: staleDigest,
             replacementDigest: expected,
+            installedVersionCode: 2026102504,
+            installedVersionName: "0.9.23",
             blockHash: true
         )
         let client = await client(runner: runner)
@@ -362,5 +422,132 @@ final class GuestHomeUpdateTests: XCTestCase {
         XCTAssertEqual(hashCount, 0)
         XCTAssertEqual(installCount, 0)
         XCTAssertEqual(settingsPutCount, 0)
+    }
+
+    func testHigherInstalledHomeVersionRefusesDowngrade() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: String(repeating: "a", count: 64),
+            installedDigest: String(repeating: "b", count: 64),
+            replacementDigest: expected,
+            installedVersionCode: 2026102506,
+            installedVersionName: "0.9.25"
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("A higher installed Home version must never be downgraded.")
+        } catch let error as GuestHomeUpdateError {
+            XCTAssertEqual(
+                error,
+                .installedPackageIsNewer(
+                    installedVersionCode: 2026102506,
+                    installedVersionName: "0.9.25",
+                    bundledVersionCode: 2026102505,
+                    bundledVersionName: "0.9.24"
+                )
+            )
+        }
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(settingsPutCount, 0)
+    }
+
+    func testSameVersionDifferentDigestRespectsInstalledDistribution() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: String(repeating: "a", count: 64),
+            installedDigest: String(repeating: "b", count: 64),
+            replacementDigest: expected
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("A same-version byte mismatch must preserve the installed distribution image.")
+        } catch let error as GuestHomeUpdateError {
+            XCTAssertEqual(
+                error,
+                .sameVersionDifferentDigest(versionCode: 2026102505, versionName: "0.9.24")
+            )
+        }
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        XCTAssertEqual(installCount, 0)
+        XCTAssertEqual(settingsPutCount, 0)
+    }
+
+    func testMissingHomePackageInstallsAndVerifiesVersion() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: nil,
+            installedDigest: String(repeating: "a", count: 64),
+            replacementDigest: expected,
+            packageInstalled: false
+        )
+        let client = await client(runner: runner)
+
+        let result = try await GuestHomeUpdate().updateIfNeeded(
+            from: file,
+            to: client,
+            instanceID: instanceID
+        )
+
+        XCTAssertTrue(result.installedAPK)
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigestValue()
+        XCTAssertEqual(installCount, 1)
+        XCTAssertEqual(settingsPutCount, 1)
+        XCTAssertEqual(recordedDigest, expected)
+    }
+
+    func testPostInstallDigestMismatchIsRejected() async throws {
+        let file = try apk()
+        let expected = try digest(of: file)
+        let replacementDigest = String(repeating: "e", count: 64)
+        let runner = GuestHomeFixtureRunner(
+            recordedDigest: nil,
+            installedDigest: String(repeating: "a", count: 64),
+            replacementDigest: replacementDigest,
+            installedVersionCode: 2026102504,
+            installedVersionName: "0.9.23"
+        )
+        let client = await client(runner: runner)
+
+        do {
+            _ = try await GuestHomeUpdate().updateIfNeeded(
+                from: file,
+                to: client,
+                instanceID: instanceID
+            )
+            XCTFail("A post-install digest mismatch must not commit the secure receipt.")
+        } catch let error as GuestHomeUpdateError {
+            guard case .packageVerificationFailed(let detail) = error else {
+                XCTFail("Unexpected updater error: \(error)")
+                return
+            }
+            XCTAssertTrue(detail.contains("sha256sum"))
+        }
+        let installCount = await runner.installCallCount()
+        let settingsPutCount = await runner.settingsPutCallCount()
+        let recordedDigest = await runner.recordedDigestValue()
+        XCTAssertEqual(installCount, 1)
+        XCTAssertEqual(settingsPutCount, 0)
+        XCTAssertNil(recordedDigest)
+        XCTAssertEqual(expected.count, 64)
     }
 }
