@@ -32,6 +32,19 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
         baseline_backend = self.baseline / "build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib"
         baseline_backend.parent.mkdir(parents=True)
         baseline_backend.write_bytes(b"accepted GPU0041 backend")
+        baseline_render = self.baseline / "source/hardware/google/gfxstream/host/render_control.cpp"
+        baseline_render.parent.mkdir(parents=True)
+        baseline_render.write_text(
+            '#include "gfxstream/host/guest_gpu_identity.h"\n'
+            "const char* render_control_identity = \"guest_gpu_identity\";\n",
+            encoding="utf-8",
+        )
+        baseline_identity = self.baseline / "source/hardware/google/gfxstream/host/include/gfxstream/host/guest_gpu_identity.h"
+        baseline_identity.parent.mkdir(parents=True)
+        baseline_identity.write_text(
+            "#pragma once\nnamespace guest_gpu_identity {}\n",
+            encoding="utf-8",
+        )
 
         self.backend = self.root / "gpu0042-backend.dylib"
         self.backend.write_bytes(b"GPU0042 relinked backend")
@@ -51,6 +64,23 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
         backend = self.base / MODULE.BACKEND_RELATIVE
         backend.parent.mkdir(parents=True)
         backend.write_bytes(self.baseline_backend_bytes)
+        marker = self.base / MODULE.GPU_MODEL_MARKER_RELATIVE
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema": MODULE.GPU_MODEL_SCHEMA,
+                    "backend": MODULE.GPU_MODEL_BACKEND,
+                    "overrides": list(MODULE.GPU_MODEL_OVERRIDES),
+                    "library": {
+                        "path": MODULE.GPU_MODEL_LIBRARY_RELATIVE,
+                        "sha256": self.digest(backend),
+                    },
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
         untouched = self.base / "emulator/emulator"
         untouched.parent.mkdir(parents=True, exist_ok=True)
@@ -119,6 +149,39 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
             "source_inputs": {
                 "baseline_candidate": str(self.baseline),
                 "source_root": str(self.root / "source"),
+            },
+            "overlay": {
+                "mirrored_affected_sources": [
+                    {
+                        "member": "render_control.cpp.o",
+                        "path": "host/render_control.cpp",
+                        "source": str(self.baseline / "source/hardware/google/gfxstream/host/render_control.cpp"),
+                        "sha256": self.digest(self.baseline / "source/hardware/google/gfxstream/host/render_control.cpp"),
+                        "size_bytes": (self.baseline / "source/hardware/google/gfxstream/host/render_control.cpp").stat().st_size,
+                    }
+                ]
+            },
+            "compile_results": [
+                {
+                    "member": "render_control.cpp.o",
+                    "status": "compiled",
+                    "architecture": "arm64",
+                    "object_sha256": "1" * 64,
+                    "object_size_bytes": 1,
+                    "depfile_sha256": "2" * 64,
+                    "depfile_size_bytes": 1,
+                }
+            ],
+            "depfile_contract": {
+                "all_10_postimages_used": True,
+                "compiled_member_count": 14,
+                "depfiles": [
+                    {
+                        "member": "render_control.cpp.o",
+                        "source": "host/render_control.cpp",
+                        "sha256": "3" * 64,
+                    }
+                ],
             },
             "input_fence": {
                 "plan_sha256": fence_hash,
@@ -255,6 +318,11 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
         self.assertEqual(result["status"], "staged_candidate_only_not_installed")
         self.assertFalse(result["production_rollout_accepted"])
         self.assertEqual((output / MODULE.BACKEND_RELATIVE).read_bytes(), self.backend.read_bytes())
+        marker = json.loads((output / MODULE.GPU_MODEL_MARKER_RELATIVE).read_text(encoding="utf-8"))
+        self.assertEqual(marker["library"]["sha256"], self.digest(self.backend))
+        self.assertNotEqual(marker["library"]["sha256"], self.digest(self.base / MODULE.BACKEND_RELATIVE))
+        donor_marker = json.loads((self.base / MODULE.GPU_MODEL_MARKER_RELATIVE).read_text(encoding="utf-8"))
+        self.assertEqual(donor_marker["library"]["sha256"], self.digest(self.base / MODULE.BACKEND_RELATIVE))
         self.assertEqual(
             (output / "emulator/emulator").read_bytes(),
             (self.base / "emulator/emulator").read_bytes(),
@@ -271,11 +339,20 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
             set(delta["changed_paths"]),
             {
                 MODULE.BACKEND_RELATIVE,
+                MODULE.GPU_MODEL_MARKER_RELATIVE,
                 MODULE.HOST_RELATIVE,
                 MODULE.CANDIDATE_RECEIPT_RELATIVE,
                 MODULE.CANDIDATE_DELTA_RELATIVE,
                 "system.json",
             },
+        )
+        self.assertEqual(
+            delta["candidate_gpu_model_marker"]["library_sha256"],
+            self.digest(self.backend),
+        )
+        self.assertEqual(
+            delta["native_identity_lineage"]["identity_header_sha256"],
+            self.digest(self.baseline / "source/hardware/google/gfxstream/host/include/gfxstream/host/guest_gpu_identity.h"),
         )
 
     def test_rejects_wrong_baseline_without_publishing(self) -> None:
@@ -340,6 +417,13 @@ class GPU0042CandidateSystemTests(unittest.TestCase):
         self.receipt_path.write_text(json.dumps(receipt) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.DeriveError, "input fingerprint"):
             self.derive(self.root / "missing-fingerprint.meomeosystem")
+
+    def test_rejects_missing_native_identity_lineage(self) -> None:
+        receipt = copy.deepcopy(self.receipt)
+        del receipt["overlay"]
+        self.receipt_path.write_text(json.dumps(receipt) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(MODULE.DeriveError, "native identity overlay"):
+            self.derive(self.root / "missing-native-identity.meomeosystem")
 
     def test_rejects_missing_support_archive_v2_gate(self) -> None:
         receipt = copy.deepcopy(self.receipt)

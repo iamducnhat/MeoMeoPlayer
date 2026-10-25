@@ -4,9 +4,10 @@
 This is a packaging boundary, not a build, installer, VM launcher, or runtime
 test.  It consumes the create-only receipt written by
 ``build-gpu0042-candidate.py`` and the backend named by that receipt, clones
-the accepted GPU0041 managed package with APFS copy-on-write, and changes one
-host library.  The donor, canonical engine, source checkout, and current
-managed package are never modified.
+the accepted GPU0041 managed package with APFS copy-on-write, and replaces one
+host library while refreshing its explicit GPU identity marker.  The donor,
+canonical engine, source checkout, and current managed package are never
+modified.
 
 The receipt contract is intentionally separate from the older IOSurface
 derive helper.  A GPU0042 receipt is accepted only after its own SDK 27,
@@ -37,6 +38,11 @@ RECEIPT_SCHEMA = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
 DELTA_SCHEMA = "meomeoplayer.android-engine.gpu0042-candidate-system-delta.v1"
 HOST_LAYER_SCHEMA = "meomeoplayer.managed-android-host-gpu0042-candidate-reference.v1"
 BACKEND_RELATIVE = "emulator/lib64/libgfxstream_backend.dylib"
+GPU_MODEL_MARKER_RELATIVE = "emulator/lib64/meomeo-gpu-model.json"
+GPU_MODEL_SCHEMA = "meomeoplayer.gpu-model.v1"
+GPU_MODEL_BACKEND = "gfxstream"
+GPU_MODEL_LIBRARY_RELATIVE = "lib64/libgfxstream_backend.dylib"
+GPU_MODEL_OVERRIDES = ("GL_RENDERER", "GL_VENDOR")
 HOST_RELATIVE = "provenance/host/managed-host-provenance.json"
 CANDIDATE_RECEIPT_RELATIVE = "provenance/host/new0042-gpu-model-candidate-receipt.json"
 CANDIDATE_DELTA_RELATIVE = "provenance/host/new0042-gpu-model-candidate-delta.json"
@@ -225,6 +231,61 @@ def validate_manifest(base: Path) -> tuple[dict[str, Any], bytes, list[dict[str,
     return manifest, manifest_bytes, entries
 
 
+def validate_gpu_model_marker(
+    root: Path,
+    expected_backend_sha: str | None = None,
+    *,
+    label: str = "GPU model marker",
+) -> tuple[dict[str, Any], str]:
+    """Validate the guest-facing GL identity marker and return its digest.
+
+    The marker is deliberately checked as a separate managed member.  Older
+    QA packages can contain a stale backend digest because they predate the
+    external GPU0042 replacement; that is a donor condition which this
+    create-only derive step repairs in its clone.  The derived package itself
+    must always bind the marker to the replacement backend.
+    """
+
+    marker_path = root / GPU_MODEL_MARKER_RELATIVE
+    marker = read_json(marker_path, label)
+    if marker.get("schema") != GPU_MODEL_SCHEMA:
+        fail(f"{label} has an unexpected schema")
+    if marker.get("backend") != GPU_MODEL_BACKEND:
+        fail(f"{label}.backend must be {GPU_MODEL_BACKEND!r}")
+    overrides = marker.get("overrides")
+    if overrides != list(GPU_MODEL_OVERRIDES):
+        fail(f"{label}.overrides must be {list(GPU_MODEL_OVERRIDES)!r}")
+    library = marker.get("library")
+    if not isinstance(library, dict):
+        fail(f"{label} has no library record")
+    if library.get("path") != GPU_MODEL_LIBRARY_RELATIVE:
+        fail(f"{label}.library.path must be {GPU_MODEL_LIBRARY_RELATIVE}")
+    marker_backend_sha = require_hash(library.get("sha256"), f"{label}.library.sha256")
+    if expected_backend_sha is not None and marker_backend_sha != require_hash(
+        expected_backend_sha, f"{label} expected backend"
+    ):
+        fail(f"{label}.library.sha256 does not match the derived backend")
+    return marker, sha256_file(marker_path, label)
+
+
+def refresh_gpu_model_marker(
+    root: Path,
+    backend_sha: str,
+) -> tuple[dict[str, Any], str]:
+    """Refresh only the backend binding in an existing, validated marker."""
+
+    marker_path = root / GPU_MODEL_MARKER_RELATIVE
+    marker, _ = validate_gpu_model_marker(root, label="cloned GPU model marker")
+    refreshed = copy.deepcopy(marker)
+    refreshed["library"]["sha256"] = require_hash(backend_sha, "candidate backend")
+    write_json(marker_path, refreshed)
+    return validate_gpu_model_marker(
+        root,
+        expected_backend_sha=backend_sha,
+        label="candidate GPU model marker",
+    )
+
+
 def validate_donor(base: Path) -> tuple[dict[str, Any], bytes, list[dict[str, Any]], dict[str, Any], str]:
     manifest, manifest_bytes, entries = validate_manifest(base)
     base_map = entry_map(entries)
@@ -235,6 +296,10 @@ def validate_donor(base: Path) -> tuple[dict[str, Any], bytes, list[dict[str, An
     backend_sha = sha256_file(backend, "accepted GPU0041 donor backend")
     if backend_sha != require_hash(backend_entry.get("sha256"), "donor backend inventory"):
         fail("accepted GPU0041 donor backend hash does not match system.json")
+    # Validate the marker's schema and identity contract, but do not require
+    # its digest to match the donor backend.  Existing QA packages may carry a
+    # stale GPU0041 marker; the derived clone refreshes it atomically below.
+    validate_gpu_model_marker(base)
     host_record = manifest.get("host_source_provenance")
     if not isinstance(host_record, dict) or host_record.get("path") != HOST_RELATIVE:
         fail("accepted GPU0041 donor does not bind managed host provenance")
@@ -390,7 +455,118 @@ def validate_support_archive(receipt: dict[str, Any], input_contract: dict[str, 
         fail("GPU0042 support archive is missing a required fresh replacement")
 
 
-def validate_receipt(receipt_path: Path, donor_backend_sha: str) -> tuple[dict[str, Any], Path, str, dict[str, Any]]:
+def validate_native_identity_lineage(
+    receipt: dict[str, Any],
+    baseline_candidate: Path,
+) -> dict[str, Any]:
+    """Require the native GL identity source/object lineage in the receipt.
+
+    GPU0042 is an incremental relink over the GPU0041 identity patch.  The
+    receipt must therefore bind the compiled ``render_control.cpp`` member to
+    the accepted GPU0041 source tree and that tree must contain the identity
+    header used by the implementation.  The object and depfile paths are
+    build-staging paths and may have been cleaned, so their recorded hashes and
+    compile metadata are checked without pretending the staging directory is
+    still available.
+    """
+
+    source_root = baseline_candidate / "source"
+    render_source = source_root / "hardware/google/gfxstream/host/render_control.cpp"
+    identity_header = source_root / "hardware/google/gfxstream/host/include/gfxstream/host/guest_gpu_identity.h"
+    regular(render_source, "GPU0042 native identity render_control source")
+    regular(identity_header, "GPU0042 native identity header")
+    try:
+        render_text = render_source.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        fail(f"could not read GPU0042 native identity render_control source: {exc}")
+    if "guest_gpu_identity" not in render_text:
+        fail("GPU0042 native identity render_control source does not reference guest_gpu_identity")
+
+    overlay = receipt.get("overlay")
+    mirrored = overlay.get("mirrored_affected_sources") if isinstance(overlay, dict) else None
+    if not isinstance(mirrored, list):
+        fail("GPU0042 receipt has no native identity overlay source lineage")
+    render_record = next(
+        (
+            item
+            for item in mirrored
+            if isinstance(item, dict)
+            and item.get("member") == "render_control.cpp.o"
+            and item.get("path") == "host/render_control.cpp"
+        ),
+        None,
+    )
+    if not isinstance(render_record, dict):
+        fail("GPU0042 receipt has no render_control.cpp native identity overlay record")
+    source_value = render_record.get("source")
+    if not isinstance(source_value, str) or not Path(source_value).is_absolute():
+        fail("GPU0042 native identity overlay source path is invalid")
+    recorded_source = Path(source_value).expanduser()
+    if Path(os.path.realpath(recorded_source)) != Path(os.path.realpath(render_source)):
+        fail("GPU0042 native identity overlay source is outside the accepted baseline candidate")
+    if require_hash(render_record.get("sha256"), "GPU0042 native identity source") != sha256_file(
+        render_source, "GPU0042 native identity render_control source"
+    ):
+        fail("GPU0042 native identity source hash differs from the accepted baseline")
+    if not isinstance(render_record.get("size_bytes"), int) or render_record["size_bytes"] != render_source.stat().st_size:
+        fail("GPU0042 native identity source size differs from the accepted baseline")
+
+    compile_results = receipt.get("compile_results")
+    if not isinstance(compile_results, list):
+        fail("GPU0042 receipt has no native identity compile results")
+    compile_record = next(
+        (item for item in compile_results if isinstance(item, dict) and item.get("member") == "render_control.cpp.o"),
+        None,
+    )
+    if not isinstance(compile_record, dict):
+        fail("GPU0042 receipt has no compiled render_control.cpp native identity member")
+    if compile_record.get("status") != "compiled":
+        fail("GPU0042 render_control.cpp native identity member was not compiled")
+    if compile_record.get("architecture") != "arm64":
+        fail("GPU0042 render_control.cpp native identity member is not arm64")
+    require_hash(compile_record.get("object_sha256"), "GPU0042 native identity object")
+    require_hash(compile_record.get("depfile_sha256"), "GPU0042 native identity depfile")
+    if not isinstance(compile_record.get("object_size_bytes"), int) or compile_record["object_size_bytes"] <= 0:
+        fail("GPU0042 native identity object size is invalid")
+    if not isinstance(compile_record.get("depfile_size_bytes"), int) or compile_record["depfile_size_bytes"] <= 0:
+        fail("GPU0042 native identity depfile size is invalid")
+
+    depfile_contract = receipt.get("depfile_contract")
+    if not isinstance(depfile_contract, dict):
+        fail("GPU0042 receipt has no native identity depfile contract")
+    if depfile_contract.get("all_10_postimages_used") is not True:
+        fail("GPU0042 native identity depfile contract does not use all postimages")
+    if not isinstance(depfile_contract.get("compiled_member_count"), int) or depfile_contract["compiled_member_count"] < 14:
+        fail("GPU0042 native identity depfile contract has an incomplete compiled member count")
+    depfiles = depfile_contract.get("depfiles")
+    render_depfile = next(
+        (
+            item
+            for item in depfiles
+            if isinstance(item, dict)
+            and item.get("member") == "render_control.cpp.o"
+            and item.get("source") == "host/render_control.cpp"
+        ),
+        None,
+    ) if isinstance(depfiles, list) else None
+    if not isinstance(render_depfile, dict):
+        fail("GPU0042 native identity depfile contract has no render_control.cpp member")
+    require_hash(render_depfile.get("sha256"), "GPU0042 native identity depfile contract")
+    return {
+        "source_path": render_source.as_posix(),
+        "source_sha256": sha256_file(render_source, "GPU0042 native identity render_control source"),
+        "identity_header_path": identity_header.as_posix(),
+        "identity_header_sha256": sha256_file(identity_header, "GPU0042 native identity header"),
+        "member": "render_control.cpp.o",
+        "object_sha256": require_hash(compile_record.get("object_sha256"), "GPU0042 native identity object"),
+        "depfile_sha256": require_hash(compile_record.get("depfile_sha256"), "GPU0042 native identity depfile"),
+    }
+
+
+def validate_receipt(
+    receipt_path: Path,
+    donor_backend_sha: str,
+) -> tuple[dict[str, Any], Path, str, dict[str, Any], dict[str, Any]]:
     receipt = read_json(receipt_path, "GPU0042 candidate receipt")
     if receipt.get("schema") != RECEIPT_SCHEMA:
         fail(f"GPU0042 receipt schema is not {RECEIPT_SCHEMA}")
@@ -455,6 +631,7 @@ def validate_receipt(receipt_path: Path, donor_backend_sha: str) -> tuple[dict[s
     )
     if explicit_baseline is not None and require_hash(explicit_baseline, "GPU0042 baseline backend") != donor_backend_sha:
         fail("GPU0042 receipt baseline backend hash differs from accepted donor")
+    native_identity_lineage = validate_native_identity_lineage(receipt, baseline_candidate)
 
     signature = link.get("signature")
     if not isinstance(signature, dict):
@@ -488,7 +665,7 @@ def validate_receipt(receipt_path: Path, donor_backend_sha: str) -> tuple[dict[s
         fail("GPU0042 receipt RTLD probe did not resolve the required exports")
     if require_hash(link.get("sha256"), "GPU0042 receipt link.sha256") != candidate_sha:
         fail("GPU0042 candidate hash changed during receipt validation")
-    return receipt, candidate, candidate_sha, validate_input
+    return receipt, candidate, candidate_sha, validate_input, native_identity_lineage
 
 
 def apfs_clone(base: Path, staging: Path) -> None:
@@ -515,7 +692,7 @@ def verify_changed_paths(
 ) -> None:
     base_map = entry_map(base_entries)
     candidate_map = entry_map(candidate_entries)
-    allowed_changed = {BACKEND_RELATIVE, HOST_RELATIVE}
+    allowed_changed = {BACKEND_RELATIVE, GPU_MODEL_MARKER_RELATIVE, HOST_RELATIVE}
     allowed_added = {CANDIDATE_RECEIPT_RELATIVE, CANDIDATE_DELTA_RELATIVE}
     missing = sorted(set(base_map) - set(candidate_map))
     if missing:
@@ -544,7 +721,10 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         fail(f"candidate output already exists; packaging is create-only: {output}")
 
     manifest, manifest_bytes, base_entries, base_host, base_backend_sha = validate_donor(base)
-    receipt, staged_backend, candidate_backend_sha, input_fingerprint = validate_receipt(receipt_path, base_backend_sha)
+    _, base_marker_sha = validate_gpu_model_marker(base, label="donor GPU model marker")
+    receipt, staged_backend, candidate_backend_sha, input_fingerprint, native_identity_lineage = validate_receipt(
+        receipt_path, base_backend_sha
+    )
     base_manifest_sha = sha256_bytes(manifest_bytes)
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = output.parent / f".{output.name}.{uuid.uuid4().hex}.staging"
@@ -561,6 +741,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             fail("candidate backend replacement is not a regular file")
         if sha256_file(cloned_backend, "candidate backend") != candidate_backend_sha:
             fail("candidate backend copy does not match the GPU0042 receipt")
+        _, candidate_marker_sha = refresh_gpu_model_marker(staging, candidate_backend_sha)
 
         candidate_receipt = staging / CANDIDATE_RECEIPT_RELATIVE
         if lexists(candidate_receipt):
@@ -579,8 +760,14 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             "base_host_provenance_sha256": sha256_file(base / HOST_RELATIVE, "donor host provenance"),
             "base_backend_path": BACKEND_RELATIVE,
             "base_backend_sha256": base_backend_sha,
+            "base_gpu_model_marker_path": GPU_MODEL_MARKER_RELATIVE,
+            "base_gpu_model_marker_sha256": base_marker_sha,
             "derived_backend_path": BACKEND_RELATIVE,
             "derived_backend_sha256": candidate_backend_sha,
+            "derived_gpu_model_marker_path": GPU_MODEL_MARKER_RELATIVE,
+            "derived_gpu_model_marker_sha256": candidate_marker_sha,
+            "derived_gpu_model_marker_library_sha256": candidate_backend_sha,
+            "native_identity_lineage": native_identity_lineage,
             "candidate_receipt_path": CANDIDATE_RECEIPT_RELATIVE,
             "candidate_receipt_sha256": candidate_receipt_sha,
             "delta_provenance_path": CANDIDATE_DELTA_RELATIVE,
@@ -616,6 +803,17 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
                 "sha256": candidate_backend_sha,
                 "bytes": cloned_backend.stat().st_size,
             },
+            "candidate_gpu_model_marker": {
+                "path": GPU_MODEL_MARKER_RELATIVE,
+                "sha256": candidate_marker_sha,
+                "schema": GPU_MODEL_SCHEMA,
+                "backend": GPU_MODEL_BACKEND,
+                "overrides": list(GPU_MODEL_OVERRIDES),
+                "library_path": GPU_MODEL_LIBRARY_RELATIVE,
+                "library_sha256": candidate_backend_sha,
+                "base_sha256": base_marker_sha,
+            },
+            "native_identity_lineage": native_identity_lineage,
             "candidate_receipt": {
                 "path": CANDIDATE_RECEIPT_RELATIVE,
                 "sha256": candidate_receipt_sha,
@@ -633,6 +831,7 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             },
             "changed_paths": [
                 BACKEND_RELATIVE,
+                GPU_MODEL_MARKER_RELATIVE,
                 HOST_RELATIVE,
                 CANDIDATE_RECEIPT_RELATIVE,
                 CANDIDATE_DELTA_RELATIVE,
@@ -680,6 +879,8 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
         candidate_map = entry_map(candidate_entries)
         if candidate_map[BACKEND_RELATIVE]["sha256"] != candidate_backend_sha:
             fail("candidate inventory does not bind the GPU0042 backend hash")
+        if candidate_map[GPU_MODEL_MARKER_RELATIVE]["sha256"] != candidate_marker_sha:
+            fail("candidate inventory does not bind the GPU0042 GPU model marker hash")
         if candidate_map[HOST_RELATIVE]["sha256"] != candidate_host_sha:
             fail("candidate inventory does not bind the GPU0042 host provenance hash")
         if candidate_map[CANDIDATE_RECEIPT_RELATIVE]["sha256"] != candidate_receipt_sha:
@@ -712,8 +913,11 @@ def derive(args: argparse.Namespace) -> dict[str, Any]:
             "manifest_sha256": final_manifest_sha,
             "base_manifest_sha256": base_manifest_sha,
             "backend_path": BACKEND_RELATIVE,
+            "gpu_model_marker_path": GPU_MODEL_MARKER_RELATIVE,
             "base_backend_sha256": base_backend_sha,
             "candidate_backend_sha256": candidate_backend_sha,
+            "base_gpu_model_marker_sha256": base_marker_sha,
+            "candidate_gpu_model_marker_sha256": candidate_marker_sha,
             "candidate_receipt": str(output / CANDIDATE_RECEIPT_RELATIVE),
             "candidate_receipt_sha256": candidate_receipt_sha,
             "candidate_delta": str(output / CANDIDATE_DELTA_RELATIVE),
