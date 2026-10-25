@@ -58,14 +58,83 @@ private output file cannot change a modem that is already running. The runtime
 should record a new compiled/staged revision and apply it at the next boot.
 
 The Android serial follows a separate boot-property path. The pinned emulator
-accepts `-android-serialno <value>` and validates the value as 7-bit ASCII
-matching `^[a-zA-Z0-9._-,]+$`; the engine then emits `androidboot.serialno` in
-the userspace boot properties. MeoMeo's ADB transport serial remains
-`emulator-<console port>` and must not be replaced by the saved profile serial.
-The host runtime validates and stages a non-empty `DeviceIdentity.serial` with
-that option. This is a staged launch input; the guest must still be queried for
-`ro.boot.serialno` and any framework serial API before the value is reported as
-`observed`.
+defines `-android-serialno <value>` and intends to validate the value as 7-bit
+ASCII matching `^[a-zA-Z0-9._-,]+$`, then emit `androidboot.serialno` in the
+userspace boot properties. The host runtime validates and stages a non-empty
+`DeviceIdentity.serial` with that option. This is only an argv staging result;
+the guest must still be queried for `ro.boot.serialno` and any permitted
+framework serial API before the value is reported as `observed`.
+
+MeoMeo's ADB transport serial remains `emulator-<console port>` and must not be
+replaced by the saved profile serial. The two values have different roles and
+must be recorded separately in a runtime receipt.
+
+### Host057 serial observation: runtime failure
+
+The first end-to-end Host057 check did not establish guest serial support. The
+engine process received the requested option in its real command line:
+
+```text
+-android-serialno MEOMEO-QA-76D61A97F796
+```
+
+but the same boot emitted the fallback serial:
+
+```text
+androidboot.serialno=EMULATOR37X2X10X0
+```
+
+Both `ro.boot.serialno` and `ro.serialno` returned
+`EMULATOR37X2X10X0`. The ADB transport remained `emulator-5554`, as expected.
+The preserved observation is:
+
+```text
+QA/host056-gpu0042-022-battery-20261025/host057-serial-geometry-runtime-20261025/serial-boot-observation.txt
+```
+
+The observed boot was fenced to epoch
+`AEC06F31-D0A6-4D18-8B2C-24D3A0D35E58` and boot ID
+`4a32c262-168a-4616-a103-43731bdb0d65`. The full retained evidence directory
+is:
+
+```text
+/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/host056-gpu0042-022-battery-20261025/host057-serial-geometry-runtime-20261025/
+```
+
+It contains the session metadata and `runtime/emulator.log` used for the
+observation. This result downgrades the serial state for
+the current engine to `argv-staged; guest-runtime-failed`; it must not be
+reported as an observed virtual serial or used as proof of a physical-device
+identity.
+
+The pinned QEMU source has a separate engine-side concern that requires a
+fresh backend build before another promotion attempt. In
+`android-qemu2-glue/main.cpp`, `isAndroidSerialNo()` constructs the macOS
+`std::regex` pattern `^[a-zA-Z0-9._-,]+$`. On the pinned macOS libc++ this
+character class contains an invalid descending range because the hyphen is not
+escaped or placed at the end. The exact source currently appears at
+`AndroidEngine/source/external/qemu/android-qemu2-glue/main.cpp:919-928`.
+This is a source-level blocker/leading explanation for the unusable option,
+but the Host057 fallback alone does not prove whether the active backend
+reached that validator or whether its parsed option was lost earlier. A valid
+engine patch must therefore also trace the parser-to-boot-property boundary;
+manual binary edits and a host-only Swift change are insufficient.
+
+The intended source path is:
+
+```text
+argv
+  -> AndroidOptions::android_serialno
+  -> isAndroidSerialNo()
+  -> myserialno
+  -> getUserspaceBootProperties()
+  -> androidboot.serialno
+  -> guest ro.boot.serialno
+```
+
+`hardware-qemu.ini`, `hw.device.name`, and AVD skin/manufacturer metadata are
+not substitutes for this boot-property path. They describe the emulator
+configuration and do not establish `ro.boot.serialno` or `Build.SERIAL`.
 
 ## Fields and transformations
 
@@ -77,7 +146,7 @@ that option. This is a staged launch input; the guest must still be queried for
 | `mcc`, `mnc` | Used to validate an IMSI prefix. | `validated` only | This compiler does not generate a numeric-operator file or claim the operator name/registration state. |
 | `imei1`, `imei2`, `imeisv` | No XML change. | `unsupported` | A valid digit/checksum shape is not a modem assignment. A custom radio/HAL path is required and is not implemented here. |
 | `model` | No XML change. The managed guest product currently has a fixed product model; AVD skin/manufacturer metadata is not a guest `Build.MODEL` override. | `unsupported` | A per-instance guest product/property path is still required and must be verified through `Build.*`/`ro.product.*`. |
-| `serial` | No XML change. The runtime stages the pinned emulator's `-android-serialno` boot option; this is distinct from the ADB transport serial. | `staged` until guest boot-property/framework observation | Read `ro.boot.serialno` and the permitted framework API in the running guest before reporting `observed`. |
+| `serial` | No XML change. The runtime stages the pinned emulator's `-android-serialno` boot option; this is distinct from the ADB transport serial. | `argv-staged; guest-runtime-failed` on Host057 | Read `ro.boot.serialno` and the permitted framework API in the running guest. Do not promote the value until a fresh engine build returns the requested serial in a cold boot. |
 | MAC, Android ID, GSF/App Set ID, EID, KeyMint/DRM IDs | No XML change. | `unsupported` or separately scoped | These values have different framework, userdata, provider, or hardware-backed authorities. They must not be represented by a SIM profile. |
 
 The input checks are deliberately narrow and observable:
@@ -111,9 +180,11 @@ establish the third at all. In particular, a successful XML rewrite does not
 prove that `TelephonyManager` returns the requested value, that a permissioned
 caller can read it, or that Google Play services/Play Integrity accepts the
 guest as a certified physical device. The same distinction applies to the
-serial launch option: passing `-android-serialno` establishes `staged`, not
-that `ro.boot.serialno`, `Build.getSerial()`, or another framework surface
-returned the requested value.
+serial launch option: passing `-android-serialno` establishes only
+`argv-staged`, not that
+`ro.boot.serialno`, `Build.getSerial()`, or another framework surface returned
+the requested value. Host057 is a retained negative example where argv
+staging succeeded but the guest received the engine fallback serial.
 
 ## Remaining identity boundaries
 
