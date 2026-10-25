@@ -686,6 +686,8 @@ public enum AndroidHostUpdateCompatibility {
         let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
             baseEntries[$0] != candidateEntries[$0]
         }
+        // Managed inventories exclude system.json. Its digest is bound
+        // separately above; the declared delta also records the manifest.
         let expectedChanged: Set<String> = [
             backendPath,
             gpu0043MarkerPath,
@@ -693,7 +695,6 @@ public enum AndroidHostUpdateCompatibility {
             baseHostPath,
             gpu0043ReceiptPath,
             gpu0043DeltaPath,
-            ManagedAndroidSystem.manifestFilename,
         ]
         guard Set(changed) == expectedChanged, changed.count == expectedChanged.count else {
             throw Error.inventoryMismatch(
