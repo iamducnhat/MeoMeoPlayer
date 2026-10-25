@@ -57,6 +57,16 @@ The compiler must run while the AVD is stopped and before launch. Rewriting a
 private output file cannot change a modem that is already running. The runtime
 should record a new compiled/staged revision and apply it at the next boot.
 
+The Android serial follows a separate boot-property path. The pinned emulator
+accepts `-android-serialno <value>` and validates the value as 7-bit ASCII
+matching `^[a-zA-Z0-9._-,]+$`; the engine then emits `androidboot.serialno` in
+the userspace boot properties. MeoMeo's ADB transport serial remains
+`emulator-<console port>` and must not be replaced by the saved profile serial.
+The host runtime validates and stages a non-empty `DeviceIdentity.serial` with
+that option. This is a staged launch input; the guest must still be queried for
+`ro.boot.serialno` and any framework serial API before the value is reported as
+`observed`.
+
 ## Fields and transformations
 
 | Requested field | Template operation | Result status | Boundary |
@@ -66,7 +76,9 @@ should record a new compiled/staged revision and apply it at the next boot.
 | `phoneNumber` / MSISDN | Updates the first `EF_MSISDN` linear-fixed record (`SIMIO cmd=B2 p1=1`) using the Android ADN called-party BCD layout. Alpha/tag bytes outside the 14-byte footer are preserved. | `compiled` / `staged` | The runtime may additionally stage `-phone-number`; the compiler does not claim a framework getter result. |
 | `mcc`, `mnc` | Used to validate an IMSI prefix. | `validated` only | This compiler does not generate a numeric-operator file or claim the operator name/registration state. |
 | `imei1`, `imei2`, `imeisv` | No XML change. | `unsupported` | A valid digit/checksum shape is not a modem assignment. A custom radio/HAL path is required and is not implemented here. |
-| model, serial, MAC, Android ID, GSF/App Set ID, EID, KeyMint/DRM IDs | No XML change. | `unsupported` or separately scoped | These values have different framework, userdata, provider, or hardware-backed authorities. They must not be represented by a SIM profile. |
+| `model` | No XML change. The managed guest product currently has a fixed product model; AVD skin/manufacturer metadata is not a guest `Build.MODEL` override. | `unsupported` | A per-instance guest product/property path is still required and must be verified through `Build.*`/`ro.product.*`. |
+| `serial` | No XML change. The runtime stages the pinned emulator's `-android-serialno` boot option; this is distinct from the ADB transport serial. | `staged` until guest boot-property/framework observation | Read `ro.boot.serialno` and the permitted framework API in the running guest before reporting `observed`. |
+| MAC, Android ID, GSF/App Set ID, EID, KeyMint/DRM IDs | No XML change. | `unsupported` or separately scoped | These values have different framework, userdata, provider, or hardware-backed authorities. They must not be represented by a SIM profile. |
 
 The input checks are deliberately narrow and observable:
 
@@ -98,7 +110,27 @@ establish the second until the runtime launches the emulator, and it cannot
 establish the third at all. In particular, a successful XML rewrite does not
 prove that `TelephonyManager` returns the requested value, that a permissioned
 caller can read it, or that Google Play services/Play Integrity accepts the
-guest as a certified physical device.
+guest as a certified physical device. The same distinction applies to the
+serial launch option: passing `-android-serialno` establishes `staged`, not
+that `ro.boot.serialno`, `Build.getSerial()`, or another framework surface
+returned the requested value.
+
+## Remaining identity boundaries
+
+The current guest product declares `MeoMeoPlayer` as its fixed brand,
+manufacturer, and model. The host's AVD `hw.device.*` fields select emulator
+metadata/skin and do not by themselves rewrite those Android product
+properties. A maintainable custom-model implementation therefore needs a
+per-instance guest property/product path and an observed `Build.*` acceptance
+probe; it must not use a generic property presentation as proof of device
+identity.
+
+The pinned modem simulator exposes the stock ICC profile and phone-number
+interfaces described above, but it has no per-instance IMEI1/IMEI2/IMEISV
+setter. IMEI support remains an engine plus guest radio/RIL/HAL task, including
+slot mapping and TelephonyManager verification. A property-only value is not a
+modem assignment. No attestation key, Play Integrity result, or hardware-backed
+identity is created by this profile compiler.
 
 ## Official profile references
 

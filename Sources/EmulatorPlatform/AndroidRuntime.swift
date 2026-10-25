@@ -264,6 +264,30 @@ internal enum AndroidRuntimeGPUProfilePolicy {
     }
 }
 
+/// The Android Emulator's `-android-serialno` contract.  This is deliberately
+/// separate from the ADB transport serial (`emulator-<console port>`): the
+/// former becomes a guest boot property, while the latter selects the private
+/// ADB endpoint for a running session.
+internal enum AndroidRuntimeSerialNumberPolicy {
+    private static let allowedASCII = Set(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-,".utf8
+    )
+
+    /// Build the pinned emulator's launch arguments for a saved Android serial.
+    /// An empty profile field means the emulator's normal serial policy.  A
+    /// non-empty value must match the engine's documented 7-bit ASCII
+    /// `^[a-zA-Z0-9._-,]+$` contract before any AVD is created or rewritten.
+    internal static func launchArguments(for serial: String) throws -> [String] {
+        guard !serial.isEmpty else { return [] }
+        guard serial.utf8.allSatisfy({ allowedASCII.contains($0) }) else {
+            throw OrbitError.message(
+                "The Android serial number must use 7-bit ASCII characters matching ^[a-zA-Z0-9._-,]+$."
+            )
+        }
+        return ["-android-serialno", serial]
+    }
+}
+
 /// Rejects only display sizes that are provably too large for the native
 /// IOSurface producer's initial pool.  This is deliberately a lower-bound
 /// check: the native allocator still remains authoritative because
@@ -1022,6 +1046,10 @@ public final class AndroidRuntime: ObservableObject {
         // so fail before creating or mutating an AVD when the logical display
         // workspace is too small for the guest's native controls.
         try instance.configuration.validate()
+        // Validate the guest serial against the pinned emulator's exact
+        // -android-serialno contract before creating or rewriting any AVD
+        // directory. The ADB transport serial remains console-port based.
+        _ = try AndroidRuntimeSerialNumberPolicy.launchArguments(for: instance.identity.serial)
         // Preflight the selected guest GPU identity before creating an AVD or
         // allocating its data partition.  The same policy is evaluated again
         // immediately before Process launch so an engine replaced in between
@@ -4860,6 +4888,12 @@ public final class AndroidRuntime: ObservableObject {
         // exact MeoMeoPlayer AVD from an unrelated emulator with a reused PID
         // or a stale/missing session.json.
         arguments += ["-prop", "meomeoplayer.avd.home=\(prepared.avdHome.path)"]
+        // This is the Android-visible serial. It is intentionally independent
+        // from RuntimeSession.adbSerial, which selects the private ADB server
+        // endpoint and remains `emulator-<consolePort>`.
+        arguments += try AndroidRuntimeSerialNumberPolicy.launchArguments(
+            for: instance.identity.serial
+        )
 
         if prepared.distributionIdentity != nil {
             // Native player controls provide Back, Home and Recents. Android's
