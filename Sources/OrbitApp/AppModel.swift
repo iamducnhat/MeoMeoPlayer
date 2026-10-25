@@ -1880,6 +1880,51 @@ final class AppModel: ObservableObject {
 
     func client(_ id: UUID) -> ADBClient? { clients[id] }
 
+    /// Return the package identities from the exact ADB session that belongs
+    /// to this device. Package inventory is deliberately separate from the
+    /// managed-root package list: choosing a guest GPU identity is a read-only
+    /// package operation and must not require root or reuse a root snapshot.
+    ///
+    /// The boot id, runtime epoch, client identity, and ADB serial are checked
+    /// before and after the transport request. A package list from a replaced
+    /// or restarted guest is therefore rejected instead of being shown as a
+    /// valid target list for the next session.
+    func installedPackageSnapshot(_ id: UUID) async throws -> [String] {
+        guard phase(id) == .running,
+              let session = sessions[id],
+              let client = clients[id],
+              let rawBootID = observations[id]?.bootID else {
+            throw ADBClientError.sessionNotReady
+        }
+        let expectedBootID = rawBootID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expectedBootID.isEmpty,
+              runtime.activeSessions[id]?.epoch == session.epoch else {
+            throw ADBClientError.sessionNotReady
+        }
+
+        let expectedEpoch = session.epoch
+        let expectedSerial = session.adbSerial
+        guard await client.serial == expectedSerial else {
+            throw ADBClientError.sessionChanged
+        }
+
+        let packages = try await client.listPackages()
+        let observedBootID = try await client.bootID()
+        let observedSerial = await client.serial
+        let currentBootID = observations[id]?.bootID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard observedBootID == expectedBootID,
+              observedSerial == expectedSerial,
+              currentBootID == expectedBootID,
+              phase(id) == .running,
+              sessions[id]?.epoch == expectedEpoch,
+              sessions[id]?.adbSerial == expectedSerial,
+              runtime.activeSessions[id]?.epoch == expectedEpoch,
+              clients[id] === client else {
+            throw ADBClientError.sessionChanged
+        }
+        return packages.sorted()
+    }
+
     func screenRecorder(_ id: UUID) -> ScreenRecordingController {
         if let controller = screenRecorders[id] { return controller }
         let controller = ScreenRecordingController(deviceID: id, model: self)

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import EmulatorCore
+import EmulatorPlatform
 
 enum DeviceSettingsSection: String, CaseIterable, Identifiable {
     case device = "Device", display = "Display", performance = "Performance", controls = "Controls"
@@ -35,6 +36,7 @@ struct DeviceSettingsView: View {
     @SceneStorage("meomeo.device-settings.section") private var restoredSection = "Device"
     @State private var error: String?
     @State private var search = ""
+    @State private var showGPUApplicationChooser = false
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -88,6 +90,17 @@ struct DeviceSettingsView: View {
         }
         .onAppear { section = DeviceSettingsSection(rawValue: restoredSection) ?? .device }
         .onChange(of: section) { _, value in restoredSection = value?.rawValue ?? "Device" }
+        .sheet(isPresented: $showGPUApplicationChooser) {
+            GPUApplicationTargetChooser(
+                deviceID: original.id,
+                initialSelection: draft.configuration.gpuProfile.targetPackages,
+                gpuMode: draft.configuration.gpuProfile.mode,
+                apply: { packages in
+                    draft.configuration.gpuProfile.targetPackages = packages
+                }
+            )
+            .environmentObject(model)
+        }
         .frame(minWidth: 780, idealWidth: 880, minHeight: 600, idealHeight: 700)
     }
 
@@ -198,13 +211,37 @@ struct DeviceSettingsView: View {
             } else {
                 InfoRow(title: "GPU name", value: "Actual host GPU")
             }
+
+            LabeledContent("Apps") {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Button("Choose Apps…") {
+                        showGPUApplicationChooser = true
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Choose Android applications that may receive the selected guest GPU identity.")
+
+                    Text(gpuTargetSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         } header: {
             Text("GPU Model")
         } footer: {
-            Text(draft.configuration.graphics == "host"
-                ? "Changes the GPU name seen by OpenGL ES apps. Rendering still uses your Mac’s GPU, with the same available features. Applies on next start."
-                : "GPU model profiles require Host GPU. Choose Host GPU in Performance to apply a model on the next start.")
+            Text(gpuModelFooter)
         }
+    }
+
+    private var gpuModelFooter: String {
+        guard draft.configuration.graphics == "host" else {
+            return "GPU model profiles require Host GPU. Choose Host GPU in Performance to apply a model on the next start."
+        }
+        if draft.configuration.gpuProfile.mode == .automatic {
+            return "Apps use the host GPU name. Your app selection is saved for later."
+        }
+        return "The selected apps see this GPU name. Rendering uses your Mac’s GPU and its available features. Changes apply on the next start."
     }
 
     private var gpuModeBinding: Binding<String> {
@@ -261,6 +298,19 @@ struct DeviceSettingsView: View {
     private var customGPUVendorDisplay: String {
         let value = draft.configuration.gpuProfile.customVendor?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return value.isEmpty ? "Actual host vendor" : value
+    }
+
+    private var gpuTargetSummary: String {
+        let count = draft.configuration.gpuProfile.targetPackages.count
+        guard count > 0 else {
+            return draft.configuration.gpuProfile.mode == .automatic
+                ? "No apps selected · using host identity"
+                : "No apps selected · profile inactive"
+        }
+        if draft.configuration.gpuProfile.mode == .automatic {
+            return "\(count) apps saved · using host identity"
+        }
+        return "\(count) app\(count == 1 ? "" : "s") selected"
     }
 
     private func monospacedField(_ title: String, text: Binding<String>) -> some View {
@@ -506,6 +556,331 @@ struct DeviceSettingsView: View {
             if draft.identity != original.identity { draft.identity.epoch = original.identity.epoch + 1 }
             try save(draft); dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct GPUApplicationTargetChooser: View {
+    private enum InventoryState {
+        case idle
+        case loading
+        case loaded
+        case empty
+        case offline
+        case failed(String)
+    }
+
+    let deviceID: UUID
+    let gpuMode: GuestGPUProfile.Mode
+    let apply: ([String]) -> Void
+
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var inventoryState: InventoryState = .idle
+    @State private var packages: [String] = []
+    @State private var selectedPackages: [String]
+    @State private var search = ""
+    @State private var manualPackage = ""
+    @State private var validationMessage: String?
+    @State private var refreshID = UUID()
+
+    init(
+        deviceID: UUID,
+        initialSelection: [String],
+        gpuMode: GuestGPUProfile.Mode,
+        apply: @escaping ([String]) -> Void
+    ) {
+        self.deviceID = deviceID
+        self.gpuMode = gpuMode
+        self.apply = apply
+        _selectedPackages = State(initialValue: initialSelection)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let validationMessage {
+                    ErrorBanner(message: validationMessage) {
+                        self.validationMessage = nil
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                }
+
+                if gpuMode == .automatic {
+                    Text("Choose a GPU profile to apply it to these apps. Your selection is saved while Actual Host GPU is selected.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+                content
+            }
+            .navigationTitle("Choose GPU Apps")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem {
+                    Button {
+                        refreshID = UUID()
+                    } label: {
+                        MeoLabel("Refresh", icon: "arrow-clockwise")
+                    }
+                    .disabled(isLoading)
+                    .help("Query installed Android packages again")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { commit() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search installed apps")
+        .frame(minWidth: 560, idealWidth: 650, minHeight: 480, idealHeight: 560)
+        .task(id: refreshID) {
+            await loadPackages()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch inventoryState {
+        case .idle, .loading:
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Loading installed apps…")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .offline:
+            VStack(spacing: 14) {
+                EmptyState(
+                    symbol: "wifi-slash",
+                    title: "Android is stopped",
+                    message: "Start Android to load its apps, or add a package ID."
+                )
+                .frame(maxHeight: 190)
+                if !selectedPackages.isEmpty {
+                    targetList(packages: filteredSelectedPackages)
+                        .frame(maxHeight: 220)
+                }
+                manualPackageForm
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24)
+
+        case .failed(let message):
+            VStack(spacing: 10) {
+                EmptyState(symbol: "warning-circle", title: "Could not load installed apps", message: message)
+                    .frame(maxHeight: 220)
+                if !selectedPackages.isEmpty {
+                    targetList(packages: filteredSelectedPackages)
+                        .frame(maxHeight: 220)
+                }
+                Button("Retry") { refreshID = UUID() }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .empty, .loaded:
+            if filteredPackages.isEmpty {
+                VStack(spacing: 8) {
+                    EmptyState(
+                        symbol: "stack",
+                        title: packages.isEmpty ? "No installed apps found" : "No matching apps",
+                        message: packages.isEmpty ? "Refresh after installing an Android application." : "Try a different package search."
+                    )
+                    .frame(maxHeight: 190)
+                    if case .empty = inventoryState {
+                        manualPackageForm
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
+            } else {
+                targetList(packages: filteredPackages)
+            }
+        }
+    }
+
+    private var manualPackageForm: some View {
+        Form {
+            Section {
+                TextField("com.example.game", text: $manualPackage)
+                    .fontDesign(.monospaced)
+                    .accessibilityLabel("Android package ID")
+                HStack {
+                    Spacer()
+                    Button("Add") { addManualPackage() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(manualPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Text("You can add a package ID before installing the app.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("Add package ID")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: 560, maxHeight: 170)
+    }
+
+    private func targetList(packages visiblePackages: [String]) -> some View {
+        List {
+            Section {
+                ForEach(visiblePackages, id: \.self) { package in
+                    packageRow(package)
+                }
+            } header: {
+                Text(selectionSummary)
+            } footer: {
+                Text(targetExplanation)
+            }
+        }
+        .listStyle(.inset)
+    }
+
+    private func packageRow(_ package: String) -> some View {
+        let installed = packages.contains(package)
+        let inventoryKnown: Bool = {
+            switch inventoryState {
+            case .loaded, .empty:
+                return true
+            case .idle, .loading, .offline, .failed:
+                return false
+            }
+        }()
+        return Toggle(isOn: selectionBinding(for: package)) {
+            HStack(spacing: 8) {
+                Text(package)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if inventoryKnown && !installed {
+                    Text("Not installed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if !inventoryKnown {
+                    Text("Saved target")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
+        .accessibilityHint(
+            inventoryKnown
+                ? (installed ? "Installed Android package" : "Saved target; package is not currently installed")
+                : "Saved target; installation status unavailable"
+        )
+    }
+
+    private func selectionBinding(for package: String) -> Binding<Bool> {
+        Binding(
+            get: { selectedPackages.contains(package) },
+            set: { isSelected in
+                if isSelected {
+                    if !selectedPackages.contains(package) {
+                        selectedPackages.append(package)
+                    }
+                } else {
+                    selectedPackages.removeAll { $0 == package }
+                }
+                validationMessage = nil
+            }
+        )
+    }
+
+    private var filteredPackages: [String] {
+        let visible = Set(packages).union(selectedPackages).sorted()
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return visible }
+        return visible.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var filteredSelectedPackages: [String] {
+        let visible = Set(selectedPackages).sorted()
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return visible }
+        return visible.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var selectionSummary: String {
+        guard !selectedPackages.isEmpty else { return "No apps selected" }
+        return "\(selectedPackages.count) app\(selectedPackages.count == 1 ? "" : "s") selected"
+    }
+
+    private var targetExplanation: String {
+        if gpuMode == .automatic {
+            return "Apps use the host GPU name. Your selection is saved for later."
+        }
+        return "The selected apps see this GPU name. Changes apply on the next start."
+    }
+
+    private var isLoading: Bool {
+        if case .loading = inventoryState { return true }
+        if case .idle = inventoryState { return true }
+        return false
+    }
+
+    @MainActor
+    private func loadPackages() async {
+        let requestID = refreshID
+        guard !Task.isCancelled else { return }
+        guard model.phase(deviceID) == .running, model.client(deviceID) != nil else {
+            guard !Task.isCancelled, refreshID == requestID else { return }
+            inventoryState = .offline
+            return
+        }
+
+        inventoryState = .loading
+        packages = []
+        do {
+            let snapshot = try await model.installedPackageSnapshot(deviceID)
+            guard !Task.isCancelled, refreshID == requestID else { return }
+            packages = snapshot
+            inventoryState = snapshot.isEmpty ? .empty : .loaded
+        } catch is CancellationError {
+            return
+        } catch let error as ADBClientError where error == .sessionNotReady {
+            guard !Task.isCancelled, refreshID == requestID else { return }
+            inventoryState = .offline
+        } catch {
+            guard !Task.isCancelled, refreshID == requestID else { return }
+            inventoryState = .failed(error.localizedDescription)
+        }
+    }
+
+    private func addManualPackage() {
+        let candidate = manualPackage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return }
+        do {
+            let validated = try GuestGPUProfile(
+                targetPackages: selectedPackages + [candidate]
+            ).validatedTargetPackages()
+            selectedPackages = validated
+            manualPackage = ""
+            validationMessage = nil
+        } catch {
+            validationMessage = error.localizedDescription
+        }
+    }
+
+    private func commit() {
+        do {
+            let validated = try GuestGPUProfile(targetPackages: selectedPackages).validatedTargetPackages()
+            apply(validated)
+            dismiss()
+        } catch {
+            validationMessage = error.localizedDescription
+        }
     }
 }
 
