@@ -3,11 +3,13 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "Scripts/package-meomeo-system.py"
+BUILD_SCRIPT = REPO / "Scripts/build-android-guest.sh"
 
 
 def load_packager():
@@ -58,6 +60,32 @@ class SystemUISourceContractHashTests(unittest.TestCase):
             self.assertTrue(path.is_file(), f"missing {label}: {path}")
             observed = hashlib.sha256(path.read_bytes()).hexdigest()
             self.assertEqual(observed, expected, f"{label} hash is not bound to its source")
+
+    def test_build_shell_binds_current_and_legacy_battery_contracts(self) -> None:
+        text = BUILD_SCRIPT.read_text(encoding="utf-8")
+
+        def assignment(name: str) -> str:
+            match = re.search(rf'^%s="([^"]+)"$' % re.escape(name), text, re.MULTILINE)
+            self.assertIsNotNone(match, f"missing build-shell assignment: {name}")
+            return match.group(1)  # type: ignore[union-attr]
+
+        current_patch = REPO / "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
+        current_helper = REPO / "GuestOS/systemui/apply-statusbar-battery-patch.py"
+        legacy_patch = REPO / "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp-legacy.patch"
+        self.assertEqual(
+            hashlib.sha256(current_patch.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_STATUSBAR_BATTERY_PATCH_EXPECTED_SHA256"),
+        )
+        self.assertEqual(
+            hashlib.sha256(current_helper.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_STATUSBAR_BATTERY_PATCH_SCRIPT_EXPECTED_SHA256"),
+        )
+        self.assertEqual(
+            hashlib.sha256(legacy_patch.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_STATUSBAR_BATTERY_LEGACY_PATCH_EXPECTED_SHA256"),
+        )
+        self.assertIn("--legacy-patch \"$SYSTEMUI_STATUSBAR_BATTERY_LEGACY_PATCH\"", text)
+        self.assertIn('== "migrated_from_legacy"', text)
 
 
 if __name__ == "__main__":
