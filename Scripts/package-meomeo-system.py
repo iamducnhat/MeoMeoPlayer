@@ -316,6 +316,40 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_INVENTORY_ROLES = {
     "checkout_report": "systemui-compact-notification-scroll-patch-report",
     "exported_report": "systemui-compact-notification-scroll-patch-report-export",
 }
+SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME = "meomeoplayer-volume-panel-patch.json"
+SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA = "meomeoplayer.volume-panel-accessibility-patch.v1"
+SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/patch-volume-panel.py"
+SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_RELATIVE = ".meomeoplayer-volume-panel-patch.json"
+SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_EXPORT_RELATIVE = SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME
+SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_SHA256 = "d288243364ce95827f0a9c28c650eda79b9ad0e1a095a3183e300026d66e1b29"
+SYSTEMUI_VOLUME_PANEL_ROOT_RELATIVE = (
+    "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/"
+    "volume/panel/ui/composable/VolumePanelRoot.kt"
+)
+SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_RELATIVE = (
+    "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/"
+    "volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"
+)
+SYSTEMUI_VOLUME_PANEL_ROOT_BASE_SHA256 = "fd25f827bf14a753a1ed276d87afc43b367ea8d9c2fab2f8f10950f9f6591d9b"
+SYSTEMUI_VOLUME_PANEL_ROOT_PATCHED_SHA256 = "b4bb789fd61d6dabcc7166e34b2d3e211aacff6e256665115e3a4d5b18e2d138"
+SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_BASE_SHA256 = "ada1a9f3d09cecaf9334e39f70075fcba3cec184e9beccba058e03260e05cc8d"
+SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_PATCHED_SHA256 = "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51"
+SYSTEMUI_VOLUME_PANEL_CONTRACT = {
+    "normal_font_scale_layout_unchanged": True,
+    "accessibility_font_scale_uses_vertical_scrollable_layout": True,
+    "output_card_row_fills_measured_width": True,
+    "output_card_uses_intrinsic_height_above_80dp": True,
+    "output_card_icon_bounded_at_48dp": True,
+    "font_clamping": False,
+    "label_replacement": False,
+}
+SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES = frozenset(
+    {
+        "volume-panel-patch-script",
+        "volume-panel-patch-report",
+        "volume-panel-patch-report-export",
+    }
+)
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -370,6 +404,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "permission_dialog_patch_report_export",
         "permission_dialog_patch_report_export",
         PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "volume_panel_patch_report_export",
+        "volume_panel_patch_report_export",
+        SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1441,6 +1480,9 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-compact-notification-scroll-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-notification-scroll-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_RELATIVE,
     "systemui-compact-notification-scroll-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_EXPORT_RELATIVE,
+    "volume-panel-patch-script": SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_RELATIVE,
+    "volume-panel-patch-report": SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_RELATIVE,
+    "volume-panel-patch-report-export": SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_EXPORT_RELATIVE,
     "permission-dialog-patch-script": PERMISSION_DIALOG_PATCH_SCRIPT_RELATIVE,
     "permission-dialog-patch-report": ".meomeoplayer-permission-dialog-patch.json",
     "permission-dialog-patch-report-export": PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
@@ -1474,6 +1516,9 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-compact-notification-scroll-patch-script",
     "systemui-compact-notification-scroll-patch-report",
     "systemui-compact-notification-scroll-patch-report-export",
+    "volume-panel-patch-script",
+    "volume-panel-patch-report",
+    "volume-panel-patch-report-export",
     "permission-dialog-patch-script",
     "permission-dialog-patch-report",
     "permission-dialog-patch-report-export",
@@ -1625,6 +1670,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI compact notification-scroll records must be complete; "
             f"missing {missing_scroll[0]}"
+        )
+    volume_present = SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES & set(result)
+    if volume_present and volume_present != SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES:
+        missing_volume = sorted(SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES - volume_present)
+        fail(
+            "guest source hashes SystemUI Volume Panel records must be complete; "
+            f"missing {missing_volume[0]}"
         )
     permission_present = PERMISSION_DIALOG_SOURCE_ROLES & set(result)
     if permission_present and permission_present != PERMISSION_DIALOG_SOURCE_ROLES:
@@ -2584,6 +2636,106 @@ def validate_systemui_compact_notification_scroll_patch_receipt(
     return value
 
 
+def validate_systemui_volume_panel_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional high-font-scale Volume Panel receipt.
+
+    The receipt is produced by the content-guarded patch helper.  The package
+    boundary binds its exported bytes to all three guest records: the helper,
+    the checkout report, and the exported report.  Older guest exports omit
+    this complete group and remain valid; a partial group is rejected before
+    any package staging starts.
+    """
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+        "SystemUI Volume Panel patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    for role, field in (
+        ("volume-panel-patch-script", "volume_panel_patch_script_sha256"),
+        ("volume-panel-patch-report", "volume_panel_patch_report_sha256"),
+        ("volume-panel-patch-report-export", "volume_panel_patch_report_export_sha256"),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field),
+            f"guest provenance {field}",
+        )
+        source_hash = required_hash(
+            source_records.get(role),
+            f"guest source hashes {role}",
+        )
+        if role == "volume-panel-patch-script" and source_hash != SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_SHA256:
+            fail(
+                "guest source hashes volume-panel-patch-script does not match the "
+                "reviewed Volume Panel helper"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    if actual_receipt_sha != required_hash(
+        source_records.get("volume-panel-patch-report-export"),
+        "guest source hashes volume-panel-patch-report-export",
+    ):
+        fail("SystemUI Volume Panel patch receipt does not match the source inventory")
+    if actual_receipt_sha != required_hash(
+        guest_fields.get("volume_panel_patch_report_export_sha256"),
+        "guest provenance volume_panel_patch_report_export_sha256",
+    ):
+        fail("SystemUI Volume Panel patch receipt does not match guest provenance")
+    artifact_sha = artifact_hashes.get(SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail("SystemUI Volume Panel patch receipt does not match the artifact inventory")
+
+    value = load_json(receipt, "SystemUI Volume Panel patch receipt")
+    if value.get("schema") != SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA:
+        fail("SystemUI Volume Panel patch receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("SystemUI Volume Panel patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI Volume Panel patch receipt has an unexpected AOSP tag")
+    if value.get("design") != SYSTEMUI_VOLUME_PANEL_CONTRACT:
+        fail("SystemUI Volume Panel patch receipt design does not match the reviewed contract")
+
+    source = value.get("source")
+    if not isinstance(source, list) or len(source) != 2:
+        fail("SystemUI Volume Panel patch receipt source must contain two source records")
+    expected_source = (
+        (
+            SYSTEMUI_VOLUME_PANEL_ROOT_RELATIVE,
+            SYSTEMUI_VOLUME_PANEL_ROOT_BASE_SHA256,
+            SYSTEMUI_VOLUME_PANEL_ROOT_PATCHED_SHA256,
+        ),
+        (
+            SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_RELATIVE,
+            SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_BASE_SHA256,
+            SYSTEMUI_VOLUME_PANEL_MEDIA_OUTPUT_PATCHED_SHA256,
+        ),
+    )
+    for item, (expected_path, base_sha, patched_sha) in zip(source, expected_source):
+        if not isinstance(item, dict):
+            fail("SystemUI Volume Panel patch receipt source contains an invalid record")
+        state = item.get("state")
+        if state not in {"base", "patched"}:
+            fail("SystemUI Volume Panel patch receipt source has an invalid state")
+        expected = {
+            "path": expected_path,
+            "sha256_before": base_sha if state == "base" else patched_sha,
+            "sha256_after": patched_sha,
+            "state": state,
+        }
+        if item != expected:
+            fail("SystemUI Volume Panel patch receipt source does not match the reviewed hashes")
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -3015,6 +3167,48 @@ def require_guest_provenance(
         required_hash(
             fields.get("permission_dialog_styles_sha256"),
             "guest provenance permission_dialog_styles_sha256",
+        )
+    volume_fields = (
+        "volume_panel_patch_script",
+        "volume_panel_patch_script_sha256",
+        "volume_panel_patch_report",
+        "volume_panel_patch_report_sha256",
+        "volume_panel_patch_report_export",
+        "volume_panel_patch_report_export_sha256",
+    )
+    volume_present = [fields.get(field) is not None for field in volume_fields]
+    if any(volume_present) and not all(volume_present):
+        fail(
+            "guest provenance SystemUI Volume Panel patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(volume_present):
+        recorded_guest_path(
+            fields.get("volume_panel_patch_script"),
+            "volume_panel_patch_script",
+            SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("volume_panel_patch_script_sha256"),
+            "guest provenance volume_panel_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("volume_panel_patch_report"),
+            "volume_panel_patch_report",
+            SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("volume_panel_patch_report_sha256"),
+            "guest provenance volume_panel_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("volume_panel_patch_report_export"),
+            "volume_panel_patch_report_export",
+            SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("volume_panel_patch_report_export_sha256"),
+            "guest provenance volume_panel_patch_report_export_sha256",
         )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
@@ -3814,6 +4008,9 @@ def write_guest_wrapper(
     permission_dialog_receipt_path: str | None = None,
     permission_dialog_receipt_sha256: str | None = None,
     permission_dialog_source_hashes: dict[str, str] | None = None,
+    volume_panel_receipt_path: str | None = None,
+    volume_panel_receipt_sha256: str | None = None,
+    volume_panel_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -3971,6 +4168,16 @@ def write_guest_wrapper(
         }
     elif permission_dialog_receipt_sha256 is not None or permission_dialog_source_hashes is not None:
         fail("Permission dialog patch hash bindings require a receipt path")
+    if volume_panel_receipt_path is not None:
+        if volume_panel_receipt_sha256 is None or volume_panel_source_hashes is None:
+            fail("SystemUI Volume Panel patch receipt is missing its hash bindings")
+        wrapper["systemui_volume_panel_patch"] = {
+            "receipt_path": volume_panel_receipt_path,
+            "receipt_sha256": volume_panel_receipt_sha256,
+            "source_hashes": volume_panel_source_hashes,
+        }
+    elif volume_panel_receipt_sha256 is not None or volume_panel_source_hashes is not None:
+        fail("SystemUI Volume Panel patch hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -4200,6 +4407,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest Permission dialog source inventory and provenance records "
                 "must be present together"
             )
+        volume_source_recorded = bool(
+            SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES & set(guest_source_records)
+        )
+        volume_provenance_recorded = (
+            "volume_panel_patch_report_export" in guest_fields
+        )
+        if volume_source_recorded != volume_provenance_recorded:
+            fail(
+                "guest SystemUI Volume Panel source inventory and provenance "
+                "records must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -4370,6 +4588,24 @@ def package(args: argparse.Namespace) -> Path:
                 role: guest_source_records[role]
                 for role in sorted(PERMISSION_DIALOG_SOURCE_ROLES)
             }
+        volume_panel_receipt_path: Path | None = None
+        volume_panel_source_hashes: dict[str, str] | None = None
+        if "volume_panel_patch_report_export" in guest_fields:
+            volume_panel_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+                "SystemUI Volume Panel patch receipt",
+            )
+            validate_systemui_volume_panel_patch_receipt(
+                volume_panel_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            volume_panel_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES)
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -4412,6 +4648,8 @@ def package(args: argparse.Namespace) -> Path:
             ] = compact_notification_scroll_receipt_path
         if permission_dialog_receipt_path is not None:
             guest_input_paths["permission_dialog_patch_report_export"] = permission_dialog_receipt_path
+        if volume_panel_receipt_path is not None:
+            guest_input_paths["volume_panel_patch_report_export"] = volume_panel_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -4515,6 +4753,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_compact_notification_width_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
         guest_compact_notification_scroll_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
         guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
+        guest_volume_panel_dest = staging / "provenance" / "guest" / SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -4597,6 +4836,14 @@ def package(args: argparse.Namespace) -> Path:
                     "Permission dialog patch receipt",
                 ),
             )
+        if volume_panel_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    volume_panel_receipt_path,
+                    guest_volume_panel_dest,
+                    "SystemUI Volume Panel patch receipt",
+                )
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -4646,6 +4893,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "permission_dialog_patch_report_export"
             ] = f"provenance/guest/{PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
+        if volume_panel_receipt_path is not None:
+            package_input_paths[
+                "volume_panel_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -4678,6 +4929,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "permission_dialog_patch_report_export"
             ] = guest_permission_dialog_dest
+        if volume_panel_receipt_path is not None:
+            package_input_destinations[
+                "volume_panel_patch_report_export"
+            ] = guest_volume_panel_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -4766,6 +5021,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_permission_dialog_dest),
             permission_dialog_source_hashes,
+            (
+                f"provenance/guest/{SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME}"
+                if volume_panel_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_volume_panel_dest),
+            volume_panel_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(
