@@ -2995,3 +2995,39 @@ patch hunk header under GNU patch. The original failed stage and receipts
 remain preserved. No image was exported from that attempt. The following
 source correction must retain zero-fuzz patch validation and exact patch
 hashes; a local source test alone is not an Android build result.
+
+
+### Permission reachability, text fit and input-route isolation — 25 October 2026
+
+On the unchanged 022 guest, a fresh owned camera-permission dialog at
+640 DPI / font 2 exposed its native scroll container. Two bounded gestures
+derived from that current container revealed all three decision controls.
+The after-scroll screenshot still shows a real independent defect: the
+uppercase `WHILE USING THE APP` label wraps and its second line is clipped
+inside a fixed 40dp expressive button. Reachability and internal text fit
+therefore remain separate gates. The observations and exact input script
+method are retained under B22
+`host058-permission-scroll-reachability-20261025`. The first diagnostic sent
+Deny and restored the fixture, but did not independently poll the post-decision
+permission state before Home/uninstall; it is not a full functional decision
+acceptance. The permanent runner in `ce92be4` now adds that permission-state
+and caller-resume gate and re-fenced native scrolling.
+
+Direct authenticated gRPC isolation on engine PID 81776, boot
+`5e57baf0-7836-452c-864c-03aec67d053d`, observed Quickstep Recents after both
+named unary and named stream AppSwitch. Numeric evdev 580 did not reproduce
+that behavior. The proposed numeric route was reverted; source now retains
+the named route and a regression test. The direct results, unchanged bridge
+script digest and no-secret diagnostic script are in
+`host058-input-route-isolation-20261025`. The AX toolbar action did not
+observe Recents during a bounded foreground trace. Physical coordinate
+activation returned `noWindowsAvailable` even though AX and screenshots
+remained available. This does not establish a SwiftUI toolbar defect; actual
+pointer acceptance remains pending and must not be replaced by the direct
+gRPC result.
+
+The current 1ae9342 Android finalizer was launched as PID 116224 on Azure
+after validating the exact uploaded width patch/helper hashes. It passed
+preflight and entered Soong/Ninja. It is an intermediate image: later Home
+0.9.24, update-guard and permission-button changes need the following frozen
+product build. Earlier eac3538 and 4cc4162 pre-Ninja failures remain retained.
