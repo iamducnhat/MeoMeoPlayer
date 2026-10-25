@@ -43,6 +43,8 @@ MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 # enough attempts to cover the probe form without an unbounded input loop.
 MAX_PROBE_SCROLL_ATTEMPTS = 8
 MAX_PERMISSION_SCROLL_ATTEMPTS = 4
+EDGE_NAVIGATION_DURATION_MS = 300
+EDGE_NAVIGATION_DIRECTIONS = ("bottom", "left", "right")
 FAILURE_DIAGNOSTIC_TIMEOUT = 5.0
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 BOOT_ID_RE = UUID_RE
@@ -285,6 +287,22 @@ class VolumeOverlayMatch:
     type_name: str | None = None
     owner_session: str | None = None
     owner_session_package: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class EdgeNavigationSwipe:
+    """A bounded edge swipe derived from the current probe hierarchy.
+
+    Coordinates are intentionally kept as evidence.  The runner never falls
+    back to a guessed screen point when it cannot find a semantic empty lane.
+    """
+
+    direction: str
+    coordinates: tuple[int, int, int, int, int]
+    display_viewport: tuple[int, int, int, int]
+    safe_viewport: tuple[int, int, int, int]
+    scroll_container: tuple[int, int, int, int]
+    obstacle_count: int
 
 
 HOME_SURFACE_SPEC = SurfaceSpec(
@@ -1178,6 +1196,135 @@ def probe_scroll_signature(xml_bytes: bytes) -> tuple[tuple[str, tuple[int, int,
     return tuple(entries)
 
 
+def _probe_semantic_obstacles(
+    xml_bytes: bytes,
+    container: tuple[int, int, int, int],
+    viewport: tuple[int, int, int, int],
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Collect meaningful probe nodes that an edge gesture must avoid.
+
+    The native ScrollView itself is deliberately excluded: it is the surface
+    that owns the empty lane.  Labels, content descriptions, resource-backed
+    controls, and clickable nodes remain obstacles even when UiAutomator omits
+    ``visible-to-user`` on the producer's nodes.  Explicit ``false`` remains
+    rejected by ``node_visible``.
+    """
+    obstacles: list[tuple[int, int, int, int]] = []
+    for node in xml_nodes(xml_bytes):
+        if node.attrib.get("package", "").casefold() != PACKAGE.casefold():
+            continue
+        bounds = parse_bounds(node.attrib.get("bounds", ""))
+        if bounds is None or not bounds_intersect(bounds, container):
+            continue
+        if not node_visible(node, require_clickable=False, viewport=viewport):
+            continue
+        class_name = node.attrib.get("class", "").casefold()
+        is_scroll_container = (
+            node.attrib.get("scrollable", "false").casefold() == "true"
+            and class_name.rsplit(".", 1)[-1] in {"scrollview", "nestedscrollview"}
+        )
+        if is_scroll_container and bounds == container:
+            continue
+        resource_id = _resource_id(node)
+        if not (
+            node_label(node)
+            or resource_id
+            or node.attrib.get("clickable", "false").casefold() == "true"
+        ):
+            continue
+        obstacles.append(bounds)
+    return tuple(obstacles)
+
+
+def _edge_segment_intersects(
+    start: tuple[int, int], end: tuple[int, int],
+    obstacle: tuple[int, int, int, int], clearance: int = 2,
+) -> bool:
+    """Check an axis-aligned gesture segment with a small touch clearance."""
+    segment = (
+        min(start[0], end[0]) - clearance,
+        min(start[1], end[1]) - clearance,
+        max(start[0], end[0]) + clearance,
+        max(start[1], end[1]) + clearance,
+    )
+    return bounds_intersect(segment, obstacle)
+
+
+def probe_edge_navigation_swipe(
+    xml_bytes: bytes, window_dump: str, direction: str,
+) -> EdgeNavigationSwipe:
+    """Derive a physical edge gesture from a fresh, owned probe hierarchy.
+
+    The producer viewport and WMS inset-safe frame must share the relevant
+    display edge.  This prevents a hidden navigation inset from turning a
+    nominally bottom-edge gesture into an ordinary in-app swipe.  A bounded
+    set of lanes is searched outside all current semantic probe nodes; if no
+    lane exists the caller fails closed and records an incomplete result.
+    """
+    if direction not in EDGE_NAVIGATION_DIRECTIONS:
+        raise SurfaceError(f"unsupported physical navigation direction: {direction!r}")
+    display_viewport = xml_viewport(xml_bytes)
+    safe_viewport = probe_content_viewport(xml_bytes, window_dump)
+    container = find_probe_scroll_container(xml_bytes)
+    if display_viewport is None or safe_viewport is None or container is None:
+        raise SurfaceError("owned probe has no display, safe, or native ScrollView geometry")
+    if not bounds_intersect(container, safe_viewport):
+        raise SurfaceError("owned probe ScrollView does not intersect its inset-safe frame")
+    display_left, display_top, display_right, display_bottom = display_viewport
+    safe_left, safe_top, safe_right, safe_bottom = safe_viewport
+    if direction == "bottom" and safe_bottom != display_bottom:
+        raise SurfaceError("bottom edge is outside the probe's inset-safe frame")
+    if direction == "left" and safe_left != display_left:
+        raise SurfaceError("left edge is outside the probe's inset-safe frame")
+    if direction == "right" and safe_right != display_right:
+        raise SurfaceError("right edge is outside the probe's inset-safe frame")
+
+    obstacles = _probe_semantic_obstacles(xml_bytes, container, safe_viewport)
+    width = safe_right - safe_left
+    height = safe_bottom - safe_top
+    if width < 96 or height < 96:
+        raise SurfaceError("owned probe safe frame is too small for an edge gesture")
+    candidates: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    if direction == "bottom":
+        distance = max(64, min(160, height // 3))
+        y_start = safe_bottom - 2
+        y_end = y_start - distance
+        for x in (
+            safe_left + 8, safe_left + 24,
+            safe_left + width // 4, safe_left + width // 2,
+            safe_left + (3 * width) // 4,
+            safe_right - 24, safe_right - 8,
+        ):
+            if safe_left + 2 <= x <= safe_right - 2:
+                candidates.append(((x, y_start), (x, y_end)))
+    else:
+        distance = max(64, min(200, width // 3))
+        x_start = safe_left + 2 if direction == "left" else safe_right - 2
+        x_end = x_start + distance if direction == "left" else x_start - distance
+        for y in (
+            safe_top + 8, safe_top + 24,
+            safe_top + height // 4, safe_top + height // 2,
+            safe_top + (3 * height) // 4,
+            safe_bottom - 24, safe_bottom - 8,
+        ):
+            if safe_top + 2 <= y <= safe_bottom - 2:
+                candidates.append(((x_start, y), (x_end, y)))
+    for start, end in candidates:
+        if any(_edge_segment_intersects(start, end, obstacle) for obstacle in obstacles):
+            continue
+        return EdgeNavigationSwipe(
+            direction=direction,
+            coordinates=(*start, *end, EDGE_NAVIGATION_DURATION_MS),
+            display_viewport=display_viewport,
+            safe_viewport=safe_viewport,
+            scroll_container=container,
+            obstacle_count=len(obstacles),
+        )
+    raise SurfaceError(
+        f"owned probe exposes no semantic empty {direction} edge lane"
+    )
+
+
 def focused_package(window_dump: str) -> str | None:
     matches = list(WINDOW_FOCUS_RE.finditer(window_dump))
     if len(matches) != 1:
@@ -1255,6 +1402,93 @@ def _window_field_int(block: str, expression: str) -> int | None:
 def _window_field_token(block: str, expression: str) -> str | None:
     match = re.search(expression + r"\s*[:=]\s*([^\s,}]+)", block)
     return None if match is None else match.group(1)
+
+
+def navigation_window_state(window_dump: str) -> dict[str, Any]:
+    """Parse the exact navigation-window evidence from a WMS dump.
+
+    A hidden product can still retain ``ScreenDecorOverlay`` windows with
+    ``ty=NAVIGATION_BAR_PANEL`` and no surface.  Those are recorded as hidden
+    evidence rather than mistaken for a visible software navigation bar.  A
+    window with an undocumented title or incomplete readiness fields is
+    reported as ``unknown`` so a live run cannot silently pass it.
+    """
+    matches: list[dict[str, Any]] = []
+    for identity, block in _window_dump_blocks(window_dump):
+        body = identity[identity.find("{") + 1:-1]
+        type_token = _window_field_token(block, r"\bty\b")
+        normalized_type = type_token.casefold() if type_token else None
+        title_match = re.search(
+            r"(?:navigationbar|navigation_bar|nav_bar|gesturebar)", body,
+            flags=re.IGNORECASE,
+        )
+        type_match = normalized_type in {
+            "2019", "0x7df", "navigation_bar", "navigation_bar_panel",
+        }
+        if title_match is None and not type_match:
+            continue
+        has_surface = _window_field_bool(block, r"\bmHasSurface\b")
+        ready = _window_field_bool(block, r"\bisReadyForDisplay\(\)")
+        visible = _window_field_bool(block, r"\bisVisible\b")
+        matches.append({
+            "identity": identity,
+            "type": type_token,
+            "has_surface": has_surface,
+            "ready_for_display": ready,
+            "visible": visible,
+            "present": (
+                has_surface is True and ready is True and visible is True
+            ) if None not in (has_surface, ready, visible) else None,
+        })
+    if not matches:
+        return {
+            "status": "absent", "known": True, "present": False,
+            "windows": [],
+            "interpretation": "no recognized navigation-bar window/type in full WMS dump",
+        }
+    if any(item["present"] is True for item in matches):
+        status = "visible"
+        present: bool | None = True
+    elif any(item["present"] is None for item in matches):
+        status = "unknown"
+        present = None
+    else:
+        status = "hidden"
+        present = False
+    return {
+        "status": status, "known": True, "present": present,
+        "windows": matches,
+        "interpretation": "recognized navigation-bar window/type readiness fields",
+    }
+
+
+def top_resumed_activity_snapshot(activity_dump: str) -> dict[str, Any]:
+    """Return the bounded current top ActivityRecord identity for evidence."""
+    record = _current_activity_record(activity_dump)
+    if record is None:
+        return {"component": None, "uid": None}
+    component, _ = record
+    return {"component": component, "uid": _activity_process_uid(record)}
+
+
+def edge_navigation_swipe_is_allowlisted(args: Sequence[str], label: str) -> bool:
+    """Validate only runner-derived bottom/left/right edge swipes."""
+    if args[:3] != ["shell", "input", "swipe"] or len(args) != 8:
+        return False
+    direction = label.removeprefix("edge-navigation:")
+    if direction not in EDGE_NAVIGATION_DIRECTIONS:
+        return False
+    try:
+        x1, y1, x2, y2, duration = (int(value) for value in args[3:8])
+    except (TypeError, ValueError):
+        return False
+    if min(x1, y1, x2, y2) < 0 or not 100 <= duration <= 1000:
+        return False
+    if direction == "bottom":
+        return x1 == x2 and y1 > y2
+    if direction == "left":
+        return y1 == y2 and x2 > x1
+    return y1 == y2 and x1 > x2
 
 
 def _window_session_identity(block: str) -> str | None:
@@ -2074,10 +2308,12 @@ def restore_state_json(state: RestoreState) -> dict[str, Any]:
 class GuestQA:
     def __init__(self, binding: SessionBinding, artifact: Mapping[str, Any],
                  output: Path, *, timeout: float, grant_notifications_for_media: bool,
-                 profiles: Sequence[Profile] | None = None) -> None:
+                 profiles: Sequence[Profile] | None = None,
+                 check_physical_navigation: bool = False) -> None:
         self.binding, self.artifact = binding, artifact
         self.output, self.timeout = output.expanduser().resolve(), timeout
         self.grant_notifications_for_media = grant_notifications_for_media
+        self.check_physical_navigation = check_physical_navigation
         self.profiles = tuple(profiles) if profiles is not None else PROFILES
         if not self.profiles:
             raise QAError("at least one profile must be selected")
@@ -2099,6 +2335,7 @@ class GuestQA:
             "profiles": [dataclasses.asdict(profile) for profile in self.profiles],
             "available_profiles": [dataclasses.asdict(profile) for profile in PROFILES],
             "selected_profiles": [profile.name for profile in self.profiles],
+            "physical_navigation_check_requested": check_physical_navigation,
             "surfaces": [], "mutation_log": self.mutation_log,
             "restore": {"status": "not_started", "errors": []},
             "limits": [
@@ -2107,6 +2344,7 @@ class GuestQA:
                 "The optional media surface is skipped unless explicitly requested.",
                 "The runner reads the effective long-press power policy before dispatch; unsupported policies are recorded as skipped without sending a long-press.",
                 "Keyguard capture toggles the global interactive state in a bounded off/on sequence and is unavailable when the awake state reports mKeyguardShowing=false; no secure lock settings are changed.",
+                "Physical navigation uses bounded ADB edge swipes only; a physical trackpad event remains unverified by this harness.",
             ],
         }
         self._write_report()
@@ -2179,6 +2417,7 @@ class GuestQA:
             and not label.startswith("ui-dump:")
             and not label.startswith("scroll-probe:")
             and not label.startswith("scroll-permission:")
+            and not label.startswith("edge-navigation:")
         ):
             return False
         if args[:1] == ["install"]:
@@ -2214,6 +2453,8 @@ class GuestQA:
         if args[:3] == ["shell", "input", "tap"]:
             return label.startswith("tap-permission:")
         if args[:3] == ["shell", "input", "swipe"]:
+            if label.startswith("edge-navigation:"):
+                return edge_navigation_swipe_is_allowlisted(args, label)
             if (
                 not (label.startswith("scroll-probe:") or label.startswith("scroll-permission:"))
                 or len(args) != 8
@@ -2985,6 +3226,333 @@ class GuestQA:
         self.adb(["shell", "input", "keyevent", "KEYCODE_BACK"], label="key-back", mutate=True)
         time.sleep(0.25)
 
+    def _validate_navigation_surface(
+        self, expected: str, window: str, activity: str, xml: bytes,
+    ) -> dict[str, Any]:
+        """Validate one navigation snapshot against its expected foreground."""
+        if expected == "probe":
+            probe_main_activity_identity(window, activity, self.probe_uid)
+            viewport = probe_content_viewport(xml, window)
+            container = find_probe_scroll_container(xml)
+            if viewport is None or container is None or not bounds_intersect(container, viewport):
+                raise SurfaceError("owned probe has no visible native ScrollView in the safe frame")
+            return {
+                "surface_kind": "owned_probe_main_activity",
+                "focused_component": focused_component(window),
+                "scroll_container": container,
+                "safe_viewport": viewport,
+            }
+        if expected == "home":
+            match = semantic_acceptance(window, xml, HOME_SURFACE_SPEC)
+            return {
+                "surface_kind": "launcher_home",
+                "focused_package": focused_package(window),
+                "semantic_match": dataclasses.asdict(match),
+            }
+        if expected == "recents":
+            match = recents_surface_acceptance(window, activity, xml)
+            return {
+                "surface_kind": "quickstep_recents",
+                "focused_component": match.focused_component,
+                "overview_bounds": match.overview_bounds,
+                "task_bounds": match.task_bounds,
+                "semantic_match": dataclasses.asdict(match.screenshot),
+            }
+        raise SurfaceError(f"unsupported physical-navigation foreground: {expected!r}")
+
+    def _capture_navigation_snapshot(
+        self, profile: Profile, gesture: str, stage: str, expected: str,
+    ) -> dict[str, Any]:
+        """Capture WMS, ActivityManager, XML and PNG for one navigation state.
+
+        The observations remain separate by design.  A post-PNG WMS/Activity
+        read is stored as the authoritative foreground bracket for the image;
+        the pre-PNG reads are retained so a reviewer can see whether the
+        window changed while the screenshot was taken.
+        """
+        window_before = self.shell(
+            "dumpsys", "window", label=f"physical-navigation-{gesture}-{stage}-window-before",
+        )
+        activity_before = self.shell(
+            "dumpsys", "activity", "activities",
+            label=f"physical-navigation-{gesture}-{stage}-activity-before",
+        )
+        xml = self.ui_dump(f"physical-navigation-{gesture}-{stage}-{uuid.uuid4().hex}")
+        validation_errors: list[str] = []
+        before_semantics: dict[str, Any] = {}
+        try:
+            before_semantics = self._validate_navigation_surface(
+                expected, window_before, activity_before, xml,
+            )
+        except SurfaceError as exc:
+            validation_errors.append(f"before_png: {exc}")
+        png = self.screenshot()
+        validate_png(png)
+        window_after = self.shell(
+            "dumpsys", "window", label=f"physical-navigation-{gesture}-{stage}-window-after",
+        )
+        activity_after = self.shell(
+            "dumpsys", "activity", "activities",
+            label=f"physical-navigation-{gesture}-{stage}-activity-after",
+        )
+        after_semantics: dict[str, Any] = {}
+        try:
+            after_semantics = self._validate_navigation_surface(
+                expected, window_after, activity_after, xml,
+            )
+        except SurfaceError as exc:
+            validation_errors.append(f"after_png: {exc}")
+
+        destination = (
+            self.output / "captures" / profile.name / "physical-navigation"
+            / gesture / stage
+        )
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "hierarchy.xml").write_bytes(xml)
+        (destination / "screenshot.png").write_bytes(png)
+        (destination / "window-before-png.txt").write_text(window_before, encoding="utf-8")
+        (destination / "activity-before-png.txt").write_text(activity_before, encoding="utf-8")
+        (destination / "window.txt").write_text(window_after, encoding="utf-8")
+        (destination / "activity.txt").write_text(activity_after, encoding="utf-8")
+        before_top = top_resumed_activity_snapshot(activity_before)
+        after_top = top_resumed_activity_snapshot(activity_after)
+        before_nav = navigation_window_state(window_before)
+        after_nav = navigation_window_state(window_after)
+        record = {
+            "profile": dataclasses.asdict(profile), "gesture": gesture, "stage": stage,
+            "expected_foreground": expected,
+            "captured_at_utc": utc_now(),
+            "screenshot_sha256": hashlib.sha256(png).hexdigest(),
+            "hierarchy_sha256": hashlib.sha256(xml).hexdigest(),
+            "top_resumed_before_png": before_top,
+            "top_resumed_after_png": after_top,
+            "navigation_window_before_png": before_nav,
+            "navigation_window_after_png": after_nav,
+            "before_semantics": before_semantics,
+            "after_semantics": after_semantics,
+            "validation_errors": validation_errors,
+            "separate_observations": True,
+        }
+        atomic_write_json(destination / "capture.json", record)
+        return {
+            "path": str(destination), "xml": xml, "window": window_after,
+            "activity": activity_after, "top": after_top, "nav": after_nav,
+            "semantics": after_semantics, "before_top": before_top,
+            "before_nav": before_nav, "before_semantics": before_semantics,
+            "validation_errors": validation_errors, "record": record,
+        }
+
+    def _record_navigation_capture(
+        self, profile: Profile, gesture: str, before: Mapping[str, Any],
+        after: Mapping[str, Any], evidence: Mapping[str, Any],
+    ) -> None:
+        self.report["surfaces"].append({
+            "profile": profile.name,
+            "surface": f"physical-navigation-{gesture}",
+            "status": "captured",
+            "path": str(Path(before["path"]).parent),
+            "recorded_at_utc": utc_now(),
+            "evidence": dict(evidence),
+            "before_capture": before["path"],
+            "after_capture": after["path"],
+        })
+        self._write_report()
+
+    @staticmethod
+    def _assert_edge_navigation_unchanged(
+        before: Mapping[str, Any], after: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if before.get("validation_errors") or after.get("validation_errors"):
+            raise SurfaceError(
+                "edge-navigation snapshot did not retain owned probe foreground: "
+                + "; ".join((*before.get("validation_errors", []), *after.get("validation_errors", [])))
+            )
+        before_component = before["top"].get("component")
+        after_component = after["top"].get("component")
+        if (
+            _normalized_component(before_component or "") != _normalized_component(ACTIVITY)
+            or _normalized_component(after_component or "") != _normalized_component(ACTIVITY)
+            or before_component != after_component
+        ):
+            raise SurfaceError(
+                "edge swipe changed the top-resumed probe activity: "
+                f"before={before_component!r} after={after_component!r}"
+            )
+        for label, snapshot in (("before", before), ("after", after)):
+            nav = snapshot["nav"]
+            if nav.get("present") is not False:
+                raise SurfaceError(
+                    f"{label} navigation-window state is not proven hidden: {nav.get('status')!r}"
+                )
+        before_signature = probe_scroll_signature(before["xml"])
+        after_signature = probe_scroll_signature(after["xml"])
+        if before_signature != after_signature:
+            raise SurfaceError("edge swipe changed the owned probe semantic geometry")
+        return {
+            "top_resumed_unchanged": True,
+            "navigation_window_hidden_before": True,
+            "navigation_window_hidden_after": True,
+            "probe_geometry_unchanged": True,
+        }
+
+    @staticmethod
+    def _assert_key_navigation_foreground(
+        snapshot: Mapping[str, Any], expected: str,
+    ) -> None:
+        component = snapshot["top"].get("component")
+        if not component or "/" not in component:
+            raise SurfaceError(
+                f"{expected} key did not expose a top-resumed ActivityRecord: {component!r}"
+            )
+        package = component.split("/", 1)[0].casefold()
+        if expected == "home" and package not in {item.casefold() for item in LAUNCHER_PACKAGES}:
+            raise SurfaceError(
+                f"Home key foreground is not a launcher activity: {component!r}"
+            )
+        if expected == "recents" and _normalized_component(component) != _normalized_component(
+            f"{RECENTS_PACKAGE}/{RECENTS_ACTIVITY}"
+        ):
+            raise SurfaceError(
+                f"Recent key foreground is not Quickstep RecentsActivity: {component!r}"
+            )
+
+    def run_physical_navigation(self, profile: Profile) -> None:
+        """Run optional edge/key navigation checks on the real owned probe."""
+        profile_report: dict[str, Any] = {
+            "profile": profile.name,
+            "edge_swipes": [],
+            "key_controls": [],
+            "physical_trackpad": {
+                "status": "unverified",
+                "reason": "ADB input cannot prove a physical trackpad event",
+            },
+        }
+        self.report.setdefault("physical_navigation", {"profiles": []})["profiles"].append(profile_report)
+        self._write_report()
+
+        for direction in EDGE_NAVIGATION_DIRECTIONS:
+            surface = f"physical-navigation-edge-{direction}"
+            before: dict[str, Any] | None = None
+            after: dict[str, Any] | None = None
+            try:
+                self.launch_probe()
+                before = self._capture_navigation_snapshot(
+                    profile, f"edge-{direction}", "before", "probe",
+                )
+                if before["validation_errors"]:
+                    raise SurfaceError("; ".join(before["validation_errors"]))
+                plan = probe_edge_navigation_swipe(
+                    before["xml"], before["window"], direction,
+                )
+                self.adb(
+                    ["shell", "input", "swipe", *(str(value) for value in plan.coordinates)],
+                    label=f"edge-navigation:{direction}", mutate=True,
+                )
+                time.sleep(0.2)
+                after = self._capture_navigation_snapshot(
+                    profile, f"edge-{direction}", "after", "probe",
+                )
+                evidence = self._assert_edge_navigation_unchanged(before, after)
+                evidence.update({
+                    "direction": direction,
+                    "coordinates": plan.coordinates,
+                    "display_viewport": plan.display_viewport,
+                    "safe_viewport": plan.safe_viewport,
+                    "scroll_container": plan.scroll_container,
+                    "obstacle_count": plan.obstacle_count,
+                })
+                profile_report["edge_swipes"].append({
+                    "direction": direction, "status": "captured", "evidence": evidence,
+                })
+                self._record_navigation_capture(profile, f"edge-{direction}", before, after, evidence)
+            except FenceError:
+                raise
+            except (SurfaceError, QAError) as exc:
+                details: dict[str, Any] = {"direction": direction}
+                if before is not None:
+                    details["before_capture"] = before.get("path")
+                if after is not None:
+                    details["after_capture"] = after.get("path")
+                self.record_failure(profile, surface, exc, details=details)
+                profile_report["edge_swipes"].append({
+                    "direction": direction, "status": "incomplete", "reason": str(exc),
+                    **details,
+                })
+            finally:
+                try:
+                    self.home()
+                except Exception:
+                    pass
+
+        key_cases = (
+            ("key-home", "probe", "home", "KEYCODE_HOME", "home"),
+            ("key-app-switch", "home", "recents", "KEYCODE_APP_SWITCH", "recents"),
+            ("key-back", "probe", "home", "KEYCODE_BACK", "back"),
+        )
+        for gesture, before_expected, after_expected, keycode, _label in key_cases:
+            surface = f"physical-navigation-{gesture}"
+            before = after = None
+            try:
+                if before_expected == "probe":
+                    self.launch_probe()
+                else:
+                    self.home()
+                before = self._capture_navigation_snapshot(
+                    profile, gesture, "before", before_expected,
+                )
+                if before["validation_errors"]:
+                    raise SurfaceError("; ".join(before["validation_errors"]))
+                self.adb(
+                    ["shell", "input", "keyevent", keycode],
+                    label=KEYEVENT_LABELS[keycode], mutate=True,
+                )
+                if after_expected == "home":
+                    self.wait_for_surface(HOME_SURFACE_SPEC, f"physical-{gesture}")
+                else:
+                    self.wait_for_recents_surface(f"physical-{gesture}")
+                after = self._capture_navigation_snapshot(
+                    profile, gesture, "after", after_expected,
+                )
+                if after["validation_errors"]:
+                    raise SurfaceError("; ".join(after["validation_errors"]))
+                self._assert_key_navigation_foreground(before, before_expected)
+                self._assert_key_navigation_foreground(after, after_expected)
+                if after["nav"].get("present") is not False:
+                    raise SurfaceError(
+                        f"after {keycode} navigation-window state is not proven hidden"
+                    )
+                evidence = {
+                    "keycode": keycode,
+                    "before_top_resumed": before["top"],
+                    "after_top_resumed": after["top"],
+                    "expected_before": before_expected,
+                    "expected_after": after_expected,
+                    "navigation_window_hidden_after": True,
+                }
+                profile_report["key_controls"].append({
+                    "keycode": keycode, "status": "captured", "evidence": evidence,
+                })
+                self._record_navigation_capture(profile, gesture, before, after, evidence)
+            except FenceError:
+                raise
+            except (SurfaceError, QAError) as exc:
+                details = {"keycode": keycode}
+                if before is not None:
+                    details["before_capture"] = before.get("path")
+                if after is not None:
+                    details["after_capture"] = after.get("path")
+                self.record_failure(profile, surface, exc, details=details)
+                profile_report["key_controls"].append({
+                    "keycode": keycode, "status": "incomplete", "reason": str(exc),
+                    **details,
+                })
+            finally:
+                try:
+                    self.home()
+                except Exception:
+                    pass
+        self._write_report()
+
     def find_probe_control_after_scroll(self, labels: Sequence[str]) -> SemanticMatch:
         """Find an owned probe action, scrolling only its fresh native ScrollView."""
         current = self.ui_dump(f"probe-control-{uuid.uuid4().hex}")
@@ -3575,6 +4143,8 @@ class GuestQA:
     def run_profile(self, profile: Profile) -> None:
         self.set_profile(profile)
         self.home()
+        if self.check_physical_navigation:
+            self.run_physical_navigation(profile)
         try:
             path = self.capture_current(
                 profile, "home", HOME_SURFACE_SPEC,
@@ -4039,6 +4609,14 @@ def build_parser() -> argparse.ArgumentParser:
             )
             command.add_argument("--grant-notifications-for-media", action="store_true",
                                  help="allow notification permission for the optional media surface")
+            command.add_argument(
+                "--check-physical-navigation", action="store_true",
+                help=(
+                    "capture bounded bottom/left/right edge swipes and separate "
+                    "host-key navigation transitions on the owned probe; physical "
+                    "trackpad input remains unverified"
+                ),
+            )
     return parser
 
 
@@ -4057,7 +4635,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     receipt = load_artifact_receipt(args.artifact_receipt)
     runner = GuestQA(binding, receipt, output, timeout=args.timeout,
                      grant_notifications_for_media=args.grant_notifications_for_media,
-                     profiles=profiles)
+                     profiles=profiles,
+                     check_physical_navigation=args.check_physical_navigation)
     runner.run()
     return int(runner.report.get("exit_code", 1))
 

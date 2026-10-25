@@ -1109,6 +1109,121 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             MODULE.probe_scroll_signature(before), MODULE.probe_scroll_signature(after)
         )
 
+    def test_edge_navigation_swipes_use_owned_empty_lanes_and_safe_edges(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][1600,900]">'
+            + node(
+                MODULE.PACKAGE, text="Probe action", clickable="true",
+                bounds="[80,112][1520,260]",
+            )
+            + '</node>'
+        )
+        window = (
+            f"mCurrentFocus=Window{{aa u0 {MODULE.ACTIVITY}}}\n"
+            "mDecorInsetsInfo:\n"
+            "  ROTATION_0={nonDecorInsets=[0,0][0,0], "
+            "overrideConfigInsets=[0,96][0,0], "
+            "overrideConfigFrame=[0,96][1600,900]}\n"
+        )
+        for direction in MODULE.EDGE_NAVIGATION_DIRECTIONS:
+            plan = MODULE.probe_edge_navigation_swipe(hierarchy, window, direction)
+            self.assertEqual(plan.direction, direction)
+            self.assertEqual(plan.coordinates[-1], MODULE.EDGE_NAVIGATION_DURATION_MS)
+            self.assertEqual(plan.safe_viewport, (0, 96, 1600, 900))
+            self.assertGreaterEqual(plan.obstacle_count, 1)
+
+        with self.assertRaisesRegex(MODULE.SurfaceError, "bottom edge"):
+            MODULE.probe_edge_navigation_swipe(
+                hierarchy, window.replace("overrideConfigFrame=[0,96][1600,900]", "overrideConfigFrame=[0,96][1600,864]"),
+                "bottom",
+            )
+
+    def test_edge_navigation_planner_fails_when_every_lane_is_semantic_content(self) -> None:
+        hierarchy = xml(
+            '<node package="dev.meomeoplayer.systemuiprobe" '
+            'class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,0][320,400]">'
+            + node(
+                MODULE.PACKAGE, text="Full width content", clickable="true",
+                bounds="[0,96][320,400]",
+            )
+            + '</node>'
+        )
+        with self.assertRaisesRegex(MODULE.SurfaceError, "no semantic empty"):
+            MODULE.probe_edge_navigation_swipe(
+                hierarchy, component_window(MODULE.ACTIVITY), "bottom",
+            )
+
+    def test_navigation_window_parser_distinguishes_hidden_and_visible_bar(self) -> None:
+        hidden = (
+            "Window #0 Window{bottom u0 ScreenDecorOverlayBottom}:\n"
+            "  mAttrs={(0,0)(fillxwrap) ty=NAVIGATION_BAR_PANEL}\n"
+            "  mHasSurface=false isReadyForDisplay()=false\n"
+            "  isVisible=false\n"
+        )
+        state = MODULE.navigation_window_state(hidden)
+        self.assertEqual(state["status"], "hidden")
+        self.assertFalse(state["present"])
+        visible = hidden.replace(
+            "ScreenDecorOverlayBottom", "NavigationBar0",
+        ).replace(
+            "mHasSurface=false isReadyForDisplay()=false", "mHasSurface=true isReadyForDisplay()=true",
+        ).replace("isVisible=false", "isVisible=true")
+        state = MODULE.navigation_window_state(visible)
+        self.assertEqual(state["status"], "visible")
+        self.assertTrue(state["present"])
+        incomplete = visible.replace("isReadyForDisplay()=true", "isReadyForDisplay()=unknown")
+        self.assertEqual(MODULE.navigation_window_state(incomplete)["status"], "unknown")
+        self.assertEqual(MODULE.navigation_window_state("WINDOW MANAGER WINDOWS\n")["status"], "absent")
+
+    def test_physical_navigation_allowlist_is_directional_and_bounded(self) -> None:
+        prefix = "/data/local/tmp/meomeo-systemui-surface-qa/abc"
+        self.assertTrue(MODULE.edge_navigation_swipe_is_allowlisted(
+            ["shell", "input", "swipe", "12", "898", "12", "738", "300"],
+            "edge-navigation:bottom",
+        ))
+        self.assertTrue(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "2", "104", "202", "104", "300"],
+            "edge-navigation:left", prefix,
+        ))
+        self.assertFalse(MODULE.edge_navigation_swipe_is_allowlisted(
+            ["shell", "input", "swipe", "2", "104", "202", "104", "300"],
+            "edge-navigation:bottom",
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "2", "104", "202", "104", "300"],
+            "arbitrary-swipe", prefix,
+        ))
+        self.assertFalse(MODULE.GuestQA._mutation_is_allowlisted(
+            ["shell", "input", "swipe", "2", "104", "202", "104", "2500"],
+            "edge-navigation:left", prefix,
+        ))
+
+    def test_top_resumed_activity_snapshot_binds_component_and_uid(self) -> None:
+        snapshot = MODULE.top_resumed_activity_snapshot(
+            activity_dump(MODULE.ACTIVITY, 10152),
+        )
+        self.assertEqual(snapshot["component"], MODULE.ACTIVITY)
+        self.assertEqual(snapshot["uid"], 10152)
+        self.assertEqual(
+            MODULE.top_resumed_activity_snapshot("topResumedActivity=unknown\n")["component"],
+            None,
+        )
+
+    def test_key_navigation_foreground_requires_expected_top_activity(self) -> None:
+        home = {"top": {"component": "dev.meomeoplayer.home/.MainActivity"}}
+        MODULE.GuestQA._assert_key_navigation_foreground(home, "home")
+        recents = {"top": {"component": "com.android.launcher3/com.android.quickstep.RecentsActivity"}}
+        MODULE.GuestQA._assert_key_navigation_foreground(recents, "recents")
+        with self.assertRaisesRegex(MODULE.SurfaceError, "launcher"):
+            MODULE.GuestQA._assert_key_navigation_foreground(
+                {"top": {"component": MODULE.ACTIVITY}}, "home",
+            )
+        with self.assertRaisesRegex(MODULE.SurfaceError, "RecentsActivity"):
+            MODULE.GuestQA._assert_key_navigation_foreground(home, "recents")
+
     def test_allowlist_accepts_only_bounded_probe_scroll(self) -> None:
         prefix = "/data/local/tmp/meomeo-systemui-surface-qa/abc"
         self.assertTrue(MODULE.GuestQA._mutation_is_allowlisted(
@@ -1433,6 +1548,13 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
             ["high-640-font2", "baseline-320-font1"],
         )
 
+        physical_args = parser.parse_args([
+            "run", "--session", "/tmp/session.json",
+            "--artifact-receipt", "/tmp/receipt.json", "--output", "/tmp/out",
+            "--check-physical-navigation",
+        ])
+        self.assertTrue(physical_args.check_physical_navigation)
+
     def test_profile_selector_rejects_unknown_and_duplicate_profiles(self) -> None:
         with self.assertRaisesRegex(MODULE.QAError, "unknown profile"):
             MODULE.select_profiles(["high-640-font3"])
@@ -1474,6 +1596,7 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
                 [item["name"] for item in report["available_profiles"]],
                 [item.name for item in MODULE.PROFILES],
             )
+            self.assertFalse(report["physical_navigation_check_requested"])
 
     def test_output_directory_must_be_empty(self) -> None:
         import tempfile

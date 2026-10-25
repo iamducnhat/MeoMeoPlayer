@@ -62,6 +62,36 @@ selecting either reveal behavior. A built guest runtime test must still verify
 that WindowManager has no navigation-bar window and that bottom/side swipes do
 not change the foreground task; this source change alone is not runtime proof.
 
+## Optional runtime check
+
+The existing native SystemUI surface runner exposes a bounded acceptance gate
+for that runtime proof:
+
+```bash
+Scripts/run-guest-systemui-surface-qa.py run \
+  --session /path/to/session.json \
+  --artifact-receipt /path/to/SystemUIProbe-artifact.json \
+  --output /path/to/empty-output \
+  --check-physical-navigation
+```
+
+The flag is opt-in; the normal SystemUI campaign is unchanged. For each
+selected density/font profile, the runner launches the owned
+`SystemUIProbe` MainActivity, derives bottom, left, and right edge swipes from
+fresh inset-safe UiAutomator geometry, and refuses to dispatch a gesture when
+every candidate lane intersects a semantic probe node. Each gesture stores the
+pre/post `topResumedActivity`, full WindowManager dump (including any
+`NAVIGATION_BAR_PANEL` window), UiAutomator XML, and PNG in the run output. A
+successful edge case requires the probe ActivityRecord and UID to remain the
+same, no visible/ready navigation-bar window to be present, and the probe's
+semantic geometry to remain unchanged.
+
+The same opt-in run records separate `KEYCODE_HOME`, `KEYCODE_APP_SWITCH`, and
+`KEYCODE_BACK` transitions with their own before/after evidence. The ADB
+swipes and key events validate the guest input path only; a physical
+trackpad gesture is explicitly reported as **unverified** and cannot be
+claimed from this runner.
+
 References:
 
 - <https://developer.android.com/reference/android/view/WindowInsetsController>
