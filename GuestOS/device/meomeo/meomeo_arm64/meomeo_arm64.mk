@@ -55,6 +55,12 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(MEOMEO_DEVICE_PATH)/permissions/privapp-permissions-meomeoplayer-root.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-meomeoplayer-root.xml
 
+# MeoMeoHome is a product/privileged HOME app. Android 16 requires its
+# signature|privileged WallpaperManager permission to be explicitly
+# allowlisted in the same product partition as the APK.
+PRODUCT_COPY_FILES += \
+    $(MEOMEO_DEVICE_PATH)/permissions/privapp-permissions-meomeoplayer-home.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-meomeoplayer-home.xml
+
 # AOSP Android 16 stops launcher-capable system packages during initial user
 # creation unless they are listed in the initial non-stopped allowlist. Keep
 # the root manager eligible for its direct-boot receiver on a fresh guest;
