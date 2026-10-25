@@ -715,6 +715,35 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         )
     }
 
+    func testGPU0043PartialScopeMarkerCannotFallThroughToLegacyPolicy() throws {
+        let fixture = try HostUpdateFixture()
+        defer { fixture.remove() }
+
+        let markerURL = fixture.candidateRoot.appendingPathComponent(
+            "emulator/lib64/meomeo-gpu-model-scope.json"
+        )
+        try FileManager.default.createDirectory(
+            at: markerURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(#"{"schema":"meomeoplayer.gpu-model-scope.v1","scope":"android-package-list"}"#.utf8)
+            .write(to: markerURL, options: .atomic)
+        try fixture.refreshCandidate(releaseID: "gpu0043-partial")
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: fixture.existing,
+                base: fixture.base,
+                candidate: fixture.candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidProvenance(let reason) = error else {
+                return XCTFail("Expected GPU0043 dispatch rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("gpu0043.base.release_id"), reason)
+        }
+    }
+
     func testStagedIOSurfaceTransportRejectsTamperedHostGPUPolicyWhenProvided() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let basePath = environment["MEOMEO_HOST_UPDATE_IOSURFACE_BASE_PACKAGE"],
