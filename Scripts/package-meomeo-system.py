@@ -2179,7 +2179,7 @@ def validate_systemui_statusbar_battery_patch_receipt(
         "consumer": "BatteryViewModel.getStatusBarBatteryHeight",
         "resource": "status_bar_battery_unified_icon_height",
         "phone_path": "fixed_dp_slot_independent_of_fontScale",
-        "connected_displays_path": "status_bar_icon_scale_factor_sp",
+        "connected_displays_path": "fixed_dp_slot_independent_of_fontScale",
         "renderer_changed": False,
     }:
         fail("SystemUI status-bar battery patch receipt contract does not match the reviewed contract")

@@ -53,7 +53,7 @@ class StatusBarBatteryProvenanceContractTests(unittest.TestCase):
         return {
             "aosp_tag": self.module.AOSP_TAG,
             "contract": {
-                "connected_displays_path": "status_bar_icon_scale_factor_sp",
+                "connected_displays_path": "fixed_dp_slot_independent_of_fontScale",
                 "consumer": "BatteryViewModel.getStatusBarBatteryHeight",
                 "phone_path": "fixed_dp_slot_independent_of_fontScale",
                 "renderer_changed": False,
@@ -107,6 +107,15 @@ class StatusBarBatteryProvenanceContractTests(unittest.TestCase):
         payload["runtime_verified"] = True
         receipt, records, artifacts, fields = self._inputs(payload)
         with self.assertRaisesRegex(self.module.PackagingError, "runtime_verified"):
+            self.module.validate_systemui_statusbar_battery_patch_receipt(
+                receipt, records, artifacts, fields
+            )
+
+    def test_rejects_legacy_connected_display_contract(self) -> None:
+        payload = copy.deepcopy(self._payload())
+        payload["contract"]["connected_displays_path"] = "status_bar_icon_scale_factor_sp"
+        receipt, records, artifacts, fields = self._inputs(payload)
+        with self.assertRaisesRegex(self.module.PackagingError, "receipt contract"):
             self.module.validate_systemui_statusbar_battery_patch_receipt(
                 receipt, records, artifacts, fields
             )
