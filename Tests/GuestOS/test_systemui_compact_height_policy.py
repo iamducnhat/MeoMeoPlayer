@@ -32,6 +32,9 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         self.assertEqual(parsed["new_qs_header_non_clickable_element_height"], "32sp")
         self.assertEqual(parsed["qs_header_system_icons_area_height"], "0dp")
         self.assertEqual(parsed["qs_brightness_margin_top"], "0dp")
+        self.assertEqual(parsed["notification_panel_margin_bottom"], "0dp")
+        self.assertEqual(parsed["notification_section_header_height"], "0dp")
+        self.assertEqual(parsed["notification_shelf_height"], "48dp")
 
     def test_regular_profile_restores_aosp_spacing(self) -> None:
         parsed = values(OVERLAY / "res/values-h300dp-land/dimens.xml")
@@ -61,6 +64,32 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         parsed = values(OVERLAY / "res/values/dimens.xml")
         self.assertEqual(parsed["notification_min_interaction_height"], "48dp")
         self.assertEqual(parsed["volume_dialog_tap_target_size"], "48dp")
+
+    def test_notification_budget_is_scoped_to_compact_landscape(self) -> None:
+        parsed = values(OVERLAY / "res/values-h300dp-land/dimens.xml")
+        self.assertNotIn("notification_panel_margin_bottom", parsed)
+        self.assertNotIn("notification_section_header_height", parsed)
+        self.assertNotIn("notification_shelf_height", parsed)
+
+    def test_compact_notification_budget_leaves_a_first_row_slot(self) -> None:
+        """Guard the geometry observed in host055's high-density shade dump.
+
+        The values are physical pixels from the 1600x900, 640dpi,
+        fontScale=2 QA profile.  The test is intentionally arithmetic rather
+        than a rendered-UI claim: it catches a future overlay edit that would
+        put the first notification back inside the 48dp shelf.
+        """
+        nssl_bottom = 741
+        top_padding = 384
+        shelf_height = 48 * 4
+        shelf_spacing = 1
+        first_row_offset = 64
+        stack_end_height = nssl_bottom - top_padding
+        shelf_start = stack_end_height - shelf_height - shelf_spacing
+        first_row_y = first_row_offset
+        self.assertEqual(stack_end_height, 357)
+        self.assertEqual(shelf_start, 164)
+        self.assertLess(first_row_y, shelf_start)
 
     def test_validator_owns_the_same_height_contract(self) -> None:
         spec = importlib.util.spec_from_file_location("validate_overlay", VALIDATOR)

@@ -99,6 +99,23 @@ accessibility scroll expose the lower tiles without the footer intercepting
 them.  This source policy does not claim that rendered gesture behavior has
 already been verified.
 
+The notification shade needs a separate compact-height budget.  The host055
+NSSL geometry capture at 1600x900, 640dpi, and `fontScale=2` recorded a
+384px top padding from the full Compose QS header, a 613px layout height, and
+only a 229px stack end height.  With the stock 192px section header and
+48dp shelf, all three notification records were retained but placed in the
+shelf (`inShelf=true`), so the rendered shade showed shelf icons without a
+notification row.  The compact `values-land/` overlay therefore sets
+`notification_panel_margin_bottom` to `0dp` and the non-interactive
+`notification_section_header_height` to `0dp`, while keeping
+`notification_shelf_height` and notification interaction targets at 48dp.
+This makes the first row eligible for the remaining stack budget and leaves
+the shelf as the overflow state.  The `values-h300dp-land/` qualifier does not
+override these names, so regular-height landscape falls back to the Android
+16 r4 geometry.  This is a resource and source-contract change; a rebuilt
+guest and runtime shade/accessibility-scroll capture are still required
+before calling the rendered fix verified.
+
 The source contract is checked by:
 
 ```sh
