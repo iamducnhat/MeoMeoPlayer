@@ -6,6 +6,10 @@ import ImageIO
 
 private let orbitMaxFrameDimension = 8_192
 private let orbitMaxFramePayload = 256 * 1024 * 1024
+/// The Android emulator controller's evdev code for the Overview/AppSwitch
+/// hardware key. Android's public KEYCODE_APP_SWITCH value (187) is a
+/// different namespace and must not be sent as an evdev code.
+private let orbitAndroidAppSwitchEvdevCode = 580
 /// A displayed FPS value describes frames accepted by the bridge during the
 /// recent receive window. Once that window has no arrivals, the diagnostic
 /// must fall to zero even if the Metal surface keeps redrawing its retained
@@ -3002,6 +3006,24 @@ public final class DisplayBridge: ObservableObject {
     /// enqueue acceptance, not guest execution acknowledgement.
     @discardableResult
     public func systemKey(_ name: String) -> Bool {
+        if name == "AppSwitch" {
+            // Keep the semantic system-key API for callers such as the
+            // toolbar, control planner, and macro replay, but use the typed
+            // evdev route required by the emulator controller. Do not send a
+            // named event as a second fallback: one AppSwitch action must
+            // produce exactly one keypress.
+            let command: [String: Any] = [
+                "type": "key",
+                "code": orbitAndroidAppSwitchEvdevCode,
+                "event_type": KeyEventType.keypress.rawValue,
+                "code_type": KeyCodeType.evdev.rawValue,
+            ]
+            if send(command: command) {
+                observeShared(.systemKey(name))
+                return true
+            }
+            return false
+        }
         if send(command: ["type": "key_named", "key": name]) {
             observeShared(.systemKey(name))
             return true

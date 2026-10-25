@@ -103,6 +103,70 @@ final class DisplayBridgeInputTests: XCTestCase {
     }
 
     @MainActor
+    func testAppSwitchUsesOneTypedEvdevKeypressWithoutNamedDuplicate() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-app-switch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = directory.appendingPathComponent("fixture.py")
+        let log = directory.appendingPathComponent("input.jsonl")
+        try #"""
+        import os, sys
+        path = os.environ["ORBIT_INPUT_LOG"]
+        for line in sys.stdin:
+            with open(path, "a", encoding="utf-8") as output:
+                output.write(line)
+                output.flush()
+        """#.write(to: script, atomically: true, encoding: .utf8)
+
+        let oldLog = ProcessInfo.processInfo.environment["ORBIT_INPUT_LOG"]
+        setenv("ORBIT_INPUT_LOG", log.path, 1)
+        defer {
+            if let oldLog { setenv("ORBIT_INPUT_LOG", oldLog, 1) } else { unsetenv("ORBIT_INPUT_LOG") }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let bridge = DisplayBridge()
+        defer { bridge.stop() }
+        let runtimePython = try materializedFixturePython()
+        var observations: [InputObservation] = []
+        bridge.inputObserver = { observations.append($0) }
+        try await bridge.start(
+            grpcPort: 12345,
+            tokenFile: nil,
+            discoveryDirectory: nil,
+            preferMMap: false,
+            runtimeBridgeScript: script,
+            runtimePython: runtimePython
+        )
+
+        XCTAssertTrue(bridge.systemKey("AppSwitch"))
+
+        let deadline = Date().addingTimeInterval(3)
+        var lines: [Substring] = []
+        while lines.isEmpty && Date() < deadline {
+            lines = (try? String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline)) ?? []
+            if lines.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertFalse(lines.isEmpty)
+
+        let commands = lines.compactMap { line -> [String: Any]? in
+            guard let data = String(line).data(using: .utf8) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        let keyCommands = commands.filter { ($0["type"] as? String) == "key" }
+        let namedCommands = commands.filter { ($0["type"] as? String) == "key_named" }
+        XCTAssertEqual(keyCommands.count, 1)
+        XCTAssertTrue(namedCommands.isEmpty)
+        XCTAssertEqual(keyCommands.first?["code"] as? Int, 580)
+        XCTAssertEqual(keyCommands.first?["code_type"] as? String, "evdev")
+        XCTAssertEqual(keyCommands.first?["event_type"] as? String, "keypress")
+        XCTAssertTrue(observations.contains {
+            if case .systemKey("AppSwitch") = $0.payload { return true }
+            return false
+        })
+    }
+
+    @MainActor
     func testKeyAndSystemKeyReportRejectedEnqueueAfterStop() {
         let bridge = DisplayBridge()
 
