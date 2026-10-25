@@ -18,6 +18,33 @@ SPEC.loader.exec_module(MODULE)
 
 
 class GPU0043BuilderTests(unittest.TestCase):
+    def test_receipt_artifact_paths_publish_final_locator_and_retain_staging_trace(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-receipt-paths-") as temporary:
+            root = Path(temporary)
+            stage = root / ".new0043-process-scoped-identity.staging"
+            candidate = root / "new0043-process-scoped-identity"
+
+            backend = MODULE.receipt_artifact_paths(
+                stage, candidate, MODULE.BACKEND_RELATIVE
+            )
+            archive = MODULE.receipt_artifact_paths(
+                stage, candidate, MODULE.STATIC_RELATIVE
+            )
+
+            self.assertEqual(
+                backend["path"], str(candidate / MODULE.BACKEND_RELATIVE)
+            )
+            self.assertEqual(
+                backend["staging_path"], str(stage / MODULE.BACKEND_RELATIVE)
+            )
+            self.assertEqual(
+                archive["path"], str(candidate / MODULE.STATIC_RELATIVE)
+            )
+            self.assertEqual(
+                archive["staging_path"], str(stage / MODULE.STATIC_RELATIVE)
+            )
+            self.assertNotEqual(backend["path"], backend["staging_path"])
+
     def test_patch_paths_are_normalized_to_project_relative_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-patch-") as temporary:
             patch = Path(temporary) / "identity.patch"

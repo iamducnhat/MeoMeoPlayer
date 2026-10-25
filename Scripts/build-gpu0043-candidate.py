@@ -87,6 +87,26 @@ def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def receipt_artifact_paths(
+    stage: Path, candidate_root: Path, relative: Path
+) -> dict[str, str]:
+    """Describe an artifact after publication without losing staging provenance.
+
+    ``path`` is the durable path that consumers can resolve after the atomic
+    stage-to-candidate rename.  ``staging_path`` records the path used by the
+    compiler/linker while the receipt was assembled; it is deliberately kept
+    as trace evidence even though that temporary path is removed on success.
+    Keeping these two roles explicit prevents a published receipt from
+    pointing at a deleted staging directory while preserving the historical
+    command and build trace verbatim.
+    """
+
+    return {
+        "path": str(candidate_root / relative),
+        "staging_path": str(stage / relative),
+    }
+
+
 def require_hash(value: Any, label: str) -> str:
     if not isinstance(value, str) or not HEX64.fullmatch(value):
         fail(f"{label} is not a SHA-256 digest")
@@ -1128,7 +1148,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
             "compile_results": compile_results,
             "postimage_dependency_evidence": postimage_evidence,
             "archive": {
-                "path": str(archive),
+                **receipt_artifact_paths(stage, candidate_root, STATIC_RELATIVE),
                 "sha256": sha256_file(archive, "GPU0043 static archive"),
                 "size_bytes": archive.stat().st_size,
                 "members": baseline["members"],
@@ -1136,7 +1156,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
                 "status": "verified",
             },
             "link": {
-                "path": str(output),
+                **receipt_artifact_paths(stage, candidate_root, BACKEND_RELATIVE),
                 "sha256": candidate_sha,
                 "size_bytes": output.stat().st_size,
                 "status": "verified",
