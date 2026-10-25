@@ -198,6 +198,35 @@ def validate_compact_notification_width_policy(overlay: Path) -> None:
             )
 
 
+def validate_compact_notification_scroll_policy(overlay: Path) -> None:
+    """Keep the bounded compact notification scroll policy qualifier-local.
+
+    The source patch declares ``config_compact_notification_scroll`` with a
+    false AOSP default.  Only the short landscape profile enables it; the
+    regular-height and tablet landscape qualifiers explicitly restore false
+    so a density or smallest-width change cannot inherit the compact policy.
+    This validates resource selection inputs only, not a rendered scroll.
+    """
+
+    expected = {
+        "res/values-land/config.xml": "true",
+        "res/values-h300dp-land/config.xml": "false",
+        "res/values-sw600dp-land/config.xml": "false",
+        "res/values-sw720dp-land/config.xml": "false",
+    }
+    for relative, expected_value in expected.items():
+        path = overlay / relative
+        if not path.is_file():
+            fail(f"compact notification scroll policy is missing {path}")
+        parsed = parse_values(path)
+        actual = parsed.get("config_compact_notification_scroll")
+        if actual != expected_value:
+            fail(
+                f"{relative} config_compact_notification_scroll={actual!r}; "
+                f"expected {expected_value!r}"
+            )
+
+
 def declared_flags(aconfig_dir: Path) -> set[str]:
     names: set[str] = set()
     for path in sorted(aconfig_dir.rglob("*.aconfig")):
@@ -246,6 +275,7 @@ def main() -> int:
 
     validate_compact_height_policy(overlay)
     validate_compact_notification_width_policy(overlay)
+    validate_compact_notification_scroll_policy(overlay)
 
     declared = declared_flags(aconfig_dir)
     for path in sorted(releaseflags.glob("*_flag_values.textproto")):

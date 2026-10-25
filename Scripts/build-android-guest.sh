@@ -402,6 +402,7 @@ OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
 GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
+VOLUME_PANEL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/patch-volume-panel.py"
 PERMISSION_DIALOG_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-permission-dialog.py"
 PERMISSION_DIALOG_PATCH_SCRIPT_EXPECTED_SHA256="02a9077f85bdeb3cd08d84d3dbed8f2cd9a5f9653b2541112b5a798488bcabdd"
 PERMISSION_DIALOG_STYLES_RELATIVE="packages/modules/Permission/PermissionController/res/values-v36/styles.xml"
@@ -424,6 +425,10 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-width.patch"
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPECTED_SHA256="a5614f323fc4d8a413a615c2e8a9ca0d693e2d809ce10992a559f9be2246723a"
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_EXPECTED_SHA256="3bf7acd6732469b1f5c7faad986acdfab3316a0710c8b1d738a21bbbeb577350"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-compact-notification-scroll-patch.py"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-scroll.patch"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPECTED_SHA256="f3a095eb94bbc4e38443b12fe928af8bf0bd7e04ff9f08c67c8f42fabfbdaab8"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_EXPECTED_SHA256="9c9f9ddde1679373582fc1d6f828836f13b4bb5041a41e05648cff003b1ecfc8"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -441,6 +446,7 @@ GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2="15152d032e682feddbbac103cc824fe8e619af3fc6
 [[ -f "${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h" ]] || die "missing root protocol: ${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h"
 [[ -f "${ROOT_MANAGER_SRC}/AndroidManifest.xml" ]] || die "missing root manager manifest: ${ROOT_MANAGER_SRC}/AndroidManifest.xml"
 [[ -f "$SAFETY_CENTER_PATCH_SCRIPT" && ! -L "$SAFETY_CENTER_PATCH_SCRIPT" ]] || die "missing guest Safety Center patch helper: ${SAFETY_CENTER_PATCH_SCRIPT}"
+[[ -f "$VOLUME_PANEL_PATCH_SCRIPT" && ! -L "$VOLUME_PANEL_PATCH_SCRIPT" ]] || die "missing guest Volume Panel patch helper: ${VOLUME_PANEL_PATCH_SCRIPT}"
 [[ -f "$PERMISSION_DIALOG_PATCH_SCRIPT" && ! -L "$PERMISSION_DIALOG_PATCH_SCRIPT" ]] || die "missing guest Permission dialog patch helper: ${PERMISSION_DIALOG_PATCH_SCRIPT}"
 PERMISSION_DIALOG_PATCH_SCRIPT_SHA256="$(sha256sum "$PERMISSION_DIALOG_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256" == "$PERMISSION_DIALOG_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "guest Permission dialog patch helper hash changed: ${PERMISSION_DIALOG_PATCH_SCRIPT_SHA256}"
@@ -471,6 +477,12 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPACT
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPECTED_SHA256" ]] || die "SystemUI compact notification-width patch hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256}"
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "SystemUI compact notification-width patch helper hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256}"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT" ]] || die "missing SystemUI compact notification-scroll patch helper: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT}"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH" ]] || die "missing SystemUI compact notification-scroll source patch: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH}"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPECTED_SHA256" ]] || die "SystemUI compact notification-scroll patch hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256}"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "SystemUI compact notification-scroll patch helper hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256}"
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
@@ -532,6 +544,21 @@ SAFETY_CENTER_PATCH_REPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_REPORT" | a
 [[ "$SAFETY_CENTER_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch receipt"
 SAFETY_CENTER_PATCH_SCRIPT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch helper"
+
+# Apply the bounded high-font-scale Volume Panel accessibility patch before
+# any Ninja target.  The helper accepts only pinned Android 16 r4 bytes and
+# emits a receipt that is exported with the product image.
+VOLUME_PANEL_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-volume-panel-patch.json"
+log "applying the reviewed high-font-scale Volume Panel accessibility patch"
+python3 "$VOLUME_PANEL_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --report "$VOLUME_PANEL_PATCH_REPORT" \
+    >/dev/null
+[[ -s "$VOLUME_PANEL_PATCH_REPORT" ]] || die "Volume Panel patch helper returned without a receipt: ${VOLUME_PANEL_PATCH_REPORT}"
+VOLUME_PANEL_PATCH_REPORT_SHA256="$(sha256sum "$VOLUME_PANEL_PATCH_REPORT" | awk '{print $1}')"
+[[ "$VOLUME_PANEL_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Volume Panel patch receipt"
+VOLUME_PANEL_PATCH_SCRIPT_SHA256="$(sha256sum "$VOLUME_PANEL_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$VOLUME_PANEL_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Volume Panel patch helper"
 
 # Keep the Android 16 expressive permission grant action reachable at large
 # density/font scale.  The helper validates the exact PermissionController
@@ -758,6 +785,29 @@ GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256="$(git -C device/generic/goldfish diff HEAD --
 STAGED_DEVICE_DIR="${AOSP_ROOT}/device/meomeo/meomeo_arm64"
 stage_owned_sources "$STAGED_DEVICE_DIR" "$OVERLAY_SRC" "$GUEST_HOME_SRC" "$GUEST_ROOT_SRC" "$AOSP_TAG"
 
+# The compact notification-scroll patch adds the resource consumed by the
+# overlay below. Apply it before resource-name validation so the validator
+# checks the actual post-patch AOSP source instead of rejecting a known source
+# addition as an unknown overlay resource.
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-systemui-compact-notification-scroll-patch.json"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_INFO="$(python3 "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --patch "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH" \
+    --report "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT")" || die "could not apply the pinned SystemUI compact notification-scroll patch"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_STATUS=""
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_STATUS="$value" ;;
+        source_revision) SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_INFO"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_STATUS" == "applied" || "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_STATUS" == "already_applied" ]] || die "SystemUI compact notification-scroll patch did not report a verified status"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] || die "SystemUI compact notification-scroll patch did not report the pinned source revision"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" ]] || die "SystemUI compact notification-scroll patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT}"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact notification-scroll patch receipt"
+
 # These release values select implementations already present in the pinned
 # Android 16 tree. Validate resource/flag names before materializing them; a
 # source mismatch must fail before lunch rather than silently ignore an overlay.
@@ -983,6 +1033,13 @@ cp -- "$SAFETY_CENTER_PATCH_REPORT" "$SAFETY_CENTER_PATCH_EXPORT"
 SAFETY_CENTER_PATCH_EXPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_EXPORT_SHA256" == "$SAFETY_CENTER_PATCH_REPORT_SHA256" ]] || die "Safety Center patch export receipt does not match the checkout receipt"
 
+VOLUME_PANEL_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-volume-panel-patch.json"
+[[ -f "$VOLUME_PANEL_PATCH_REPORT" && ! -L "$VOLUME_PANEL_PATCH_REPORT" ]] || die "Volume Panel patch receipt is missing or a symlink: ${VOLUME_PANEL_PATCH_REPORT}"
+[[ ! -L "$VOLUME_PANEL_PATCH_EXPORT" ]] || die "refusing a symlink at the Volume Panel patch export path: ${VOLUME_PANEL_PATCH_EXPORT}"
+cp -- "$VOLUME_PANEL_PATCH_REPORT" "$VOLUME_PANEL_PATCH_EXPORT"
+VOLUME_PANEL_PATCH_EXPORT_SHA256="$(sha256sum "$VOLUME_PANEL_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$VOLUME_PANEL_PATCH_EXPORT_SHA256" == "$VOLUME_PANEL_PATCH_REPORT_SHA256" ]] || die "Volume Panel patch export receipt does not match the checkout receipt"
+
 PERMISSION_DIALOG_PATCH_EXPORT="${PRODUCT_OUT}/${PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
 [[ -f "$PERMISSION_DIALOG_PATCH_REPORT" && ! -L "$PERMISSION_DIALOG_PATCH_REPORT" ]] || die "Permission dialog patch receipt is missing or a symlink: ${PERMISSION_DIALOG_PATCH_REPORT}"
 [[ ! -L "$PERMISSION_DIALOG_PATCH_EXPORT" ]] || die "refusing a symlink at the Permission dialog patch export path: ${PERMISSION_DIALOG_PATCH_EXPORT}"
@@ -1017,6 +1074,13 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-sy
 cp -- "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" ]] || die "SystemUI compact notification-width patch export receipt does not match the checkout receipt"
+
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-systemui-compact-notification-scroll-patch.json"
+[[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" ]] || die "SystemUI compact notification-scroll patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT}"
+[[ ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT" ]] || die "refusing a symlink at the SystemUI compact notification-scroll patch export path: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT}"
+cp -- "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256" ]] || die "SystemUI compact notification-scroll patch export receipt does not match the checkout receipt"
 
 if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
@@ -1154,6 +1218,9 @@ hash_tree() {
     printf 'safety-center-patch-script %s  %s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" "$SAFETY_CENTER_PATCH_SCRIPT"
     printf 'safety-center-patch-report %s  %s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256" "$SAFETY_CENTER_PATCH_REPORT"
     printf 'safety-center-patch-report-export %s  %s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256" "$SAFETY_CENTER_PATCH_EXPORT"
+    printf 'volume-panel-patch-script %s  %s\n' "$VOLUME_PANEL_PATCH_SCRIPT_SHA256" "$VOLUME_PANEL_PATCH_SCRIPT"
+    printf 'volume-panel-patch-report %s  %s\n' "$VOLUME_PANEL_PATCH_REPORT_SHA256" "$VOLUME_PANEL_PATCH_REPORT"
+    printf 'volume-panel-patch-report-export %s  %s\n' "$VOLUME_PANEL_PATCH_EXPORT_SHA256" "$VOLUME_PANEL_PATCH_EXPORT"
     printf 'permission-dialog-patch-script %s  %s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256" "$PERMISSION_DIALOG_PATCH_SCRIPT"
     printf 'permission-dialog-patch-report %s  %s\n' "$PERMISSION_DIALOG_PATCH_REPORT_SHA256" "$PERMISSION_DIALOG_PATCH_REPORT"
     printf 'permission-dialog-patch-report-export %s  %s\n' "$PERMISSION_DIALOG_PATCH_EXPORT_SHA256" "$PERMISSION_DIALOG_PATCH_EXPORT"
@@ -1173,6 +1240,10 @@ hash_tree() {
     printf 'systemui-compact-notification-width-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT"
     printf 'systemui-compact-notification-width-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT"
     printf 'systemui-compact-notification-width-patch-report-export %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
+    printf 'systemui-compact-notification-scroll-patch %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH"
+    printf 'systemui-compact-notification-scroll-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT"
+    printf 'systemui-compact-notification-scroll-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT"
+    printf 'systemui-compact-notification-scroll-patch-report-export %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
@@ -1192,11 +1263,13 @@ done) > "$EMULATOR_INPUT_HASHES"
 : > "$ARTIFACT_HASHES"
 for artifact in \
     meomeoplayer-safety-center-patch.json \
+    meomeoplayer-volume-panel-patch.json \
     meomeoplayer-permission-dialog-patch.json \
     meomeoplayer-quickstep-hidden-navigation-patch.json \
     meomeoplayer-systemui-compact-qs-patch.json \
     meomeoplayer-systemui-statusbar-battery-patch.json \
     meomeoplayer-systemui-compact-notification-width-patch.json \
+    meomeoplayer-systemui-compact-notification-scroll-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     boot.img \
     ramdisk.img \
@@ -1237,6 +1310,12 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'safety_center_patch_report_sha256=%s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256"
     printf 'safety_center_patch_report_export=%s\n' "$SAFETY_CENTER_PATCH_EXPORT"
     printf 'safety_center_patch_report_export_sha256=%s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256"
+    printf 'volume_panel_patch_script=%s\n' "$VOLUME_PANEL_PATCH_SCRIPT"
+    printf 'volume_panel_patch_script_sha256=%s\n' "$VOLUME_PANEL_PATCH_SCRIPT_SHA256"
+    printf 'volume_panel_patch_report=%s\n' "$VOLUME_PANEL_PATCH_REPORT"
+    printf 'volume_panel_patch_report_sha256=%s\n' "$VOLUME_PANEL_PATCH_REPORT_SHA256"
+    printf 'volume_panel_patch_report_export=%s\n' "$VOLUME_PANEL_PATCH_EXPORT"
+    printf 'volume_panel_patch_report_export_sha256=%s\n' "$VOLUME_PANEL_PATCH_EXPORT_SHA256"
     printf 'permission_dialog_patch_script=%s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT"
     printf 'permission_dialog_patch_script_sha256=%s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256"
     printf 'permission_dialog_patch_report=%s\n' "$PERMISSION_DIALOG_PATCH_REPORT"
@@ -1286,6 +1365,17 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'systemui_compact_notification_width_patch_report_export=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT"
     printf 'systemui_compact_notification_width_patch_report_export_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_EXPORT_SHA256"
     printf 'systemui_compact_notification_width_runtime_verified=false\n'
+    printf 'systemui_compact_notification_scroll_patch_script=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT"
+    printf 'systemui_compact_notification_scroll_patch_script_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256"
+    printf 'systemui_compact_notification_scroll_patch=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH"
+    printf 'systemui_compact_notification_scroll_patch_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256"
+    printf 'systemui_compact_notification_scroll_patch_status=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_STATUS"
+    printf 'systemui_compact_notification_scroll_source_revision=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_REVISION"
+    printf 'systemui_compact_notification_scroll_patch_report=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT"
+    printf 'systemui_compact_notification_scroll_patch_report_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256"
+    printf 'systemui_compact_notification_scroll_patch_report_export=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
+    printf 'systemui_compact_notification_scroll_patch_report_export_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256"
+    printf 'systemui_compact_notification_scroll_runtime_verified=false\n'
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
     printf 'permission_dialog_styles_sha256=%s\n' "$PERMISSION_DIALOG_STYLES_SHA256"

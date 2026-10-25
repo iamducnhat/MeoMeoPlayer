@@ -54,6 +54,28 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_scroll_group(self, root: Path, *, include_receipt: bool = True) -> None:
+        receipt = root / MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
+        receipt_sha = "f" * 64
+        if include_receipt:
+            receipt.write_text(
+                json.dumps(
+                    {"schema": MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            receipt_sha = digest(receipt)
+        source_lines = []
+        for role, suffix in MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PATHS.items():
+            value = receipt_sha if role.endswith("report-export") else "a" * 64
+            source_lines.append(f"{role} {value}  /srv/source/{suffix}\n")
+        (root / "meomeoplayer-source.sha256").write_text("".join(source_lines), encoding="utf-8")
+        (root / "meomeoplayer-artifacts.sha256").write_text(
+            f"{receipt_sha}  /srv/out/{MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME}\n",
+            encoding="utf-8",
+        )
+
     def test_selected_contract_is_explicit_and_contains_expected_files(self) -> None:
         self.assertEqual(len(MODULE.SELECTED_FILES), 33)
         self.assertIn("emulator/arm64-v8a/system.img", MODULE.SELECTED_FILES)
@@ -67,6 +89,7 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             inventory = MODULE.selected_inventory(root)
             self.assertEqual(len(inventory["payload"]["files"]), 33)
             self.assertFalse(inventory["statusbar_battery"]["present"])
+            self.assertFalse(inventory["compact_notification_scroll"]["present"])
 
     def test_complete_battery_group_adds_receipt_to_selected_export(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-battery-inventory-") as directory:
@@ -95,6 +118,39 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             root = self._selected_fixture(Path(directory))
             with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
                 MODULE.selected_inventory(root, require_statusbar_battery=True)
+
+    def test_complete_scroll_group_adds_receipt_to_selected_export(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-scroll-inventory-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_scroll_group(root)
+            # A current product that records the complete group must carry the
+            # receipt even when the caller keeps legacy-compatible optional
+            # flags.  The explicit require flag is tested separately below.
+            inventory = MODULE.selected_inventory(root)
+            self.assertEqual(len(inventory["payload"]["files"]), 34)
+            self.assertTrue(inventory["compact_notification_scroll"]["present"])
+            receipt_path = root / MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
+            self.assertIn(
+                {
+                    "path": MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+                    "size": receipt_path.stat().st_size,
+                    "sha256": digest(receipt_path),
+                },
+                inventory["payload"]["files"],
+            )
+
+    def test_scroll_group_rejects_missing_exported_receipt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-scroll-missing-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_scroll_group(root, include_receipt=False)
+            with self.assertRaisesRegex(MODULE.FinalizationError, "exported receipt"):
+                MODULE.selected_inventory(root, require_compact_notification_scroll=True)
+
+    def test_current_scroll_contract_rejects_legacy_absence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-scroll-required-") as directory:
+            root = self._selected_fixture(Path(directory))
+            with self.assertRaisesRegex(MODULE.FinalizationError, "requires the complete"):
+                MODULE.selected_inventory(root, require_compact_notification_scroll=True)
 
     def test_delta_archive_extracts_only_expected_regular_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-archive-") as directory:

@@ -55,6 +55,13 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(MEOMEO_DEVICE_PATH)/permissions/privapp-permissions-meomeoplayer-root.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-meomeoplayer-root.xml
 
+# AOSP Android 16 stops launcher-capable system packages during initial user
+# creation unless they are listed in the initial non-stopped allowlist. Keep
+# the root manager eligible for its direct-boot receiver on a fresh guest;
+# Package Manager still preserves an explicit user force-stop afterwards.
+PRODUCT_COPY_FILES += \
+    $(MEOMEO_DEVICE_PATH)/sysconfig/initial-package-stopped-states-meomeo.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/initial-package-stopped-states-meomeo.xml
+
 # The inherited goldfish product declares a relaxed artifact-path requirement
 # for its system image. These product-owned system executables and init rc are
 # intentional additions to that image, so keep the exception explicit and

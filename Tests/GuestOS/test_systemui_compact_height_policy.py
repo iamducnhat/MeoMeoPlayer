@@ -103,6 +103,16 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         self.assertEqual(tablet["config_skinnyNotifsInLandscape"], "false")
         self.assertEqual(wide_tablet["config_skinnyNotifsInLandscape"], "false")
 
+    def test_landscape_scroll_policy_is_explicit_for_each_qualifier(self) -> None:
+        compact = values(OVERLAY / "res/values-land/config.xml")
+        regular = values(OVERLAY / "res/values-h300dp-land/config.xml")
+        tablet = values(OVERLAY / "res/values-sw600dp-land/config.xml")
+        wide_tablet = values(OVERLAY / "res/values-sw720dp-land/config.xml")
+        self.assertEqual(compact["config_compact_notification_scroll"], "true")
+        self.assertEqual(regular["config_compact_notification_scroll"], "false")
+        self.assertEqual(tablet["config_compact_notification_scroll"], "false")
+        self.assertEqual(wide_tablet["config_compact_notification_scroll"], "false")
+
     def test_width_policy_selection_does_not_leak_compact_value(self) -> None:
         """Model Android's landscape smallest-width and height selection.
 
@@ -129,27 +139,24 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         self.assertEqual(selected(600, 225)["config_skinnyNotifsInLandscape"], "false")
         self.assertEqual(selected(720, 225)["config_skinnyNotifsInLandscape"], "false")
 
-    def test_compact_notification_budget_starts_first_row_before_shelf(self) -> None:
-        """Guard the geometry observed in host055's high-density shade dump.
+    def test_compact_notification_budget_uses_actual_row_and_shelf_requirement(self) -> None:
+        """Model the measured row-plus-shelf budget that triggers scroll mode.
 
-        The values are physical pixels from the 1600x900, 640dpi,
-        fontScale=2 QA profile.  The test is intentionally arithmetic rather
-        than a rendered-UI claim: it catches a future overlay edit that would
-        put the first notification back inside the 48dp shelf.  It does not
-        claim that the full expanded row fits; runtime QA must verify row
-        clipping, scrolling, and accessibility actions.
+        These are physical pixels from the host055 1600x900, 640dpi,
+        fontScale=2 dump: ``mStackEndHeight=229``, the first row's actual
+        ``minHeight=406``, the 48dp shelf is 192px, and AOSP's 2dp
+        ``notification_divider_height`` is 8px.  The assertion uses the same
+        budget as the native policy and deliberately avoids a guessed first
+        row offset or a fabricated NSSL bottom coordinate.
         """
-        nssl_bottom = 741
-        top_padding = 384
+        stack_end_height = 229
+        first_row_minimum_height = 406
         shelf_height = 48 * 4
-        shelf_spacing = 1
-        first_row_offset = 64
-        stack_end_height = nssl_bottom - top_padding
-        shelf_start = stack_end_height - shelf_height - shelf_spacing
-        first_row_y = first_row_offset
-        self.assertEqual(stack_end_height, 357)
-        self.assertEqual(shelf_start, 164)
-        self.assertLess(first_row_y, shelf_start)
+        divider_height = 2 * 4
+        required_height = first_row_minimum_height + shelf_height + divider_height
+        self.assertLess(stack_end_height, required_height)
+        self.assertEqual(required_height, 606)
+        self.assertEqual(values(OVERLAY / "res/values-land/config.xml")["config_compact_notification_scroll"], "true")
 
     def test_validator_owns_the_same_height_contract(self) -> None:
         spec = importlib.util.spec_from_file_location("validate_overlay", VALIDATOR)
@@ -159,6 +166,7 @@ class SystemUICompactHeightPolicyTests(unittest.TestCase):
         spec.loader.exec_module(module)
         module.validate_compact_height_policy(OVERLAY)
         module.validate_compact_notification_width_policy(OVERLAY)
+        module.validate_compact_notification_scroll_policy(OVERLAY)
 
 
 if __name__ == "__main__":

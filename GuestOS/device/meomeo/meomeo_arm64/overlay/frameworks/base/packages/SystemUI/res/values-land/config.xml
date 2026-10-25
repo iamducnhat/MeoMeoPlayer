@@ -9,4 +9,7 @@
 -->
 <resources>
     <bool name="config_skinnyNotifsInLandscape">false</bool>
+
+    <!-- Keep rows scrollable when compact high-density notification geometry cannot fit a row plus shelf. -->
+    <bool name="config_compact_notification_scroll">true</bool>
 </resources>

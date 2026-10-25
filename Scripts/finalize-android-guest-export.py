@@ -131,6 +131,40 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS = {
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
     SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS
 )
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-systemui-compact-notification-scroll-patch.json"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.android16-systemui-compact-notification-scroll-patch.v1"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PATHS = {
+    "systemui-compact-notification-scroll-patch": (
+        "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-scroll.patch"
+    ),
+    "systemui-compact-notification-scroll-patch-script": (
+        "GuestOS/systemui/apply-compact-notification-scroll-patch.py"
+    ),
+    "systemui-compact-notification-scroll-patch-report": (
+        ".meomeoplayer-systemui-compact-notification-scroll-patch.json"
+    ),
+    "systemui-compact-notification-scroll-patch-report-export": (
+        SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
+    ),
+}
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES = frozenset(
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PATHS
+)
+# Optional current-build receipt for the high-font-scale Volume Panel fix.
+# Legacy exports without this group remain valid; current exports that emit it
+# carry all three source/inventory roles and the copied receipt together.
+SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME = "meomeoplayer-volume-panel-patch.json"
+SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA = "meomeoplayer.volume-panel-accessibility-patch.v1"
+SYSTEMUI_VOLUME_PANEL_SOURCE_PATHS = {
+    "volume-panel-patch-script": "GuestOS/systemui/patch-volume-panel.py",
+    "volume-panel-patch-report": ".meomeoplayer-volume-panel-patch.json",
+    "volume-panel-patch-report-export": SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+}
+SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES = frozenset(SYSTEMUI_VOLUME_PANEL_SOURCE_PATHS)
 PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME = "meomeoplayer-permission-dialog-patch.json"
 PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-permission-dialog-patch.v1"
 PERMISSION_DIALOG_MODULE_REVISION = "e86c3ce11c473fe33c644296363a9d72069f40a3"
@@ -399,6 +433,95 @@ def _source_record_path_matches(raw_path: str, expected_suffix: str) -> bool:
     return raw_path == expected_suffix or raw_path.endswith("/" + expected_suffix)
 
 
+def optional_source_receipt_contract(
+    product: Path,
+    *,
+    source_paths: dict[str, str],
+    source_roles: frozenset[str],
+    receipt_filename: str,
+    receipt_schema: str,
+    label: str,
+    require: bool = False,
+) -> dict[str, Any]:
+    """Validate an optional three-role source receipt group."""
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in source_roles:
+            continue
+        if len(pieces) != 3:
+            fail(f"{label} source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = source_paths[role]
+        if not _valid_sha256(digest):
+            fail(f"{label} source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"{label} source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"{label} source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail(f"current guest export requires the complete {label} source group")
+        return {"required": require, "present": False, "roles": [], "receipt": None}
+    if present != source_roles:
+        missing = sorted(source_roles - present)
+        fail(f"{label} source group is incomplete; missing {missing[0]}")
+
+    receipt = regular_file(product / receipt_filename, f"{label} exported receipt")
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read {label} exported receipt: {exc}")
+    if not isinstance(receipt_value, dict) or receipt_value.get("schema") != receipt_schema:
+        fail(f"{label} exported receipt has an unexpected schema")
+    receipt_sha256 = sha256_file(receipt)
+    export_role = next(role for role in source_roles if role.endswith("report-export"))
+    if records[export_role] != receipt_sha256:
+        fail(f"{label} exported receipt does not match its source inventory digest")
+
+    artifact_inventory = regular_file(product / "meomeoplayer-artifacts.sha256", "artifact inventory")
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != receipt_filename:
+            continue
+        if digest != receipt_sha256:
+            fail(f"artifact inventory {label} receipt digest mismatch at line {number}")
+        return {
+            "required": require,
+            "present": True,
+            "roles": sorted(present),
+            "receipt": receipt_filename,
+            "receipt_sha256": receipt_sha256,
+        }
+    fail(f"artifact inventory does not contain the exported {label} receipt")
+
+
+def volume_panel_contract(product: Path, *, require: bool = False) -> dict[str, Any]:
+    return optional_source_receipt_contract(
+        product,
+        source_paths=SYSTEMUI_VOLUME_PANEL_SOURCE_PATHS,
+        source_roles=SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES,
+        receipt_filename=SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+        receipt_schema=SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA,
+        label="Volume Panel",
+        require=require,
+    )
+
+
 def statusbar_battery_contract(
     product: Path, *, require: bool = False
 ) -> dict[str, Any]:
@@ -589,6 +712,104 @@ def compact_notification_width_contract(
     }
 
 
+def compact_notification_scroll_contract(
+    product: Path, *, require: bool = False
+) -> dict[str, Any]:
+    """Return the selected-export compact-landscape notification-scroll contract."""
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"compact notification-scroll source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PATHS[role]
+        if not _valid_sha256(digest):
+            fail(f"compact notification-scroll source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"compact notification-scroll source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"compact notification-scroll source inventory duplicates {role}")
+        records[role] = digest
+
+    present = set(records)
+    if not present:
+        if require:
+            fail(
+                "current guest export requires the complete compact notification-scroll "
+                "source/receipt group"
+            )
+        return {"required": require, "present": False, "roles": [], "receipt": None}
+    if present != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES:
+        missing = sorted(SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES - present)
+        fail(
+            "compact notification-scroll source group is incomplete; "
+            f"missing {missing[0]}"
+        )
+
+    receipt = regular_file(
+        product / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+        "compact notification-scroll exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read compact notification-scroll exported receipt: {exc}")
+    if (
+        not isinstance(receipt_value, dict)
+        or receipt_value.get("schema")
+        != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA
+    ):
+        fail("compact notification-scroll exported receipt has an unexpected schema")
+    receipt_sha256 = sha256_file(receipt)
+    if records["systemui-compact-notification-scroll-patch-report-export"] != receipt_sha256:
+        fail(
+            "compact notification-scroll exported receipt does not match its source "
+            "inventory digest"
+        )
+
+    artifact_inventory = regular_file(
+        product / "meomeoplayer-artifacts.sha256", "artifact inventory"
+    )
+    artifact_match = False
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(
+                "artifact inventory compact notification-scroll receipt digest "
+                f"mismatch at line {number}"
+            )
+        artifact_match = True
+        break
+    if not artifact_match:
+        fail(
+            "artifact inventory does not contain the exported compact "
+            "notification-scroll receipt"
+        )
+
+    return {
+        "required": require,
+        "present": True,
+        "roles": sorted(present),
+        "receipt": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+        "receipt_sha256": receipt_sha256,
+    }
+
+
 def permission_dialog_contract(product: Path) -> dict[str, Any]:
     """Validate the optional PermissionController expressive resource group."""
     source_path = regular_file(
@@ -747,17 +968,27 @@ def selected_inventory(
     *,
     require_statusbar_battery: bool = False,
     require_compact_notification_width: bool = False,
+    require_compact_notification_scroll: bool = False,
+    require_volume_panel: bool = False,
 ) -> dict[str, Any]:
     battery = statusbar_battery_contract(product, require=require_statusbar_battery)
     width = compact_notification_width_contract(
         product, require=require_compact_notification_width
     )
+    scroll = compact_notification_scroll_contract(
+        product, require=require_compact_notification_scroll
+    )
+    volume_panel = volume_panel_contract(product, require=require_volume_panel)
     permission_dialog = permission_dialog_contract(product)
     selected_files = list(SELECTED_FILES)
     if battery["present"]:
         selected_files.append(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
     if width["present"]:
         selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME)
+    if scroll["present"]:
+        selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME)
+    if volume_panel["present"]:
+        selected_files.append(SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME)
     if permission_dialog["present"]:
         selected_files.append(PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME)
     files: list[dict[str, Any]] = []
@@ -782,6 +1013,8 @@ def selected_inventory(
         "inventory_sha256": canonical_digest(payload),
         "statusbar_battery": battery,
         "compact_notification_width": width,
+        "compact_notification_scroll": scroll,
+        "volume_panel": volume_panel,
         "permission_dialog": permission_dialog,
     }
 
@@ -822,6 +1055,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=(
             "require the complete typed compact notification-width source/receipt "
             "group; without this flag, an absent group remains legacy-compatible"
+        ),
+    )
+    parser.add_argument(
+        "--require-compact-notification-scroll",
+        action="store_true",
+        help=(
+            "require the complete typed compact notification-scroll source/receipt "
+            "group; without this flag, an absent group remains legacy-compatible"
+        ),
+    )
+    parser.add_argument(
+        "--require-volume-panel",
+        action="store_true",
+        help=(
+            "require the complete typed Volume Panel source/receipt group; "
+            "without this flag, an absent group remains legacy-compatible"
         ),
     )
     parser.add_argument("--json", action="store_true")
@@ -895,16 +1144,24 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             product,
             require_statusbar_battery=args.require_statusbar_battery,
             require_compact_notification_width=args.require_compact_notification_width,
+            require_compact_notification_scroll=args.require_compact_notification_scroll,
+            require_volume_panel=args.require_volume_panel,
         )
         expected_file_count = len(SELECTED_FILES) + int(
             inventory["statusbar_battery"]["present"]
         ) + int(inventory["compact_notification_width"]["present"]) + int(
+            inventory["compact_notification_scroll"]["present"]
+        ) + int(
+            inventory["permission_dialog"]["present"]
+        ) + int(
+            inventory["volume_panel"]["present"]
+        ) + int(
             inventory["permission_dialog"]["present"]
         )
         if len(inventory["payload"]["files"]) != expected_file_count:
             fail(
                 "selected guest inventory file count disagrees with its optional "
-                f"battery contract: expected {expected_file_count}, "
+                f"patch contracts: expected {expected_file_count}, "
                 f"got {len(inventory['payload']['files'])}"
             )
         export = output_root / "export" / "product"
@@ -913,6 +1170,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             export,
             require_statusbar_battery=args.require_statusbar_battery,
             require_compact_notification_width=args.require_compact_notification_width,
+            require_compact_notification_scroll=args.require_compact_notification_scroll,
+            require_volume_panel=args.require_volume_panel,
         )
         if export_inventory["payload"]["files"] != inventory["payload"]["files"]:
             fail("selected export inventory changed after copy")
@@ -935,6 +1194,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "source_delta_targets": applied,
             "statusbar_battery": inventory["statusbar_battery"],
             "compact_notification_width": inventory["compact_notification_width"],
+            "compact_notification_scroll": inventory["compact_notification_scroll"],
+            "volume_panel": inventory["volume_panel"],
             "permission_dialog": inventory["permission_dialog"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)

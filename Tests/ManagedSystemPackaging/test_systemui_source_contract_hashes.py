@@ -55,6 +55,16 @@ class SystemUISourceContractHashTests(unittest.TestCase):
                 REPO / module.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RELATIVE,
                 module.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SHA256,
             ),
+            (
+                "compact notification-scroll helper",
+                REPO / module.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE,
+                module.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256,
+            ),
+            (
+                "compact notification-scroll patch",
+                REPO / module.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RELATIVE,
+                module.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256,
+            ),
         )
         for label, path, expected in bindings:
             self.assertTrue(path.is_file(), f"missing {label}: {path}")
@@ -94,8 +104,31 @@ class SystemUISourceContractHashTests(unittest.TestCase):
             hashlib.sha256(width_helper.read_bytes()).hexdigest(),
             assignment("SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_EXPECTED_SHA256"),
         )
+        scroll_patch = REPO / "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-scroll.patch"
+        scroll_helper = REPO / "GuestOS/systemui/apply-compact-notification-scroll-patch.py"
+        self.assertEqual(
+            hashlib.sha256(scroll_patch.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPECTED_SHA256"),
+        )
+        self.assertEqual(
+            hashlib.sha256(scroll_helper.read_bytes()).hexdigest(),
+            assignment("SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_EXPECTED_SHA256"),
+        )
         self.assertIn("--legacy-patch \"$SYSTEMUI_STATUSBAR_BATTERY_LEGACY_PATCH\"", text)
         self.assertIn('== "migrated_from_legacy"', text)
+
+    def test_scroll_patch_precedes_overlay_resource_validation(self) -> None:
+        """The scroll patch declares the resource consumed by the overlay."""
+        text = BUILD_SCRIPT.read_text(encoding="utf-8")
+        patch_apply = text.index("SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_INFO=")
+        overlay_validation = text.index(
+            'python3 "${REPO_ROOT}/GuestOS/systemui/validate-overlay.py"'
+        )
+        self.assertLess(
+            patch_apply,
+            overlay_validation,
+            "the source resource must exist before overlay resource validation",
+        )
 
 
 if __name__ == "__main__":

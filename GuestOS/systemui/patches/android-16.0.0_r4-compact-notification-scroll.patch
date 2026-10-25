@@ -1,0 +1,113 @@
+diff --git a/frameworks/base/packages/SystemUI/res/values/config.xml b/frameworks/base/packages/SystemUI/res/values/config.xml
+index 4a63306..01abb3c 100644
+--- a/frameworks/base/packages/SystemUI/res/values/config.xml
++++ b/frameworks/base/packages/SystemUI/res/values/config.xml
+@@ -470,6 +470,9 @@
+     <!-- Notifications are sized to match the width of two (of 4) qs tiles in landscape. -->
+     <bool name="config_skinnyNotifsInLandscape">true</bool>
+ 
++    <!-- Keep compact high-density landscape notifications in scroll content when the first row and shelf cannot fit. -->
++    <bool name="config_compact_notification_scroll">false</bool>
++
+     <!-- Snooze: default notificaiton snooze time. -->
+     <integer name="config_notification_snooze_time_default">60</integer>
+ 
+diff --git a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/StackScrollAlgorithm.java b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/StackScrollAlgorithm.java
+index 918db53..f741ecf 100644
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/StackScrollAlgorithm.java
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/StackScrollAlgorithm.java
+@@ -85,6 +85,7 @@ public class StackScrollAlgorithm {
+     private float mSmallCornerRadius;
+     private float mLargeCornerRadius;
+     private int mHeadsUpCyclingPadding;
++    private boolean mCompactNotificationScroll;
+ 
+     public StackScrollAlgorithm(
+             Context context,
+@@ -127,6 +128,7 @@ public class StackScrollAlgorithm {
+         mQuickQsOffsetHeight = SystemBarUtils.getQuickQsOffsetHeight(context);
+         mSmallCornerRadius = res.getDimension(R.dimen.notification_corner_radius_small);
+         mLargeCornerRadius = res.getDimension(R.dimen.notification_corner_radius);
++        mCompactNotificationScroll = res.getBoolean(R.bool.config_compact_notification_scroll);
+         mHeadsUpAnimator.updateResources(context);
+     }
+ 
+@@ -498,10 +500,20 @@ public class StackScrollAlgorithm {
+         // Save the index of first view in shelf from when shade is fully
+         // expanded. Consider updating these states in updateContentView instead so that we don't
+         // have to recalculate in every frame.
++        //
++        // A compact high-density landscape guest can have less viewport height than one
++        // font-scale-aware notification row plus the shelf. In that case the shelf would
++        // classify every row as overflow before the user can scroll it. Keep the rows in the
++        // normal scroll content and hide the shelf for this bounded profile; the ScrollView then
++        // exposes the full row and the remaining notifications through ordinary scrolling.
++        state.compactNotificationScroll = shouldUseCompactNotificationScroll(state, ambientState);
+         float currentY = -ambientState.getScrollY();
+         // add top padding at the start as long as we're not on the lock screen
+         currentY += getScrimTopPaddingOrZero(ambientState);
+         state.firstViewInShelf = null;
++        if (state.compactNotificationScroll) {
++            return;
++        }
+         for (int i = 0; i < state.visibleChildren.size(); i++) {
+             final ExpandableView view = state.visibleChildren.get(i);
+ 
+@@ -537,6 +549,34 @@ public class StackScrollAlgorithm {
+         }
+     }
+ 
++    private boolean shouldUseCompactNotificationScroll(
++            StackScrollAlgorithmState state, AmbientState ambientState) {
++        if (!mCompactNotificationScroll
++                || ambientState.getShelf() == null
++                || !ambientState.isShadeExpanded()
++                || ambientState.isOnKeyguard()
++                || ambientState.isDozing()
++                || ambientState.isExpansionChanging()) {
++            return false;
++        }
++
++        ExpandableNotificationRow firstRow = null;
++        for (ExpandableView child : state.visibleChildren) {
++            if (child instanceof ExpandableNotificationRow row) {
++                firstRow = row;
++                break;
++            }
++        }
++        if (firstRow == null) {
++            return false;
++        }
++
++        float rowMinimumHeight = firstRow.getMinHeight(true /* ignoreTemporaryStates */);
++        float shelfHeight = ambientState.getShelf().getIntrinsicHeight();
++        float requiredHeight = rowMinimumHeight + shelfHeight + mPaddingBetweenElements;
++        return ambientState.getStackEndHeight() < requiredHeight;
++    }
++
+     private int updateNotGoneIndex(int notGoneIndex, ExpandableView v) {
+         ExpandableViewState viewState = v.getViewState();
+         viewState.notGoneIndex = notGoneIndex;
+@@ -764,7 +804,8 @@ public class StackScrollAlgorithm {
+                     viewState.inShelf = algorithmState.firstViewInShelf != null
+                             && i >= algorithmState.visibleChildren.indexOf(
+                             algorithmState.firstViewInShelf);
+-                } else if (ambientState.getShelf() != null) {
++                } else if (ambientState.getShelf() != null
++                        && !algorithmState.compactNotificationScroll) {
+                     // When pulsing (incoming notification on AOD), innerHeight is 0; clamp all
+                     // to shelf start, thereby hiding all notifications (except the first one, which
+                     // we later unhide in updatePulsingState)
+@@ -1383,6 +1424,12 @@ public class StackScrollAlgorithm {
+          */
+         public ExpandableView firstViewInShelf;
+ 
++        /**
++         * Keep compact-landscape notifications in the scrollable main content when a row plus
++         * the shelf cannot fit in the initial viewport.
++         */
++        public boolean compactNotificationScroll;
++
+         /**
+          * The children from the host view which are not gone.
+          */

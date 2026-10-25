@@ -250,6 +250,72 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_INVENTORY_ROLES = {
     "checkout_report": "systemui-compact-notification-width-patch-report",
     "exported_report": "systemui-compact-notification-width-patch-report-export",
 }
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME = "meomeoplayer-systemui-compact-notification-scroll-patch.json"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA = "meomeoplayer.android16-systemui-compact-notification-scroll-patch.v1"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RELATIVE = (
+    "GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-scroll.patch"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/systemui/apply-compact-notification-scroll-patch.py"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_RELATIVE = (
+    ".meomeoplayer-systemui-compact-notification-scroll-patch.json"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_EXPORT_RELATIVE = (
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256 = (
+    "f3a095eb94bbc4e38443b12fe928af8bf0bd7e04ff9f08c67c8f42fabfbdaab8"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256 = (
+    "9c9f9ddde1679373582fc1d6f828836f13b4bb5041a41e05648cff003b1ecfc8"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT = "frameworks/base"
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT_REVISION = (
+    "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES = (
+    "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/"
+    "notification/stack/StackScrollAlgorithm.java",
+    "frameworks/base/packages/SystemUI/res/values/config.xml",
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_BLOB_SHA1 = {
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[0]: "918db535ce7bffe254241b59c2048ac199655c61",
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[1]: "4a633064e6d8fedd492c414925e70b71f98b6870",
+}
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_BEFORE_SHA256 = {
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[0]: "92732b7972e270bad1f829723c560b466ea3edbc62ea91161dd3d98ea13dec36",
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[1]: "754eb97f0910330fdbe655418bee97dc1d80efc1dc045a9a996bf3999e7a5098",
+}
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_AFTER_SHA256 = {
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[0]: "f9b9f3dfecd59cddf794bf98fdb22f3b86ee87a837d71f82f9d85eb6b0091839",
+    SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES[1]: "ca20798bbcf0c31436d146416b45844646732a2aedb0204bdfdee2323b9313ef",
+}
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_CONTRACT = {
+    "consumer": "StackScrollAlgorithm.initAlgorithmState/updateChild",
+    "resource": "config_compact_notification_scroll",
+    "compact_policy": "keep_notification_rows_scrollable_when_row_plus_shelf_does_not_fit",
+    "shelf_behavior_when_budget_is_insufficient": "hidden_while_rows_remain_scrollable",
+    "activation_state": "expanded_shade_only",
+    "guarded_states": [
+        "collapsed_shade",
+        "keyguard",
+        "dozing",
+        "expansion_changing",
+    ],
+    "row_minimum_height_unchanged": True,
+    "height_budget_scope": "first_notification_row_plus_shelf_and_inter_element_padding; leading_media_or_header_offsets_remain_stock",
+    "interaction_target_floor_dp": 48,
+    "font_scale_clamped": False,
+    "regular_and_tall_layouts_unchanged": True,
+    "renderer_changed": False,
+}
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_INVENTORY_ROLES = {
+    "patch": "systemui-compact-notification-scroll-patch",
+    "helper": "systemui-compact-notification-scroll-patch-script",
+    "checkout_report": "systemui-compact-notification-scroll-patch-report",
+    "exported_report": "systemui-compact-notification-scroll-patch-report-export",
+}
 SAFETY_CENTER_CONFIG_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/raw-v36/safety_center_config.xml"
 SAFETY_CENTER_STRINGS_RELATIVE = "packages/modules/Permission/SafetyCenter/Resources/res/values-v36/strings.xml"
 GUEST_RECORDED_PATHS = (
@@ -294,6 +360,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "systemui_compact_notification_width_patch_report_export",
         "systemui_compact_notification_width_patch_report_export",
         SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "systemui_compact_notification_scroll_patch_report_export",
+        "systemui_compact_notification_scroll_patch_report_export",
+        SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
     ),
     (
         "permission_dialog_patch_report_export",
@@ -1366,6 +1437,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-compact-notification-width-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-notification-width-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_RELATIVE,
     "systemui-compact-notification-width-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_EXPORT_RELATIVE,
+    "systemui-compact-notification-scroll-patch": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RELATIVE,
+    "systemui-compact-notification-scroll-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE,
+    "systemui-compact-notification-scroll-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_RELATIVE,
+    "systemui-compact-notification-scroll-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_EXPORT_RELATIVE,
     "permission-dialog-patch-script": PERMISSION_DIALOG_PATCH_SCRIPT_RELATIVE,
     "permission-dialog-patch-report": ".meomeoplayer-permission-dialog-patch.json",
     "permission-dialog-patch-report-export": PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
@@ -1395,6 +1470,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-compact-notification-width-patch-script",
     "systemui-compact-notification-width-patch-report",
     "systemui-compact-notification-width-patch-report-export",
+    "systemui-compact-notification-scroll-patch",
+    "systemui-compact-notification-scroll-patch-script",
+    "systemui-compact-notification-scroll-patch-report",
+    "systemui-compact-notification-scroll-patch-report-export",
     "permission-dialog-patch-script",
     "permission-dialog-patch-report",
     "permission-dialog-patch-report-export",
@@ -1434,6 +1513,14 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
         "systemui-compact-notification-width-patch-script",
         "systemui-compact-notification-width-patch-report",
         "systemui-compact-notification-width-patch-report-export",
+    }
+)
+SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES = frozenset(
+    {
+        "systemui-compact-notification-scroll-patch",
+        "systemui-compact-notification-scroll-patch-script",
+        "systemui-compact-notification-scroll-patch-report",
+        "systemui-compact-notification-scroll-patch-report-export",
     }
 )
 PERMISSION_DIALOG_SOURCE_ROLES = frozenset(
@@ -1531,6 +1618,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI compact notification-width records must be complete; "
             f"missing {missing_width[0]}"
+        )
+    scroll_present = SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES & set(result)
+    if scroll_present and scroll_present != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES:
+        missing_scroll = sorted(SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES - scroll_present)
+        fail(
+            "guest source hashes SystemUI compact notification-scroll records must be complete; "
+            f"missing {missing_scroll[0]}"
         )
     permission_present = PERMISSION_DIALOG_SOURCE_ROLES & set(result)
     if permission_present and permission_present != PERMISSION_DIALOG_SOURCE_ROLES:
@@ -2338,6 +2432,158 @@ def validate_systemui_compact_notification_width_patch_receipt(
     return value
 
 
+
+def validate_systemui_compact_notification_scroll_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional compact-landscape notification-scroll receipt."""
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+        "SystemUI compact notification-scroll patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    expected_export_sha = required_hash(
+        guest_fields.get("systemui_compact_notification_scroll_patch_report_export_sha256"),
+        "guest provenance systemui_compact_notification_scroll_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != expected_export_sha:
+        fail(
+            "SystemUI compact notification-scroll patch receipt export SHA-256 mismatch: "
+            f"expected {expected_export_sha}, got {actual_receipt_sha}"
+        )
+    for role, field in (
+        (
+            "systemui-compact-notification-scroll-patch",
+            "systemui_compact_notification_scroll_patch_sha256",
+        ),
+        (
+            "systemui-compact-notification-scroll-patch-script",
+            "systemui_compact_notification_scroll_patch_script_sha256",
+        ),
+        (
+            "systemui-compact-notification-scroll-patch-report",
+            "systemui_compact_notification_scroll_patch_report_sha256",
+        ),
+        (
+            "systemui-compact-notification-scroll-patch-report-export",
+            "systemui_compact_notification_scroll_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(guest_fields.get(field), f"guest provenance {field}")
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        expected = {
+            "systemui-compact-notification-scroll-patch": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256,
+            "systemui-compact-notification-scroll-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256,
+        }.get(role)
+        if expected is not None and source_hash != expected:
+            fail(
+                f"guest source hashes {role} does not match the reviewed SystemUI "
+                f"compact notification-scroll source: expected {expected}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+    artifact_sha = artifact_hashes.get(SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME)
+    if artifact_sha is None or artifact_sha != actual_receipt_sha:
+        fail(
+            "SystemUI compact notification-scroll patch receipt does not match "
+            "the artifact inventory"
+        )
+    if actual_receipt_sha != required_hash(
+        source_records.get("systemui-compact-notification-scroll-patch-report-export"),
+        "guest source hashes systemui-compact-notification-scroll-patch-report-export",
+    ):
+        fail(
+            "SystemUI compact notification-scroll patch receipt does not match "
+            "the source inventory"
+        )
+    value = load_json(receipt, "SystemUI compact notification-scroll patch receipt")
+    if value.get("schema") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA:
+        fail("SystemUI compact notification-scroll patch receipt has an unsupported schema")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail(
+            "SystemUI compact notification-scroll patch receipt does not report "
+            "an applied patch"
+        )
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI compact notification-scroll patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT:
+        fail(
+            "SystemUI compact notification-scroll patch receipt has an unexpected "
+            "source project"
+        )
+    if value.get("source_project_revision") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT_REVISION:
+        fail(
+            "SystemUI compact notification-scroll patch receipt has an unexpected "
+            "source revision"
+        )
+    if guest_fields.get("systemui_compact_notification_scroll_source_revision") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT_REVISION:
+        fail(
+            "guest provenance SystemUI compact notification-scroll source revision "
+            "does not match the reviewed revision"
+        )
+    if guest_fields.get("systemui_compact_notification_scroll_patch_status") not in {
+        "applied",
+        "already_applied",
+    }:
+        fail(
+            "guest provenance SystemUI compact notification-scroll patch status "
+            "is not applied"
+        )
+    if guest_fields.get("systemui_compact_notification_scroll_runtime_verified") != "false":
+        fail(
+            "guest provenance SystemUI compact notification-scroll runtime_verified "
+            "must be false"
+        )
+    expected_source_files = [
+        {
+            "path": source_file,
+            "blob_sha1": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_BLOB_SHA1[source_file],
+            "before_sha256": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_BEFORE_SHA256[source_file],
+            "after_sha256": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_AFTER_SHA256[source_file],
+        }
+        for source_file in SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_FILES
+    ]
+    if value.get("source_files") != expected_source_files:
+        fail(
+            "SystemUI compact notification-scroll patch receipt source_files does not "
+            "match the reviewed contract"
+        )
+    patch = value.get("patch")
+    if not isinstance(patch, dict) or patch.get("path") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RELATIVE:
+        fail("SystemUI compact notification-scroll patch receipt has an unexpected patch path")
+    if required_hash(
+        patch.get("sha256"),
+        "SystemUI compact notification-scroll patch receipt patch.sha256",
+    ) != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256:
+        fail(
+            "SystemUI compact notification-scroll patch receipt patch hash does not "
+            "match the reviewed patch"
+        )
+    if value.get("contract") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_CONTRACT:
+        fail(
+            "SystemUI compact notification-scroll patch receipt contract does not "
+            "match the reviewed contract"
+        )
+    if value.get("source_inventory_roles") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_INVENTORY_ROLES:
+        fail(
+            "SystemUI compact notification-scroll patch receipt source_inventory_roles "
+            "does not match the reviewed producer contract"
+        )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "SystemUI compact notification-scroll patch receipt runtime_verified must "
+            "be false"
+        )
+    return value
+
+
 def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
@@ -2647,6 +2893,80 @@ def require_guest_provenance(
         if fields.get("systemui_compact_notification_width_runtime_verified") != "false":
             fail(
                 "guest provenance systemui_compact_notification_width_runtime_verified "
+                "must be false for the not-boot-verified guest export"
+            )
+    scroll_fields = (
+        "systemui_compact_notification_scroll_patch_script",
+        "systemui_compact_notification_scroll_patch_script_sha256",
+        "systemui_compact_notification_scroll_patch",
+        "systemui_compact_notification_scroll_patch_sha256",
+        "systemui_compact_notification_scroll_patch_status",
+        "systemui_compact_notification_scroll_source_revision",
+        "systemui_compact_notification_scroll_patch_report",
+        "systemui_compact_notification_scroll_patch_report_sha256",
+        "systemui_compact_notification_scroll_patch_report_export",
+        "systemui_compact_notification_scroll_patch_report_export_sha256",
+        "systemui_compact_notification_scroll_runtime_verified",
+    )
+    scroll_present = [fields.get(field) is not None for field in scroll_fields]
+    if any(scroll_present) and not all(scroll_present):
+        fail(
+            "guest provenance SystemUI compact notification-scroll patch fields must "
+            "be provided as one complete path-and-digest set"
+        )
+    if all(scroll_present):
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_scroll_patch_script"),
+            "systemui_compact_notification_scroll_patch_script",
+            SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_scroll_patch_script_sha256"),
+            "guest provenance systemui_compact_notification_scroll_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_scroll_patch"),
+            "systemui_compact_notification_scroll_patch",
+            SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_scroll_patch_sha256"),
+            "guest provenance systemui_compact_notification_scroll_patch_sha256",
+        )
+        if fields.get("systemui_compact_notification_scroll_patch_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance systemui_compact_notification_scroll_patch_status "
+                "must be applied or already_applied"
+            )
+        if fields.get("systemui_compact_notification_scroll_source_revision") != SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PROJECT_REVISION:
+            fail(
+                "guest provenance systemui_compact_notification_scroll_source_revision "
+                "does not match the reviewed revision"
+            )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_scroll_patch_report"),
+            "systemui_compact_notification_scroll_patch_report",
+            SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_scroll_patch_report_sha256"),
+            "guest provenance systemui_compact_notification_scroll_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_compact_notification_scroll_patch_report_export"),
+            "systemui_compact_notification_scroll_patch_report_export",
+            SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("systemui_compact_notification_scroll_patch_report_export_sha256"),
+            "guest provenance systemui_compact_notification_scroll_patch_report_export_sha256",
+        )
+        if fields.get("systemui_compact_notification_scroll_runtime_verified") != "false":
+            fail(
+                "guest provenance systemui_compact_notification_scroll_runtime_verified "
                 "must be false for the not-boot-verified guest export"
             )
     permission_fields = (
@@ -3488,6 +3808,9 @@ def write_guest_wrapper(
     compact_notification_width_receipt_path: str | None = None,
     compact_notification_width_receipt_sha256: str | None = None,
     compact_notification_width_source_hashes: dict[str, str] | None = None,
+    compact_notification_scroll_receipt_path: str | None = None,
+    compact_notification_scroll_receipt_sha256: str | None = None,
+    compact_notification_scroll_source_hashes: dict[str, str] | None = None,
     permission_dialog_receipt_path: str | None = None,
     permission_dialog_receipt_sha256: str | None = None,
     permission_dialog_source_hashes: dict[str, str] | None = None,
@@ -3614,6 +3937,28 @@ def write_guest_wrapper(
     ):
         fail(
             "SystemUI compact notification-width patch hash bindings require a "
+            "receipt path"
+        )
+    if compact_notification_scroll_receipt_path is not None:
+        if (
+            compact_notification_scroll_receipt_sha256 is None
+            or compact_notification_scroll_source_hashes is None
+        ):
+            fail(
+                "SystemUI compact notification-scroll patch receipt is missing its "
+                "hash bindings"
+            )
+        wrapper["systemui_compact_notification_scroll_patch"] = {
+            "receipt_path": compact_notification_scroll_receipt_path,
+            "receipt_sha256": compact_notification_scroll_receipt_sha256,
+            "source_hashes": compact_notification_scroll_source_hashes,
+        }
+    elif (
+        compact_notification_scroll_receipt_sha256 is not None
+        or compact_notification_scroll_source_hashes is not None
+    ):
+        fail(
+            "SystemUI compact notification-scroll patch hash bindings require a "
             "receipt path"
         )
     if permission_dialog_receipt_path is not None:
@@ -3833,6 +4178,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest SystemUI compact notification-width source inventory and "
                 "provenance records must be present together"
             )
+        scroll_source_recorded = bool(
+            SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES & set(guest_source_records)
+        )
+        scroll_provenance_recorded = (
+            "systemui_compact_notification_scroll_patch_report_export" in guest_fields
+        )
+        if scroll_source_recorded != scroll_provenance_recorded:
+            fail(
+                "guest SystemUI compact notification-scroll source inventory and "
+                "provenance records must be present together"
+            )
         permission_source_recorded = bool(
             PERMISSION_DIALOG_SOURCE_ROLES & set(guest_source_records)
         )
@@ -3968,6 +4324,34 @@ def package(args: argparse.Namespace) -> Path:
                     "systemui-compact-notification-width-patch-report-export"
                 ],
             }
+        compact_notification_scroll_receipt_path: Path | None = None
+        compact_notification_scroll_source_hashes: dict[str, str] | None = None
+        if "systemui_compact_notification_scroll_patch_report_export" in guest_fields:
+            compact_notification_scroll_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+                "SystemUI compact notification-scroll patch receipt",
+            )
+            validate_systemui_compact_notification_scroll_patch_receipt(
+                compact_notification_scroll_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            compact_notification_scroll_source_hashes = {
+                "systemui-compact-notification-scroll-patch": guest_source_records[
+                    "systemui-compact-notification-scroll-patch"
+                ],
+                "systemui-compact-notification-scroll-patch-script": guest_source_records[
+                    "systemui-compact-notification-scroll-patch-script"
+                ],
+                "systemui-compact-notification-scroll-patch-report": guest_source_records[
+                    "systemui-compact-notification-scroll-patch-report"
+                ],
+                "systemui-compact-notification-scroll-patch-report-export": guest_source_records[
+                    "systemui-compact-notification-scroll-patch-report-export"
+                ],
+            }
         permission_dialog_receipt_path: Path | None = None
         permission_dialog_source_hashes: dict[str, str] | None = None
         if "permission_dialog_patch_report_export" in guest_fields:
@@ -4022,6 +4406,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "systemui_compact_notification_width_patch_report_export"
             ] = compact_notification_width_receipt_path
+        if compact_notification_scroll_receipt_path is not None:
+            guest_input_paths[
+                "systemui_compact_notification_scroll_patch_report_export"
+            ] = compact_notification_scroll_receipt_path
         if permission_dialog_receipt_path is not None:
             guest_input_paths["permission_dialog_patch_report_export"] = permission_dialog_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
@@ -4125,6 +4513,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
         guest_statusbar_battery_dest = staging / "provenance" / "guest" / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
         guest_compact_notification_width_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
+        guest_compact_notification_scroll_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
         guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
@@ -4190,6 +4579,15 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI compact notification-width patch receipt",
                 ),
             )
+        if compact_notification_scroll_receipt_path is not None:
+            provenance_copies.insert(
+                10,
+                (
+                    compact_notification_scroll_receipt_path,
+                    guest_compact_notification_scroll_dest,
+                    "SystemUI compact notification-scroll patch receipt",
+                ),
+            )
         if permission_dialog_receipt_path is not None:
             provenance_copies.insert(
                 10,
@@ -4240,6 +4638,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "systemui_compact_notification_width_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME}"
+        if compact_notification_scroll_receipt_path is not None:
+            package_input_paths[
+                "systemui_compact_notification_scroll_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME}"
         if permission_dialog_receipt_path is not None:
             package_input_paths[
                 "permission_dialog_patch_report_export"
@@ -4268,6 +4670,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "systemui_compact_notification_width_patch_report_export"
             ] = guest_compact_notification_width_dest
+        if compact_notification_scroll_receipt_path is not None:
+            package_input_destinations[
+                "systemui_compact_notification_scroll_patch_report_export"
+            ] = guest_compact_notification_scroll_dest
         if permission_dialog_receipt_path is not None:
             package_input_destinations[
                 "permission_dialog_patch_report_export"
@@ -4346,6 +4752,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_compact_notification_width_dest),
             compact_notification_width_source_hashes,
+            (
+                f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME}"
+                if compact_notification_scroll_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_compact_notification_scroll_dest),
+            compact_notification_scroll_source_hashes,
             (
                 f"provenance/guest/{PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
                 if permission_dialog_receipt_path is not None
