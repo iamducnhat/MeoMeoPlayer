@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "GuestOS/systemui/apply-statusbar-battery-patch.py"
 PATCH = ROOT / "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
+PINNED_FIXTURE = ROOT / "Tests/GuestOS/fixtures/BatteryViewModel.android-16.0.0_r4.kt"
 
 
 def load_helper():
@@ -33,7 +34,57 @@ class StatusBarBatteryPatchTests(unittest.TestCase):
         self.assertIn("fontScale", PATCH.read_text(encoding="utf-8"))
         self.assertIn("status_bar_battery_unified_icon_height", PATCH.read_text(encoding="utf-8"))
         self.assertIn("TypedValue.deriveDimension", PATCH.read_text(encoding="utf-8"))
+        self.assertIn("-import com.android.systemui.statusbar.core.StatusBarConnectedDisplays", PATCH.read_text(encoding="utf-8"))
+        self.assertIn("-            return if (StatusBarConnectedDisplays.isEnabled) {", PATCH.read_text(encoding="utf-8"))
         self.assertNotIn("density * fontScale", PATCH.read_text(encoding="utf-8"))
+
+    def test_helper_applies_to_the_pinned_aosp_r4_source(self) -> None:
+        helper = load_helper()
+        baseline = PINNED_FIXTURE.read_bytes()
+        expected_before = "9e31c70b48f82b4067bac16addfad6dd615741e13fa283ab8349bc841c93d749"
+        expected_after = "850ce788ea66e9fe2f061a6ef8dec8a5a887a18a4f4d19f54e2faa3d43b726e7"
+        self.assertEqual(hashlib.sha256(baseline).hexdigest(), expected_before)
+        with tempfile.TemporaryDirectory(prefix="meomeo-statusbar-battery-aosp-r4-") as raw:
+            root = Path(raw)
+            project = root / "frameworks/base"
+            source = project / helper.SOURCE_FILE
+            source.parent.mkdir(parents=True)
+            source.write_bytes(baseline)
+            subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(project), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(project), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(project), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(project), "commit", "-q", "-m", "pinned-aosp-r4-fixture"], check=True)
+            revision = subprocess.check_output(
+                ["git", "-C", str(project), "rev-parse", "HEAD"], text=True
+            ).strip()
+            blob = subprocess.check_output(
+                ["git", "-C", str(project), "rev-parse", f"HEAD:{helper.SOURCE_FILE}"],
+                text=True,
+            ).strip()
+            patch_copy = root / "battery.patch"
+            patch_copy.write_bytes(PATCH.read_bytes())
+            report = root / "receipt.json"
+            originals = {
+                "SYSTEMUI_PROJECT_REVISION": helper.SYSTEMUI_PROJECT_REVISION,
+                "PATCH_RELATIVE": helper.PATCH_RELATIVE,
+                "PATCH_SHA256": helper.PATCH_SHA256,
+                "SOURCE_FILE": helper.SOURCE_FILE,
+                "SOURCE_BLOB_SHA1": helper.SOURCE_BLOB_SHA1,
+                "SOURCE_BEFORE_SHA256": helper.SOURCE_BEFORE_SHA256,
+                "SOURCE_AFTER_SHA256": helper.SOURCE_AFTER_SHA256,
+            }
+            try:
+                helper.SYSTEMUI_PROJECT_REVISION = revision
+                helper.PATCH_RELATIVE = Path("battery.patch")
+                helper.PATCH_SHA256 = hashlib.sha256(patch_copy.read_bytes()).hexdigest()
+                helper.SOURCE_BLOB_SHA1 = blob
+                result = helper.apply_patch(root, report, patch_copy)
+            finally:
+                for name, value in originals.items():
+                    setattr(helper, name, value)
+            self.assertEqual(result["status"], "applied")
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected_after)
 
     def test_helper_applies_and_resumes_fixture(self) -> None:
         helper = load_helper()

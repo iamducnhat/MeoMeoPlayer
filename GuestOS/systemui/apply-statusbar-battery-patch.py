@@ -4,10 +4,10 @@
 Android 16's modern Compose battery path returns ``13.sp`` for the phone
 status bar.  That makes the battery grow with ``fontScale`` even when the
 product's fixed chrome resources resolve to dp.  This source-only helper
-changes that path to read the reviewed unified battery height resource and
-use Android's ``TypedValue.deriveDimension`` inverse, which follows the
-platform's non-linear font-scale converter instead of dividing by a raw
-fontScale value.
+changes both the connected-display and regular paths to read the reviewed
+unified battery height resource and use Android's
+``TypedValue.deriveDimension`` inverse, which follows the platform's
+non-linear font-scale converter instead of dividing by a raw fontScale value.
 
 The helper accepts only the pinned AOSP revision and exact source before/after
 hashes.  It is idempotent and writes a source-application receipt; it does not
@@ -31,7 +31,7 @@ SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-statusbar-battery-dp.patch"
 )
-PATCH_SHA256 = "81326cb66418b71d0c20815577c2562c86a1bcca2b72b9e4b279c91a94c8f6e5"
+PATCH_SHA256 = "e87fb891d03680b33260ec62780da986beeb5ce7ba65910d47842765ff3676f5"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-statusbar-battery-patch.v1"
 SOURCE_FILE = Path(
     "packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/"
@@ -39,7 +39,7 @@ SOURCE_FILE = Path(
 )
 SOURCE_BLOB_SHA1 = "06040fa8971613f0f4a4e037bc7b5731db99304b"
 SOURCE_BEFORE_SHA256 = "9e31c70b48f82b4067bac16addfad6dd615741e13fa283ab8349bc841c93d749"
-SOURCE_AFTER_SHA256 = "86dba64bed1769504268b3cdd4383d312309d83cdf8126aaf17db2fa279d7e13"
+SOURCE_AFTER_SHA256 = "850ce788ea66e9fe2f061a6ef8dec8a5a887a18a4f4d19f54e2faa3d43b726e7"
 
 
 class PatchError(RuntimeError):
@@ -197,7 +197,7 @@ def apply_patch(
             "consumer": "BatteryViewModel.getStatusBarBatteryHeight",
             "resource": "status_bar_battery_unified_icon_height",
             "phone_path": "fixed_dp_slot_independent_of_fontScale",
-            "connected_displays_path": "status_bar_icon_scale_factor_sp",
+            "connected_displays_path": "fixed_dp_slot_independent_of_fontScale",
             "renderer_changed": False,
         },
         "source_inventory_roles": {
