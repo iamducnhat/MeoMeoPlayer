@@ -156,4 +156,35 @@ final class MacroTouchFrameAdmissionTests: XCTestCase {
         XCTAssertEqual(delivery.recoveryTouches[22]?.physicalID, 7)
         XCTAssertTrue(delivery.recoveryTouchPoints.isEmpty)
     }
+
+    func testDigitalGesturePressureDoesNotRewriteManualMacroPressure() throws {
+        let manualPoint = try MacroPoint(x: 0.2, y: 0.3)
+        let gesturePoint = try MacroPoint(x: 0.8, y: 0.7)
+        var delivery = MacroTouchFrameDelivery()
+        var sent: [[TouchPoint]] = []
+
+        XCTAssertTrue(delivery.send(
+            active: [
+                11: (physicalID: 2, point: manualPoint),
+                22: (physicalID: 7, point: gesturePoint)
+            ],
+            committed: [:],
+            released: [],
+            pixelPoint: { point in
+                (x: Int((point.x * 1_000).rounded()), y: Int((point.y * 1_000).rounded()))
+            },
+            sendFrame: { frame in
+                sent.append(frame)
+                return true
+            },
+            digitalActiveLogicalIDs: [22]
+        ))
+
+        let points = try XCTUnwrap(sent.first)
+        XCTAssertEqual(points.first(where: { $0.identifier == 2 })?.pressure, 1)
+        XCTAssertEqual(
+            points.first(where: { $0.identifier == 7 })?.pressure,
+            TouchPoint.digitalActivePressure
+        )
+    }
 }

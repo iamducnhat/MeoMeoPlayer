@@ -16,6 +16,16 @@ private func materializedFixturePython() throws -> URL {
 }
 
 final class DisplayBridgeInputTests: XCTestCase {
+    func testDigitalTouchFactoryUsesFullAEMUActivePressureWithoutNormalizingRawPoints() {
+        let digital = TouchPoint.digital(identifier: 4, x: 20, y: 30)
+        XCTAssertEqual(digital.pressure, TouchPoint.digitalActivePressure)
+
+        // DisplayBridge.touch remains a raw transport API.  A caller that
+        // supplies an explicit pressure must retain it for analog input.
+        XCTAssertEqual(TouchPoint(identifier: 4, x: 20, y: 30, pressure: 1).pressure, 1)
+        XCTAssertEqual(TouchPoint(identifier: 4, x: 20, y: 30, pressure: 0).pressure, 0)
+    }
+
     @MainActor
     func testAcceptedInputObservationsCarrySessionGenerationAndTypedPayloads() async throws {
         let directory = FileManager.default.temporaryDirectory

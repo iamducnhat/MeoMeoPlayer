@@ -891,7 +891,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             )
             return
         }
-        sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
+        sendTouch(id: 0, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -907,12 +907,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     restoringDeadline: planned.previousDeadline
                 )
             } else {
-                sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
+                sendTouch(id: 0, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
             }
             lastGuestPoints[.left] = current
             return
         }
-        sendTouch(id: 0, x: point.x, y: point.y, pressure: 1)
+        sendTouch(id: 0, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -948,7 +948,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             )
             return
         }
-        sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
+        sendTouch(id: 1, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
     }
 
     override func rightMouseDragged(with event: NSEvent) {
@@ -964,12 +964,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                     restoringDeadline: planned.previousDeadline
                 )
             } else {
-                sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
+                sendTouch(id: 1, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
             }
             lastGuestPoints[.right] = current
             return
         }
-        sendTouch(id: 1, x: point.x, y: point.y, pressure: 1)
+        sendTouch(id: 1, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
     }
 
     override func rightMouseUp(with event: NSEvent) {
@@ -1278,7 +1278,7 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
                 NSSound.beep()
                 return
             }
-            let touch = TouchPoint(identifier: slot, x: point.x, y: point.y, pressure: 1)
+            let touch = TouchPoint.digital(identifier: slot, x: point.x, y: point.y)
             guard sendTouch(touch) else {
                 releaseMappingContact(owner: owner)
                 return
@@ -1832,7 +1832,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             x: max(0, min(size.width - 1, Int((contact.point.x * Double(max(0, size.width - 1))).rounded()))),
             y: max(0, min(size.height - 1, Int((contact.point.y * Double(max(0, size.height - 1))).rounded())))
         )
-        return TouchPoint(identifier: contact.identifier, x: pixel.x, y: pixel.y, pressure: contact.pressure > 0 ? 1 : 0)
+        if contact.pressure > 0 {
+            return TouchPoint.digital(identifier: contact.identifier, x: pixel.x, y: pixel.y)
+        }
+        return TouchPoint(identifier: contact.identifier, x: pixel.x, y: pixel.y, pressure: 0)
     }
 
     private func guestPixel(
@@ -2001,17 +2004,15 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         let guestRadius = max(12, Int((radius / max(scale, 0.01)).rounded()))
         let maximumX = max(0, Int(bridge.frameSize.width.rounded(.down)) - 1)
         return (
-            TouchPoint(
+            TouchPoint.digital(
                 identifier: ControlContactID.pinchFirst,
                 x: max(0, center.x - guestRadius),
-                y: center.y,
-                pressure: 1
+                y: center.y
             ),
-            TouchPoint(
+            TouchPoint.digital(
                 identifier: ControlContactID.pinchSecond,
                 x: min(maximumX, center.x + guestRadius),
-                y: center.y,
-                pressure: 1
+                y: center.y
             )
         )
     }

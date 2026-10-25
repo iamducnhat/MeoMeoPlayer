@@ -792,10 +792,17 @@ internal struct MacroTouchFrameDelivery {
         committed: [Int: ActiveTouch],
         released: [TouchPoint],
         pixelPoint: (MacroPoint) -> (x: Int, y: Int),
-        sendFrame: ([TouchPoint]) -> Bool
+        sendFrame: ([TouchPoint]) -> Bool,
+        digitalActiveLogicalIDs: Set<Int> = []
     ) -> Bool {
-        let activePoints = source.values.map { active in
+        let activePoints = source.map { logicalID, active in
             let pixel = pixelPoint(active.point)
+            // Manual `touch ... pressure 0...1` playback historically uses
+            // the raw positive sentinel here.  Only tap/swipe callers opt a
+            // logical contact into the full AEMU digital pressure.
+            if digitalActiveLogicalIDs.contains(logicalID) {
+                return TouchPoint.digital(identifier: active.physicalID, x: pixel.x, y: pixel.y)
+            }
             return TouchPoint(identifier: active.physicalID, x: pixel.x, y: pixel.y, pressure: 1)
         }
         guard let frames = MacroTouchFrameAdmission.batches(active: activePoints, released: released) else {
@@ -1028,7 +1035,10 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: point)
         var pressed = activeTouches
         pressed[logicalID] = (physicalID, point)
-        guard sendMacroTouchFrames(active: pressed) else {
+        guard sendMacroTouchFrames(
+            active: pressed,
+            digitalActiveLogicalIDs: [logicalID]
+        ) else {
             throw MacroScriptError.staleSession
         }
 
@@ -1051,7 +1061,10 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
         let (logicalID, physicalID) = try acquireEphemeralTouch(point: from)
         var pressed = activeTouches
         pressed[logicalID] = (physicalID, from)
-        guard sendMacroTouchFrames(active: pressed) else {
+        guard sendMacroTouchFrames(
+            active: pressed,
+            digitalActiveLogicalIDs: [logicalID]
+        ) else {
             throw MacroScriptError.staleSession
         }
         activeTouches = pressed
@@ -1061,7 +1074,10 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
 
             var moved = activeTouches
             moved[logicalID] = (physicalID, to)
-            guard sendMacroTouchFrames(active: moved) else {
+            guard sendMacroTouchFrames(
+                active: moved,
+                digitalActiveLogicalIDs: [logicalID]
+            ) else {
                 throw MacroScriptError.staleSession
             }
 
@@ -1271,7 +1287,8 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
     /// releases by the guest input path.
     private func sendMacroTouchFrames(
         active source: [Int: (physicalID: Int, point: MacroPoint)],
-        released: [TouchPoint] = []
+        released: [TouchPoint] = [],
+        digitalActiveLogicalIDs: Set<Int> = []
     ) -> Bool {
         guard let bridge else {
             // No transport exists, so preserve the committed and candidate
@@ -1282,7 +1299,8 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
                 committed: activeTouches,
                 released: released,
                 pixelPoint: { self.pixelPoint($0) },
-                sendFrame: { _ in false }
+                sendFrame: { _ in false },
+                digitalActiveLogicalIDs: digitalActiveLogicalIDs
             )
             touchDelivery = delivery
             return false
@@ -1292,7 +1310,8 @@ private final class MacroExecutionSinkAdapter: MacroExecutionSink {
             committed: activeTouches,
             released: released,
             pixelPoint: { self.pixelPoint($0) },
-            sendFrame: { bridge.sendLogicalTouch($0) }
+            sendFrame: { bridge.sendLogicalTouch($0) },
+            digitalActiveLogicalIDs: digitalActiveLogicalIDs
         )
     }
 

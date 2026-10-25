@@ -73,6 +73,36 @@ public struct TouchPoint: Codable, Equatable, Hashable, Sendable {
     public var orientation: Int
     public var expiration: String
 
+    /// The full raw pressure used by AEMU for a digital contact.  The
+    /// RuntimeBridge proto only gives pressure its binary active/release
+    /// meaning, while the pinned emulator's input device exposes 1024 raw
+    /// levels.  Keep this value at the wire boundary instead of changing
+    /// `ControlContact`'s internal 1/0 state or normalizing raw callers.
+    public static let digitalActivePressure = 0x400
+
+    /// Creates a digital contact at AEMU's normal active pressure.  The raw
+    /// initializer below intentionally remains available for analog callers.
+    public static func digital(
+        identifier: Int,
+        x: Int,
+        y: Int,
+        touchMajor: Int = 0,
+        touchMinor: Int = 0,
+        orientation: Int = 0,
+        expiration: String = "never"
+    ) -> TouchPoint {
+        TouchPoint(
+            identifier: identifier,
+            x: x,
+            y: y,
+            pressure: digitalActivePressure,
+            touchMajor: touchMajor,
+            touchMinor: touchMinor,
+            orientation: orientation,
+            expiration: expiration
+        )
+    }
+
     public init(
         identifier: Int,
         x: Int,
