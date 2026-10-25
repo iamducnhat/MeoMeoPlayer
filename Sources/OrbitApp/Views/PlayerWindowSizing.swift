@@ -98,6 +98,15 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
     let liveResizeBeginCount: UInt64
     let liveResizeEndCount: UInt64
     let geometryChangeCount: UInt64
+    /// Bounded proposal telemetry for diagnosing a native resize that does
+    /// not produce a corresponding frame change. These are counters plus the
+    /// latest proposal, never an unbounded per-drag trace.
+    let windowWillResizeProposalCount: UInt64
+    let upstreamWindowWillResizeAdjustmentCount: UInt64
+    let policyWindowWillResizeAdjustmentCount: UInt64
+    let lastWindowWillResizeIncomingFrameSize: PlayerWindowGeometryDiagnosticSize?
+    let lastWindowWillResizeUpstreamFrameSize: PlayerWindowGeometryDiagnosticSize?
+    let lastWindowWillResizeAdjustedFrameSize: PlayerWindowGeometryDiagnosticSize?
 
     init(
         schemaVersion: Int,
@@ -121,7 +130,13 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
         viewBounds: PlayerWindowGeometryDiagnosticRect = PlayerWindowGeometryDiagnosticRect(NSRect.zero),
         liveResizeBeginCount: UInt64 = 0,
         liveResizeEndCount: UInt64 = 0,
-        geometryChangeCount: UInt64 = 0
+        geometryChangeCount: UInt64 = 0,
+        windowWillResizeProposalCount: UInt64 = 0,
+        upstreamWindowWillResizeAdjustmentCount: UInt64 = 0,
+        policyWindowWillResizeAdjustmentCount: UInt64 = 0,
+        lastWindowWillResizeIncomingFrameSize: PlayerWindowGeometryDiagnosticSize? = nil,
+        lastWindowWillResizeUpstreamFrameSize: PlayerWindowGeometryDiagnosticSize? = nil,
+        lastWindowWillResizeAdjustedFrameSize: PlayerWindowGeometryDiagnosticSize? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.actualFrameScreen = actualFrameScreen
@@ -145,6 +160,12 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
         self.liveResizeBeginCount = liveResizeBeginCount
         self.liveResizeEndCount = liveResizeEndCount
         self.geometryChangeCount = geometryChangeCount
+        self.windowWillResizeProposalCount = windowWillResizeProposalCount
+        self.upstreamWindowWillResizeAdjustmentCount = upstreamWindowWillResizeAdjustmentCount
+        self.policyWindowWillResizeAdjustmentCount = policyWindowWillResizeAdjustmentCount
+        self.lastWindowWillResizeIncomingFrameSize = lastWindowWillResizeIncomingFrameSize
+        self.lastWindowWillResizeUpstreamFrameSize = lastWindowWillResizeUpstreamFrameSize
+        self.lastWindowWillResizeAdjustedFrameSize = lastWindowWillResizeAdjustedFrameSize
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -170,6 +191,12 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
         case liveResizeBeginCount
         case liveResizeEndCount
         case geometryChangeCount
+        case windowWillResizeProposalCount
+        case upstreamWindowWillResizeAdjustmentCount
+        case policyWindowWillResizeAdjustmentCount
+        case lastWindowWillResizeIncomingFrameSize
+        case lastWindowWillResizeUpstreamFrameSize
+        case lastWindowWillResizeAdjustedFrameSize
     }
 
     init(from decoder: Decoder) throws {
@@ -261,7 +288,31 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
             geometryChangeCount: try container.decodeIfPresent(
                 UInt64.self,
                 forKey: .geometryChangeCount
-            ) ?? 0
+            ) ?? 0,
+            windowWillResizeProposalCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .windowWillResizeProposalCount
+            ) ?? 0,
+            upstreamWindowWillResizeAdjustmentCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .upstreamWindowWillResizeAdjustmentCount
+            ) ?? 0,
+            policyWindowWillResizeAdjustmentCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .policyWindowWillResizeAdjustmentCount
+            ) ?? 0,
+            lastWindowWillResizeIncomingFrameSize: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .lastWindowWillResizeIncomingFrameSize
+            ),
+            lastWindowWillResizeUpstreamFrameSize: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .lastWindowWillResizeUpstreamFrameSize
+            ),
+            lastWindowWillResizeAdjustedFrameSize: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .lastWindowWillResizeAdjustedFrameSize
+            )
         )
     }
 }
@@ -322,7 +373,23 @@ final class PlayerWindowGeometryDiagnosticWriter {
     /// Test-only synchronization for the asynchronous writer. Production
     /// callers must never wait for diagnostics from a resize or render path.
     func waitForIdleForTesting() {
-        writeQueue.sync {}
+        // `asyncAfter` does not enqueue its block until the deadline is due,
+        // so a plain `writeQueue.sync {}` can return before the delayed write
+        // has even entered the serial queue. That made tests observe the
+        // previous snapshot (or remove a file before its first write). Wait
+        // for the coalescing state to become idle, then drain any work already
+        // enqueued. This method is test-only and is never called by the
+        // resize/render path.
+        while true {
+            lock.lock()
+            let idle = pendingPayload == nil && !writeScheduled
+            lock.unlock()
+            if idle {
+                writeQueue.sync {}
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
     }
 
     private func writePendingSnapshot() {
@@ -443,6 +510,12 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var liveResizeBeginCount: UInt64 = 0
         private var liveResizeEndCount: UInt64 = 0
         private var geometryChangeCount: UInt64 = 0
+        private var windowWillResizeProposalCount: UInt64 = 0
+        private var upstreamWindowWillResizeAdjustmentCount: UInt64 = 0
+        private var policyWindowWillResizeAdjustmentCount: UInt64 = 0
+        private var lastWindowWillResizeIncomingFrameSize: PlayerWindowGeometryDiagnosticSize?
+        private var lastWindowWillResizeUpstreamFrameSize: PlayerWindowGeometryDiagnosticSize?
+        private var lastWindowWillResizeAdjustedFrameSize: PlayerWindowGeometryDiagnosticSize?
         private var lastDiagnosticGeometry: DiagnosticGeometry?
 
         private struct DiagnosticGeometry: Equatable {
@@ -571,6 +644,12 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 liveResizeBeginCount = 0
                 liveResizeEndCount = 0
                 geometryChangeCount = 0
+                windowWillResizeProposalCount = 0
+                upstreamWindowWillResizeAdjustmentCount = 0
+                policyWindowWillResizeAdjustmentCount = 0
+                lastWindowWillResizeIncomingFrameSize = nil
+                lastWindowWillResizeUpstreamFrameSize = nil
+                lastWindowWillResizeAdjustedFrameSize = nil
                 lastDiagnosticGeometry = nil
             }
         }
@@ -984,7 +1063,13 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 viewBounds: viewBounds,
                 liveResizeBeginCount: liveResizeBeginCount,
                 liveResizeEndCount: liveResizeEndCount,
-                geometryChangeCount: geometryChangeCount
+                geometryChangeCount: geometryChangeCount,
+                windowWillResizeProposalCount: windowWillResizeProposalCount,
+                upstreamWindowWillResizeAdjustmentCount: upstreamWindowWillResizeAdjustmentCount,
+                policyWindowWillResizeAdjustmentCount: policyWindowWillResizeAdjustmentCount,
+                lastWindowWillResizeIncomingFrameSize: lastWindowWillResizeIncomingFrameSize,
+                lastWindowWillResizeUpstreamFrameSize: lastWindowWillResizeUpstreamFrameSize,
+                lastWindowWillResizeAdjustedFrameSize: lastWindowWillResizeAdjustedFrameSize
             )
             geometryDiagnosticWriter.write(payload)
         }
@@ -1080,6 +1165,31 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                     size: NSSize(width: adjustedContent.width, height: adjustedContent.height)
                 )
             ).size
+        }
+
+        /// Captures only bounded proposal evidence for an opt-in geometry
+        /// diagnostic. The current window frame is recorded alongside the
+        /// proposal so a runtime receipt can distinguish a delegate call with
+        /// no committed geometry change from a harness that never reached the
+        /// delegate. No file I/O occurs here; the writer remains deferred.
+        fileprivate func recordWindowWillResizeProposal(
+            window: NSWindow,
+            incomingFrameSize: NSSize,
+            upstreamFrameSize: NSSize,
+            adjustedFrameSize: NSSize
+        ) {
+            guard geometryDiagnosticWriter.isEnabled else { return }
+            windowWillResizeProposalCount &+= 1
+            if incomingFrameSize != upstreamFrameSize {
+                upstreamWindowWillResizeAdjustmentCount &+= 1
+            }
+            if upstreamFrameSize != adjustedFrameSize {
+                policyWindowWillResizeAdjustmentCount &+= 1
+            }
+            lastWindowWillResizeIncomingFrameSize = PlayerWindowGeometryDiagnosticSize(incomingFrameSize)
+            lastWindowWillResizeUpstreamFrameSize = PlayerWindowGeometryDiagnosticSize(upstreamFrameSize)
+            lastWindowWillResizeAdjustedFrameSize = PlayerWindowGeometryDiagnosticSize(adjustedFrameSize)
+            recordCurrentGeometryDiagnostic(for: window)
         }
 
         private func reconcileFrameIfNeeded() {
@@ -1208,7 +1318,17 @@ private final class PlayerWindowDelegateProxy: NSObject, NSWindowDelegate {
 
     func windowWillResize(_ window: NSWindow, to frameSize: NSSize) -> NSSize {
         let upstreamFrameSize = upstream?.windowWillResize?(window, to: frameSize) ?? frameSize
-        return owner?.adjustedFrameSize(window: window, proposedFrameSize: upstreamFrameSize) ?? upstreamFrameSize
+        let adjustedFrameSize = owner?.adjustedFrameSize(
+            window: window,
+            proposedFrameSize: upstreamFrameSize
+        ) ?? upstreamFrameSize
+        owner?.recordWindowWillResizeProposal(
+            window: window,
+            incomingFrameSize: frameSize,
+            upstreamFrameSize: upstreamFrameSize,
+            adjustedFrameSize: adjustedFrameSize
+        )
+        return adjustedFrameSize
     }
 
     func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {

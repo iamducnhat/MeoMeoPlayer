@@ -82,6 +82,7 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
             Notification(name: NSWindow.didResizeNotification, object: window)
         )
         drainMainQueue()
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
 
         let zoomed = try readPayload(from: url)
         let actualFrame = try rect(in: zoomed, key: "actualFrameScreen")
@@ -127,6 +128,82 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         )
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testWindowWillResizeDiagnosticsCaptureIncomingUpstreamAndAdjustedProposal() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let upstream = FixedResizeDelegate(
+            response: NSSize(width: 1000, height: 1000)
+        )
+        let coordinator = PlayerWindowSizingView.Coordinator(
+            environment: ["ORBIT_PLAYER_GEOMETRY_LOG_PATH": url.path]
+        )
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.delegate = upstream
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        drainMainQueue()
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
+        try? FileManager.default.removeItem(at: url)
+
+        let incoming = NSSize(width: 1400, height: 900)
+        let returned = try XCTUnwrap(window.delegate?.windowWillResize?(window, to: incoming))
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
+
+        let object = try readPayload(from: url)
+        XCTAssertEqual(
+            (object["windowWillResizeProposalCount"] as? NSNumber)?.uint64Value,
+            1
+        )
+        XCTAssertEqual(
+            (object["upstreamWindowWillResizeAdjustmentCount"] as? NSNumber)?.uint64Value,
+            1
+        )
+        XCTAssertEqual(
+            (object["policyWindowWillResizeAdjustmentCount"] as? NSNumber)?.uint64Value,
+            1
+        )
+
+        let incomingPayload = try size(
+            in: object,
+            key: "lastWindowWillResizeIncomingFrameSize"
+        )
+        let upstreamPayload = try size(
+            in: object,
+            key: "lastWindowWillResizeUpstreamFrameSize"
+        )
+        let adjustedPayload = try size(
+            in: object,
+            key: "lastWindowWillResizeAdjustedFrameSize"
+        )
+        XCTAssertEqual(incomingPayload.width, incoming.width, accuracy: 0.5)
+        XCTAssertEqual(incomingPayload.height, incoming.height, accuracy: 0.5)
+        XCTAssertEqual(upstreamPayload.width, upstream.response.width, accuracy: 0.5)
+        XCTAssertEqual(upstreamPayload.height, upstream.response.height, accuracy: 0.5)
+        XCTAssertEqual(returned.width, adjustedPayload.width, accuracy: 0.5)
+        XCTAssertEqual(returned.height, adjustedPayload.height, accuracy: 0.5)
+        XCTAssertNotEqual(adjustedPayload.width, upstreamPayload.width)
+        XCTAssertNotEqual(adjustedPayload.height, upstreamPayload.height)
     }
 
     func testPayloadContainsExplicitWindowGeometryAndLifecycleCounters() throws {
@@ -525,5 +602,17 @@ private final class TrackingWindow: NSWindow {
     override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) {
         setFrameCallCount += 1
         super.setFrame(frameRect, display: flag, animate: animateFlag)
+    }
+}
+
+private final class FixedResizeDelegate: NSObject, NSWindowDelegate {
+    let response: NSSize
+
+    init(response: NSSize) {
+        self.response = response
+    }
+
+    func windowWillResize(_ window: NSWindow, to frameSize: NSSize) -> NSSize {
+        response
     }
 }
