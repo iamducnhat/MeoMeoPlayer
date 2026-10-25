@@ -82,12 +82,34 @@ private struct MacroManagerContent: View {
             Divider()
 
             if controller.documents.isEmpty {
-                EmptyState(
-                    symbol: "terminal",
-                    title: "No macros yet",
-                    message: "Create a macro for taps, swipes, key presses, text entry, waits, and app launches."
-                )
-                .padding(18)
+                // Keep the empty state inside a native, flexible List. The
+                // shared EmptyState uses an unbounded vertical frame, which
+                // can move the entire split-view origin when the validation
+                // footer grows under fitted presentation sizing.
+                List {
+                    EmptyView()
+                }
+                .listStyle(.sidebar)
+                .overlay {
+                    ContentUnavailableView {
+                        VStack(spacing: 13) {
+                            MeoIcon("terminal", size: 36)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 72, height: 72)
+                                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 18))
+                            Text("No macros yet")
+                                .font(.title3.weight(.semibold))
+                        }
+                    } description: {
+                        Text("Create a macro for taps, swipes, key presses, text entry, waits, and app launches.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 360)
+                    } actions: {
+                        EmptyView()
+                    }
+                    .padding(18)
+                }
             } else {
                 List {
                     ForEach(controller.documents) { document in
