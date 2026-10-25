@@ -41,7 +41,7 @@ if 'badging' in sys.argv:
         print("package: name='dev.meomeoplayer.root' versionCode='2026102102' versionName='0.5.1'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('root') or name.startswith('missing-root'):
-        print("package: name='dev.meomeoplayer.root' versionCode='2026102401' versionName='0.5.10'")
+        print("package: name='dev.meomeoplayer.root' versionCode='2026102501' versionName='0.5.11'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
     elif name.startswith('old'):
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
@@ -228,13 +228,13 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
         manifest.write_text(
             """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
     package=\"dev.meomeoplayer.root\"
-    android:versionCode=\"2026102401\"
-    android:versionName=\"0.5.10\" />\n""",
+    android:versionCode=\"2026102501\"
+    android:versionName=\"0.5.11\" />\n""",
             encoding="utf-8",
         )
         result = self.validate(self.apk("home.apk"), self.apk("root.apk"), manifest)
-        self.assertEqual(result["source_contract"]["root_version_code"], 2026102401)
-        self.assertEqual(result["source_contract"]["root_version_name"], "0.5.10")
+        self.assertEqual(result["source_contract"]["root_version_code"], 2026102501)
+        self.assertEqual(result["source_contract"]["root_version_name"], "0.5.11")
         self.assertEqual(result["source_contract"]["root_manifest_sha256"], MODULE.sha256(manifest))
 
     def test_records_and_enforces_home_source_contract(self) -> None:
