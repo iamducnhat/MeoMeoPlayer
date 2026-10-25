@@ -2910,3 +2910,55 @@ SystemUI dumps, fixture repair/space receipts and process-recreation record.
 Commit `6576ac6` adds the separately typed compact notification-width patch
 and fixes packaging helper hash contracts. Its next immutable AOSP build
 remains a candidate until the corresponding runtime matrix passes.
+
+
+### Host057 / fresh 022: consented cross-UID memory and Store
+
+The owned cross-UID fixture passed again on the fresh 022 guest with
+Host057, epoch `AEC06F31-D0A6-4D18-8B2C-24D3A0D35E58`, boot
+`4a32c262-168a-4616-a103-43731bdb0d65`. The normal MeoMeoRoot consent
+dialog appeared automatically. A physical host click selected Allow once.
+Requester UID 10152 / PID 4703 reached `su` UID 0 and read the authenticated
+32-byte marker owned by target UID 10151 / PID 4724. The marker digest,
+Binder peer and post-read identity matched. Both exact owned APKs were
+uninstalled and cleanup was clean.
+
+The receipt at
+`QA/host056-gpu0042-022-battery-20261025/root-crossuid-host057-fresh-022-20261025/run.json`
+has SHA-256 `50d9f1f97e2140abc50bf680420107305702e6c3c3011f3b3c51cfbe2339c517`.
+Play Store then opened its real sign-in screen in the same boot while the
+root daemon remained active. Store had updated itself to its signed split
+APK installation in `/data/app`; absence of the original product APK basename
+is not evidence that Store vanished. No Google account login, download,
+certification, Play Integrity or third-party/game memory acceptance is claimed.
+
+### Host057 serial and resize findings remain open
+
+The saved serial reached the actual QEMU command as
+`-android-serialno MEOMEO-QA-76D61A97F796`, but both `ro.boot.serialno` and
+`ro.serialno` still returned the generated default `EMULATOR37X2X10X0`. The
+engine log also printed that default in `androidboot.serialno`. The serial
+feature remains staged, not observed working; passing the option is insufficient.
+
+One real idle corner drag changed the host frame from 715x491 to 591x422
+points. Native Zoom then fitted it to 1512x940, and guest orientation changes
+produced tight landscape and portrait canvases in actual captures. Three
+subsequent Sky drags during a 120-second GPU workload incremented native
+resize begin/end counters but did not change geometry; another idle drag
+also had no geometry effect. These gestures are therefore inconclusive for
+smooth live-resize cadence and do not establish a GPU-specific resize defect.
+The 1,266-sample observer retained zero Metal errors, unavailable drawables,
+exhausted retries, CPU pixel copies or staging bytes. The GPU workload
+completed with 233.41 Java draw callbacks/s and zero GL errors; it is not a
+game/scanout FPS result. Exact probe ownership and uninstall were verified.
+Evidence is in `host057-serial-geometry-runtime-20261025` under the same QA root.
+
+Host057 remains a build candidate from `997f7a8`; its original focused tests
+failed compilation at an ambiguous `.nan`. A later test-only derived attempt
+and the authoritative `5cde94d` correction use `CGFloat.nan`. Commit
+`f794561` fixes the asynchronous diagnostic-writer test wait and adds bounded
+incoming/upstream/adjusted resize proposals. The selected visibility and
+geometry diagnostics tests passed 16/16 after that source change; the
+Host057 frozen artifact is not relabelled as having those later fixes.
+The GPU0042 review still requires follow-up on execution/restart identity
+and metric binding before a production acceptance receipt can be issued.
