@@ -102,6 +102,72 @@ final class ManagedGPU0042HostPromotionTests: XCTestCase {
         )
     }
 
+    func testGPU0042V2AcceptsExplicitUnavailableGlobalFenceCounters() throws {
+        let fixture = try GPU0042NativeEnvelopeFixture()
+        defer { fixture.remove() }
+
+        var proof = try fixture.proofObject()
+        var native = try XCTUnwrap(proof["gpu0042_native"] as? [String: Any])
+        native["schema"] = "meomeoplayer.gpu0042-native-iosurface-proof.v2"
+        var iosurface = try XCTUnwrap(native["iosurface"] as? [String: Any])
+        iosurface.removeValue(forKey: "fence_failures")
+        iosurface.removeValue(forKey: "fence_timeouts")
+        iosurface.removeValue(forKey: "unsignaled_slot_recycles")
+        iosurface["global_fence_counters"] = [
+            "status": "unavailable",
+            "scope": "native-diagnostic-and-current-metrics",
+            "reason": "native-v3 producer does not emit global fence counters; idle request telemetry is not a fence metric",
+        ]
+        native["iosurface"] = iosurface
+        proof["gpu0042_native"] = native
+        try fixture.writeProofObject(proof)
+        try fixture.refreshBundleDisplayProofDescriptor()
+
+        XCTAssertNoThrow(
+            try ManagedHostPromotion.validateGPU0042ProofBundleForTesting(
+                at: fixture.bundleURL,
+                candidate: fixture.snapshot,
+                backendSHA256: fixture.backendDigest
+            )
+        )
+        XCTAssertNil(iosurface["fence_failures"])
+        XCTAssertNil(iosurface["fence_timeouts"])
+        XCTAssertNil(iosurface["unsignaled_slot_recycles"])
+    }
+
+    func testGPU0042V2RejectsFabricatedGlobalFenceCounterFields() throws {
+        let fixture = try GPU0042NativeEnvelopeFixture()
+        defer { fixture.remove() }
+
+        var proof = try fixture.proofObject()
+        var native = try XCTUnwrap(proof["gpu0042_native"] as? [String: Any])
+        native["schema"] = "meomeoplayer.gpu0042-native-iosurface-proof.v2"
+        var iosurface = try XCTUnwrap(native["iosurface"] as? [String: Any])
+        iosurface["global_fence_counters"] = [
+            "status": "unavailable",
+            "scope": "native-diagnostic-and-current-metrics",
+            "reason": "producer did not emit global counters",
+        ]
+        // A v2 proof cannot smuggle an unobserved zero alongside the explicit
+        // unavailable status; that would make the receipt appear stronger
+        // than the producer's actual telemetry.
+        iosurface["fence_failures"] = 0
+        native["iosurface"] = iosurface
+        proof["gpu0042_native"] = native
+        try fixture.writeProofObject(proof)
+        try fixture.refreshBundleDisplayProofDescriptor()
+
+        XCTAssertThrowsError(
+            try ManagedHostPromotion.validateGPU0042ProofBundleForTesting(
+                at: fixture.bundleURL,
+                candidate: fixture.snapshot,
+                backendSHA256: fixture.backendDigest
+            )
+        ) { error in
+            XCTAssertTrue(String(describing: error).contains("must not include unobserved global fence counters"))
+        }
+    }
+
     func testGPU0042ProofBundleRejectsCrossComponentRunReuse() throws {
         let fixture = try GPU0042NativeEnvelopeFixture()
         defer { fixture.remove() }
@@ -235,6 +301,10 @@ private final class GPU0042NativeEnvelopeFixture {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: bundleURL)) as? [String: Any])
     }
 
+    func proofObject() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: proofURL)) as? [String: Any])
+    }
+
     func writeEnvelope(_ value: [String: Any]) throws {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
             .write(to: envelopeURL, options: [.atomic])
@@ -243,6 +313,19 @@ private final class GPU0042NativeEnvelopeFixture {
     func writeBundle(_ value: [String: Any]) throws {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
             .write(to: bundleURL, options: [.atomic])
+    }
+
+    func writeProofObject(_ value: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+            .write(to: proofURL, options: [.atomic])
+    }
+
+    func refreshBundleDisplayProofDescriptor() throws {
+        var bundle = try bundleObject()
+        var display = try XCTUnwrap(bundle["display_run"] as? [String: Any])
+        display["proof"] = descriptor(proofURL)
+        bundle["display_run"] = display
+        try writeBundle(bundle)
     }
 
     func refreshProofEnvelopeDescriptor() throws {

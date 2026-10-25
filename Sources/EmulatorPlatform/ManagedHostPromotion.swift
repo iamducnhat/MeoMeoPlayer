@@ -335,9 +335,18 @@ public enum ManagedHostPromotion {
         public let nonzeroPixelSampleCount: Int
         public let cpuPixelBytesCopied: Int
         public let stagingBytes: Int
-        public let fenceFailures: Int
-        public let fenceTimeouts: Int
-        public let unsignaledSlotRecycles: Int
+        /// These counters are present only in the legacy v1 proof, whose
+        /// producer explicitly emitted them.  The v2 native-v3 producer does
+        /// not emit global fence lifetime counters, so the values are nil
+        /// rather than fabricated zeroes.
+        public let fenceFailures: Int?
+        public let fenceTimeouts: Int?
+        public let unsignaledSlotRecycles: Int?
+        /// "unavailable" is an explicit bounded claim: the native-v3
+        /// producer did not expose global fence counters.  It must not be
+        /// interpreted as a zero-failure result.
+        public let globalFenceCountersStatus: String?
+        public let globalFenceCountersReason: String?
         public let surfaceFrames: Int
         public let acknowledgementFailures: Int
         public let identityFenceVerified: Bool
@@ -346,6 +355,7 @@ public enum ManagedHostPromotion {
         public let restartVerified: Bool
 
         fileprivate init(
+            schema: String,
             proofManifestSHA256: String,
             proofHostProvenanceSHA256: String,
             proofBackendSHA256: String,
@@ -364,9 +374,11 @@ public enum ManagedHostPromotion {
             nonzeroPixelSampleCount: Int,
             cpuPixelBytesCopied: Int,
             stagingBytes: Int,
-            fenceFailures: Int,
-            fenceTimeouts: Int,
-            unsignaledSlotRecycles: Int,
+            fenceFailures: Int?,
+            fenceTimeouts: Int?,
+            unsignaledSlotRecycles: Int?,
+            globalFenceCountersStatus: String?,
+            globalFenceCountersReason: String?,
             surfaceFrames: Int,
             acknowledgementFailures: Int,
             identityFenceVerified: Bool,
@@ -374,7 +386,7 @@ public enum ManagedHostPromotion {
             samePlayerProcess: Bool,
             restartVerified: Bool
         ) {
-            self.schema = "meomeoplayer.gpu0042-native-iosurface-proof.v1"
+            self.schema = schema
             self.proofManifestSHA256 = proofManifestSHA256
             self.proofHostProvenanceSHA256 = proofHostProvenanceSHA256
             self.proofBackendSHA256 = proofBackendSHA256
@@ -396,6 +408,8 @@ public enum ManagedHostPromotion {
             self.fenceFailures = fenceFailures
             self.fenceTimeouts = fenceTimeouts
             self.unsignaledSlotRecycles = unsignaledSlotRecycles
+            self.globalFenceCountersStatus = globalFenceCountersStatus
+            self.globalFenceCountersReason = globalFenceCountersReason
             self.surfaceFrames = surfaceFrames
             self.acknowledgementFailures = acknowledgementFailures
             self.identityFenceVerified = identityFenceVerified
@@ -427,6 +441,8 @@ public enum ManagedHostPromotion {
             case fenceFailures = "fence_failures"
             case fenceTimeouts = "fence_timeouts"
             case unsignaledSlotRecycles = "unsignaled_slot_recycles"
+            case globalFenceCountersStatus = "global_fence_counters_status"
+            case globalFenceCountersReason = "global_fence_counters_reason"
             case surfaceFrames = "surface_frames"
             case acknowledgementFailures = "acknowledgement_failures"
             case identityFenceVerified = "identity_fence_verified"
@@ -1417,12 +1433,11 @@ public enum ManagedHostPromotion {
         }
 
         let native = try object(proof, key: "gpu0042_native", path: "gpu0042_native")
-        try requireString(
-            native,
-            key: "schema",
-            equals: "meomeoplayer.gpu0042-native-iosurface-proof.v1",
-            path: "gpu0042_native.schema"
-        )
+        let nativeSchema = try string(native, key: "schema", path: "gpu0042_native.schema")
+        guard nativeSchema == "meomeoplayer.gpu0042-native-iosurface-proof.v1" ||
+                nativeSchema == "meomeoplayer.gpu0042-native-iosurface-proof.v2" else {
+            throw Error.runtimeProof("GPU0042 native proof has an unsupported schema")
+        }
         let proofManifestSHA256 = try string(
             native,
             key: "proof_manifest_sha256",
@@ -1493,21 +1508,70 @@ public enum ManagedHostPromotion {
             key: "staging_bytes",
             path: "gpu0042_native.iosurface.staging_bytes"
         )
-        let fenceFailures = try integer(
-            iosurface,
-            key: "fence_failures",
-            path: "gpu0042_native.iosurface.fence_failures"
-        )
-        let fenceTimeouts = try integer(
-            iosurface,
-            key: "fence_timeouts",
-            path: "gpu0042_native.iosurface.fence_timeouts"
-        )
-        let unsignaledSlotRecycles = try integer(
-            iosurface,
-            key: "unsignaled_slot_recycles",
-            path: "gpu0042_native.iosurface.unsignaled_slot_recycles"
-        )
+        let fenceFailures: Int?
+        let fenceTimeouts: Int?
+        let unsignaledSlotRecycles: Int?
+        let globalFenceCountersStatus: String?
+        let globalFenceCountersReason: String?
+        if nativeSchema == "meomeoplayer.gpu0042-native-iosurface-proof.v1" {
+            fenceFailures = try integer(
+                iosurface,
+                key: "fence_failures",
+                path: "gpu0042_native.iosurface.fence_failures"
+            )
+            fenceTimeouts = try integer(
+                iosurface,
+                key: "fence_timeouts",
+                path: "gpu0042_native.iosurface.fence_timeouts"
+            )
+            unsignaledSlotRecycles = try integer(
+                iosurface,
+                key: "unsignaled_slot_recycles",
+                path: "gpu0042_native.iosurface.unsignaled_slot_recycles"
+            )
+            globalFenceCountersStatus = nil
+            globalFenceCountersReason = nil
+        } else {
+            guard iosurface["fence_failures"] == nil,
+                  iosurface["fence_timeouts"] == nil,
+                  iosurface["unsignaled_slot_recycles"] == nil else {
+                throw Error.runtimeProof(
+                    "GPU0042 v2 must not include unobserved global fence counters"
+                )
+            }
+            let globalCounters = try object(
+                iosurface,
+                key: "global_fence_counters",
+                path: "gpu0042_native.iosurface.global_fence_counters"
+            )
+            try requireString(
+                globalCounters,
+                key: "status",
+                equals: "unavailable",
+                path: "gpu0042_native.iosurface.global_fence_counters.status"
+            )
+            try requireString(
+                globalCounters,
+                key: "scope",
+                equals: "native-diagnostic-and-current-metrics",
+                path: "gpu0042_native.iosurface.global_fence_counters.scope"
+            )
+            let reason = try string(
+                globalCounters,
+                key: "reason",
+                path: "gpu0042_native.iosurface.global_fence_counters.reason"
+            )
+            guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Error.runtimeProof(
+                    "GPU0042 v2 global fence counter limitation must have a reason"
+                )
+            }
+            globalFenceCountersStatus = "unavailable"
+            globalFenceCountersReason = reason
+            fenceFailures = nil
+            fenceTimeouts = nil
+            unsignaledSlotRecycles = nil
+        }
         let surfaceFrames = try integer(
             iosurface,
             key: "surface_frames",
@@ -1518,14 +1582,16 @@ public enum ManagedHostPromotion {
             key: "acknowledgement_failures",
             path: "gpu0042_native.iosurface.acknowledgement_failures"
         )
-        let zeroOnlyMetrics: [(String, Int)] = [
+        var zeroOnlyMetrics: [(String, Int)] = [
             ("cpu_pixel_bytes_copied", cpuPixelBytesCopied),
             ("staging_bytes", stagingBytes),
-            ("fence_failures", fenceFailures),
-            ("fence_timeouts", fenceTimeouts),
-            ("unsignaled_slot_recycles", unsignaledSlotRecycles),
             ("acknowledgement_failures", acknowledgementFailures),
         ]
+        if nativeSchema == "meomeoplayer.gpu0042-native-iosurface-proof.v1" {
+            zeroOnlyMetrics.append(("fence_failures", fenceFailures ?? -1))
+            zeroOnlyMetrics.append(("fence_timeouts", fenceTimeouts ?? -1))
+            zeroOnlyMetrics.append(("unsignaled_slot_recycles", unsignaledSlotRecycles ?? -1))
+        }
         for (key, value) in zeroOnlyMetrics {
             guard value == 0 else {
                 throw Error.runtimeProof(
@@ -1680,6 +1746,7 @@ public enum ManagedHostPromotion {
 
         return GPU0042NativeProofReview(
             evidence: GPU0042NativeEvidence(
+                schema: nativeSchema,
                 proofManifestSHA256: proofManifestSHA256.lowercased(),
                 proofHostProvenanceSHA256: proofHostProvenanceSHA256.lowercased(),
                 proofBackendSHA256: proofBackendSHA256.lowercased(),
@@ -1701,6 +1768,8 @@ public enum ManagedHostPromotion {
                 fenceFailures: fenceFailures,
                 fenceTimeouts: fenceTimeouts,
                 unsignaledSlotRecycles: unsignaledSlotRecycles,
+                globalFenceCountersStatus: globalFenceCountersStatus,
+                globalFenceCountersReason: globalFenceCountersReason,
                 surfaceFrames: surfaceFrames,
                 acknowledgementFailures: acknowledgementFailures,
                 identityFenceVerified: true,

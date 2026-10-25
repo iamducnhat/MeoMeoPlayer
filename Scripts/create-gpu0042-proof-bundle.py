@@ -107,7 +107,11 @@ LIFECYCLE_IDENTITY_SCHEMA = "meomeoplayer.gpu0042-lifecycle-run-identity.v1"
 DISPLAY_IDENTITY_SCHEMA = "meomeoplayer.gpu0042-display-run-identity.v1"
 ENVELOPE_SCHEMA = "meomeoplayer.gpu0042-native-execution-envelope.v1"
 OBSERVER_SCHEMA = "meomeoplayer.gpu0042-native-observer-identity.v1"
-NATIVE_SCHEMA = "meomeoplayer.gpu0042-native-iosurface-proof.v1"
+NATIVE_SCHEMAS = {
+    "meomeoplayer.gpu0042-native-iosurface-proof.v1",
+    "meomeoplayer.gpu0042-native-iosurface-proof.v2",
+}
+NATIVE_V2_SCHEMA = "meomeoplayer.gpu0042-native-iosurface-proof.v2"
 MAX_JSON_BYTES = 16 * 1024 * 1024
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 NATIVE_ARTIFACT_KEYS = (
@@ -361,7 +365,7 @@ def validate_artifact_descriptors(native: Mapping[str, Any], label: str, candida
 def validate_display(proof_path: Path, candidate: Path, expected: Mapping[str, str], run_id: str) -> dict[str, Any]:
     proof = read_json(proof_path, "display proof")
     native = object_value(proof, "gpu0042_native", "display proof")
-    if native.get("schema") != NATIVE_SCHEMA:
+    if native.get("schema") not in NATIVE_SCHEMAS:
         fail("display proof has an unsupported gpu0042_native schema")
     if require_digest(native.get("proof_manifest_sha256"), "display proof manifest") != expected["manifest_sha256"]:
         fail("display proof manifest digest does not bind the candidate")
@@ -375,6 +379,17 @@ def validate_display(proof_path: Path, candidate: Path, expected: Mapping[str, s
     if iosurface.get("transport") != "iosurface":
         fail("display proof.gpu0042_native.iosurface.transport must be iosurface")
     bool_true(iosurface, "native", "display proof.gpu0042_native.iosurface")
+    if native.get("schema") == NATIVE_V2_SCHEMA:
+        if any(key in iosurface for key in ("fence_failures", "fence_timeouts", "unsignaled_slot_recycles")):
+            fail("v2 display proof must not fabricate global fence counters")
+        global_counters = object_value(iosurface, "global_fence_counters", "display proof.gpu0042_native.iosurface")
+        if global_counters.get("status") != "unavailable":
+            fail("v2 display proof must explicitly mark global fence counters unavailable")
+        if global_counters.get("scope") != "native-diagnostic-and-current-metrics":
+            fail("v2 display proof has an unsupported global fence counter scope")
+        reason = global_counters.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            fail("v2 display proof must explain unavailable global fence counters")
     validate_artifact_descriptors(native, "display proof.gpu0042_native", candidate)
 
     display_package = bind_observed_package(proof, candidate, expected, "display proof")

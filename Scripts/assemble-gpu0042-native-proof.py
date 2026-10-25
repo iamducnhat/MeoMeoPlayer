@@ -12,12 +12,15 @@ IOSurface correctness report is checked against the report, and the identity
 file for each run must provide the observed session, boot, engine PID/version,
 player PID/version, and surface service.  The graphics and transport
 observation files are required because this assembler must not invent
-``host_gpu``, ``angle_metal``, fence, or zero-copy booleans.
+``host_gpu``, ``angle_metal``, or zero-copy booleans.  The current native-v3
+producer does not expose global fence-lifetime counters; v2 records that
+limitation explicitly instead of serializing fabricated zeroes.  Idle request
+timeouts remain separate host telemetry and are not relabeled as fence failures.
 
 The generated files are create-only (O_EXCL, mode 0600):
 
 * an execution envelope containing the first and second five-artifact sets;
-* a ``meomeoplayer.gpu0042-native-iosurface-proof.v1`` display proof whose
+* a ``meomeoplayer.gpu0042-native-iosurface-proof.v2`` display proof whose
   first identity and artifact descriptors point at the envelope's first run.
 
 The ordinary managed-host proof-bundle producer can consume the display proof
@@ -74,13 +77,14 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-NATIVE_SCHEMA = "meomeoplayer.gpu0042-native-iosurface-proof.v1"
+NATIVE_SCHEMA = "meomeoplayer.gpu0042-native-iosurface-proof.v2"
 ENVELOPE_SCHEMA = "meomeoplayer.gpu0042-native-execution-envelope.v1"
 OBSERVER_SCHEMA = "meomeoplayer.gpu0042-native-observer-identity.v1"
 DISPLAY_IDENTITY_SCHEMA = "meomeoplayer.gpu0042-display-run-identity.v1"
 IDENTITY_EVIDENCE_SCHEMA = "meomeoplayer.gpu0042-native-identity-observation.v1"
 GRAPHICS_EVIDENCE_SCHEMA = "meomeoplayer.gpu0042-native-graphics-observation.v1"
 TRANSPORT_EVIDENCE_SCHEMA = "meomeoplayer.gpu0042-native-transport-observation.v1"
+TRANSPORT_SCOPE = "native-diagnostic-and-current-metrics"
 RESTART_EVIDENCE_SCHEMA = "meomeoplayer.gpu0042-native-restart-observation.v1"
 RECEIPT_SCHEMA = "meomeoplayer.iosurface-native-diagnostic-receipt.v3"
 VERIFICATION_SCHEMA = "meomeoplayer.iosurface-correctness-verification.v3"
@@ -452,23 +456,38 @@ def validate_transport(
     surface: Mapping[str, Any],
     label: str,
     candidate_manifest_sha256: str,
-) -> tuple[dict[str, int], dict[str, str]]:
+) -> tuple[dict[str, Any], dict[str, str]]:
     real_inside(path, root, f"{label} transport evidence")
     evidence = read_json(path, f"{label} transport evidence")
     if evidence.get("schema") != TRANSPORT_EVIDENCE_SCHEMA:
         fail(f"{label} transport evidence has an unsupported schema")
     if digest_value(evidence.get("manifest_sha256"), f"{label} transport evidence.manifest_sha256") != candidate_manifest_sha256:
         fail(f"{label} transport evidence is bound to another candidate manifest")
+    if evidence.get("scope") != TRANSPORT_SCOPE:
+        fail(f"{label} transport evidence.scope must be {TRANSPORT_SCOPE}")
+    global_counters = evidence.get("global_fence_counters")
+    if not isinstance(global_counters, dict):
+        fail(f"{label} transport evidence.global_fence_counters must be an object")
+    if global_counters.get("status") != "unavailable":
+        fail(f"{label} transport evidence must explicitly mark global fence counters unavailable")
+    reason = global_counters.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        fail(f"{label} transport evidence.global_fence_counters.reason must explain the limitation")
+    if any(key in evidence for key in ("fence_failures", "fence_timeouts", "unsignaled_slot_recycles")):
+        fail(f"{label} transport evidence must not fabricate global fence counters")
     keys = (
         "cpu_pixel_bytes_copied",
         "staging_bytes",
-        "fence_failures",
-        "fence_timeouts",
-        "unsignaled_slot_recycles",
         "surface_frames",
         "acknowledgement_failures",
     )
     values = {key: nonnegative_int(evidence.get(key), f"{label} transport evidence.{key}") for key in keys}
+    values["scope"] = TRANSPORT_SCOPE
+    values["global_fence_counters"] = {
+        "status": "unavailable",
+        "scope": TRANSPORT_SCOPE,
+        "reason": reason.strip(),
+    }
     if values["cpu_pixel_bytes_copied"] != nonnegative_int(metal.get("cpuPixelBytesCopied"), f"{label} host Metal metrics.cpuPixelBytesCopied"):
         fail(f"{label} transport cpu copy count disagrees with host Metal metrics")
     if values["staging_bytes"] != nonnegative_int(metal.get("stagingBytes"), f"{label} host Metal metrics.stagingBytes"):
@@ -756,7 +775,7 @@ def build(args: argparse.Namespace) -> tuple[bytes, bytes]:
     if envelope_path == proof_path:
         fail("execution envelope and display proof must be separate files")
 
-    def diagnostics(descriptors: Mapping[str, dict[str, str]], transport: Mapping[str, int], transport_descriptor: Mapping[str, str], identity_descriptor: Mapping[str, str], graphics_descriptor: Mapping[str, str]) -> dict[str, Any]:
+    def diagnostics(descriptors: Mapping[str, dict[str, str]], transport: Mapping[str, Any], transport_descriptor: Mapping[str, str], identity_descriptor: Mapping[str, str], graphics_descriptor: Mapping[str, str]) -> dict[str, Any]:
         return {
             **dict(descriptors),
             "transport_observation": dict(transport_descriptor),
@@ -807,6 +826,8 @@ def build(args: argparse.Namespace) -> tuple[bytes, bytes]:
             **first_transport,
         },
         "identity": {
+            "schema": DISPLAY_IDENTITY_SCHEMA,
+            "run_id": run_id,
             "identity_fence_verified": True,
             "same_engine_process": True,
             "same_player_process": True,
