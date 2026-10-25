@@ -2875,3 +2875,38 @@ restored font value as `1.0` instead of `1.00`, and numeric equivalence was
 verified in the same fenced boot. Compact notification layout requires a
 separate production adaptation; the QS viewport patch alone does not close
 the row-visibility gate.
+
+
+### 022 intermediate image: fresh boot and remaining battery defect
+
+The exact 022 guest export was retrieved and verified against all 34 remote
+inventory entries, then composed with the unchanged GPU0042 host backend.
+The package manifest is `f4b73cc39feefad704c1aae2e2558f15f5613fb714db9ef4f80af05b94f02cd0`.
+It was installed only in a fresh owned QA store, device
+`76D61A97-F796-4949-A67F-D9ADF35C06CF`, not in the user's primary data.
+The 8 GB request was correctly blocked by the storage preflight
+(8425.49 MB available, 9830.40 MB required). Both apps were quit and their
+absence verified before changing only this unbooted fixture to the supported
+6 GB minimum. The 1.2 safety factor and engine policy were unchanged.
+
+That QA boot completed with Host GPU, engine PID 54321, session epoch
+`5495BD49-7028-4260-984C-EBDDD34FA278`, boot
+`33442d59-5cb1-40b2-8ed1-c5c990ba1de2`. Home 0.9.23, Root 0.5.10, the root
+daemon, and the Play Store package were observed. Shell `su -c id` returned
+UID 0; this is not a new app-consent or Google sign-in acceptance test.
+
+Actual host captures at 320 DPI/font scale 1 and 640 DPI/font scale 2 expose
+a remaining disproportionate battery enlargement. Recreating only SystemUI
+on the same fenced QA boot did not remove it. The 022 battery source patch
+is therefore **not runtime accepted**. The shade still showed shelf icons
+without readable notification rows at the high profile; this intermediate
+image does not contain the later compact notification height/width fixes.
+The native IOSurface capability remains false in package metadata and was
+selected explicitly for QA; this is not a production-default acceptance.
+
+Evidence is retained in
+`QA/host056-gpu0042-022-battery-20261025`, including the actual captures,
+SystemUI dumps, fixture repair/space receipts and process-recreation record.
+Commit `6576ac6` adds the separately typed compact notification-width patch
+and fixes packaging helper hash contracts. Its next immutable AOSP build
+remains a candidate until the corresponding runtime matrix passes.
