@@ -2837,3 +2837,41 @@ boot-bound `scope-runtime-receipt.json` are retained under
 `QA/host036-normal-v2-20261024/host055-profile-scope-runtime-20261025`. The
 owned probe was hash/UID-checked again, uninstalled successfully, and its
 absence verified. Earlier Host054 negative evidence remains unchanged.
+
+
+### Host056 actual Home keyboard-focus repair
+
+Host056 (`1f914b3`) passed the exact Host055 focus reproduction on preserved
+QA userdata. In boot `4fa65436-ff0c-4680-b97e-0b3cad8a4a13`, epoch
+`C357954A-C455-4DA9-AD4B-2CFC71D881A8`, three physical Q holds of 0.5 seconds
+produced three complete two-contact down/pointer-down/pointer-up/up sequences.
+Two followed a host Home toolbar action and target hot resume, with no canvas
+click between navigation and the key. Q on Home added no touch records to
+the background target. All contacts were released. The exact owned probe
+APK/UID was verified before uninstall, and package absence was checked.
+
+The boot-bound receipt and actual target/Home/keyboard captures are in
+`QA/host036-normal-v2-20261024/host056-focus-runtime-20261025`;
+`focus-runtime-receipt.json` SHA-256 is
+`8615a28945d7adfab9be2c89facebe5301ba78f65f2e36015df19e5ea795a7de`.
+This closes the reproduced Home focus path only. Back/Recent/volume focus
+branches have source tests but no separate runtime check; physical trackpad
+pinch, transport faults and live-resize cadence remain open.
+
+### Actual compact notification geometry
+
+A further current-image diagnostic at 1600x900, density 640 and font scale 2
+recorded AmbientState top padding 384px, stack top margin 159px, layout height
+613px and stack end height 229px. The Root notification's collapsed height
+was 406px, so it cannot fit above the shelf in that budget. At density 320
+and font scale 1 in the same boot, the corresponding top padding was 192px,
+margin 64px, layout height 772px and stack end height 580px. These are actual
+dumps, replacing the earlier inferred internal top padding of 159px.
+
+`QA/host036-normal-v2-20261024/host055-nssl-geometry-20261025` retains the
+native SystemUI dumps and actual host capture. Existing notifications were
+not cleared. Density and size were restored exactly; Android serialized the
+restored font value as `1.0` instead of `1.00`, and numeric equivalence was
+verified in the same fenced boot. Compact notification layout requires a
+separate production adaptation; the QS viewport patch alone does not close
+the row-visibility gate.
