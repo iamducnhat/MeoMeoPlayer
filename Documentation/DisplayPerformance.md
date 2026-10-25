@@ -784,3 +784,36 @@ Pinch profile appeared on Home and unrelated apps. Source inspection traced
 this to the arbitrary selected-profile fallback in ControlProfilesStore.
 The fix and packaged app-switching regression remain active work; the root
 and Store observations do not close that controls gate.
+
+
+### Fresh 022 guest: native IOSurface pixel and held-lease check
+
+An intermediate Host056/GPU0042 session on the freshly built 022 guest
+passed the native diagnostic v3 check: 19 valid frames with 19 distinct
+barcodes, zero marker failures, and a held frame unchanged before ACK while
+three competing frames were produced. The helper checked engine PID 54321
+and PID version 4956712 on its exact Mach service. The retained join records
+boot `33442d59-5cb1-40b2-8ed1-c5c990ba1de2`, epoch
+`5495BD49-7028-4260-984C-EBDDD34FA278`, player PID 54284, package manifest
+`f4b73cc39feefad704c1aae2e2558f15f5613fb714db9ef4f80af05b94f02cd0`,
+and each native artifact hash. The checker reports full lease lifecycle
+passed and marks the readback as diagnostic-only, excluded from timing.
+
+The concurrent 120-second owned GPU probe completed 26,644 Java draw
+callbacks (222.03 callbacks/s) at 1600x900, 128 shader iterations and
+finish-each-frame, with zero OpenGL errors. Its renderer identified ANGLE
+Metal on Apple M3 Pro. This is not a clean performance comparison because
+the native diagnostic ran during the workload, and Java callback throughput
+is not physical scanout or game FPS. The host window reports a 120 Hz maximum.
+The retained metrics snapshot reports IOSurface upload mode, zero CPU pixel
+bytes, zero staging bytes, zero Metal errors, zero exhausted retries and zero
+unavailable drawables. Whole-session no-frame/timeouts include the preceding
+idle and UI inspection periods; they are not discarded or recast as errors.
+
+Evidence is retained in `QA/host056-gpu0042-022-battery-20261025`, under
+`native-v3-pixels`, `native-v3-workload-r2`,
+`native-v3-current-identity.json` and `native-v3-intermediate-summary.json`.
+The owned ordinary-UID probe's exact APK hash and UID were rechecked before
+uninstall, and its absence was verified. This intermediate result does not
+close the final 900-second workload, clean restart, resize cadence, RAM
+comparison, guest visual, or production-default IOSurface gates.
