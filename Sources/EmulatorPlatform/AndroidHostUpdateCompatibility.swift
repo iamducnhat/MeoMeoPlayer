@@ -156,6 +156,18 @@ public enum AndroidHostUpdateCompatibility {
     private static let gpu0042DeltaSchema = "meomeoplayer.android-engine.gpu0042-candidate-system-delta.v1"
     private static let gpu0042ReceiptSchema = "meomeoplayer.android-engine.gpu0042-candidate-build.v1"
     private static let gpu0042LayerSchema = "meomeoplayer.managed-android-host-gpu0042-candidate-reference.v1"
+    private static let gpu0042MarkerPath = "emulator/lib64/meomeo-gpu-model.json"
+    private static let gpu0042MarkerSchema = "meomeoplayer.gpu-model.v1"
+    private static let gpu0042MarkerBackend = "gfxstream"
+    private static let gpu0042MarkerLibraryPath = "lib64/libgfxstream_backend.dylib"
+    private static let gpu0042MarkerOverrides: Set<String> = ["GL_RENDERER", "GL_VENDOR"]
+    private static let gpu0042MarkerLayerKeys: Set<String> = [
+        "base_gpu_model_marker_path",
+        "base_gpu_model_marker_sha256",
+        "derived_gpu_model_marker_path",
+        "derived_gpu_model_marker_sha256",
+        "derived_gpu_model_marker_library_sha256",
+    ]
     private static let gpu0042ReceiptMemberCount = 23
     private static let gpu0042AffectedMemberCount = 14
     private static let gpu0042ReusedMemberCount = 9
@@ -508,7 +520,8 @@ public enum AndroidHostUpdateCompatibility {
     /// delta, therefore that record is lineage which must be preserved rather
     /// than a newly introduced IOSurface update.  This branch is intentionally
     /// independent of `reviewIOSurfaceTransportUpdate` and only authorizes the
-    /// four inventory changes documented by the GPU0042 system delta.
+    /// four legacy inventory changes, or the five inventory changes in the
+    /// marker-bound GPU0042 system delta.
     private static func reviewGPU0042Update(
         existing: AndroidRuntimeDistributionIdentity,
         base: VerifiedManagedAndroidSystem,
@@ -559,12 +572,15 @@ public enum AndroidHostUpdateCompatibility {
             candidateHost[gpu0042LayerKey],
             name: "host.\(gpu0042LayerKey)"
         )
+        let markerChanged = baseEntries[gpu0042MarkerPath] != candidateEntries[gpu0042MarkerPath]
+        let markerContract = gpu0042MarkerLayerKeys.contains { layer[$0] != nil } || markerChanged
         try validateGPU0042HostLayer(
             layer,
             base: base,
             candidate: candidate,
             baseEntries: baseEntries,
-            candidateEntries: candidateEntries
+            candidateEntries: candidateEntries,
+            markerContract: markerContract
         )
         try requireCurrentFileMatches(
             candidateHostURL,
@@ -597,7 +613,8 @@ public enum AndroidHostUpdateCompatibility {
             existing: existing,
             baseEntries: baseEntries,
             candidateEntries: candidateEntries,
-            baseHostPath: baseHostPath
+            baseHostPath: baseHostPath,
+            markerContract: markerContract
         )
 
         let receiptURL = candidate.root.appendingPathComponent(gpu0042ReceiptPath, isDirectory: false)
@@ -634,15 +651,12 @@ public enum AndroidHostUpdateCompatibility {
         let changed = Set(baseEntries.keys).union(candidateEntries.keys).filter {
             baseEntries[$0] != candidateEntries[$0]
         }
-        let expectedChanged: Set<String> = [
-            backendPath,
-            baseHostPath,
-            gpu0042DeltaPath,
-            gpu0042ReceiptPath,
-        ]
-        guard Set(changed) == expectedChanged else {
+        let expectedChanged: Set<String> = markerContract
+            ? [backendPath, gpu0042MarkerPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath]
+            : [backendPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath]
+        guard Set(changed) == expectedChanged, changed.count == expectedChanged.count else {
             throw Error.inventoryMismatch(
-                "only the reviewed GPU0042 backend, host provenance, delta, and receipt paths may differ; got \(changed.sorted())"
+                "only the reviewed GPU0042 host paths may differ; got \(changed.sorted())"
             )
         }
         guard candidateEntries[backendPath]?.sha256.caseInsensitiveCompare(
@@ -709,7 +723,8 @@ public enum AndroidHostUpdateCompatibility {
         base: VerifiedManagedAndroidSystem,
         candidate: VerifiedManagedAndroidSystem,
         baseEntries: [String: ManagedAndroidSystemFile],
-        candidateEntries: [String: ManagedAndroidSystemFile]
+        candidateEntries: [String: ManagedAndroidSystemFile],
+        markerContract: Bool
     ) throws {
         try requireString(layer, key: "schema", equals: gpu0042LayerSchema, name: "host.\(gpu0042LayerKey).schema", provenance: true)
         try requireString(layer, key: "release_id", equals: candidate.releaseID, name: "host.\(gpu0042LayerKey).release_id", provenance: true)
@@ -724,6 +739,36 @@ public enum AndroidHostUpdateCompatibility {
         try requireString(layer, key: "derived_backend_sha256", equals: try inventoryHash(candidateEntries, path: backendPath), name: "host.\(gpu0042LayerKey).derived_backend_sha256", provenance: true)
         try requireString(layer, key: "candidate_receipt_sha256", equals: try inventoryHash(candidateEntries, path: gpu0042ReceiptPath), name: "host.\(gpu0042LayerKey).candidate_receipt_sha256", provenance: true)
         _ = try requireSHA256(layer, key: "input_fingerprint_sha256", name: "host.\(gpu0042LayerKey).input_fingerprint_sha256", provenance: true)
+
+        if markerContract {
+            try requireString(layer, key: "base_gpu_model_marker_path", equals: gpu0042MarkerPath, name: "host.\(gpu0042LayerKey).base_gpu_model_marker_path", provenance: true)
+            try requireString(layer, key: "derived_gpu_model_marker_path", equals: gpu0042MarkerPath, name: "host.\(gpu0042LayerKey).derived_gpu_model_marker_path", provenance: true)
+            try requireString(
+                layer,
+                key: "base_gpu_model_marker_sha256",
+                equals: try inventoryHash(baseEntries, path: gpu0042MarkerPath),
+                name: "host.\(gpu0042LayerKey).base_gpu_model_marker_sha256",
+                provenance: true
+            )
+            try requireString(
+                layer,
+                key: "derived_gpu_model_marker_sha256",
+                equals: try inventoryHash(candidateEntries, path: gpu0042MarkerPath),
+                name: "host.\(gpu0042LayerKey).derived_gpu_model_marker_sha256",
+                provenance: true
+            )
+            try requireString(
+                layer,
+                key: "derived_gpu_model_marker_library_sha256",
+                equals: try inventoryHash(candidateEntries, path: backendPath),
+                name: "host.\(gpu0042LayerKey).derived_gpu_model_marker_library_sha256",
+                provenance: true
+            )
+        } else if gpu0042MarkerLayerKeys.contains(where: { layer[$0] != nil }) {
+            throw Error.invalidProvenance(
+                "host.\(gpu0042LayerKey) contains a partial GPU model marker contract"
+            )
+        }
 
         for key in ["guest_preserved", "host_gpu_required", "qa_only"] {
             try requireBoolProvenance(layer, key: key, equals: true, name: "host.\(gpu0042LayerKey).\(key)")
@@ -751,7 +796,8 @@ public enum AndroidHostUpdateCompatibility {
         existing: AndroidRuntimeDistributionIdentity,
         baseEntries: [String: ManagedAndroidSystemFile],
         candidateEntries: [String: ManagedAndroidSystemFile],
-        baseHostPath: String
+        baseHostPath: String,
+        markerContract: Bool
     ) throws {
         try requireString(delta, key: "schema", equals: gpu0042DeltaSchema, name: "gpu0042_delta.schema", delta: true)
         try requireString(delta, key: "release_id", equals: candidate.releaseID, name: "gpu0042_delta.release_id", delta: true)
@@ -786,6 +832,112 @@ public enum AndroidHostUpdateCompatibility {
         try requireNonEmptyString(candidateReceipt, key: "candidate_root", name: "gpu0042_delta.candidate_receipt.candidate_root")
         try requireNonEmptyString(candidateReceipt, key: "external_receipt_path", name: "gpu0042_delta.candidate_receipt.external_receipt_path")
 
+        if markerContract {
+            let markerRecord = try dictionary(
+                delta["candidate_gpu_model_marker"],
+                name: "gpu0042_delta.candidate_gpu_model_marker"
+            )
+            try requireString(
+                markerRecord,
+                key: "path",
+                equals: gpu0042MarkerPath,
+                name: "gpu0042_delta.candidate_gpu_model_marker.path",
+                delta: true
+            )
+            try requireString(
+                markerRecord,
+                key: "sha256",
+                equals: try inventoryHash(candidateEntries, path: gpu0042MarkerPath),
+                name: "gpu0042_delta.candidate_gpu_model_marker.sha256",
+                delta: true
+            )
+            try requireString(
+                markerRecord,
+                key: "schema",
+                equals: gpu0042MarkerSchema,
+                name: "gpu0042_delta.candidate_gpu_model_marker.schema",
+                delta: true
+            )
+            try requireString(
+                markerRecord,
+                key: "backend",
+                equals: gpu0042MarkerBackend,
+                name: "gpu0042_delta.candidate_gpu_model_marker.backend",
+                delta: true
+            )
+            let declaredOverrides = try stringArray(
+                markerRecord["overrides"],
+                name: "gpu0042_delta.candidate_gpu_model_marker.overrides"
+            )
+            guard declaredOverrides.count == gpu0042MarkerOverrides.count,
+                  Set(declaredOverrides) == gpu0042MarkerOverrides else {
+                throw Error.invalidDelta(
+                    "gpu0042_delta.candidate_gpu_model_marker.overrides must be exactly GL_RENDERER and GL_VENDOR"
+                )
+            }
+            try requireString(
+                markerRecord,
+                key: "library_path",
+                equals: gpu0042MarkerLibraryPath,
+                name: "gpu0042_delta.candidate_gpu_model_marker.library_path",
+                delta: true
+            )
+            try requireString(
+                markerRecord,
+                key: "library_sha256",
+                equals: try inventoryHash(candidateEntries, path: backendPath),
+                name: "gpu0042_delta.candidate_gpu_model_marker.library_sha256",
+                delta: true
+            )
+            try requireString(
+                markerRecord,
+                key: "base_sha256",
+                equals: try inventoryHash(baseEntries, path: gpu0042MarkerPath),
+                name: "gpu0042_delta.candidate_gpu_model_marker.base_sha256",
+                delta: true
+            )
+
+            let markerURL = candidate.root.appendingPathComponent(gpu0042MarkerPath, isDirectory: false)
+            let marker = try object(at: markerURL)
+            try requireCurrentFileMatches(
+                markerURL,
+                entry: candidateEntries[gpu0042MarkerPath],
+                name: gpu0042MarkerPath
+            )
+            try requireString(marker, key: "schema", equals: gpu0042MarkerSchema, name: "gpu0042_marker.schema", marker: true)
+            try requireString(marker, key: "backend", equals: gpu0042MarkerBackend, name: "gpu0042_marker.backend", marker: true)
+            let markerOverrides: [String]
+            guard let rawOverrides = marker["overrides"] as? [String] else {
+                throw Error.invalidMarker("gpu0042_marker.overrides")
+            }
+            markerOverrides = rawOverrides
+            guard markerOverrides.count == gpu0042MarkerOverrides.count,
+                  Set(markerOverrides) == gpu0042MarkerOverrides else {
+                throw Error.invalidMarker("gpu0042_marker.overrides")
+            }
+            guard let markerLibrary = marker["library"] as? [String: Any] else {
+                throw Error.invalidMarker("gpu0042_marker.library")
+            }
+            try requireString(
+                markerLibrary,
+                key: "path",
+                equals: gpu0042MarkerLibraryPath,
+                name: "gpu0042_marker.library.path",
+                marker: true
+            )
+            try requireString(
+                markerLibrary,
+                key: "sha256",
+                equals: try inventoryHash(candidateEntries, path: backendPath),
+                name: "gpu0042_marker.library.sha256",
+                marker: true
+            )
+        } else if delta["candidate_gpu_model_marker"] != nil {
+            throw Error.invalidDelta(
+                "gpu0042_delta.candidate_gpu_model_marker requires the complete marker-bound contract"
+            )
+        }
+
         let clone = try dictionary(delta["clone"], name: "gpu0042_delta.clone")
         try requireString(clone, key: "base_manifest_sha256", equals: existing.manifestSHA256, name: "gpu0042_delta.clone.base_manifest_sha256", delta: true)
         try requireBool(clone, key: "base_guest_unchanged", equals: true, name: "gpu0042_delta.clone.base_guest_unchanged", delta: true)
@@ -808,8 +960,10 @@ public enum AndroidHostUpdateCompatibility {
         try requireString(environment, key: "MEOMEOPLAYER_IOSURFACE", equals: "1", name: "gpu0042_delta.qa_gate.environment.MEOMEOPLAYER_IOSURFACE", delta: true)
 
         let changed = try stringArray(delta["changed_paths"], name: "gpu0042_delta.changed_paths")
-        let expectedChanged = Set([backendPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath, ManagedAndroidSystem.manifestFilename])
-        guard Set(changed) == expectedChanged else {
+        let expectedChanged: Set<String> = markerContract
+            ? [backendPath, gpu0042MarkerPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath, ManagedAndroidSystem.manifestFilename]
+            : [backendPath, baseHostPath, gpu0042DeltaPath, gpu0042ReceiptPath, ManagedAndroidSystem.manifestFilename]
+        guard Set(changed) == expectedChanged, changed.count == expectedChanged.count else {
             throw Error.invalidDelta("changed_paths is not the reviewed GPU0042 host-only path set")
         }
         let limitations = try stringArray(delta["limitations"], name: "gpu0042_delta.limitations")

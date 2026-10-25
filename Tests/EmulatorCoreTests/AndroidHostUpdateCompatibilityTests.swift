@@ -429,15 +429,206 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
 
         XCTAssertTrue(review.guestInventoryPreserved)
         XCTAssertEqual(review.snapshotPolicy, .archiveBeforeMigration)
+        let baseMarkerSHA = base.manifest.files.first {
+            $0.path == "emulator/lib64/meomeo-gpu-model.json"
+        }?.sha256
+        let candidateMarkerSHA = candidate.manifest.files.first {
+            $0.path == "emulator/lib64/meomeo-gpu-model.json"
+        }?.sha256
+        var expectedChanged: Set<String> = [
+            "emulator/lib64/libgfxstream_backend.dylib",
+            "provenance/host/managed-host-provenance.json",
+            "provenance/host/new0042-gpu-model-candidate-delta.json",
+            "provenance/host/new0042-gpu-model-candidate-receipt.json",
+        ]
+        if baseMarkerSHA != candidateMarkerSHA {
+            expectedChanged.insert("emulator/lib64/meomeo-gpu-model.json")
+        }
         XCTAssertEqual(
             Set(review.changedPaths),
-            [
-                "emulator/lib64/libgfxstream_backend.dylib",
-                "provenance/host/managed-host-provenance.json",
-                "provenance/host/new0042-gpu-model-candidate-delta.json",
-                "provenance/host/new0042-gpu-model-candidate-receipt.json",
-            ]
+            expectedChanged
         )
+    }
+
+    func testStagedGPU0042RejectsMarkerOmittedFromDeltaChangedPathsWhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set GPU0041/GPU0042 staged package paths for the marker changed-path test.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0041/GPU0042 staged package paths are not available.")
+        }
+
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0042-marker-paths-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: temporaryRoot)
+
+        let deltaPath = temporaryRoot.appendingPathComponent(
+            "provenance/host/new0042-gpu-model-candidate-delta.json"
+        )
+        var delta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: deltaPath), options: []) as? [String: Any]
+        )
+        guard let marker = delta["candidate_gpu_model_marker"] as? [String: Any],
+              marker["path"] as? String == "emulator/lib64/meomeo-gpu-model.json" else {
+            throw XCTSkip("The staged candidate does not contain the marker-bound GPU0042 contract.")
+        }
+        var changedPaths = try XCTUnwrap(delta["changed_paths"] as? [String])
+        guard let markerIndex = changedPaths.firstIndex(of: "emulator/lib64/meomeo-gpu-model.json") else {
+            throw XCTSkip("The staged candidate delta does not declare the GPU model marker path.")
+        }
+        changedPaths.remove(at: markerIndex)
+        delta["changed_paths"] = changedPaths
+        let deltaData = try JSONSerialization.data(withJSONObject: delta, options: [.sortedKeys])
+        try deltaData.write(to: deltaPath, options: .atomic)
+        try rewriteManagedInventoryEntry(
+            at: temporaryRoot,
+            path: "provenance/host/new0042-gpu-model-candidate-delta.json",
+            data: deltaData
+        )
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let tampered = try ManagedAndroidSystem.load(from: temporaryRoot)
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: base.runtimeDistributionIdentity,
+                base: base,
+                candidate: tampered
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidDelta(let reason) = error else {
+                return XCTFail("Expected marker changed-path rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("changed_paths"), reason)
+        }
+    }
+
+    func testStagedGPU0042RejectsWrongMarkerLibraryHashWhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set GPU0041/GPU0042 staged package paths for the marker hash test.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0041/GPU0042 staged package paths are not available.")
+        }
+
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0042-marker-hash-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: temporaryRoot)
+
+        let markerPath = "emulator/lib64/meomeo-gpu-model.json"
+        let markerURL = temporaryRoot.appendingPathComponent(markerPath)
+        var marker = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: markerURL), options: []) as? [String: Any]
+        )
+        var library = try XCTUnwrap(marker["library"] as? [String: Any])
+        library["sha256"] = String(repeating: "0", count: 64)
+        marker["library"] = library
+        let markerData = try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys])
+        try markerData.write(to: markerURL, options: .atomic)
+        let markerSHA = digest(markerData)
+        try rewriteManagedInventoryEntry(at: temporaryRoot, path: markerPath, data: markerData)
+
+        let hostPath = "provenance/host/managed-host-provenance.json"
+        let hostURL = temporaryRoot.appendingPathComponent(hostPath)
+        var host = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: hostURL), options: []) as? [String: Any]
+        )
+        var layer = try XCTUnwrap(host["derived_gpu_model_0042_layer"] as? [String: Any])
+        layer["derived_gpu_model_marker_sha256"] = markerSHA
+        host["derived_gpu_model_0042_layer"] = layer
+        let hostData = try JSONSerialization.data(withJSONObject: host, options: [.sortedKeys])
+        try hostData.write(to: hostURL, options: .atomic)
+        let hostSHA = digest(hostData)
+        try rewriteManagedInventoryEntry(at: temporaryRoot, path: hostPath, data: hostData)
+
+        let deltaPath = temporaryRoot.appendingPathComponent(
+            "provenance/host/new0042-gpu-model-candidate-delta.json"
+        )
+        var delta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: deltaPath), options: []) as? [String: Any]
+        )
+        var markerRecord = try XCTUnwrap(delta["candidate_gpu_model_marker"] as? [String: Any])
+        markerRecord["sha256"] = markerSHA
+        delta["candidate_gpu_model_marker"] = markerRecord
+        var candidateHost = try XCTUnwrap(delta["candidate_host_provenance"] as? [String: Any])
+        candidateHost["candidate_sha256"] = hostSHA
+        delta["candidate_host_provenance"] = candidateHost
+        let deltaData = try JSONSerialization.data(withJSONObject: delta, options: [.sortedKeys])
+        try deltaData.write(to: deltaPath, options: .atomic)
+        try rewriteManagedInventoryEntry(
+            at: temporaryRoot,
+            path: "provenance/host/new0042-gpu-model-candidate-delta.json",
+            data: deltaData
+        )
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let tampered = try ManagedAndroidSystem.load(from: temporaryRoot)
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: base.runtimeDistributionIdentity,
+                base: base,
+                candidate: tampered
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidMarker(let reason) = error else {
+                return XCTFail("Expected marker library hash rejection, got \(error)")
+            }
+            XCTAssertEqual(reason, "gpu0042_marker.library.sha256")
+        }
+    }
+
+    func testStagedGPU0042RejectsChangedGuestImageAndLeavesDonorUnchangedWhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0042_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set GPU0041/GPU0042 staged package paths for the guest preservation test.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0041/GPU0042 staged package paths are not available.")
+        }
+
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0042-guest-preservation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: temporaryRoot)
+
+        let guestImagePath = "system-images/android-36/meomeo/arm64-v8a/system.img"
+        let guestImageURL = temporaryRoot.appendingPathComponent(guestImagePath, isDirectory: false)
+        try Data("guest changed".utf8).write(to: guestImageURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: temporaryRoot, path: guestImagePath, data: Data("guest changed".utf8))
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let donorIdentity = base.runtimeDistributionIdentity
+        let tampered = try ManagedAndroidSystem.load(from: temporaryRoot)
+        XCTAssertNotEqual(tampered.runtimeDistributionIdentity.imageSHA256, donorIdentity.imageSHA256)
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: donorIdentity,
+                base: base,
+                candidate: tampered
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.identityMismatch(let field, _, _) = error else {
+                return XCTFail("Expected GPU0042 guest image rejection, got \(error)")
+            }
+            XCTAssertEqual(field, "image_sha256")
+        }
+        XCTAssertEqual(base.runtimeDistributionIdentity, donorIdentity)
     }
 
     func testStagedGPU0042RejectsTamperedDeltaPolicyWhenProvided() throws {
@@ -575,6 +766,10 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         }
     }
 
+    private func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     private func rewriteManagedInventoryEntry(at package: URL, path: String, data: Data) throws {
         let manifestURL = package.appendingPathComponent("system.json")
         var manifest = try XCTUnwrap(
@@ -584,9 +779,15 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         guard let index = files.firstIndex(where: { ($0["path"] as? String) == path }) else {
             throw XCTSkip("The candidate inventory does not contain (path).")
         }
+        let sha256 = digest(data)
         files[index]["size"] = data.count
-        files[index]["sha256"] = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        files[index]["sha256"] = sha256
         manifest["files"] = files
+        if var hostProvenance = manifest["host_source_provenance"] as? [String: Any],
+           hostProvenance["path"] as? String == path {
+            hostProvenance["sha256"] = sha256
+            manifest["host_source_provenance"] = hostProvenance
+        }
         try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
             .write(to: manifestURL, options: .atomic)
     }
