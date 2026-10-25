@@ -90,6 +90,10 @@ LEGACY_APP_VERSION_PROFILE = {
 WALLPAPER_RESOURCE_PROOF_FILENAME = "meomeoplayer-wallpaper-resources.json"
 SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
 SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
+PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME = "meomeoplayer-permission-dialog-patch.json"
+PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-permission-dialog-patch.v1"
+PERMISSION_DIALOG_STYLES_RELATIVE = "packages/modules/Permission/PermissionController/res/values-v36/styles.xml"
+PERMISSION_DIALOG_PATCH_SCRIPT_RELATIVE = "Scripts/patch-guest-permission-dialog.py"
 QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME = "meomeoplayer-quickstep-hidden-navigation-patch.json"
 QUICKSTEP_NAVIGATION_PATCH_RECEIPT_SCHEMA = "meomeoplayer.quickstep-hidden-navigation-patch.v1"
 QUICKSTEP_NAVIGATION_PATCH_RELATIVE = "GuestOS/navigation/quickstep-hidden-navigation.patch"
@@ -290,6 +294,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "systemui_compact_notification_width_patch_report_export",
         "systemui_compact_notification_width_patch_report_export",
         SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "permission_dialog_patch_report_export",
+        "permission_dialog_patch_report_export",
+        PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
     ),
 )
 AOSP_TAG = "android-16.0.0_r4"
@@ -1357,6 +1366,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-compact-notification-width-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-notification-width-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_RELATIVE,
     "systemui-compact-notification-width-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_EXPORT_RELATIVE,
+    "permission-dialog-patch-script": PERMISSION_DIALOG_PATCH_SCRIPT_RELATIVE,
+    "permission-dialog-patch-report": ".meomeoplayer-permission-dialog-patch.json",
+    "permission-dialog-patch-report-export": PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+    "permission-dialog-styles": PERMISSION_DIALOG_STYLES_RELATIVE,
     "gfxstream-bind-sync-patch": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
     "gfxstream-bind-sync-report": ".meomeoplayer-gfxstream-bind-sync-patch.json",
     "gfxstream-bind-sync-report-export": "meomeoplayer-gfxstream-bind-sync-patch.json",
@@ -1382,6 +1395,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-compact-notification-width-patch-script",
     "systemui-compact-notification-width-patch-report",
     "systemui-compact-notification-width-patch-report-export",
+    "permission-dialog-patch-script",
+    "permission-dialog-patch-report",
+    "permission-dialog-patch-report-export",
+    "permission-dialog-styles",
     "gfxstream-bind-sync-patch",
     "gfxstream-bind-sync-report",
     "gfxstream-bind-sync-report-export",
@@ -1417,6 +1434,14 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
         "systemui-compact-notification-width-patch-script",
         "systemui-compact-notification-width-patch-report",
         "systemui-compact-notification-width-patch-report-export",
+    }
+)
+PERMISSION_DIALOG_SOURCE_ROLES = frozenset(
+    {
+        "permission-dialog-patch-script",
+        "permission-dialog-patch-report",
+        "permission-dialog-patch-report-export",
+        "permission-dialog-styles",
     }
 )
 
@@ -1506,6 +1531,13 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI compact notification-width records must be complete; "
             f"missing {missing_width[0]}"
+        )
+    permission_present = PERMISSION_DIALOG_SOURCE_ROLES & set(result)
+    if permission_present and permission_present != PERMISSION_DIALOG_SOURCE_ROLES:
+        missing_permission = sorted(PERMISSION_DIALOG_SOURCE_ROLES - permission_present)
+        fail(
+            "guest source hashes Permission dialog records must be complete; "
+            f"missing {missing_permission[0]}"
         )
     return result
 
@@ -1632,6 +1664,81 @@ def validate_safety_center_patch_receipt(
     if optional_script_hash is not None:
         if required_hash(optional_script_hash, "Safety Center patch receipt patch_script_sha256") != source_records["safety-center-patch-script"]:
             fail("Safety Center patch receipt patch_script_sha256 does not match the source helper")
+    return value
+
+
+def validate_permission_dialog_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional PermissionController expressive resource receipt."""
+    receipt = named_guest_input(
+        path,
+        PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+        "Permission dialog patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    recorded_export_sha = required_hash(
+        guest_fields.get("permission_dialog_patch_report_export_sha256"),
+        "guest provenance permission_dialog_patch_report_export_sha256",
+    )
+    inventory_export_sha = required_hash(
+        source_records.get("permission-dialog-patch-report-export"),
+        "guest source hashes permission-dialog-patch-report-export",
+    )
+    artifact_export_sha = required_hash(
+        artifact_hashes.get(PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME),
+        f"guest artifact hashes {PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}",
+    )
+    if actual_receipt_sha not in {recorded_export_sha, inventory_export_sha, artifact_export_sha}:
+        fail("Permission dialog patch receipt is not bound to guest provenance inventories")
+    if len({recorded_export_sha, inventory_export_sha, artifact_export_sha}) != 1:
+        fail("Permission dialog patch receipt inventory digests disagree")
+    report_source_sha = required_hash(
+        source_records.get("permission-dialog-patch-report"),
+        "guest source hashes permission-dialog-patch-report",
+    )
+    if report_source_sha != actual_receipt_sha:
+        fail(
+            "Permission dialog checkout report does not match the exported receipt: "
+            f"{report_source_sha} != {actual_receipt_sha}"
+        )
+
+    for role, field in (
+        ("permission-dialog-patch-script", "permission_dialog_patch_script_sha256"),
+        ("permission-dialog-patch-report", "permission_dialog_patch_report_sha256"),
+        ("permission-dialog-styles", "permission_dialog_styles_sha256"),
+    ):
+        provenance_hash = required_hash(guest_fields.get(field), f"guest provenance {field}")
+        source_hash = required_hash(source_records.get(role), f"guest source hashes {role}")
+        if provenance_hash != source_hash:
+            fail(f"guest provenance {field} does not match source role {role}")
+
+    value = load_json(receipt, "Permission dialog patch receipt")
+    if value.get("schema") != PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA:
+        fail(f"Permission dialog patch receipt has an unsupported schema: {value.get('schema')!r}")
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail("Permission dialog patch receipt does not report an applied patch")
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("Permission dialog patch receipt has an unexpected AOSP tag")
+    if value.get("module_revision") != "e86c3ce11c473fe33c644296363a9d72069f40a3":
+        fail("Permission dialog patch receipt has an unexpected Permission module revision")
+    source = value.get("source")
+    if not isinstance(source, dict) or source.get("path") != PERMISSION_DIALOG_STYLES_RELATIVE:
+        fail("Permission dialog patch receipt has an unexpected source path")
+    if source.get("original_sha256") != "67017998a6f87b2053998b445c04302d2d8b3b667bfdcbdc14c6282a5f67b84a":
+        fail("Permission dialog patch receipt has an unexpected original resource hash")
+    if source.get("patched_sha256") != source_records.get("permission-dialog-styles"):
+        fail("Permission dialog patch receipt resource hash does not match source inventory")
+    if source.get("patched_sha256") != "89ca0d8a7d20d795a8b7cab515f46542a89e87f6c2c8b409aa0b0eb05a01050c":
+        fail("Permission dialog patch receipt has an unexpected patched resource hash")
+    change = value.get("change")
+    if not isinstance(change, dict) or change.get("style") != "PermissionGrantButtonExpressive":
+        fail("Permission dialog patch receipt has an unexpected style contract")
+    if change.get("layout_height") != "wrap_content" or change.get("min_height") != "@dimen/settingslib_expressive_space_medium4":
+        fail("Permission dialog patch receipt does not carry the reachable button height contract")
     return value
 
 
@@ -2542,6 +2649,53 @@ def require_guest_provenance(
                 "guest provenance systemui_compact_notification_width_runtime_verified "
                 "must be false for the not-boot-verified guest export"
             )
+    permission_fields = (
+        "permission_dialog_patch_script",
+        "permission_dialog_patch_script_sha256",
+        "permission_dialog_patch_report",
+        "permission_dialog_patch_report_sha256",
+        "permission_dialog_patch_report_export",
+        "permission_dialog_patch_report_export_sha256",
+        "permission_dialog_styles_sha256",
+    )
+    permission_present = [fields.get(field) is not None for field in permission_fields]
+    if any(permission_present) and not all(permission_present):
+        fail(
+            "guest provenance Permission dialog patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(permission_present):
+        recorded_guest_path(
+            fields.get("permission_dialog_patch_script"),
+            "permission_dialog_patch_script",
+            PERMISSION_DIALOG_PATCH_SCRIPT_RELATIVE.rsplit("/", 1)[-1],
+        )
+        required_hash(
+            fields.get("permission_dialog_patch_script_sha256"),
+            "guest provenance permission_dialog_patch_script_sha256",
+        )
+        recorded_guest_path(
+            fields.get("permission_dialog_patch_report"),
+            "permission_dialog_patch_report",
+            ".meomeoplayer-permission-dialog-patch.json",
+        )
+        required_hash(
+            fields.get("permission_dialog_patch_report_sha256"),
+            "guest provenance permission_dialog_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("permission_dialog_patch_report_export"),
+            "permission_dialog_patch_report_export",
+            PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("permission_dialog_patch_report_export_sha256"),
+            "guest provenance permission_dialog_patch_report_export_sha256",
+        )
+        required_hash(
+            fields.get("permission_dialog_styles_sha256"),
+            "guest provenance permission_dialog_styles_sha256",
+        )
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -3334,6 +3488,9 @@ def write_guest_wrapper(
     compact_notification_width_receipt_path: str | None = None,
     compact_notification_width_receipt_sha256: str | None = None,
     compact_notification_width_source_hashes: dict[str, str] | None = None,
+    permission_dialog_receipt_path: str | None = None,
+    permission_dialog_receipt_sha256: str | None = None,
+    permission_dialog_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -3459,6 +3616,16 @@ def write_guest_wrapper(
             "SystemUI compact notification-width patch hash bindings require a "
             "receipt path"
         )
+    if permission_dialog_receipt_path is not None:
+        if permission_dialog_receipt_sha256 is None or permission_dialog_source_hashes is None:
+            fail("Permission dialog patch receipt is missing its hash bindings")
+        wrapper["permission_dialog_patch"] = {
+            "receipt_path": permission_dialog_receipt_path,
+            "receipt_sha256": permission_dialog_receipt_sha256,
+            "source_hashes": permission_dialog_source_hashes,
+        }
+    elif permission_dialog_receipt_sha256 is not None or permission_dialog_source_hashes is not None:
+        fail("Permission dialog patch hash bindings require a receipt path")
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -3666,6 +3833,17 @@ def package(args: argparse.Namespace) -> Path:
                 "guest SystemUI compact notification-width source inventory and "
                 "provenance records must be present together"
             )
+        permission_source_recorded = bool(
+            PERMISSION_DIALOG_SOURCE_ROLES & set(guest_source_records)
+        )
+        permission_provenance_recorded = (
+            "permission_dialog_patch_report_export" in guest_fields
+        )
+        if permission_source_recorded != permission_provenance_recorded:
+            fail(
+                "guest Permission dialog source inventory and provenance records "
+                "must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -3790,6 +3968,24 @@ def package(args: argparse.Namespace) -> Path:
                     "systemui-compact-notification-width-patch-report-export"
                 ],
             }
+        permission_dialog_receipt_path: Path | None = None
+        permission_dialog_source_hashes: dict[str, str] | None = None
+        if "permission_dialog_patch_report_export" in guest_fields:
+            permission_dialog_receipt_path = named_guest_input(
+                guest_product / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+                PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+                "Permission dialog patch receipt",
+            )
+            validate_permission_dialog_patch_receipt(
+                permission_dialog_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            permission_dialog_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(PERMISSION_DIALOG_SOURCE_ROLES)
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -3826,6 +4022,8 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "systemui_compact_notification_width_patch_report_export"
             ] = compact_notification_width_receipt_path
+        if permission_dialog_receipt_path is not None:
+            guest_input_paths["permission_dialog_patch_report_export"] = permission_dialog_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -3927,6 +4125,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
         guest_statusbar_battery_dest = staging / "provenance" / "guest" / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
         guest_compact_notification_width_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
+        guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -3991,6 +4190,15 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI compact notification-width patch receipt",
                 ),
             )
+        if permission_dialog_receipt_path is not None:
+            provenance_copies.insert(
+                10,
+                (
+                    permission_dialog_receipt_path,
+                    guest_permission_dialog_dest,
+                    "Permission dialog patch receipt",
+                ),
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -4032,6 +4240,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "systemui_compact_notification_width_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME}"
+        if permission_dialog_receipt_path is not None:
+            package_input_paths[
+                "permission_dialog_patch_report_export"
+            ] = f"provenance/guest/{PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -4056,6 +4268,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "systemui_compact_notification_width_patch_report_export"
             ] = guest_compact_notification_width_dest
+        if permission_dialog_receipt_path is not None:
+            package_input_destinations[
+                "permission_dialog_patch_report_export"
+            ] = guest_permission_dialog_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -4130,6 +4346,13 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_compact_notification_width_dest),
             compact_notification_width_source_hashes,
+            (
+                f"provenance/guest/{PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
+                if permission_dialog_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_permission_dialog_dest),
+            permission_dialog_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(

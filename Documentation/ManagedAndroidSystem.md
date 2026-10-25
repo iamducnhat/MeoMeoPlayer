@@ -91,6 +91,26 @@ receipt remains source-application evidence; it does not establish booted or
 rendered SystemUI behavior. Older exports without these SystemUI rows remain
 valid.
 
+The native Android 16 PermissionController grant action has the same optional,
+receipt-bound contract. `Scripts/patch-guest-permission-dialog.py` applies one
+exact, fail-closed change to
+`packages/modules/Permission/PermissionController/res/values-v36/styles.xml`
+at the pinned Permission module revision. `PermissionGrantButtonExpressive`
+uses a content-sized height with a 48dp minimum, 8dp vertical padding,
+centered label layout, the SettingsLib `LabelLarge` text appearance, and
+sentence-case text. This keeps the native dialog, scroll container, IDs, and
+secure-button behavior intact while allowing the grant label to remain
+reachable at large density and font-scale combinations.
+
+When present, the Linux build records the helper, checkout receipt, exported
+receipt, and patched resource in `meomeoplayer-source.sha256` and binds their
+digests through guest provenance and the artifact inventory. The packager
+copies the exported receipt into package provenance only after all four roles,
+the pinned base and patched resource hashes, and the receipt bytes agree.
+Older exports without this optional PermissionController group remain valid.
+The receipt records source-application evidence; it does not claim that a
+booted permission dialog has been visually validated.
+
 The export must carry the canonical emulator boot support inputs as well:
 `VerifiedBootParams.textproto`, `advancedFeatures.ini`, `encryptionkey.img`,
 `kernel_cmdline.txt`, `NOTICE.txt`, `system/build.prop`, and a `data/`

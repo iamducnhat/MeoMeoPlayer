@@ -131,6 +131,18 @@ SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS = {
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_ROLES = frozenset(
     SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS
 )
+PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME = "meomeoplayer-permission-dialog-patch.json"
+PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-permission-dialog-patch.v1"
+PERMISSION_DIALOG_MODULE_REVISION = "e86c3ce11c473fe33c644296363a9d72069f40a3"
+PERMISSION_DIALOG_STYLES_BASE_SHA256 = "67017998a6f87b2053998b445c04302d2d8b3b667bfdcbdc14c6282a5f67b84a"
+PERMISSION_DIALOG_STYLES_PATCHED_SHA256 = "89ca0d8a7d20d795a8b7cab515f46542a89e87f6c2c8b409aa0b0eb05a01050c"
+PERMISSION_DIALOG_SOURCE_PATHS = {
+    "permission-dialog-patch-script": "Scripts/patch-guest-permission-dialog.py",
+    "permission-dialog-patch-report": ".meomeoplayer-permission-dialog-patch.json",
+    "permission-dialog-patch-report-export": PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+    "permission-dialog-styles": "packages/modules/Permission/PermissionController/res/values-v36/styles.xml",
+}
+PERMISSION_DIALOG_SOURCE_ROLES = frozenset(PERMISSION_DIALOG_SOURCE_PATHS)
 
 # The remote delta receipt uses AOSP paths, while the archive carries the
 # separately-owned source paths.  Refuse any other mapping rather than
@@ -577,6 +589,84 @@ def compact_notification_width_contract(
     }
 
 
+def permission_dialog_contract(product: Path) -> dict[str, Any]:
+    """Validate the optional PermissionController expressive resource group."""
+    source_path = regular_file(
+        product / "meomeoplayer-source.sha256", "guest source hash inventory"
+    )
+    records: dict[str, str] = {}
+    for number, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=2)
+        role = pieces[0] if pieces else ""
+        if role not in PERMISSION_DIALOG_SOURCE_ROLES:
+            continue
+        if len(pieces) != 3:
+            fail(f"Permission dialog source record is malformed at line {number}")
+        digest, recorded_path = pieces[1:]
+        expected_path = PERMISSION_DIALOG_SOURCE_PATHS[role]
+        if not _valid_sha256(digest):
+            fail(f"Permission dialog source record has an invalid digest at line {number}")
+        if not _source_record_path_matches(recorded_path, expected_path):
+            fail(f"Permission dialog source record has an unexpected path at line {number}")
+        if role in records:
+            fail(f"Permission dialog source inventory duplicates {role}")
+        records[role] = digest
+    if not records:
+        return {"present": False, "roles": [], "receipt": None}
+    if set(records) != PERMISSION_DIALOG_SOURCE_ROLES:
+        missing = sorted(PERMISSION_DIALOG_SOURCE_ROLES - set(records))
+        fail(f"Permission dialog source group is incomplete; missing {missing[0]}")
+
+    receipt = regular_file(
+        product / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+        "Permission dialog exported receipt",
+    )
+    try:
+        receipt_value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        fail(f"could not read Permission dialog exported receipt: {exc}")
+    if not isinstance(receipt_value, dict) or receipt_value.get("schema") != PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA:
+        fail("Permission dialog exported receipt has an unexpected schema")
+    if receipt_value.get("module_revision") != PERMISSION_DIALOG_MODULE_REVISION:
+        fail("Permission dialog exported receipt has an unexpected Permission module revision")
+    source = receipt_value.get("source")
+    if not isinstance(source, dict) or source.get("path") != PERMISSION_DIALOG_SOURCE_PATHS["permission-dialog-styles"]:
+        fail("Permission dialog exported receipt has an unexpected source path")
+    if source.get("original_sha256") != PERMISSION_DIALOG_STYLES_BASE_SHA256:
+        fail("Permission dialog exported receipt has an unexpected original styles hash")
+    if source.get("patched_sha256") != PERMISSION_DIALOG_STYLES_PATCHED_SHA256:
+        fail("Permission dialog exported receipt has an unexpected patched styles hash")
+    if records["permission-dialog-styles"] != PERMISSION_DIALOG_STYLES_PATCHED_SHA256:
+        fail("Permission dialog styles source record has an unexpected patched hash")
+    receipt_sha256 = sha256_file(receipt)
+    if records["permission-dialog-patch-report"] != receipt_sha256:
+        fail("Permission dialog checkout report does not match the exported receipt")
+    if records["permission-dialog-patch-report-export"] != receipt_sha256:
+        fail("Permission dialog exported receipt does not match its source inventory digest")
+
+    artifact_inventory = regular_file(product / "meomeoplayer-artifacts.sha256", "artifact inventory")
+    for number, line in enumerate(artifact_inventory.read_text(encoding="utf-8").splitlines(), 1):
+        if not line:
+            continue
+        pieces = line.split(maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        digest, recorded_path = pieces
+        if PurePosixPath(recorded_path.lstrip(" *")).name != PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME:
+            continue
+        if digest != receipt_sha256:
+            fail(f"artifact inventory Permission dialog receipt digest mismatch at line {number}")
+        return {
+            "present": True,
+            "roles": sorted(records),
+            "receipt": PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+            "receipt_sha256": receipt_sha256,
+        }
+    fail("artifact inventory does not contain the exported Permission dialog receipt")
+
+
 def verify_product_metadata(product: Path, source_root: Path, delta_records: list[dict[str, Any]]) -> dict[str, Any]:
     provenance_path = regular_file(product / "meomeoplayer-provenance.txt", "guest provenance")
     provenance_text = provenance_path.read_text(encoding="utf-8")
@@ -662,11 +752,14 @@ def selected_inventory(
     width = compact_notification_width_contract(
         product, require=require_compact_notification_width
     )
+    permission_dialog = permission_dialog_contract(product)
     selected_files = list(SELECTED_FILES)
     if battery["present"]:
         selected_files.append(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
     if width["present"]:
         selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME)
+    if permission_dialog["present"]:
+        selected_files.append(PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME)
     files: list[dict[str, Any]] = []
     for relative in selected_files:
         source = product / relative
@@ -689,6 +782,7 @@ def selected_inventory(
         "inventory_sha256": canonical_digest(payload),
         "statusbar_battery": battery,
         "compact_notification_width": width,
+        "permission_dialog": permission_dialog,
     }
 
 
@@ -804,7 +898,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         )
         expected_file_count = len(SELECTED_FILES) + int(
             inventory["statusbar_battery"]["present"]
-        ) + int(inventory["compact_notification_width"]["present"])
+        ) + int(inventory["compact_notification_width"]["present"]) + int(
+            inventory["permission_dialog"]["present"]
+        )
         if len(inventory["payload"]["files"]) != expected_file_count:
             fail(
                 "selected guest inventory file count disagrees with its optional "
@@ -839,6 +935,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "source_delta_targets": applied,
             "statusbar_battery": inventory["statusbar_battery"],
             "compact_notification_width": inventory["compact_notification_width"],
+            "permission_dialog": inventory["permission_dialog"],
         }
         write_json(output_root / "finalization-receipt.json", receipt)
         return receipt

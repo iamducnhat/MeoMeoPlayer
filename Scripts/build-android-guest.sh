@@ -402,6 +402,11 @@ OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
 GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
+PERMISSION_DIALOG_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-permission-dialog.py"
+PERMISSION_DIALOG_PATCH_SCRIPT_EXPECTED_SHA256="02a9077f85bdeb3cd08d84d3dbed8f2cd9a5f9653b2541112b5a798488bcabdd"
+PERMISSION_DIALOG_STYLES_RELATIVE="packages/modules/Permission/PermissionController/res/values-v36/styles.xml"
+PERMISSION_DIALOG_STYLES_EXPECTED_SHA256="89ca0d8a7d20d795a8b7cab515f46542a89e87f6c2c8b409aa0b0eb05a01050c"
+PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME="meomeoplayer-permission-dialog-patch.json"
 ROOT_MANAGER_SRC="${OVERLAY_SRC}/MeoMeoRoot/RootManager"
 QUICKSTEP_NAVIGATION_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-quickstep-hidden-navigation.py"
 QUICKSTEP_NAVIGATION_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-hidden-navigation.patch"
@@ -436,6 +441,9 @@ GFXSTREAM_BIND_SYNC_AFTER_HASH_GLES2="15152d032e682feddbbac103cc824fe8e619af3fc6
 [[ -f "${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h" ]] || die "missing root protocol: ${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h"
 [[ -f "${ROOT_MANAGER_SRC}/AndroidManifest.xml" ]] || die "missing root manager manifest: ${ROOT_MANAGER_SRC}/AndroidManifest.xml"
 [[ -f "$SAFETY_CENTER_PATCH_SCRIPT" && ! -L "$SAFETY_CENTER_PATCH_SCRIPT" ]] || die "missing guest Safety Center patch helper: ${SAFETY_CENTER_PATCH_SCRIPT}"
+[[ -f "$PERMISSION_DIALOG_PATCH_SCRIPT" && ! -L "$PERMISSION_DIALOG_PATCH_SCRIPT" ]] || die "missing guest Permission dialog patch helper: ${PERMISSION_DIALOG_PATCH_SCRIPT}"
+PERMISSION_DIALOG_PATCH_SCRIPT_SHA256="$(sha256sum "$PERMISSION_DIALOG_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256" == "$PERMISSION_DIALOG_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "guest Permission dialog patch helper hash changed: ${PERMISSION_DIALOG_PATCH_SCRIPT_SHA256}"
 [[ -f "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" && ! -L "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" ]] || die "missing Quickstep navigation patch helper: ${QUICKSTEP_NAVIGATION_PATCH_SCRIPT}"
 [[ -f "$QUICKSTEP_NAVIGATION_PATCH" && ! -L "$QUICKSTEP_NAVIGATION_PATCH" ]] || die "missing Quickstep navigation source patch: ${QUICKSTEP_NAVIGATION_PATCH}"
 QUICKSTEP_NAVIGATION_PATCH_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH" | awk '{print $1}')"
@@ -524,6 +532,20 @@ SAFETY_CENTER_PATCH_REPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_REPORT" | a
 [[ "$SAFETY_CENTER_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch receipt"
 SAFETY_CENTER_PATCH_SCRIPT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch helper"
+
+# Keep the Android 16 expressive permission grant action reachable at large
+# density/font scale.  The helper validates the exact PermissionController
+# module revision and resource bytes, then writes a typed receipt before any
+# Ninja target runs.
+PERMISSION_DIALOG_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-permission-dialog-patch.json"
+log "making the pinned expressive permission grant action reachability-aware"
+python3 "$PERMISSION_DIALOG_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --report "$PERMISSION_DIALOG_PATCH_REPORT" \
+    >/dev/null
+[[ -s "$PERMISSION_DIALOG_PATCH_REPORT" ]] || die "Permission dialog patch helper returned without a receipt: ${PERMISSION_DIALOG_PATCH_REPORT}"
+PERMISSION_DIALOG_PATCH_REPORT_SHA256="$(sha256sum "$PERMISSION_DIALOG_PATCH_REPORT" | awk '{print $1}')"
+[[ "$PERMISSION_DIALOG_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Permission dialog patch receipt"
 
 # Apply the reviewed compatibility fence to the pinned AOSP gfxstream guest
 # producers. A source drift fails before Ninja so an unreviewed GPU binary is
@@ -961,6 +983,13 @@ cp -- "$SAFETY_CENTER_PATCH_REPORT" "$SAFETY_CENTER_PATCH_EXPORT"
 SAFETY_CENTER_PATCH_EXPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_EXPORT_SHA256" == "$SAFETY_CENTER_PATCH_REPORT_SHA256" ]] || die "Safety Center patch export receipt does not match the checkout receipt"
 
+PERMISSION_DIALOG_PATCH_EXPORT="${PRODUCT_OUT}/${PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME}"
+[[ -f "$PERMISSION_DIALOG_PATCH_REPORT" && ! -L "$PERMISSION_DIALOG_PATCH_REPORT" ]] || die "Permission dialog patch receipt is missing or a symlink: ${PERMISSION_DIALOG_PATCH_REPORT}"
+[[ ! -L "$PERMISSION_DIALOG_PATCH_EXPORT" ]] || die "refusing a symlink at the Permission dialog patch export path: ${PERMISSION_DIALOG_PATCH_EXPORT}"
+cp -- "$PERMISSION_DIALOG_PATCH_REPORT" "$PERMISSION_DIALOG_PATCH_EXPORT"
+PERMISSION_DIALOG_PATCH_EXPORT_SHA256="$(sha256sum "$PERMISSION_DIALOG_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$PERMISSION_DIALOG_PATCH_EXPORT_SHA256" == "$PERMISSION_DIALOG_PATCH_REPORT_SHA256" ]] || die "Permission dialog patch export receipt does not match the checkout receipt"
+
 QUICKSTEP_NAVIGATION_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-quickstep-hidden-navigation-patch.json"
 [[ -f "$QUICKSTEP_NAVIGATION_PATCH_REPORT" && ! -L "$QUICKSTEP_NAVIGATION_PATCH_REPORT" ]] || die "Quickstep navigation patch receipt is missing or a symlink: ${QUICKSTEP_NAVIGATION_PATCH_REPORT}"
 [[ ! -L "$QUICKSTEP_NAVIGATION_PATCH_EXPORT" ]] || die "refusing a symlink at the Quickstep navigation patch export path: ${QUICKSTEP_NAVIGATION_PATCH_EXPORT}"
@@ -1100,6 +1129,10 @@ SAFETY_CENTER_CONFIG_SHA256="$(sha256sum "$SAFETY_CENTER_CONFIG_PATH" | awk '{pr
 SAFETY_CENTER_STRINGS_SHA256="$(sha256sum "$SAFETY_CENTER_STRINGS_PATH" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_CONFIG_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash patched Safety Center config"
 [[ "$SAFETY_CENTER_STRINGS_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash patched Safety Center strings"
+PERMISSION_DIALOG_STYLES_PATH="${AOSP_ROOT}/${PERMISSION_DIALOG_STYLES_RELATIVE}"
+[[ -f "$PERMISSION_DIALOG_STYLES_PATH" && ! -L "$PERMISSION_DIALOG_STYLES_PATH" ]] || die "patched Permission dialog styles are missing: ${PERMISSION_DIALOG_STYLES_PATH}"
+PERMISSION_DIALOG_STYLES_SHA256="$(sha256sum "$PERMISSION_DIALOG_STYLES_PATH" | awk '{print $1}')"
+[[ "$PERMISSION_DIALOG_STYLES_SHA256" == "$PERMISSION_DIALOG_STYLES_EXPECTED_SHA256" ]] || die "patched Permission dialog styles hash changed: ${PERMISSION_DIALOG_STYLES_SHA256}"
 
 repo manifest -r -o "$MANIFEST_LOCK"
 
@@ -1121,6 +1154,9 @@ hash_tree() {
     printf 'safety-center-patch-script %s  %s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" "$SAFETY_CENTER_PATCH_SCRIPT"
     printf 'safety-center-patch-report %s  %s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256" "$SAFETY_CENTER_PATCH_REPORT"
     printf 'safety-center-patch-report-export %s  %s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256" "$SAFETY_CENTER_PATCH_EXPORT"
+    printf 'permission-dialog-patch-script %s  %s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256" "$PERMISSION_DIALOG_PATCH_SCRIPT"
+    printf 'permission-dialog-patch-report %s  %s\n' "$PERMISSION_DIALOG_PATCH_REPORT_SHA256" "$PERMISSION_DIALOG_PATCH_REPORT"
+    printf 'permission-dialog-patch-report-export %s  %s\n' "$PERMISSION_DIALOG_PATCH_EXPORT_SHA256" "$PERMISSION_DIALOG_PATCH_EXPORT"
     printf 'quickstep-navigation-patch-script %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT"
     printf 'quickstep-navigation-patch %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SHA256" "$QUICKSTEP_NAVIGATION_PATCH"
     printf 'quickstep-navigation-patch-report %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_REPORT"
@@ -1142,6 +1178,7 @@ hash_tree() {
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
     printf 'safety-center-config %s  %s\n' "$SAFETY_CENTER_CONFIG_SHA256" "${SAFETY_CENTER_CONFIG_PATH#"$AOSP_ROOT"/}"
     printf 'safety-center-strings %s  %s\n' "$SAFETY_CENTER_STRINGS_SHA256" "${SAFETY_CENTER_STRINGS_PATH#"$AOSP_ROOT"/}"
+    printf 'permission-dialog-styles %s  %s\n' "$PERMISSION_DIALOG_STYLES_SHA256" "${PERMISSION_DIALOG_STYLES_PATH#"$AOSP_ROOT"/}"
     printf 'goldfish-emu-img-zip-base %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_BASE_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}@HEAD"
     printf 'goldfish-emu-img-zip-patched %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}"
     printf 'goldfish-emu-img-zip-patch %s  %s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256" "device/generic/goldfish/${GOLDFISH_EMU_IMG_ZIP_RELATIVE}.meomeoplayer.patch"
@@ -1155,6 +1192,7 @@ done) > "$EMULATOR_INPUT_HASHES"
 : > "$ARTIFACT_HASHES"
 for artifact in \
     meomeoplayer-safety-center-patch.json \
+    meomeoplayer-permission-dialog-patch.json \
     meomeoplayer-quickstep-hidden-navigation-patch.json \
     meomeoplayer-systemui-compact-qs-patch.json \
     meomeoplayer-systemui-statusbar-battery-patch.json \
@@ -1199,6 +1237,12 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'safety_center_patch_report_sha256=%s\n' "$SAFETY_CENTER_PATCH_REPORT_SHA256"
     printf 'safety_center_patch_report_export=%s\n' "$SAFETY_CENTER_PATCH_EXPORT"
     printf 'safety_center_patch_report_export_sha256=%s\n' "$SAFETY_CENTER_PATCH_EXPORT_SHA256"
+    printf 'permission_dialog_patch_script=%s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT"
+    printf 'permission_dialog_patch_script_sha256=%s\n' "$PERMISSION_DIALOG_PATCH_SCRIPT_SHA256"
+    printf 'permission_dialog_patch_report=%s\n' "$PERMISSION_DIALOG_PATCH_REPORT"
+    printf 'permission_dialog_patch_report_sha256=%s\n' "$PERMISSION_DIALOG_PATCH_REPORT_SHA256"
+    printf 'permission_dialog_patch_report_export=%s\n' "$PERMISSION_DIALOG_PATCH_EXPORT"
+    printf 'permission_dialog_patch_report_export_sha256=%s\n' "$PERMISSION_DIALOG_PATCH_EXPORT_SHA256"
     printf 'quickstep_navigation_patch_script=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT"
     printf 'quickstep_navigation_patch_script_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256"
     printf 'quickstep_navigation_patch=%s\n' "$QUICKSTEP_NAVIGATION_PATCH"
@@ -1244,6 +1288,7 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'systemui_compact_notification_width_runtime_verified=false\n'
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
+    printf 'permission_dialog_styles_sha256=%s\n' "$PERMISSION_DIALOG_STYLES_SHA256"
     printf 'gfxstream_bind_sync_patch=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream_bind_sync_patch_sha256=%s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256"
     printf 'gfxstream_bind_sync_status=%s\n' "$GFXSTREAM_BIND_SYNC_STATUS"
