@@ -37,6 +37,162 @@ enum AndroidMetalPresentationVisibility: String, Equatable, Sendable {
     var allowsPresentation: Bool { self == .visible }
 }
 
+/// Finite, value-only geometry used by the opt-in resize benchmark. Keeping
+/// AppKit objects out of this record makes snapshots safe to move from the
+/// main-thread lifecycle callback to the metrics writer without retaining a
+/// window or view.
+struct AndroidMetalDiagnosticRect: Codable, Equatable, Sendable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init?(_ rect: CGRect) {
+        let values = [
+            Double(rect.minX),
+            Double(rect.minY),
+            Double(rect.width),
+            Double(rect.height)
+        ]
+        guard values.allSatisfy(\.isFinite), rect.width >= 0, rect.height >= 0 else {
+            return nil
+        }
+        x = values[0]
+        y = values[1]
+        width = values[2]
+        height = values[3]
+    }
+}
+
+struct AndroidMetalDiagnosticSize: Codable, Equatable, Sendable {
+    let width: Double
+    let height: Double
+
+    init?(_ size: CGSize) {
+        let values = [Double(size.width), Double(size.height)]
+        guard values.allSatisfy(\.isFinite), size.width >= 0, size.height >= 0 else {
+            return nil
+        }
+        width = values[0]
+        height = values[1]
+    }
+}
+
+struct AndroidMetalGeometryMetricsSnapshot: Equatable, Sendable {
+    let generation: UInt64
+    let drawableSize: AndroidMetalDiagnosticSize?
+    let viewBounds: AndroidMetalDiagnosticRect?
+    let windowFrame: AndroidMetalDiagnosticRect?
+    let contentRect: AndroidMetalDiagnosticRect?
+    let liveResizeBeginCount: UInt64
+    let liveResizeEndCount: UInt64
+    let geometryChangeCount: UInt64
+}
+
+/// Bounded state for the resize benchmark. It fences callbacks by the same
+/// surface generation as presentation metrics and accepts only finite,
+/// non-negative sizes. A new geometry value increments the change counter;
+/// repeated AppKit notifications for the same value do not.
+struct AndroidMetalGeometryMetricsState: Equatable, Sendable {
+    private struct Geometry: Equatable, Sendable {
+        let drawableSize: AndroidMetalDiagnosticSize
+        let viewBounds: AndroidMetalDiagnosticRect
+        let windowFrame: AndroidMetalDiagnosticRect?
+        let contentRect: AndroidMetalDiagnosticRect?
+    }
+
+    private(set) var generation: UInt64 = 0
+    private(set) var drawableSize: AndroidMetalDiagnosticSize?
+    private(set) var viewBounds: AndroidMetalDiagnosticRect?
+    private(set) var windowFrame: AndroidMetalDiagnosticRect?
+    private(set) var contentRect: AndroidMetalDiagnosticRect?
+    private(set) var liveResizeBeginCount: UInt64 = 0
+    private(set) var liveResizeEndCount: UInt64 = 0
+    private(set) var geometryChangeCount: UInt64 = 0
+    private var lastGeometry: Geometry?
+    private var lastLiveResize = false
+
+    mutating func beginGeneration(_ generation: UInt64) {
+        self.generation = generation
+        drawableSize = nil
+        viewBounds = nil
+        windowFrame = nil
+        contentRect = nil
+        liveResizeBeginCount = 0
+        liveResizeEndCount = 0
+        geometryChangeCount = 0
+        lastGeometry = nil
+        lastLiveResize = false
+    }
+
+    @discardableResult
+    mutating func record(
+        drawableSize: CGSize,
+        viewBounds: CGRect,
+        windowFrame: CGRect?,
+        contentRect: CGRect?,
+        inLiveResize: Bool,
+        generation: UInt64? = nil
+    ) -> Bool {
+        guard generation == nil || generation == self.generation,
+              let drawableSize = AndroidMetalDiagnosticSize(drawableSize),
+              let viewBounds = AndroidMetalDiagnosticRect(viewBounds)
+        else { return false }
+        // A supplied non-finite optional rectangle is invalid input, rather
+        // than an absent window. Preserve a nil rectangle only when the
+        // caller genuinely has no attached window/content rect.
+        let normalizedWindowFrame: AndroidMetalDiagnosticRect?
+        if let windowFrame {
+            guard let value = AndroidMetalDiagnosticRect(windowFrame) else { return false }
+            normalizedWindowFrame = value
+        } else {
+            normalizedWindowFrame = nil
+        }
+        let normalizedContentRect: AndroidMetalDiagnosticRect?
+        if let contentRect {
+            guard let value = AndroidMetalDiagnosticRect(contentRect) else { return false }
+            normalizedContentRect = value
+        } else {
+            normalizedContentRect = nil
+        }
+
+        let nextGeometry = Geometry(
+            drawableSize: drawableSize,
+            viewBounds: viewBounds,
+            windowFrame: normalizedWindowFrame,
+            contentRect: normalizedContentRect
+        )
+        if nextGeometry != lastGeometry {
+            geometryChangeCount &+= 1
+            lastGeometry = nextGeometry
+        }
+        if inLiveResize && !lastLiveResize {
+            liveResizeBeginCount &+= 1
+        } else if !inLiveResize && lastLiveResize {
+            liveResizeEndCount &+= 1
+        }
+        lastLiveResize = inLiveResize
+        self.drawableSize = drawableSize
+        self.viewBounds = viewBounds
+        self.windowFrame = normalizedWindowFrame
+        self.contentRect = normalizedContentRect
+        return true
+    }
+
+    var snapshot: AndroidMetalGeometryMetricsSnapshot {
+        AndroidMetalGeometryMetricsSnapshot(
+            generation: generation,
+            drawableSize: drawableSize,
+            viewBounds: viewBounds,
+            windowFrame: windowFrame,
+            contentRect: contentRect,
+            liveResizeBeginCount: liveResizeBeginCount,
+            liveResizeEndCount: liveResizeEndCount,
+            geometryChangeCount: geometryChangeCount
+        )
+    }
+}
+
 /// A bounded native presentation surface for the Android guest.
 ///
 /// RuntimeBridge still owns the MMAP copy and ACK protocol. This view only
@@ -258,6 +414,13 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
         let displayUploadBytes: UInt64
         let width: Int
         let height: Int
+        let drawableSize: AndroidMetalDiagnosticSize?
+        let viewBounds: AndroidMetalDiagnosticRect?
+        let windowFrame: AndroidMetalDiagnosticRect?
+        let contentRect: AndroidMetalDiagnosticRect?
+        let liveResizeBeginCount: UInt64
+        let liveResizeEndCount: UInt64
+        let geometryChangeCount: UInt64
         let presentedWindowFPS: Double?
         let uniqueContentPresentedWindowFPS: Double?
         let presentedIntervalP50Milliseconds: Double?
@@ -312,6 +475,7 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
     private var displayUploadBytes: UInt64 = 0
     private var width = 0
     private var height = 0
+    private var geometryMetrics = AndroidMetalGeometryMetricsState()
     private var lastPresentedTime: CFTimeInterval?
     private var presentedIntervals: [Double] = []
     private var presentedTimes: [Double] = []
@@ -348,6 +512,8 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
             outputURL = nil
         }
     }
+
+    var isEnabled: Bool { outputURL != nil }
 
     func configure(
         slotCount: Int,
@@ -532,6 +698,35 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
         scheduleWrite()
     }
 
+    /// Capture only value types from the main-thread/AppKit lifecycle. The
+    /// call is inert when metrics are disabled and never touches the file
+    /// writer from a drawable or resize callback.
+    func recordGeometry(
+        drawableSize: CGSize,
+        viewBounds: CGRect,
+        windowFrame: CGRect?,
+        contentRect: CGRect?,
+        inLiveResize: Bool,
+        generation: UInt64? = nil
+    ) {
+        guard outputURL != nil else { return }
+        lock.lock()
+        guard generation == nil || generation == self.generation else {
+            lock.unlock()
+            return
+        }
+        _ = geometryMetrics.record(
+            drawableSize: drawableSize,
+            viewBounds: viewBounds,
+            windowFrame: windowFrame,
+            contentRect: contentRect,
+            inLiveResize: inLiveResize,
+            generation: generation
+        )
+        lock.unlock()
+        scheduleWrite()
+    }
+
     func presentationError(generation: UInt64? = nil) {
         lock.lock()
         guard generation == nil || generation == self.generation else {
@@ -551,6 +746,7 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
         lock.lock()
         generation &+= 1
         let nextGeneration = generation
+        geometryMetrics.beginGeneration(nextGeneration)
         iosurfaceBindingBytes = 0
         cpuPixelBytesCopied = 0
         displayUploadBytes = 0
@@ -652,6 +848,7 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
         } else {
             uniqueWindowFPS = nil
         }
+        let geometry = geometryMetrics.snapshot
         snapshot = Snapshot(
             // Keep the existing metrics schema stable; the mode and
             // allocation fields are additive diagnostics for the AB run.
@@ -679,6 +876,13 @@ private final class AndroidMetalPresentationMetrics: @unchecked Sendable {
             displayUploadBytes: displayUploadBytes,
             width: width,
             height: height,
+            drawableSize: geometry.drawableSize,
+            viewBounds: geometry.viewBounds,
+            windowFrame: geometry.windowFrame,
+            contentRect: geometry.contentRect,
+            liveResizeBeginCount: geometry.liveResizeBeginCount,
+            liveResizeEndCount: geometry.liveResizeEndCount,
+            geometryChangeCount: geometry.geometryChangeCount,
             presentedWindowFPS: windowFPS,
             uniqueContentPresentedWindowFPS: uniqueWindowFPS,
             presentedIntervalP50Milliseconds: Self.percentile(intervals, fraction: 0.50),
@@ -1669,6 +1873,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
                 visibleRectEmpty: true
             )
             clearFrame()
+            recordGeometryMetrics()
         }
     }
 
@@ -1690,6 +1895,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             NSWindow.didDeminiaturizeNotification,
             NSWindow.didExposeNotification,
             NSWindow.didResizeNotification,
+            NSWindow.willStartLiveResizeNotification,
             NSWindow.didEndLiveResizeNotification,
             NSWindow.didChangeScreenNotification,
             NSApplication.didHideNotification,
@@ -1739,6 +1945,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         let windowInLiveResize = attachedWindow?.inLiveResize ?? false
         let viewHidden = isHiddenOrHasHiddenAncestor
         let visibleRectEmpty = visibleRect.isEmpty
+        recordGeometryMetrics()
         let next = AndroidMetalPresentationVisibility.resolve(
             attached: attachedWindow != nil,
             applicationVisible: applicationVisible,
@@ -1756,6 +1963,25 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
             windowInLiveResize: windowInLiveResize,
             viewHidden: viewHidden,
             visibleRectEmpty: visibleRectEmpty
+        )
+    }
+
+    /// Sample only finite value types on the main-thread AppKit boundary. The
+    /// metrics object is opt-in and drops this call immediately when its
+    /// output path is disabled, so no filesystem work enters the lifecycle or
+    /// Metal callbacks.
+    private func recordGeometryMetrics(drawableSize sampledDrawableSize: CGSize? = nil) {
+        guard metrics.isEnabled else { return }
+        let attachedWindow = window
+        let windowFrame = attachedWindow?.frame
+        let contentRect = attachedWindow.map { $0.contentRect(forFrameRect: $0.frame) }
+        metrics.recordGeometry(
+            drawableSize: sampledDrawableSize ?? drawableSize,
+            viewBounds: bounds,
+            windowFrame: windowFrame,
+            contentRect: contentRect,
+            inLiveResize: attachedWindow?.inLiveResize ?? false,
+            generation: metricsGeneration
         )
     }
 
@@ -1857,6 +2083,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
         stateLock.lock()
         metricsGeneration = nextMetricsGeneration
         stateLock.unlock()
+        recordGeometryMetrics()
         guard let metalDevice else {
             displayWidth = 0
             displayHeight = 0
@@ -2651,6 +2878,7 @@ final class AndroidMetalSurface: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         // The source frame remains pixel-perfect; the shader recalculates its
         // aspect-fit scale from the drawable size on the next presentation.
+        recordGeometryMetrics(drawableSize: size)
         invalidateDrawRetryChain()
         needsDisplay = true
     }

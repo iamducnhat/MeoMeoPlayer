@@ -23,12 +23,15 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
 
         let firstPayload = payload(frameOriginX: 10)
         writer.write(firstPayload)
+        writer.waitForIdleForTesting()
         let firstData = try Data(contentsOf: url)
 
         writer.write(firstPayload)
+        writer.waitForIdleForTesting()
         XCTAssertEqual(try Data(contentsOf: url), firstData)
 
         writer.write(payload(frameOriginX: 20))
+        writer.waitForIdleForTesting()
         let object = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         )
@@ -115,6 +118,7 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
             chrome: PlayerWindowChrome(top: 0, bottom: 37)
         )
         drainMainQueue()
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
         try? FileManager.default.removeItem(at: url)
 
         _ = window.delegate?.windowWillResize?(
@@ -123,6 +127,67 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
         )
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testPayloadContainsExplicitWindowGeometryAndLifecycleCounters() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let coordinator = PlayerWindowSizingView.Coordinator(
+            environment: ["ORBIT_PLAYER_GEOMETRY_LOG_PATH": url.path]
+        )
+        let anchor = PlayerWindowSizingView.AnchorView(coordinator: coordinator)
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1096, height: 705),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = anchor
+        window.orderOut(nil)
+        defer {
+            coordinator.detach()
+            window.contentView = nil
+            window.close()
+        }
+
+        coordinator.update(
+            view: anchor,
+            guestSize: PlayerWindowSize(width: 1600, height: 900),
+            chrome: PlayerWindowChrome(bottom: 37)
+        )
+        drainMainQueue()
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
+
+        let begin = Notification(name: NSWindow.willStartLiveResizeNotification, object: window)
+        coordinator.windowWillStartLiveResize(begin)
+        window.setFrame(
+            NSRect(x: 40, y: 40, width: 1260, height: 820),
+            display: false
+        )
+        coordinator.windowDidResize(
+            Notification(name: NSWindow.didResizeNotification, object: window)
+        )
+        coordinator.windowDidEndLiveResize(
+            Notification(name: NSWindow.didEndLiveResizeNotification, object: window)
+        )
+        drainMainQueue()
+        coordinator.waitForGeometryDiagnosticsIdleForTesting()
+
+        let object = try readPayload(from: url)
+        let windowFrame = try rect(in: object, key: "windowFrame")
+        let contentRect = try rect(in: object, key: "contentRect")
+        let viewBounds = try rect(in: object, key: "viewBounds")
+        XCTAssertEqual(windowFrame.width, window.frame.width, accuracy: 0.5)
+        XCTAssertEqual(contentRect.width, window.contentRect(forFrameRect: window.frame).width, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(viewBounds.width, 0)
+        XCTAssertEqual((object["liveResizeBeginCount"] as? NSNumber)?.uint64Value, 1)
+        XCTAssertEqual((object["liveResizeEndCount"] as? NSNumber)?.uint64Value, 1)
+        XCTAssertGreaterThanOrEqual(
+            (object["geometryChangeCount"] as? NSNumber)?.uint64Value ?? 0,
+            2
+        )
     }
 
     func testFullscreenExitRefreshReappliesMinimumAfterDeferredNativeReset() throws {
@@ -379,7 +444,16 @@ final class PlayerWindowGeometryDiagnosticsTests: XCTestCase {
     }
 
     private func readPayload(from url: URL) throws -> [String: Any] {
-        try XCTUnwrap(
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url),
+               let object = try? JSONSerialization.jsonObject(with: data),
+               let dictionary = object as? [String: Any] {
+                return dictionary
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        return try XCTUnwrap(
             try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         )
     }

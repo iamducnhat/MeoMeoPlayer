@@ -90,6 +90,180 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
     let minimumContentSize: PlayerWindowGeometryDiagnosticSize
     let actualContentMinSize: PlayerWindowGeometryDiagnosticSize
     let maximumCanvasSize: PlayerWindowGeometryDiagnosticSize?
+    /// Additive aliases with names that make the runtime benchmark contract
+    /// explicit. The older fields above remain for existing receipts.
+    let windowFrame: PlayerWindowGeometryDiagnosticRect
+    let contentRect: PlayerWindowGeometryDiagnosticRect
+    let viewBounds: PlayerWindowGeometryDiagnosticRect
+    let liveResizeBeginCount: UInt64
+    let liveResizeEndCount: UInt64
+    let geometryChangeCount: UInt64
+
+    init(
+        schemaVersion: Int,
+        actualFrameScreen: PlayerWindowGeometryDiagnosticRect,
+        contentRectScreen: PlayerWindowGeometryDiagnosticRect,
+        contentRectWindow: PlayerWindowGeometryDiagnosticRect,
+        contentLayoutRectWindow: PlayerWindowGeometryDiagnosticRect,
+        nativeInsets: PlayerWindowGeometryDiagnosticChrome,
+        swiftUIChrome: PlayerWindowGeometryDiagnosticChrome,
+        combinedChrome: PlayerWindowGeometryDiagnosticChrome,
+        guestSize: PlayerWindowGeometryDiagnosticSize,
+        actualContentSize: PlayerWindowGeometryDiagnosticSize,
+        fittedCanvasSize: PlayerWindowGeometryDiagnosticSize,
+        desiredContentSize: PlayerWindowGeometryDiagnosticSize,
+        desiredFrameSize: PlayerWindowGeometryDiagnosticSize,
+        minimumContentSize: PlayerWindowGeometryDiagnosticSize,
+        actualContentMinSize: PlayerWindowGeometryDiagnosticSize,
+        maximumCanvasSize: PlayerWindowGeometryDiagnosticSize?,
+        windowFrame: PlayerWindowGeometryDiagnosticRect = PlayerWindowGeometryDiagnosticRect(NSRect.zero),
+        contentRect: PlayerWindowGeometryDiagnosticRect = PlayerWindowGeometryDiagnosticRect(NSRect.zero),
+        viewBounds: PlayerWindowGeometryDiagnosticRect = PlayerWindowGeometryDiagnosticRect(NSRect.zero),
+        liveResizeBeginCount: UInt64 = 0,
+        liveResizeEndCount: UInt64 = 0,
+        geometryChangeCount: UInt64 = 0
+    ) {
+        self.schemaVersion = schemaVersion
+        self.actualFrameScreen = actualFrameScreen
+        self.contentRectScreen = contentRectScreen
+        self.contentRectWindow = contentRectWindow
+        self.contentLayoutRectWindow = contentLayoutRectWindow
+        self.nativeInsets = nativeInsets
+        self.swiftUIChrome = swiftUIChrome
+        self.combinedChrome = combinedChrome
+        self.guestSize = guestSize
+        self.actualContentSize = actualContentSize
+        self.fittedCanvasSize = fittedCanvasSize
+        self.desiredContentSize = desiredContentSize
+        self.desiredFrameSize = desiredFrameSize
+        self.minimumContentSize = minimumContentSize
+        self.actualContentMinSize = actualContentMinSize
+        self.maximumCanvasSize = maximumCanvasSize
+        self.windowFrame = windowFrame
+        self.contentRect = contentRect
+        self.viewBounds = viewBounds
+        self.liveResizeBeginCount = liveResizeBeginCount
+        self.liveResizeEndCount = liveResizeEndCount
+        self.geometryChangeCount = geometryChangeCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case actualFrameScreen
+        case contentRectScreen
+        case contentRectWindow
+        case contentLayoutRectWindow
+        case nativeInsets
+        case swiftUIChrome
+        case combinedChrome
+        case guestSize
+        case actualContentSize
+        case fittedCanvasSize
+        case desiredContentSize
+        case desiredFrameSize
+        case minimumContentSize
+        case actualContentMinSize
+        case maximumCanvasSize
+        case windowFrame
+        case contentRect
+        case viewBounds
+        case liveResizeBeginCount
+        case liveResizeEndCount
+        case geometryChangeCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let actualFrameScreen = try container.decode(
+            PlayerWindowGeometryDiagnosticRect.self,
+            forKey: .actualFrameScreen
+        )
+        let contentRectScreen = try container.decode(
+            PlayerWindowGeometryDiagnosticRect.self,
+            forKey: .contentRectScreen
+        )
+        self.init(
+            schemaVersion: try container.decode(Int.self, forKey: .schemaVersion),
+            actualFrameScreen: actualFrameScreen,
+            contentRectScreen: contentRectScreen,
+            contentRectWindow: try container.decode(
+                PlayerWindowGeometryDiagnosticRect.self,
+                forKey: .contentRectWindow
+            ),
+            contentLayoutRectWindow: try container.decode(
+                PlayerWindowGeometryDiagnosticRect.self,
+                forKey: .contentLayoutRectWindow
+            ),
+            nativeInsets: try container.decode(
+                PlayerWindowGeometryDiagnosticChrome.self,
+                forKey: .nativeInsets
+            ),
+            swiftUIChrome: try container.decode(
+                PlayerWindowGeometryDiagnosticChrome.self,
+                forKey: .swiftUIChrome
+            ),
+            combinedChrome: try container.decode(
+                PlayerWindowGeometryDiagnosticChrome.self,
+                forKey: .combinedChrome
+            ),
+            guestSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .guestSize
+            ),
+            actualContentSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .actualContentSize
+            ),
+            fittedCanvasSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .fittedCanvasSize
+            ),
+            desiredContentSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .desiredContentSize
+            ),
+            desiredFrameSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .desiredFrameSize
+            ),
+            minimumContentSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .minimumContentSize
+            ),
+            actualContentMinSize: try container.decode(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .actualContentMinSize
+            ),
+            maximumCanvasSize: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticSize.self,
+                forKey: .maximumCanvasSize
+            ),
+            windowFrame: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticRect.self,
+                forKey: .windowFrame
+            ) ?? actualFrameScreen,
+            contentRect: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticRect.self,
+                forKey: .contentRect
+            ) ?? contentRectScreen,
+            viewBounds: try container.decodeIfPresent(
+                PlayerWindowGeometryDiagnosticRect.self,
+                forKey: .viewBounds
+            ) ?? PlayerWindowGeometryDiagnosticRect(NSRect.zero),
+            liveResizeBeginCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .liveResizeBeginCount
+            ) ?? 0,
+            liveResizeEndCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .liveResizeEndCount
+            ) ?? 0,
+            geometryChangeCount: try container.decodeIfPresent(
+                UInt64.self,
+                forKey: .geometryChangeCount
+            ) ?? 0
+        )
+    }
 }
 
 /// Writes the latest geometry payload only when the payload changes.
@@ -97,10 +271,24 @@ struct PlayerWindowGeometryDiagnosticPayload: Codable, Equatable {
 /// `ORBIT_PLAYER_GEOMETRY_LOG_PATH` is intentionally read from the process
 /// environment at construction time. The production path is therefore
 /// inert unless the parent explicitly injects this child-only helper env.
+///
+/// The coordinator calls `write` from AppKit's main-thread geometry callbacks.
+/// That call only captures an immutable value under a lock and schedules the
+/// bounded serial writer. JSON encoding, directory creation, and atomic file
+/// replacement all happen on the utility queue, never in a resize callback.
 final class PlayerWindowGeometryDiagnosticWriter {
     private static let environmentKey = "ORBIT_PLAYER_GEOMETRY_LOG_PATH"
+    private static let coalescingInterval: TimeInterval = 0.1
     private let url: URL?
-    private var lastPayload: PlayerWindowGeometryDiagnosticPayload?
+    private let lock = NSLock()
+    private let writeQueue = DispatchQueue(
+        label: "dev.meomeoplayer.player-geometry-metrics",
+        qos: .utility,
+        autoreleaseFrequency: .workItem
+    )
+    private var pendingPayload: PlayerWindowGeometryDiagnosticPayload?
+    private var lastWrittenPayload: PlayerWindowGeometryDiagnosticPayload?
+    private var writeScheduled = false
 
     var isEnabled: Bool { url != nil }
 
@@ -113,16 +301,75 @@ final class PlayerWindowGeometryDiagnosticWriter {
     }
 
     func write(_ payload: PlayerWindowGeometryDiagnosticPayload) {
-        guard let url, payload != lastPayload else { return }
+        guard url != nil else { return }
 
+        lock.lock()
+        guard payload != pendingPayload, payload != lastWrittenPayload else {
+            lock.unlock()
+            return
+        }
+        pendingPayload = payload
+        let shouldSchedule = !writeScheduled
+        writeScheduled = true
+        lock.unlock()
+
+        guard shouldSchedule else { return }
+        writeQueue.asyncAfter(deadline: .now() + Self.coalescingInterval) { [weak self] in
+            self?.writePendingSnapshot()
+        }
+    }
+
+    /// Test-only synchronization for the asynchronous writer. Production
+    /// callers must never wait for diagnostics from a resize or render path.
+    func waitForIdleForTesting() {
+        writeQueue.sync {}
+    }
+
+    private func writePendingSnapshot() {
+        guard let url else { return }
+
+        lock.lock()
+        guard let payload = pendingPayload else {
+            writeScheduled = false
+            lock.unlock()
+            return
+        }
+        pendingPayload = nil
+        lock.unlock()
+
+        var didWrite = false
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(payload)
+            let directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
             try data.write(to: url, options: [.atomic])
-            lastPayload = payload
+            didWrite = true
         } catch {
             // Diagnostics must never affect window sizing or app startup.
+        }
+
+        lock.lock()
+        if didWrite {
+            lastWrittenPayload = payload
+        }
+        let hasPendingPayload = pendingPayload != nil
+        if !hasPendingPayload {
+            writeScheduled = false
+        }
+        lock.unlock()
+
+        // A callback that arrived while the previous atomic replacement was
+        // in progress is already the newest coalesced snapshot. Keep the
+        // queue serial and bounded without dropping that final state.
+        if hasPendingPayload {
+            writeQueue.asyncAfter(deadline: .now() + Self.coalescingInterval) { [weak self] in
+                self?.writePendingSnapshot()
+            }
         }
     }
 }
@@ -193,6 +440,16 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         private var launchFrameVerificationUsed = false
         private var launchFrameRepairGeneration: UInt = 0
         private let geometryDiagnosticWriter: PlayerWindowGeometryDiagnosticWriter
+        private var liveResizeBeginCount: UInt64 = 0
+        private var liveResizeEndCount: UInt64 = 0
+        private var geometryChangeCount: UInt64 = 0
+        private var lastDiagnosticGeometry: DiagnosticGeometry?
+
+        private struct DiagnosticGeometry: Equatable {
+            let windowFrame: PlayerWindowGeometryDiagnosticRect
+            let contentRect: PlayerWindowGeometryDiagnosticRect
+            let viewBounds: PlayerWindowGeometryDiagnosticRect
+        }
 
         private enum LaunchFrameRepairOutcome: Equatable {
             case deferred
@@ -311,6 +568,10 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 launchFrameRepairTarget = nil
                 launchFrameVerificationScheduled = false
                 launchFrameVerificationUsed = false
+                liveResizeBeginCount = 0
+                liveResizeEndCount = 0
+                geometryChangeCount = 0
+                lastDiagnosticGeometry = nil
             }
         }
 
@@ -530,9 +791,10 @@ struct PlayerWindowSizingView: NSViewRepresentable {
         func windowDidResize(_ notification: Notification) {
             guard let window,
                   let notificationWindow = notification.object as? NSWindow,
-                  notificationWindow === window,
-                  !window.inLiveResize
+                  notificationWindow === window
             else { return }
+            recordCurrentGeometryDiagnostic(for: window)
+            guard !window.inLiveResize else { return }
             scheduleGeometryRefresh(for: window)
         }
 
@@ -544,6 +806,8 @@ struct PlayerWindowSizingView: NSViewRepresentable {
             cancelGeometryRefresh()
             liveResizeAxis = nil
             geometryReconciliationPending = false
+            liveResizeBeginCount &+= 1
+            recordCurrentGeometryDiagnostic(for: window)
         }
 
         func windowDidEndLiveResize(_ notification: Notification) {
@@ -552,12 +816,14 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                   notificationWindow === window
             else { return }
             liveResizeAxis = nil
+            liveResizeEndCount &+= 1
             // A live resize is the unambiguous native signal that the user
             // chose a new scale. Store it only after the drag has ended; the
             // intermediate proposals are transient and must not become the
             // remembered orientation size.
             rememberCurrentCanvasWidth(on: window)
             geometryReconciliationPending = true
+            recordCurrentGeometryDiagnostic(for: window)
             scheduleGeometryRefresh(for: window)
             scheduleLaunchFrameVerification(for: window)
         }
@@ -671,6 +937,18 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 width: nativeGeometry.contentRectScreen.width,
                 height: nativeGeometry.contentRectScreen.height
             )
+            let windowFrame = PlayerWindowGeometryDiagnosticRect(window.frame)
+            let contentRect = PlayerWindowGeometryDiagnosticRect(nativeGeometry.contentRectScreen)
+            let viewBounds = PlayerWindowGeometryDiagnosticRect(view?.bounds ?? .zero)
+            let diagnosticGeometry = DiagnosticGeometry(
+                windowFrame: windowFrame,
+                contentRect: contentRect,
+                viewBounds: viewBounds
+            )
+            if diagnosticGeometry != lastDiagnosticGeometry {
+                geometryChangeCount &+= 1
+                lastDiagnosticGeometry = diagnosticGeometry
+            }
             let fittedCanvasSize = policy.fittedCanvasSize(
                 policy.canvasSize(forWindowFrameSize: actualContentSize)
             )
@@ -700,9 +978,30 @@ struct PlayerWindowSizingView: NSViewRepresentable {
                 desiredFrameSize: PlayerWindowGeometryDiagnosticSize(desiredFrameSize),
                 minimumContentSize: PlayerWindowGeometryDiagnosticSize(policy.minimumContentSize),
                 actualContentMinSize: PlayerWindowGeometryDiagnosticSize(window.contentMinSize),
-                maximumCanvasSize: policy.maximumCanvasSize.map { PlayerWindowGeometryDiagnosticSize($0) }
+                maximumCanvasSize: policy.maximumCanvasSize.map { PlayerWindowGeometryDiagnosticSize($0) },
+                windowFrame: windowFrame,
+                contentRect: contentRect,
+                viewBounds: viewBounds,
+                liveResizeBeginCount: liveResizeBeginCount,
+                liveResizeEndCount: liveResizeEndCount,
+                geometryChangeCount: geometryChangeCount
             )
             geometryDiagnosticWriter.write(payload)
+        }
+
+        private func recordCurrentGeometryDiagnostic(for window: NSWindow) {
+            let policy = makePolicy(for: window, recordDiagnostic: false)
+            recordGeometryDiagnostic(
+                for: window,
+                nativeGeometry: nativeGeometry(for: window),
+                policy: policy
+            )
+        }
+
+        /// Lets focused tests drain the opt-in utility writer without making
+        /// production resize code wait for filesystem work.
+        func waitForGeometryDiagnosticsIdleForTesting() {
+            geometryDiagnosticWriter.waitForIdleForTesting()
         }
 
         /// Bounds the guest canvas by the screen's usable frame while keeping
