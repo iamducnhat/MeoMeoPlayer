@@ -76,6 +76,69 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_all_optional_groups(self, root: Path) -> None:
+        permission_receipt = {
+            "schema": MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA,
+            "module_revision": MODULE.PERMISSION_DIALOG_MODULE_REVISION,
+            "source": {
+                "path": MODULE.PERMISSION_DIALOG_SOURCE_PATHS["permission-dialog-styles"],
+                "original_sha256": MODULE.PERMISSION_DIALOG_STYLES_BASE_SHA256,
+                "patched_sha256": MODULE.PERMISSION_DIALOG_STYLES_PATCHED_SHA256,
+            },
+        }
+        groups = (
+            (
+                MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME,
+                MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA,
+                MODULE.SYSTEMUI_STATUSBAR_BATTERY_SOURCE_PATHS,
+                {"schema": MODULE.SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_SCHEMA},
+            ),
+            (
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME,
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA,
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_SOURCE_PATHS,
+                {"schema": MODULE.SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_SCHEMA},
+            ),
+            (
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA,
+                MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_PATHS,
+                {"schema": MODULE.SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_SCHEMA},
+            ),
+            (
+                MODULE.SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME,
+                MODULE.SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA,
+                MODULE.SYSTEMUI_VOLUME_PANEL_SOURCE_PATHS,
+                {"schema": MODULE.SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA},
+            ),
+            (
+                MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME,
+                MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_SCHEMA,
+                MODULE.PERMISSION_DIALOG_SOURCE_PATHS,
+                permission_receipt,
+            ),
+        )
+        source_lines: list[str] = []
+        artifact_lines: list[str] = []
+        for receipt_name, _schema, source_paths, receipt_value in groups:
+            receipt = root / receipt_name
+            receipt.write_text(json.dumps(receipt_value) + "\n", encoding="utf-8")
+            receipt_sha = digest(receipt)
+            for role, suffix in source_paths.items():
+                if role.endswith("report-export") or (
+                    receipt_name == MODULE.PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
+                    and role == "permission-dialog-patch-report"
+                ):
+                    value = receipt_sha
+                elif role == "permission-dialog-styles":
+                    value = MODULE.PERMISSION_DIALOG_STYLES_PATCHED_SHA256
+                else:
+                    value = "a" * 64
+                source_lines.append(f"{role} {value}  /srv/source/{suffix}\n")
+            artifact_lines.append(f"{receipt_sha}  /srv/out/{receipt_name}\n")
+        (root / "meomeoplayer-source.sha256").write_text("".join(source_lines), encoding="utf-8")
+        (root / "meomeoplayer-artifacts.sha256").write_text("".join(artifact_lines), encoding="utf-8")
+
     def test_selected_contract_is_explicit_and_contains_expected_files(self) -> None:
         self.assertEqual(len(MODULE.SELECTED_FILES), 33)
         self.assertIn("emulator/arm64-v8a/system.img", MODULE.SELECTED_FILES)
@@ -138,6 +201,30 @@ class FinalizeAndroidGuestExportTests(unittest.TestCase):
                 },
                 inventory["payload"]["files"],
             )
+
+    def test_all_optional_groups_are_counted_once(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="meomeo-finalize-all-optional-") as directory:
+            root = self._selected_fixture(Path(directory))
+            self._write_all_optional_groups(root)
+            inventory = MODULE.selected_inventory(
+                root,
+                require_statusbar_battery=True,
+                require_compact_notification_width=True,
+                require_compact_notification_scroll=True,
+                require_volume_panel=True,
+            )
+            selected_paths = MODULE.selected_file_paths(
+                statusbar_battery=inventory["statusbar_battery"],
+                compact_notification_width=inventory["compact_notification_width"],
+                compact_notification_scroll=inventory["compact_notification_scroll"],
+                volume_panel=inventory["volume_panel"],
+                permission_dialog=inventory["permission_dialog"],
+            )
+            self.assertEqual(len(selected_paths), 38)
+            self.assertEqual(len(set(selected_paths)), 38)
+            self.assertEqual(MODULE.selected_file_count(inventory), 38)
+            self.assertEqual(len(inventory["payload"]["files"]), 38)
+            self.assertTrue(inventory["permission_dialog"]["present"])
 
     def test_scroll_group_rejects_missing_exported_receipt(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-finalize-scroll-missing-") as directory:

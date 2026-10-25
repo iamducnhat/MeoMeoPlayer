@@ -963,6 +963,48 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
     }
 
 
+def selected_file_paths(
+    *,
+    statusbar_battery: dict[str, Any],
+    compact_notification_width: dict[str, Any],
+    compact_notification_scroll: dict[str, Any],
+    volume_panel: dict[str, Any],
+    permission_dialog: dict[str, Any],
+) -> list[str]:
+    """Return the one explicit selected-file contract for this product.
+
+    The finalizer uses this same list both to enumerate the inventory and to
+    check its cardinality after the build.  Keeping the optional receipts in
+    one place prevents a contract from being counted twice while still being
+    copied only once.
+    """
+    selected_files = list(SELECTED_FILES)
+    optional_contracts = (
+        (statusbar_battery, SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME),
+        (compact_notification_width, SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME),
+        (compact_notification_scroll, SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME),
+        (volume_panel, SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME),
+        (permission_dialog, PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME),
+    )
+    for contract, receipt_filename in optional_contracts:
+        if contract["present"]:
+            selected_files.append(receipt_filename)
+    return selected_files
+
+
+def selected_file_count(inventory: dict[str, Any]) -> int:
+    """Return the expected number of explicit selected files."""
+    return len(
+        selected_file_paths(
+            statusbar_battery=inventory["statusbar_battery"],
+            compact_notification_width=inventory["compact_notification_width"],
+            compact_notification_scroll=inventory["compact_notification_scroll"],
+            volume_panel=inventory["volume_panel"],
+            permission_dialog=inventory["permission_dialog"],
+        )
+    )
+
+
 def selected_inventory(
     product: Path,
     *,
@@ -980,17 +1022,13 @@ def selected_inventory(
     )
     volume_panel = volume_panel_contract(product, require=require_volume_panel)
     permission_dialog = permission_dialog_contract(product)
-    selected_files = list(SELECTED_FILES)
-    if battery["present"]:
-        selected_files.append(SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME)
-    if width["present"]:
-        selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME)
-    if scroll["present"]:
-        selected_files.append(SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME)
-    if volume_panel["present"]:
-        selected_files.append(SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME)
-    if permission_dialog["present"]:
-        selected_files.append(PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME)
+    selected_files = selected_file_paths(
+        statusbar_battery=battery,
+        compact_notification_width=width,
+        compact_notification_scroll=scroll,
+        volume_panel=volume_panel,
+        permission_dialog=permission_dialog,
+    )
     files: list[dict[str, Any]] = []
     for relative in selected_files:
         source = product / relative
@@ -1147,17 +1185,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             require_compact_notification_scroll=args.require_compact_notification_scroll,
             require_volume_panel=args.require_volume_panel,
         )
-        expected_file_count = len(SELECTED_FILES) + int(
-            inventory["statusbar_battery"]["present"]
-        ) + int(inventory["compact_notification_width"]["present"]) + int(
-            inventory["compact_notification_scroll"]["present"]
-        ) + int(
-            inventory["permission_dialog"]["present"]
-        ) + int(
-            inventory["volume_panel"]["present"]
-        ) + int(
-            inventory["permission_dialog"]["present"]
-        )
+        expected_file_count = selected_file_count(inventory)
         if len(inventory["payload"]["files"]) != expected_file_count:
             fail(
                 "selected guest inventory file count disagrees with its optional "
