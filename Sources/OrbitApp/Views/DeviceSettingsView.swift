@@ -308,7 +308,8 @@ struct DeviceSettingsView: View {
                 : "No apps selected · profile inactive"
         }
         if draft.configuration.gpuProfile.mode == .automatic {
-            return "\(count) apps saved · using host identity"
+            let noun = count == 1 ? "app" : "apps"
+            return "\(count) \(noun) saved · using host identity"
         }
         return "\(count) app\(count == 1 ? "" : "s") selected"
     }
@@ -766,7 +767,7 @@ private struct GPUApplicationTargetChooser: View {
 
     private var manualPackageForm: some View {
         Section {
-            TextField("com.example.game", text: $manualPackage)
+            TextField("Package ID", text: $manualPackage, prompt: Text("com.example.game"))
                 .fontDesign(.monospaced)
                 .accessibilityLabel("Android package ID")
                 .onSubmit { addManualPackage() }
