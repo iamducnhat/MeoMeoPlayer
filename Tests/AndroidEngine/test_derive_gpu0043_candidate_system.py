@@ -7,6 +7,7 @@ import importlib.util
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -20,6 +21,13 @@ SPEC.loader.exec_module(MODULE)
 
 
 class GPU0043DeriveTests(unittest.TestCase):
+    REAL_METADATA_FIXTURE = (
+        Path(__file__).resolve().parents[2]
+        / "Tests"
+        / "Fixtures"
+        / "GPU0043GuestMetadataHost062"
+    )
+
     def test_scope_marker_binds_the_shared_core_contract(self) -> None:
         backend_sha = "a" * 64
         marker = MODULE.scope_marker(["com.garena.game.kgvn", "com.example.probe"], backend_sha)
@@ -150,6 +158,53 @@ class GPU0043DeriveTests(unittest.TestCase):
             self.assertEqual(evidence["source_revision"], MODULE.GUEST_PROCESS_SOURCE_REVISION)
             self.assertFalse(evidence["runtime_verified"])
 
+    def test_host062_metadata_fixture_with_full_inventories_is_accepted(self) -> None:
+        fixture = self.REAL_METADATA_FIXTURE
+        manifest = json.loads((fixture / "system.json").read_text(encoding="utf-8"))
+        source_rows = MODULE.parse_source_inventory(
+            fixture / MODULE.GUEST_SOURCE_INVENTORY_RELATIVE
+        )
+        artifact_rows = MODULE.parse_artifact_inventory(
+            fixture / MODULE.GUEST_ARTIFACT_INVENTORY_RELATIVE
+        )
+        self.assertGreater(len(source_rows), 4)
+        self.assertGreater(len(artifact_rows), 4)
+        self.assertIn("overlay", source_rows)
+
+        with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-host062-metadata-") as raw:
+            root = Path(raw)
+            for relative in (
+                MODULE.GUEST_PROVENANCE_RELATIVE,
+                MODULE.GUEST_SOURCE_INVENTORY_RELATIVE,
+                MODULE.GUEST_ARTIFACT_INVENTORY_RELATIVE,
+                MODULE.GUEST_PROCESS_RECEIPT_RELATIVE,
+            ):
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fixture / relative, destination)
+            (root / MODULE.GUEST_IMAGE_RELATIVE).mkdir(parents=True)
+
+            evidence = MODULE.validate_guest_process_metadata_capability(
+                root, manifest, manifest["files"]
+            )
+            self.assertEqual(
+                evidence["receipt_sha256"],
+                "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd",
+            )
+            self.assertFalse(evidence["runtime_verified"])
+
+    def test_unrelated_source_record_uses_generic_safe_path_validation(self) -> None:
+        self.assertEqual(
+            MODULE.require_source_record_path(
+                "overlay", "/srv/source/GuestOS/device/meomeo/meomeo_arm64"
+            ),
+            "/srv/source/GuestOS/device/meomeo/meomeo_arm64",
+        )
+        with self.assertRaisesRegex(MODULE.DeriveError, "traversal"):
+            MODULE.require_source_record_path("overlay", "/srv/source/../unsafe")
+        with self.assertRaisesRegex(MODULE.DeriveError, "contains whitespace"):
+            MODULE.require_source_record_path("overlay", "/srv/source/unsafe\x01path")
+
     def test_guest_capability_rejects_wrong_producer_basename(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-wrong-producer-") as raw:
             root = Path(raw)
@@ -180,19 +235,19 @@ class GPU0043DeriveTests(unittest.TestCase):
             with self.assertRaisesRegex(MODULE.DeriveError, "safe absolute producer path"):
                 MODULE.validate_guest_process_metadata_capability(root, manifest, entries)
 
-    def test_guest_capability_rejects_old_guest_without_new0010_fields(self) -> None:
+    def test_guest_capability_rejects_guest_without_nested_new0010_record(self) -> None:
         with tempfile.TemporaryDirectory(prefix="meomeo-gpu0043-old-guest-") as raw:
             root = Path(raw)
             manifest, entries = self._write_guest_capability_fixture(root)
             guest_path = root / MODULE.GUEST_PROVENANCE_RELATIVE
             guest = json.loads(guest_path.read_text(encoding="utf-8"))
-            guest.pop("gfxstream_process_metadata_source_revision")
+            guest["gfxstream_process_metadata_patch"].pop("receipt_path")
             guest_data = json.dumps(guest, sort_keys=True).encode() + b"\n"
             guest_path.write_bytes(guest_data)
             entries[0]["size"] = len(guest_data)
             entries[0]["sha256"] = hashlib.sha256(guest_data).hexdigest()
             manifest["guest_source_provenance"]["sha256"] = entries[0]["sha256"]
-            with self.assertRaisesRegex(MODULE.DeriveError, "process metadata field"):
+            with self.assertRaisesRegex(MODULE.DeriveError, "patch record"):
                 MODULE.validate_guest_process_metadata_capability(root, manifest, entries)
 
     def _write_guest_capability_fixture(self, root: Path) -> tuple[dict, list[dict]]:
@@ -229,6 +284,7 @@ class GPU0043DeriveTests(unittest.TestCase):
         receipt_sha = hashlib.sha256(receipt_data).hexdigest()
 
         source_data = (
+            f"overlay {'a' * 64}  /srv/source/GuestOS/device/meomeo/meomeo_arm64\n"
             f"gfxstream-process-metadata-patch {MODULE.GUEST_PROCESS_PATCH_SHA256}  /srv/source/GuestOS/patches/new0010-gfxstream-process-metadata.patch\n"
             f"gfxstream-process-metadata-patch-script {MODULE.GUEST_PROCESS_PATCH_SCRIPT_SHA256}  /srv/source/GuestOS/patches/apply-gfxstream-process-metadata-patch.py\n"
             f"gfxstream-process-metadata-report {receipt_sha}  /srv/source/.meomeoplayer-gfxstream-process-metadata-patch.json\n"
@@ -255,18 +311,16 @@ class GPU0043DeriveTests(unittest.TestCase):
             "source_hashes_sha256": source_sha,
             "artifact_hashes_path": MODULE.GUEST_ARTIFACT_INVENTORY_RELATIVE,
             "artifact_hashes_sha256": artifact_sha,
-            "gfxstream_process_metadata_patch_script": "/srv/source/GuestOS/patches/apply-gfxstream-process-metadata-patch.py",
-            "gfxstream_process_metadata_patch_script_sha256": MODULE.GUEST_PROCESS_PATCH_SCRIPT_SHA256,
-            "gfxstream_process_metadata_patch": "/srv/source/GuestOS/patches/new0010-gfxstream-process-metadata.patch",
-            "gfxstream_process_metadata_patch_sha256": MODULE.GUEST_PROCESS_PATCH_SHA256,
-            "gfxstream_process_metadata_status": "applied",
-            "gfxstream_process_metadata_source_revision": MODULE.GUEST_PROCESS_SOURCE_REVISION,
-            "gfxstream_process_metadata_source_sha256": MODULE.GUEST_PROCESS_SOURCE_AFTER_SHA256,
-            "gfxstream_process_metadata_report": "/srv/source/.meomeoplayer-gfxstream-process-metadata-patch.json",
-            "gfxstream_process_metadata_report_sha256": receipt_sha,
-            "gfxstream_process_metadata_report_export": f"/srv/out/{MODULE.GUEST_PROCESS_RECEIPT_BASENAME}",
-            "gfxstream_process_metadata_report_export_sha256": receipt_sha,
-            "gfxstream_process_metadata_runtime_verified": "false",
+            "gfxstream_process_metadata_patch": {
+                "receipt_path": MODULE.GUEST_PROCESS_RECEIPT_RELATIVE,
+                "receipt_sha256": receipt_sha,
+                "source_hashes": {
+                    "gfxstream-process-metadata-patch": MODULE.GUEST_PROCESS_PATCH_SHA256,
+                    "gfxstream-process-metadata-patch-script": MODULE.GUEST_PROCESS_PATCH_SCRIPT_SHA256,
+                    "gfxstream-process-metadata-report": receipt_sha,
+                    "gfxstream-process-metadata-report-export": receipt_sha,
+                },
+            },
             "input_bindings": {
                 "source_hashes": {
                     "effective_path": MODULE.GUEST_SOURCE_INVENTORY_RELATIVE,

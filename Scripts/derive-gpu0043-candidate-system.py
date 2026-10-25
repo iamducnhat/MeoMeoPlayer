@@ -80,8 +80,6 @@ GUEST_PROCESS_SOURCE_BEFORE_SHA256 = "63f95b3cc56085a35dc1736639dc7aacd7dda2c76d
 GUEST_PROCESS_SOURCE_AFTER_SHA256 = "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
 GUEST_PROCESS_SOURCE_FILE = "hardware/google/gfxstream/guest/OpenglSystemCommon/HostConnection.cpp"
 GUEST_PROCESS_PATCH_BASENAME = "new0010-gfxstream-process-metadata.patch"
-GUEST_PROCESS_PATCH_SCRIPT_BASENAME = "apply-gfxstream-process-metadata-patch.py"
-GUEST_PROCESS_REPORT_BASENAME = ".meomeoplayer-gfxstream-process-metadata-patch.json"
 GUEST_PROCESS_RECEIPT_BASENAME = "meomeoplayer-gfxstream-process-metadata-patch.json"
 GUEST_PROCESS_SOURCE_PATH_SUFFIXES = {
     "gfxstream-process-metadata-patch": "GuestOS/patches/new0010-gfxstream-process-metadata.patch",
@@ -350,12 +348,19 @@ def require_source_record_path(role: str, path: Any) -> str:
     parts = path.split("/") if isinstance(path, str) else []
     if not isinstance(path, str) or not path or "\\" in path or "\x00" in path:
         fail(f"guest source inventory path for {role} is unsafe")
-    if any(character.isspace() for character in path):
+    if any(ord(character) <= 0x20 or ord(character) == 0x7F for character in path):
         fail(f"guest source inventory path for {role} contains whitespace")
-    if any(part in {".", ".."} for part in parts[1:] if path.startswith("/")) or any(part in {"", ".", ".."} for part in parts if not path.startswith("/")):
+    if any(part in {".", ".."} for part in parts):
         fail(f"guest source inventory path for {role} contains traversal")
     suffix = GUEST_PROCESS_SOURCE_PATH_SUFFIXES.get(role)
-    if suffix is None or not (path == suffix or path.endswith("/" + suffix)):
+    if suffix is None:
+        # The managed source inventory contains unrelated packager-owned rows
+        # in addition to the four gfxstream rows consumed by this capability.
+        # Preserve those rows and validate only their producer path safety;
+        # binding an unrelated role to a gfxstream suffix would reject a
+        # valid full inventory before the four reviewed rows are checked.
+        return path
+    if not (path == suffix or path.endswith("/" + suffix)):
         fail(f"guest source inventory path for {role} is not the reviewed path")
     return path
 
@@ -413,7 +418,14 @@ def parse_artifact_inventory(path: Path) -> dict[str, str]:
         parts = line.split()
         if len(parts) != 2:
             fail("guest artifact inventory has a malformed record")
-        digest, name = parts
+        digest, recorded_name = parts
+        # The packager records producer-side absolute paths here.  The
+        # managed artifact gate binds the exported artifact by basename, as
+        # the Swift consumer does, so a valid absolute producer path must not
+        # become an unreachable full-path dictionary key.
+        name = Path(recorded_name).name
+        if not name:
+            fail("guest artifact inventory contains an empty recorded name")
         if name in result:
             fail(f"guest artifact inventory contains duplicate {name} record")
         result[name] = require_hash(digest, f"guest artifact inventory {name}")
@@ -508,27 +520,16 @@ def validate_guest_process_metadata_capability(
     if guest.get("source_hashes_sha256") != source_sha or guest.get("artifact_hashes_sha256") != artifact_sha:
         fail("guest process metadata inventory digest fields are stale")
 
-    status = guest.get("gfxstream_process_metadata_status")
-    if status not in {"applied", "already_applied"}:
-        fail("guest process metadata patch is not recorded as applied")
-    expected_guest_hashes = {
-        "gfxstream_process_metadata_patch_script_sha256": GUEST_PROCESS_PATCH_SCRIPT_SHA256,
-        "gfxstream_process_metadata_patch_sha256": GUEST_PROCESS_PATCH_SHA256,
-        "gfxstream_process_metadata_source_revision": GUEST_PROCESS_SOURCE_REVISION,
-        "gfxstream_process_metadata_source_sha256": GUEST_PROCESS_SOURCE_AFTER_SHA256,
-        "gfxstream_process_metadata_report_sha256": receipt_sha,
-        "gfxstream_process_metadata_report_export_sha256": receipt_sha,
-        "gfxstream_process_metadata_runtime_verified": "false",
-    }
-    for key, expected in expected_guest_hashes.items():
-        if guest.get(key) != expected:
-            fail(f"guest process metadata field {key} is incomplete or incompatible")
-    require_recorded_path(guest.get("gfxstream_process_metadata_patch_script"), GUEST_PROCESS_PATCH_SCRIPT_BASENAME, "guest process metadata helper")
-    require_recorded_path(guest.get("gfxstream_process_metadata_patch"), GUEST_PROCESS_PATCH_BASENAME, "guest process metadata patch")
-    require_recorded_path(guest.get("gfxstream_process_metadata_report"), GUEST_PROCESS_REPORT_BASENAME, "guest process metadata report")
-    export_path = require_recorded_path(guest.get("gfxstream_process_metadata_report_export"), GUEST_PROCESS_RECEIPT_BASENAME, "guest process metadata exported receipt")
-    if receipt_binding["recorded_path"] != export_path:
-        fail("guest receipt binding does not match its recorded export path")
+    process_patch = guest.get("gfxstream_process_metadata_patch")
+    if not isinstance(process_patch, dict) or set(process_patch) != {"receipt_path", "receipt_sha256", "source_hashes"}:
+        fail("guest process metadata patch record is missing or incompatible")
+    if process_patch.get("receipt_path") != GUEST_PROCESS_RECEIPT_RELATIVE:
+        fail("guest process metadata receipt path does not identify the managed receipt")
+    if require_hash(process_patch.get("receipt_sha256"), "guest process metadata receipt hash") != receipt_sha:
+        fail("guest process metadata receipt hash does not match the managed receipt")
+    nested_source_hashes = process_patch.get("source_hashes")
+    if not isinstance(nested_source_hashes, dict) or set(nested_source_hashes) != set(GUEST_PROCESS_SOURCE_PATH_SUFFIXES):
+        fail("guest process metadata source hash record is incomplete or incompatible")
 
     source_records = parse_source_inventory(source_url)
     expected_source_records = {
@@ -538,6 +539,8 @@ def validate_guest_process_metadata_capability(
         "gfxstream-process-metadata-report-export": receipt_sha,
     }
     for role, expected in expected_source_records.items():
+        if require_hash(nested_source_hashes.get(role), f"guest process metadata source hash {role}") != expected:
+            fail(f"guest process metadata source hash does not match the reviewed {role} input")
         if source_records.get(role) != expected:
             fail(f"guest source inventory does not match the reviewed {role} input")
     artifact_records = parse_artifact_inventory(artifact_url)
@@ -550,7 +553,8 @@ def validate_guest_process_metadata_capability(
         "expected_source_revision", "source_revision_match", "changed_files",
         "metadata", "verification",
     }
-    if set(receipt) != expected_receipt_keys or receipt.get("schema") != GUEST_PROCESS_SCHEMA or receipt.get("status") != status:
+    status = receipt.get("status")
+    if set(receipt) != expected_receipt_keys or receipt.get("schema") != GUEST_PROCESS_SCHEMA or status not in {"applied", "already_applied"}:
         fail("guest process metadata receipt has an incompatible schema or status")
     if receipt.get("source_project") != GUEST_PROCESS_SOURCE_PROJECT or receipt.get("source_revision") != GUEST_PROCESS_SOURCE_REVISION or receipt.get("expected_source_revision") != GUEST_PROCESS_SOURCE_REVISION or receipt.get("source_revision_match") is not True:
         fail("guest process metadata receipt source revision is not the reviewed revision")

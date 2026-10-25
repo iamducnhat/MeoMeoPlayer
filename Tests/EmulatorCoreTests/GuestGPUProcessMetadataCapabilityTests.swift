@@ -7,7 +7,7 @@ import XCTest
 enum GuestGPUProcessMetadataTestFixture {
     static func install(
         in root: URL,
-        omitRuntimeVerificationField: Bool = false,
+        omitProcessMetadataPatch: Bool = false,
         sourceRecordedPath: String = "/srv/out/meomeoplayer-source.sha256",
         artifactRecordedPath: String = "/srv/out/meomeoplayer-artifacts.sha256"
     ) throws {
@@ -84,18 +84,16 @@ enum GuestGPUProcessMetadataTestFixture {
             "source_hashes_sha256": sourceSHA,
             "artifact_hashes_path": GuestGPUProcessMetadataCapability.expectedArtifactInventoryPath,
             "artifact_hashes_sha256": artifactSHA,
-            "gfxstream_process_metadata_patch_script": "/srv/source/GuestOS/patches/apply-gfxstream-process-metadata-patch.py",
-            "gfxstream_process_metadata_patch_script_sha256": GuestGPUProcessMetadataCapability.expectedPatchScriptSHA256,
-            "gfxstream_process_metadata_patch": "/srv/source/GuestOS/patches/new0010-gfxstream-process-metadata.patch",
-            "gfxstream_process_metadata_patch_sha256": GuestGPUProcessMetadataCapability.expectedPatchSHA256,
-            "gfxstream_process_metadata_status": "applied",
-            "gfxstream_process_metadata_source_revision": GuestGPUProcessMetadataCapability.expectedSourceRevision,
-            "gfxstream_process_metadata_source_sha256": GuestGPUProcessMetadataCapability.expectedSourceAfterSHA256,
-            "gfxstream_process_metadata_report": "/srv/source/.meomeoplayer-gfxstream-process-metadata-patch.json",
-            "gfxstream_process_metadata_report_sha256": receiptSHA,
-            "gfxstream_process_metadata_report_export": "/srv/out/\(GuestGPUProcessMetadataCapability.expectedReceiptBasename)",
-            "gfxstream_process_metadata_report_export_sha256": receiptSHA,
-            "gfxstream_process_metadata_runtime_verified": "false",
+            "gfxstream_process_metadata_patch": [
+                "receipt_path": GuestGPUProcessMetadataCapability.expectedReceiptPath,
+                "receipt_sha256": receiptSHA,
+                "source_hashes": [
+                    "gfxstream-process-metadata-patch": GuestGPUProcessMetadataCapability.expectedPatchSHA256,
+                    "gfxstream-process-metadata-patch-script": GuestGPUProcessMetadataCapability.expectedPatchScriptSHA256,
+                    "gfxstream-process-metadata-report": receiptSHA,
+                    "gfxstream-process-metadata-report-export": receiptSHA,
+                ],
+            ],
             "input_bindings": [
                 "source_hashes": [
                     "effective_path": GuestGPUProcessMetadataCapability.expectedSourceInventoryPath,
@@ -114,8 +112,8 @@ enum GuestGPUProcessMetadataTestFixture {
                 ],
             ],
         ]
-        if omitRuntimeVerificationField {
-            guest.removeValue(forKey: "gfxstream_process_metadata_runtime_verified")
+        if omitProcessMetadataPatch {
+            guest.removeValue(forKey: "gfxstream_process_metadata_patch")
         }
         let guestData = try jsonData(guest)
         let guestPath = "provenance/guest/managed-guest-provenance.json"
@@ -186,10 +184,52 @@ final class GuestGPUProcessMetadataCapabilityTests: XCTestCase {
         XCTAssertFalse(evidence.runtimeVerified)
     }
 
+    func testAcceptsHost062MetadataFixtureWithFullInventories() throws {
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/GPU0043GuestMetadataHost062", isDirectory: true)
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        for relativePath in [
+            "system.json",
+            "provenance/guest/managed-guest-provenance.json",
+            "provenance/guest/aosp-source.sha256",
+            "provenance/guest/aosp-artifacts.sha256",
+            "provenance/guest/meomeoplayer-gfxstream-process-metadata-patch.json",
+        ] {
+            let source = fixture.appendingPathComponent(relativePath)
+            let destination = root.appendingPathComponent(relativePath)
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try FileManager.default.copyItem(at: source, to: destination)
+        }
+        let imageDirectory = root.appendingPathComponent(
+            GuestGPUProcessMetadataCapability.expectedImagePath,
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: imageDirectory, withIntermediateDirectories: true)
+
+        let evidence = try GuestGPUProcessMetadataCapability.validate(
+            packageRoot: root,
+            imageDirectory: imageDirectory
+        )
+
+        XCTAssertEqual(
+            evidence.receiptSHA256,
+            "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd"
+        )
+        XCTAssertFalse(evidence.runtimeVerified)
+    }
+
     func testRejectsMissingProcessMetadataProvenance() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        try GuestGPUProcessMetadataTestFixture.install(in: root, omitRuntimeVerificationField: true)
+        try GuestGPUProcessMetadataTestFixture.install(in: root, omitProcessMetadataPatch: true)
 
         XCTAssertThrowsError(
             try GuestGPUProcessMetadataCapability.validate(

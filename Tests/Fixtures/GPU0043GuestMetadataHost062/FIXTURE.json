@@ -1,0 +1,32 @@
+{
+  "schema": "meomeoplayer.metadata-fixture.v1",
+  "purpose": "Exact small metadata-only copy from Host062 packaged source310. No image, APK, key, token or GMS binary included. Empty managed image directory is a validation fixture, not bootable.",
+  "runtime_boot_status": "failed_home_privapp_allowlist_unrelated_to_gpu_metadata",
+  "files": [
+    {
+      "path": "system.json",
+      "sha256": "a8f10fe3a1a133c399b6a0f01448f29fed7fdaaf064f1663521adb2aaa274d45",
+      "bytes": 66631
+    },
+    {
+      "path": "provenance/guest/managed-guest-provenance.json",
+      "sha256": "25ed4f9b6ec6ce60c22dfff9bae28268e481d4928090ccc93362f36a46c0b246",
+      "bytes": 17403
+    },
+    {
+      "path": "provenance/guest/aosp-source.sha256",
+      "sha256": "3be349984e74a63487c709584c19d0b022c3997ff68dea1b5c1bdde2e4d540fe",
+      "bytes": 10238
+    },
+    {
+      "path": "provenance/guest/aosp-artifacts.sha256",
+      "sha256": "e808a4c974881809ec3207bd93be453a6b9cc29302c3a3fc9228a19c1d776d87",
+      "bytes": 3428
+    },
+    {
+      "path": "provenance/guest/meomeoplayer-gfxstream-process-metadata-patch.json",
+      "sha256": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd",
+      "bytes": 1482
+    }
+  ]
+}

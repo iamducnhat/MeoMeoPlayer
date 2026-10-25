@@ -1,0 +1,1938 @@
+{
+  "abi": "arm64-v8a",
+  "api_level": 36,
+  "copy_strategy": {
+    "actual": {
+      "fallback": "none",
+      "large_regular_files": "clonefile(2)",
+      "small_regular_files": "byte-copy"
+    },
+    "regular_file_threshold_bytes": 1048576,
+    "regular_files": {
+      "byte_copy": 225,
+      "clonefile": 53,
+      "total": 278
+    },
+    "requested": "required-clone",
+    "schema": "meomeoplayer.package-copy-strategy.v1"
+  },
+  "display_name": "MeoMeo Android",
+  "files": [
+    {
+      "kind": "regular",
+      "path": "_codesign/entitlements.xml",
+      "sha256": "2b9b33d46421ec54f4f5ddc059779317c12638dd35af2077ad78ef07840960c6",
+      "size": 1057
+    },
+    {
+      "kind": "regular",
+      "path": "_codesign/filelist",
+      "sha256": "8a64fbe22c35af7e9101bba7fc5698fa4a42c280f26130e8a1a2cd94539f22d8",
+      "size": 84
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/LICENSE",
+      "sha256": "f2afd2180c83fc2b9faad741599dfe2095fd2557df2e479873bf87af62cf111d",
+      "size": 524
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/NOTICE.csv",
+      "sha256": "139e97a2c94652a7335cf0941d705d21fe580b10e2fd3e09654c92d408318e41",
+      "size": 22823
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/NOTICE.txt",
+      "sha256": "667a9ef4fadc48c07a0bdb2ba5846a9f733017079e6cb8b7b9f1da2d612b61fd",
+      "size": 215603
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/_CodeSignature/CodeResources",
+      "sha256": "85428593ee46ad3f0654b775f237cd97ff18c2ad91b3b793206fe6f482875398",
+      "size": 37760
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/bin64/e2fsck",
+      "sha256": "56e317530508c7c490d0c76b4abfdbf00644c71294ba47965de60913b0ba0b92",
+      "size": 583336
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/bin64/fsck.ext4",
+      "sha256": "56e317530508c7c490d0c76b4abfdbf00644c71294ba47965de60913b0ba0b92",
+      "size": 583336
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/bin64/mkfs.ext4",
+      "sha256": "239e3584f088769259c74f65c74e7ba998a22f73df57f5d3d2a685484d80454f",
+      "size": 442128
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/bin64/resize2fs",
+      "sha256": "2bd5d44681094315f65e77a8d95fe0da02451540b6d645883ffe7447efcd34d8",
+      "size": 234416
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/bin64/tune2fs",
+      "sha256": "f0416fa39315216be21f68e2b19861cfe02d83451e862b8bd461eeab5a6b15bb",
+      "size": 402904
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/crashpad_handler",
+      "sha256": "3eafb28c2f32460833a48a6dab62a039f0cd462d7278aa81a9bdbd89bed14507",
+      "size": 1024896
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/crashreport",
+      "sha256": "743c710e67ba7164d731a20e5aa7f0fcb0f5689bdd0f2589735bda28a46b3b5b",
+      "size": 1701952
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/emulator",
+      "sha256": "3f8ec7548783386430490a4b3ae5bd1a89f9a19e9405d14d236463bd7b1375c5",
+      "size": 9143760
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/emulator-check",
+      "sha256": "47eb0ca153e4dbd0f04f30709a973538427c7d516c3f877cfe1b97c0e07fed56",
+      "size": 16294480
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/allocator.h",
+      "sha256": "19b1e7e9439ed7c7fdc61c04c99a14d33fc11295b590b6d0b1557ffcae4e4a59",
+      "size": 2588
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/array.h",
+      "sha256": "7a2111cc9670a5ed62502e5cc89216867e81df952dbfb7b3179c17ed2d5425fd",
+      "size": 9201
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/base.h",
+      "sha256": "b37c21af8a35cff08702496aee90471e8451f7454c9873b7d73e544ed51e0575",
+      "size": 17446
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/buffer.h",
+      "sha256": "10c1e7db57f0a291eb48fbfc718a0ff0ee3b7a3f226c38168a361c1d9c32a39c",
+      "size": 7376
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/buffer_ref.h",
+      "sha256": "e846dd9096c4c66b649811e63797770e240b0d2a8d5e7cfdd9be805f956080ba",
+      "size": 1511
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/code_generator.h",
+      "sha256": "01eb3d35c58f4eed0c5d463e04924fd231b789cfe1935eb9f6fb79d6f434c7a5",
+      "size": 2978
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/code_generators.h",
+      "sha256": "d3a38cb5a981113d12a0ff045dd9f91557bda6ae24b6ce5d069072a786cedb11",
+      "size": 8288
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/default_allocator.h",
+      "sha256": "51bd4a216a795323af2cf98811bc2910264081a2eac7e6cc980b25e7d54c47fb",
+      "size": 2381
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/detached_buffer.h",
+      "sha256": "85dfd3113aad26671e8e9a39cc922b1b0ee2725d7fb298f2fecd1e62da71528b",
+      "size": 3256
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/file_manager.h",
+      "sha256": "fa0c6e689b7550098990a78cc1e2ed96ee5e72e2dc33771f3f35e2fc8680816a",
+      "size": 1399
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/flatbuffer_builder.h",
+      "sha256": "8ebd8cd6d32889f957d6bc7c17d1e21c0eb500c00f206a2fa3d28c76dde7993f",
+      "size": 62731
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/flatbuffers.h",
+      "sha256": "dee86570da5c2a6f1bbf090f7717d3279d8d7a94691ae20626c552673a766b39",
+      "size": 10998
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/flatc.h",
+      "sha256": "7cdf9618206ed257abfa91f14b34e35adc5ac25669430ed1df6cc1e7966fc55f",
+      "size": 4038
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/flex_flat_util.h",
+      "sha256": "96de66fbed8d2d46350429455d68c117fe08c566edf48491257a7cbf4539266e",
+      "size": 1220
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/flexbuffers.h",
+      "sha256": "2c4d667994225897c72dc2c4abe9e420f8648f053ef91577f07b4bf505eb3b74",
+      "size": 66984
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/grpc.h",
+      "sha256": "1f70c3d9717d5730cdcf6a40a393d5e3e9d7670e14b113c5df3244554e7b38c6",
+      "size": 9932
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/hash.h",
+      "sha256": "c8ef6b8b751f7f180fe773644f3075d43a4e2d8e57d2d2ee4c283cae387e0169",
+      "size": 3627
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/idl.h",
+      "sha256": "a77ce48c585a93cac9a25bc9c42365fcc4f4bb6d4ab604242d6d8fa66b96bfcd",
+      "size": 47300
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/minireflect.h",
+      "sha256": "ea5b81759194cf8d63dd17b7c182ca498ba3b495357ef3bef9fd803ed6d23504",
+      "size": 13657
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/pch/flatc_pch.h",
+      "sha256": "37195f7b266d7fe3c22f4c9f9ac24312cfd531bae348286617dd0ca07a11cd29",
+      "size": 1119
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/pch/pch.h",
+      "sha256": "5d5d75331e551c125476f0ee7e5deb75952783b5042c520116c433a8d9d8fadc",
+      "size": 995
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/reflection.h",
+      "sha256": "7fa3873b1781d738f1ddddeea095c0df7481b9395ec6bc08a6993362eca749d0",
+      "size": 22086
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/reflection_generated.h",
+      "sha256": "66b75dc1a85f96c0093db829a0766f42afd1942ae84f9c89dcaf3b71ac05c575",
+      "size": 58569
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/registry.h",
+      "sha256": "229fc098bc2cb65d3abf991f25695e151220115587a4078ec7591742bf9d109c",
+      "size": 4520
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/stl_emulation.h",
+      "sha256": "a6a8033b4738e18b1e0fc0fb4a1e18b446d25799b9769e6d20ffe25395051882",
+      "size": 19107
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/string.h",
+      "sha256": "b2ce182c22bae4b85ab9593c0c4969b1ed2eabd606063b5df3198a16ba60b7fe",
+      "size": 2198
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/struct.h",
+      "sha256": "6a799f26e99ca576ef2c9f4b06ce1993eccfe43821025a041224d3c7c2b11bda",
+      "size": 1577
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/table.h",
+      "sha256": "6e08518accda07f5abba53fc86132264a579597b97f02dcfa4b9130188e1c6ee",
+      "size": 6756
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/util.h",
+      "sha256": "208506db1108e0f837b8f9aa6fd8f137f769a3fe446c6e59a7022e347a3f9ece",
+      "size": 26593
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/vector.h",
+      "sha256": "1af3513e1e4ce81947411588ecbc508bb4bcc20c02467dcd9912615712ee412b",
+      "size": 13491
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/vector_downward.h",
+      "sha256": "7bccddc6f48718a9457f71ece5542f90f7f8674134c92e8f5f5261d5333d3f33",
+      "size": 8666
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/include/flatbuffers/verifier.h",
+      "sha256": "9eaf61e1d68f67545b816ef3c92f4ee7d88b582cfeca0f178dd024dab73d4a0e",
+      "size": 13494
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/adb_service.proto",
+      "sha256": "10d5a120f68f05d094eac6d9b2a6aca9527712b38338858625250508a20f9355",
+      "size": 3291
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/advancedFeatures.ini",
+      "sha256": "0f4532724ad5d666139607ab64bfb3eb42af140343ffb69c97afe72cb686d5f8",
+      "size": 28490
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/ca-bundle.pem",
+      "sha256": "0f119da204025da7808273fab42ed8e030cafb5c7ea4e1deda4e75f066f528fb",
+      "size": 258424
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/cmake/flatbuffers/BuildFlatBuffers.cmake",
+      "sha256": "27334ab7a7bc7f35fc01cfa99670c63511486125180b99d9161afdcfc0512ca8",
+      "size": 17082
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/cmake/flatbuffers/FlatBuffersTargets-release.cmake",
+      "sha256": "5414bb54c851f469c31e64955abe649d87addfec25bec3a05bff1800770f1b0f",
+      "size": 903
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/cmake/flatbuffers/FlatBuffersTargets.cmake",
+      "sha256": "4905518ebdb3257edd8c4e9200fb1cd65c81a3d90896a8c67942ff943024731f",
+      "size": 4209
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/cmake/flatbuffers/flatbuffers-config-version.cmake",
+      "sha256": "ff8c1a9b6ad24dc91cde5c4e9b95838cf9e3064400a0a76378281a7eb6fc8109",
+      "size": 369
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/cmake/flatbuffers/flatbuffers-config.cmake",
+      "sha256": "3a6a3c94c870e6c9bfcf4a29790bf60daafbbb4f1e72730e1aaa62fe174174a7",
+      "size": 281
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/control_socket.proto",
+      "sha256": "dd9bad5ab22dd5753eaba524034b1d8b3125ab6d8cc6f80f57a1623a350af9b0",
+      "size": 2784
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emu-original-feature-flags.protobuf",
+      "sha256": "8f724ff9fd5803637a24711bf7d8bde86fe0e88db6378be9ffd6954be19ff9fe",
+      "size": 23491
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emulated_bluetooth.proto",
+      "sha256": "f59389735fc2e74fd4617c14ecef6702ac68354afa6a5eed96b75686a6d17f16",
+      "size": 2073
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emulated_bluetooth_device.proto",
+      "sha256": "8fafd7fe1f54d30d105ce71875bd5d50c26e03b20c22b9a47ff78f84417e1fdc",
+      "size": 14655
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emulator_access.json",
+      "sha256": "c70a962250289c5840c3fd414a63382048de93a0e97cade9bef3d60257004fc3",
+      "size": 6499
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emulator_controller.proto",
+      "sha256": "564e00a929e7e4a7af78269a738ea715f32d88c0fc9f92659bb8a1251c9d558f",
+      "size": 82399
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/emulator_stats.proto",
+      "sha256": "5b87475e665984dd15b046e2763429be7010a2f60dc3b9358dd3ef52e15779ad",
+      "size": 1840
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/grpc_endpoint_description.proto",
+      "sha256": "766cc29cb9683e4e90e825e78769a616d8de024e456bc90c6b87bd97a85d60bf",
+      "size": 2408
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/hardware-properties.ini",
+      "sha256": "13a89cc7cfa84c5fe48cd7eb8d296bca321dcd0d90f7bcb751efd963ae2c653d",
+      "size": 31318
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/hostapd.conf",
+      "sha256": "ec59f9e548f8abac42bfa45f466646e57d4e61231a6f2256d3a9952086a9ffd6",
+      "size": 72186
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/libflatbuffers.a",
+      "sha256": "317590c341e38f371dfbabfa1257d57dd5a666a0d856e22efddca21a699908f8",
+      "size": 9114816
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/bios-256k.bin",
+      "sha256": "fae6e5c734757b1ba3424c0d78b39147610b738402b04ddfd6cf9f99a1523c86",
+      "size": 262144
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/bios.bin",
+      "sha256": "8d9b43b9a1631980487183feee0db866f2587e86cd97623e10e17cfbf314a389",
+      "size": 131072
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/efi-e1000.rom",
+      "sha256": "db2344767bb7b496f1b8741913b480dad8ce6f826244611aa6e5cdc5579784a3",
+      "size": 240128
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/efi-e1000e.rom",
+      "sha256": "ccfecb84f8120d1433ebb89188d1aea8310da79a36ca7ea46c0047a9c2ae16b0",
+      "size": 240128
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/efi-virtio.rom",
+      "sha256": "ba7dac7b2af9bb08e1c1d5bf3123b1f1c59a7aba6ed55a0445d23980d9b7ffb9",
+      "size": 242176
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/Makefile",
+      "sha256": "d56661825a549ad83390aafa11881eeb3d0f8b55febeeeb5c7b5f13c297bb738",
+      "size": 1194
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/ar",
+      "sha256": "0ce160bedfc412d71a5c9f0083c7224296c150439bfd6063ad7dafb962331603",
+      "size": 18962
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/bepo",
+      "sha256": "ee683d00b9758d88cf4f50154188ecf7e5a3f81d5d684a83fb22e69df124f1de",
+      "size": 18975
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/common",
+      "sha256": "a0cc3f3721bb11df45348baa879072ab373ecfe92a7fd1e45541ed902adc7074",
+      "size": 2077
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/cz",
+      "sha256": "d5f6a644729ba9bb5da4d83d699fe433fc8c5e7d7e60218bef8cce09d89627ad",
+      "size": 20375
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/da",
+      "sha256": "f8dd3484dfb5617f96fd87c9564e18f16dc19824e9e1e6f698d4d206378b7c23",
+      "size": 20396
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/de",
+      "sha256": "7c18ff304868a3611874792318f82da2a62aab46521e43897162f9f6d50ada4b",
+      "size": 20497
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/de-ch",
+      "sha256": "bd096e27852d4dab5827e3bfeeca9353554a1bd0538be787b5e1f386eb35bfd3",
+      "size": 20380
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/en-gb",
+      "sha256": "7429d2cc9ce055da9ef5b20144db459285a62b0cd33a8d4eada9ada638f674f7",
+      "size": 20385
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/en-us",
+      "sha256": "b487efae070850c1edc651c5a72c5f31eaf6b0d72640b4f1515acd9bfffd3564",
+      "size": 18252
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/es",
+      "sha256": "63927c650cef2ccd6fdcb7a8f4da53de23126a24c0d3b73b5ad7fa2da9db748d",
+      "size": 20369
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/et",
+      "sha256": "abca485e8b4752f37aa9b315a0c8af7481878d4d9efab1c8940d8876c8670695",
+      "size": 18457
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fi",
+      "sha256": "905486ffce53aca5bff69821ad14e15fc6d3f9054f67a4fb5dc33834c0721948",
+      "size": 19770
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fo",
+      "sha256": "9f13f8af355921d91c390f0945902dd5f93f09f72690f47d86cefb6832570ed2",
+      "size": 20383
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fr",
+      "sha256": "5f656b7504d85be95e51d93161904f40be0c201d23782c135cc6bc7583d9ac6c",
+      "size": 20399
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fr-be",
+      "sha256": "0f915ed333321390967b3043ca519f3d684b9e715162061e7c8ad61ca8ec93e9",
+      "size": 20377
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fr-ca",
+      "sha256": "7b946ab38f0bc5d992b71a73793858d688408a2c37601e6de9311dfa39789088",
+      "size": 18730
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/fr-ch",
+      "sha256": "c64dc95002d93a74515d9d7632b5661c7aa89e585962ff147e335fbf92dacc42",
+      "size": 20381
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/hr",
+      "sha256": "05bac1ef2b94794e9d77905f6960f0af190bace7607ebd17705094efe331a047",
+      "size": 20421
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/hu",
+      "sha256": "ef53e3162c420c74c1adcf9eed9e59435ca4258e3806c217ee46d0a06273bff3",
+      "size": 20373
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/is",
+      "sha256": "096e635b078e3f635c6aa5851b70b360fe511a054e2f469f1a664266273624ad",
+      "size": 20420
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/it",
+      "sha256": "1e917ee38a18e93ea3b6234c13615e771451ca833349410409ee3cc4cce18949",
+      "size": 20478
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/ja",
+      "sha256": "076e0bc30c928c0b528fb687623850e829f22f5486bf1d51f693aafcd25f5bfc",
+      "size": 18329
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/lt",
+      "sha256": "2f237f9724fc4a3b9801b391079078aa0f019a54abbec988a881307aee4348f4",
+      "size": 20332
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/lv",
+      "sha256": "391c46335d2d06f503c88fcd468225192f9ac06e59f9983a68638c214c20d8e5",
+      "size": 19784
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/mk",
+      "sha256": "076dd9aa5a9f4468087fc83adb071a6eb4c1ab6b8c12a3d0c6080cb9edc39303",
+      "size": 18851
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/modifiers",
+      "sha256": "7714afcbbc888df1db09ba7e329cc0415bdc0594bf3622b2edd9ca10512f52bd",
+      "size": 293
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/nl",
+      "sha256": "ed8b82551b1776f7f21eb4ae331c128773969a249c95f427448281778e283683",
+      "size": 20434
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/nl-be",
+      "sha256": "5e9664de1730b593dd2a5096cde16d37a265d16f659231a88c59a0ebe9151e0c",
+      "size": 43
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/no",
+      "sha256": "ed52d795be968fc2892ea9d3f29caeafbce47d6b5f5f80da2da55e003faea2e6",
+      "size": 20729
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/pl",
+      "sha256": "b7588b8d461ea09aa41ea0942f99902b7eaba89e16184d290fa1654c69f227ea",
+      "size": 20493
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/pt",
+      "sha256": "21ff17368b2e3b15f4b677a115c1d190924f59a0bf52328359704629c68f979b",
+      "size": 20361
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/pt-br",
+      "sha256": "2c199c0b905e51970baf1a13d459a15a12a454653757c024cccac60d107caed8",
+      "size": 20341
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/ru",
+      "sha256": "3283cf206340af4d5f2bfbe304bba4ef721529b530b47f9123c82fc60734499e",
+      "size": 18870
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/sl",
+      "sha256": "260e63359a991493a76589da8d76b143a7415b1f59f9782cba0381f4dfd26541",
+      "size": 2293
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/sv",
+      "sha256": "36f7e8de76d5ad57aca36a07be7f3e6edeec4dbc478538cf33251045837e8ac4",
+      "size": 1008
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/th",
+      "sha256": "de4fdfe7466b06dac19cb130966294bab9f56cc3dc03f6a798184c684f099550",
+      "size": 18995
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/keymaps/tr",
+      "sha256": "f6de025aa8c4e1d2305fb5c445b74ead4279edeef2753dec1d22b1d11bbd3520",
+      "size": 20308
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/kvmvapic.bin",
+      "sha256": "cdf057a71b07e3b52b19cbe210bdefa59250d01a9810b960f7fe1f98eed95a27",
+      "size": 9216
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/linuxboot.bin",
+      "sha256": "72e0d9f4f1c280c8deb0f21a075f2e312ff00a969117c4155fc3a4f6eb20ead4",
+      "size": 1024
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/linuxboot_dma.bin",
+      "sha256": "9c49e255340c78fc12e54ed043462bca02fb7fca29b7cfab62ff88a5344b6950",
+      "size": 1536
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/multiboot.bin",
+      "sha256": "502944f1158be61a6315ee5f84588185433cbf5c5cea2f50ef098ac31e529777",
+      "size": 1024
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/vgabios-cirrus.bin",
+      "sha256": "e890de8e603b518cc3f2e4f094d33eda44915638b2cb33fdd914093b46812cb1",
+      "size": 38400
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/vgabios-stdvga.bin",
+      "sha256": "6f939e75651ce4fe99ee9326bd9e5561d92e17ade1e75c8f7e8cfa47a4ec197b",
+      "size": 38912
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pc-bios/vgabios-virtio.bin",
+      "sha256": "58506fd17a02f7a70fc64f225bb842c9ca53f7262874159f4a58121b8e101569",
+      "size": 38912
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/pkgconfig/flatbuffers.pc",
+      "sha256": "ed37ad83823f1d879bed8936cfc50a44d0befcffe80eec1c985e5e840a37d490",
+      "size": 373
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/snapshot.proto",
+      "sha256": "7b5c7907ec96d7ab35932466894cb285b4fada2ba276b09b726cbc77b890c14c",
+      "size": 5555
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/snapshot_service.proto",
+      "sha256": "0aacf854e1e774f6a054e0112a9210ab71bca29906f8db06255b29d6af11b531",
+      "size": 14107
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/ui_controller_service.proto",
+      "sha256": "cfc3a635cbb5fdfa55090aaab8c6dc0bf61c31938ed3ed2bf0fd9b9853d0945a",
+      "size": 5092
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib/waterfall.proto",
+      "sha256": "efe47c46e7becba6c717df4fac02598ebef166765845b2e2853271e68985a4fc",
+      "size": 4135
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/libEGL.dylib",
+      "sha256": "9e603a7a7c191ff31ae21d37cc79c96f4bf2904cc8b87f3dace694b18cf18bb8",
+      "size": 497616
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+      "size": 13497632
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/libswiftshader_libEGL.dylib",
+      "sha256": "e67d7de08a8cfbf5954beefaa60f0f9bf280f893ed82614bb776c1355e9a4a6b",
+      "size": 533824
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/libswiftshader_libGLESv2.dylib",
+      "sha256": "18fd6c329a5b1faf482e883e0515f6c9c6704e518f8c83a59deaf3454af098fd",
+      "size": 25091632
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/libvk_swiftshader.dylib",
+      "sha256": "fae408d59f9d757828df7ef9d9511fd26db7bcb31ae5f854725d952a2d13d495",
+      "size": 27765184
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/gles_angle/vk_swiftshader_icd.json",
+      "sha256": "d717d915e31e7c27948b80b36ab34e2d897888114c5c7d0af835f93eb53e58f5",
+      "size": 110
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libabseil_dll.dylib",
+      "sha256": "d7bc713e8d847165af5915df2cdc88ee5553138ca67d189676858250c05011e2",
+      "size": 992320
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-agents.dylib",
+      "sha256": "d1344a2334dee3a1ab1c86b60b04dd68dfee86d85ae96f9ae7485dd2c73d1273",
+      "size": 57640
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-base-logging.dylib",
+      "sha256": "c5287266ed4509c72d102e12bd9ca90d2cfdd9916c09d1469f5eb2821fd42e85",
+      "size": 103904
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-curl.dylib",
+      "sha256": "9ef8766e920ed6f8ad667cc5bd721b56a7291e804e59219a78f6dc2ecf2b8833",
+      "size": 3083048
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-metrics.dylib",
+      "sha256": "e505b166ac6e283e3fc98d0f220c8f946a669975e1fc3f540d74b3d2da44b406",
+      "size": 6818400
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-protos.dylib",
+      "sha256": "4d593fe08dbaad4ae524a621df822196894e655e3ee8e27531534af37bb7359d",
+      "size": 925064
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-shared.dylib",
+      "sha256": "17491f80d7a44cd81d4d2cabbe689e171fee1401ee8d31025e2feb2bc8c34b3d",
+      "size": 5072696
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libandroid-emu-tracing.dylib",
+      "sha256": "a87c6576efa71fd2d00aeb74111865234c8070036823a91f4a4ed24576233cb3",
+      "size": 120080
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libemugl_common.dylib",
+      "sha256": "9b4c79bbef96a969184488aad6c3c58d8c29c49e35608f940344aee802a4d1a5",
+      "size": 94952
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libgfxstream_backend.dylib",
+      "sha256": "df788ea5b67d9e26b22534a71018eacc15b34dbc55a1934c6422e72637d47d94",
+      "size": 6430816
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libglib2_darwin-aarch64.dylib",
+      "sha256": "9e354317fd9744bd641e3439e683f76589844a47e98a63ea4e7b96609d301b32",
+      "size": 1322912
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libimage_converter.dylib",
+      "sha256": "39f9a2521e84239911eaeba4060529c08ab5050f41e122170dac543caa16be81",
+      "size": 17360
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libprotobuf.28.4.0.dylib",
+      "sha256": "a83155bfa3d35347d2ce92bfcfea27d439d9b1883e9c0112480750b0ec89ddcf",
+      "size": 2976200
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libprotobuf.dylib",
+      "sha256": "a83155bfa3d35347d2ce92bfcfea27d439d9b1883e9c0112480750b0ec89ddcf",
+      "size": 2976200
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/libshadertranslator.dylib",
+      "sha256": "feac43212624f71d97214042b8cb912923a1f7418ddbc49bd76f00b1cad7e789",
+      "size": 5123344
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/meomeo-angle-metal.json",
+      "sha256": "5f159deb47476952d97327c3582b49152771d696a679634d4208e6008bad8fae",
+      "size": 81
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/meomeo-gpu-model.json",
+      "sha256": "2cb68784cd2c1d9dd57f5e0a5f2d7185d70ed1a864936fbdda47e42d3dec44b1",
+      "size": 276
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6CoreAndroidEmu.6.5.3.dylib",
+      "sha256": "cc5682c1e09c1a260cf6af3d5b725d2bcd08248881c86a468d4c607f2693e5f6",
+      "size": 8617824
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6DBusAndroidEmu.6.5.3.dylib",
+      "sha256": "16c7e3ae3f7998a006034b07cb5a44b0f76672aee28d3a510257b5dd7f2f9140",
+      "size": 1404896
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6GuiAndroidEmu.6.5.3.dylib",
+      "sha256": "c21ee53227859e3aa40888be243c5647097edbb9e31e8068a51ed45f43eee929",
+      "size": 11073408
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6NetworkAndroidEmu.6.5.3.dylib",
+      "sha256": "d5b7224aef8b41ae4c7cbc49d5c571908ba28b04148a7370d1aaa079a60acbd6",
+      "size": 2459936
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6SvgAndroidEmu.6.5.3.dylib",
+      "sha256": "d00471d5e82899534f0301c69a6181bf8cc22cc14d213073899bdae4a52d174c",
+      "size": 471008
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6SvgWidgetsAndroidEmu.6.5.3.dylib",
+      "sha256": "93420b21b3bd9d38c94592257772cfd864d46bb2c40e75a5bba87a5fe0b5af20",
+      "size": 105016
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/lib/libQt6WidgetsAndroidEmu.6.5.3.dylib",
+      "sha256": "b36359cef4bccff5dd8662351b87ec6be5b07c8599149cc38170e6999a7c7935",
+      "size": 9423824
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/iconengines/libqsvgiconAndroidEmu.dylib",
+      "sha256": "05ef81dfbc5eee71df792e3d90047a22692a332b813b284795b8187a26b715e2",
+      "size": 109016
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqgifAndroidEmu.dylib",
+      "sha256": "98f41d1d320366860a205386f97b8f204a2c399d6176e29e233b7a870fc97798",
+      "size": 83304
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqicnsAndroidEmu.dylib",
+      "sha256": "93f9c01ffa6b51b94f9f32791c9ce0323cd43c012b1b8cc64a68c3480ec5b80a",
+      "size": 86264
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqicoAndroidEmu.dylib",
+      "sha256": "19079b703755580198e3d5ca9b04836c5d22879faab7f0a2564600b707c6fcef",
+      "size": 85768
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqjpegAndroidEmu.dylib",
+      "sha256": "74c3ae527620ec2444450b96842bfa87df09634fce3edcfc73c6768adfc65971",
+      "size": 578792
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqmacheifAndroidEmu.dylib",
+      "sha256": "5e25286a10b65cc022f5848d1c4beb9b0565b7c169348810cfffd04fb08c2305",
+      "size": 87032
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqmacjp2AndroidEmu.dylib",
+      "sha256": "0beb773dd5ae7fd398782a01e7b405dc2ce972ee83ead6493d8eb0fab65c43f9",
+      "size": 86568
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqsvgAndroidEmu.dylib",
+      "sha256": "ab8b3a2a960244b9cdbda7ed8480b867f5e7779d52c881584fc58063aa17b20d",
+      "size": 84120
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqtgaAndroidEmu.dylib",
+      "sha256": "abf4c488ca3256a64af6f633b96d930f6dc403f1123f05c26cbddc8e9a61946b",
+      "size": 82120
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqtiffAndroidEmu.dylib",
+      "sha256": "9a9ed338232df83f0adfe1c339513a65b978fcb204e42f0c61008e61c9a7dd47",
+      "size": 539144
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqwbmpAndroidEmu.dylib",
+      "sha256": "a2c4d037d62d6b54ec27c1a016552a14211902a9538f54fb5c318f6900d7030e",
+      "size": 80504
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/imageformats/libqwebpAndroidEmu.dylib",
+      "sha256": "02baad4f68cc0f30060314da93151bc05b72601f49fceea9f11ba22344534f07",
+      "size": 626184
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/platforms/libqcocoaAndroidEmu.dylib",
+      "sha256": "f8fb726d65bbbae3e7a7a04f29895945094ff33609eb5aed44d522083136822f",
+      "size": 1362920
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/qt/plugins/styles/libqmacstyleAndroidEmu.dylib",
+      "sha256": "4dad779d5718feddfef02f600ab9e1c7e2ae31f155dcc2829d19bd0b250e011c",
+      "size": 296960
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/MoltenVK_icd.json",
+      "sha256": "578ff08cd0d8734619357541771a5abc9c3470ca300030219a971a9e9dbbe466",
+      "size": 179
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/glslangValidator",
+      "sha256": "4a3cf7e53798288a1876c760133e2ce38e8921c894acd048e93d06c306cc042c",
+      "size": 13188400
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/layers/VkLayer_khronos_validation.json",
+      "sha256": "a59cfc8305441cc2f9ce8affd01d2713c66596b35e337db83d3244edd9bdc81f",
+      "size": 159711
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/layers/libVkLayer_khronos_validation.dylib",
+      "sha256": "c81cba42d2eb7a6ce802ebceceab2012ddd9a53f427470e93f5521bcef69a73a",
+      "size": 68162496
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libLLVM.dylib",
+      "sha256": "ce0377ce39e072430ee4d41471d01ff10e907c43516fe292985759abe52edc66",
+      "size": 152507136
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libMoltenVK.dylib",
+      "sha256": "4a99c5587350423e19c5589be03de4379163e7968e111515ae061cb319f44eef",
+      "size": 11494368
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libkosmickrisp_icd.json",
+      "sha256": "be75f1b3c7cd013b723f9046a78d500a4640a3cd29c33309e2b597adfd5942d4",
+      "size": 146
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libvk_swiftshader.dylib",
+      "sha256": "54e7e4b98a7c5d1d14d72d0cb9934ec353b7961fce17f16a8de6fc948d193c93",
+      "size": 25671408
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libvulkan.dylib",
+      "sha256": "591058663137e18cde57a214aab6c0c0165356fbf367f73db725630927f2804c",
+      "size": 659758
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libvulkan_kosmickrisp.dylib",
+      "sha256": "cf8f3abf3dad19787eb436ae1e5f3f62e994befb1bdd68eec89d6023da13ec26",
+      "size": 15175952
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libvulkan_lvp.dylib",
+      "sha256": "ffa7c7557a0d67ff1a2c6382d740ebe69743a5882b7b33bfb94e72df52a19b72",
+      "size": 68164352
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libz3.4.15.dylib",
+      "sha256": "53b8f6119084492d3f42ddc1233385808d19e2f2d6c89510b2a47891add36187",
+      "size": 15110432
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/libzstd.1.dylib",
+      "sha256": "4c52c6665187c821fa4477d13eb817a1fd6df40b3482c82e431fdecdd1df0d03",
+      "size": 654000
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/lvp_icd.json",
+      "sha256": "6336c8314502a41d3802a771fcd45b52c67cdd4c904a3d580f112dccaf311cf4",
+      "size": 171
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/lib64/vulkan/vk_swiftshader_icd.json",
+      "sha256": "4ee6615da66a67839b66d6932103e527e7cbf5eabfefd3e1ca1fa821c10b3f1d",
+      "size": 129
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/mksdcard",
+      "sha256": "d62333c53d949e4af7630c545fe6b2e580253abe65a173d24556d13443e36926",
+      "size": 52928
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/netsimd",
+      "sha256": "a66d395af98e8cb8198d29b7331d4875a4c0bf9bb30f458e3c0089229c9569f3",
+      "size": 21839264
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/nimble_bridge",
+      "sha256": "3254c1027bbe42bf879510cf795da982157018febd45c1e39d4fd50063743db3",
+      "size": 16529776
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/qemu-img",
+      "sha256": "afd33d3a1cfaad8aad166f51ee787d129c8a433ce67a45352ad0a1f8c353585a",
+      "size": 1521792
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/qemu/darwin-aarch64/qemu-system-aarch64",
+      "sha256": "2cb34601be19c2223a46e5905203f1ad32a4f3badaac2b63be37d0e4c1aa7b4c",
+      "size": 60084672
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless",
+      "sha256": "40f82b32904f7942be266a337f5d377535fb38281c4f7258696ce44ecfbbd96b",
+      "size": 50265072
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/qsn",
+      "sha256": "0b09b1765cbd16a8699400a20010ee2df07a8dedd131ae90fb0f6825a0c3b7a5",
+      "size": 24135648
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/Toren1BD.mtl",
+      "sha256": "e8ac9e5f35aa6cb2d7eacaf407a328324f925587c12e093dcb6efef775bcc438",
+      "size": 345
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/Toren1BD.obj",
+      "sha256": "2e1884867d1aa0c332f7e4a353de0feb3b56ce6e0234ce1994c44b6af79f492a",
+      "size": 3609412
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/Toren1BD.posters",
+      "sha256": "76df35d81794eb16636209d9d51759464a4fae51e4a9a454061ab29e4cf3039f",
+      "size": 157
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/Toren1BD_Decor.png",
+      "sha256": "12dd7b5496b5f839da200388cb1bb8c3103eb718a1b5cf146a54b2b9f6051376",
+      "size": 3669905
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/Toren1BD_Main.png",
+      "sha256": "3684940df1a01acd0a698550fbfc7f645c4b02597f5444d2286d39414f59a0f4",
+      "size": 3845619
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/default.jpg",
+      "sha256": "e5831817a8c8b4f82583501fdc0b48d9e8d16557ffd8e997a7074d1847c7d810",
+      "size": 289695
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/default.mp4",
+      "sha256": "2bc1cdd0a57d16d0c995d912e310751c3b44525822c8c1fe130cca463d90debf",
+      "size": 500254
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/default360.jpg",
+      "sha256": "fae25b1eb03fb34424028beb4d1c908e93b36dd35c19ccb8ca7eea6d092ead04",
+      "size": 474640
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/default360.mp4",
+      "sha256": "4e1b24c71799249fa3d9bb5c1d55a5979507a3694f9f7b975419a6b958bec37d",
+      "size": 2452815
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macroPreviews/Reset_position.mp4",
+      "sha256": "8bdc6c977cd38168281b6751ee4ead48e6a4fa937de91eec0dd6036d39e5925c",
+      "size": 240740
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macroPreviews/Track_horizontal_plane.mp4",
+      "sha256": "d8bd23d3ac6bbd7a9932da20bc6e6cb3b1de3cc3a6ec722acdd440edfdcab063",
+      "size": 972478
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macroPreviews/Track_vertical_plane.mp4",
+      "sha256": "cedfde80f46a8e64638653d44e99971eca9603dc235004acb108a1213bfed7b4",
+      "size": 631994
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macroPreviews/Walk_to_image_room.mp4",
+      "sha256": "7b10ef6070e8798b62881a972c7e80565fe08961ef100fa37bd8b798b9262475",
+      "size": 950115
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macros/Reset_position",
+      "sha256": "dc8cca7cf6a5293cc6b577a4fd0b6d3339d52117e57f3a8dcd5d5f5a5928d862",
+      "size": 28
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macros/Track_horizontal_plane",
+      "sha256": "7690a7b85173fa45215b8810c3e5b4994196191a5be4105f1f145eb843870c84",
+      "size": 52928
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macros/Track_vertical_plane",
+      "sha256": "626498bdc8882365093e7a38dbea66cf9a2a812d3c31ad7355435d7e564a2324",
+      "size": 28373
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/macros/Walk_to_image_room",
+      "sha256": "b0a7017912cab2023e40d2d7de7773632342ba2832fd334496f0b3aaa714fda5",
+      "size": 37137
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/poster.png",
+      "sha256": "2d92ce9c1674b01e6409cd0b9e5d905dee4785075abbb976e56afe97606df5e9",
+      "size": 164254
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/data/misc/pixel_10_pro_fold/devicestate/device_state_configuration.xml",
+      "sha256": "86e021141048b6b957b021c3478c3e74a76ac0ec4e7312bceae74a81dcf3c8b9",
+      "size": 3290
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/data/misc/pixel_10_pro_fold/display_settings.xml",
+      "sha256": "2adca8f98a2c8ee0f780e10ca16587ac92641df5e93ab4437c3c47ad41b0041d",
+      "size": 303
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/data/misc/pixel_10_pro_fold/displayconfig/display_layout_configuration.xml",
+      "sha256": "a64e2eca65bc2f9196215fb72a88c9035a584319f8b3da3606fff161be642be8",
+      "size": 1311
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/data/misc/pixel_10_pro_fold/extra_feature.xml",
+      "sha256": "ba27b7a61457027e2a77917f8b07d716d3e918097901a14833749252b15aa38f",
+      "size": 829
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10/EmulationPixel10Overlay.apk",
+      "sha256": "9705621e2b460277c4f7becd6f8a892d94369159f56ba23a945eb5553656746f",
+      "size": 16797
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10/SystemUIEmulationPixel10Overlay.apk",
+      "sha256": "4458926c0067bc431eeddc38e27a63a544f8c617b07e65efa465cfd1e4d41a44",
+      "size": 16962
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro/EmulationPixel10ProOverlay.apk",
+      "sha256": "dc11c373410b2be83c8f7ed31391f63e22b96a5ea29c0b3bf972f1ba0b35160b",
+      "size": 16797
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro/SystemUIEmulationPixel10ProOverlay.apk",
+      "sha256": "078dea08e2092bc1ec31d4a2e2dff6397a81f29605fb4a49571adb2c95efa46d",
+      "size": 16962
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro_fold/EmulationPixel10ProFoldOverlay.apk",
+      "sha256": "cf79ffeec7b6e94d50a9f0e7f4d3e36b7b43c2202a87538ab7b08d6561457bbc",
+      "size": 20893
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro_fold/SystemUIEmulationPixel10ProFoldOverlay.apk",
+      "sha256": "efc97b7848d330b67cc71eeea7f808c2fc9396f41a93feb51bee7274b2d3e13f",
+      "size": 12701
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro_xl/EmulationPixel10ProXLOverlay.apk",
+      "sha256": "8c8111671d4e5132d715df50387cd99fcd343cb7d91d5cb652c05a00654c0481",
+      "size": 16797
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/user/pixel_10_pro_xl/SystemUIEmulationPixel10ProXLOverlay.apk",
+      "sha256": "6601e676b933c59f4c9b92be5b0842176e3b2babc615eae97d7e08e266f21f75",
+      "size": 16962
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10/EmulationPixel10Overlay.apk",
+      "sha256": "b8e7242ddb14feba8c9239026c518f112aeef942d638da4715492fc71be61a82",
+      "size": 8542
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10/SystemUIEmulationPixel10Overlay.apk",
+      "sha256": "f225123a8b970943787d466cdb4449a361bfcd5b68cd8e66744cf622cf889c36",
+      "size": 12803
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro/EmulationPixel10ProOverlay.apk",
+      "sha256": "8dfeef3440b549bbb9ec8946c8b040f4e3591ce20d689d01a1345ca2c0a4fa5a",
+      "size": 8542
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro/SystemUIEmulationPixel10ProOverlay.apk",
+      "sha256": "ae48b0d2f2b9ed49bb8929ea7dc05bb630b83eb6acf210cbe9d0ddcf5f383fed",
+      "size": 12803
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro_fold/EmulationPixel10ProFoldOverlay.apk",
+      "sha256": "f6cdb777249a693d29b008f201db62cb45329448c4f9def0c3a494426f522b3f",
+      "size": 16734
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro_fold/SystemUIEmulationPixel10ProFoldOverlay.apk",
+      "sha256": "83fddb604f55eaebf8575287fa7849cb73d572f3a4d2ff138568efa599ac3c7c",
+      "size": 8542
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro_xl/EmulationPixel10ProXLOverlay.apk",
+      "sha256": "8a5de141eb996dd339e5e7e4cfccacd563697c943e69c35a067fff2f03edc0e1",
+      "size": 8542
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/resources/skins/android-36/userdebug/pixel_10_pro_xl/SystemUIEmulationPixel10ProXLOverlay.apk",
+      "sha256": "3465cff51a49676771de16af07aeb385cea5cca22bb31366e9588695d6209579",
+      "size": 12803
+    },
+    {
+      "kind": "regular",
+      "path": "emulator/source.properties",
+      "sha256": "f5a362c01d9ca8765998f48dd889b6f97984cd7fe1c81b4ca0ababcf68234146",
+      "size": 107
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/NOTICE.txt",
+      "sha256": "4e95abaef60f75a5fb72c606d1dd3ff0f631073fd86628fb9419f4f6ed81988a",
+      "size": 1161132
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/adb",
+      "sha256": "534893b946847fdf6f9998108af469e646679824d75098247ca438948fa2dffc",
+      "size": 18607936
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/etc1tool",
+      "sha256": "3493cc48575b80dab421545f2eb005fb60a2a49cd3f1d9d7f0a90a3dfcddd004",
+      "size": 669856
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/fastboot",
+      "sha256": "b635fe0fd3aadf83451b4166332bd6d0e218304265f7e892021a5a6d26b2b3d9",
+      "size": 4956384
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/hprof-conv",
+      "sha256": "7d33e761c12f8fa98f9802b6d0ffdbf6b28daa17128b0204aafa2d0d772e27e2",
+      "size": 134624
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/lib64/libc++.dylib",
+      "sha256": "02b5feb791aa0b62a5291aa82e8b0b24f18ae808bcf5f766a7165e60ac24a276",
+      "size": 2646704
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/make_f2fs",
+      "sha256": "ff4b4bf95abc3f44d91a7c69c089da5796e105c596377ed9838edae2d7a30011",
+      "size": 595008
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/make_f2fs_casefold",
+      "sha256": "d8aa4fb76cb2243b7598ab27749615b19901056e0279b27ef6eb3051d91b169a",
+      "size": 595024
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/mke2fs",
+      "sha256": "08f0e784dbb1a04a616fac49c986fd72bfa850bbb8be95e447289c01a18f3981",
+      "size": 1815856
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/mke2fs.conf",
+      "sha256": "ad58a58dcdd24d85055814ca9cac67db89d4e67c434e96774bdce0d0a007d067",
+      "size": 1157
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/package.xml",
+      "sha256": "4fd60a32ecd90acd2c885f6a9f78992cf9c64c907833e22eaa3940816a379d4a",
+      "size": 18506
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/source.properties",
+      "sha256": "6f16c7815ee0a1b820ca24c8fdad8e26f07da492b22c2b370c6db136425a2136",
+      "size": 38
+    },
+    {
+      "kind": "regular",
+      "path": "platform-tools/sqlite3",
+      "sha256": "46a729143499e6300f57cc22afaafcda4f6d93b7dfb1d8243fc004cde147a2c2",
+      "size": 6519936
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/aosp-artifacts.sha256",
+      "sha256": "e808a4c974881809ec3207bd93be453a6b9cc29302c3a3fc9228a19c1d776d87",
+      "size": 3428
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/aosp-build-provenance.txt",
+      "sha256": "3951cbab36c7ab72cd248bd8dd4e754c93ece526b6047bb059e0be4b8ae2302b",
+      "size": 14187
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/aosp-emulator-inputs.sha256",
+      "sha256": "e7281f0bd9a97302b002cdff84ee1e8753e2c8d507ba0f1adea8d42ba120b014",
+      "size": 2256
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/aosp-manifest.lock.xml",
+      "sha256": "4e8beb5d1b590dff3d631b1dbb957138dbda4e608a3183c625683da4bc84918f",
+      "size": 233871
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/aosp-source.sha256",
+      "sha256": "3be349984e74a63487c709584c19d0b022c3997ff68dea1b5c1bdde2e4d540fe",
+      "size": 10238
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/managed-guest-composition.json",
+      "sha256": "959223e1d616e851beac26dd4ba0f97e136a1aa4373eb98634d6d709ad36f8b5",
+      "size": 9833
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/managed-guest-provenance.json",
+      "sha256": "25ed4f9b6ec6ce60c22dfff9bae28268e481d4928090ccc93362f36a46c0b246",
+      "size": 17403
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-app-resources.json",
+      "sha256": "39c2d0ca188872a185488bb5e77e262b946e6a35588003fcf643f282f682dd71",
+      "size": 5823
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-gfxstream-process-metadata-patch.json",
+      "sha256": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd",
+      "size": 1482
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-permission-dialog-patch.json",
+      "sha256": "b59785d23ac741d332dce77b0b3980f2315515263c79a8056a95891a6d98a014",
+      "size": 1306
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-quickstep-hidden-navigation-patch.json",
+      "sha256": "5711a142c3f4be4bf1b3f98d800da81532b46c8a01ba851178da3b52d1cfbdda",
+      "size": 887
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-safety-center-patch.json",
+      "sha256": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a",
+      "size": 1700
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-systemui-compact-notification-scroll-patch.json",
+      "sha256": "c174f1ad3341259b7e288caa65a0cbe93129d45740e0eb5fed0a728e12eda13d",
+      "size": 2363
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-systemui-compact-notification-width-patch.json",
+      "sha256": "8d846b94fb4bada6122758d0152695410bc9e7cd58c08e8cd3661f3fcdb24a11",
+      "size": 1623
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-systemui-compact-qs-patch.json",
+      "sha256": "fda08eb4f0337e7ba4587457603003db280cdf0f9586c1a1f9abac4a3e5ee4d7",
+      "size": 1886
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-systemui-statusbar-battery-patch.json",
+      "sha256": "5c8c80acb366a6f1e56f1a71301cebefc7cce9979c9a2f2556771a4f8e796ec7",
+      "size": 1446
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-volume-panel-patch.json",
+      "sha256": "e1861f517eecc55bb878c416b306797649b0a937d80dcd0689fc419a18163229",
+      "size": 1244
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/guest/meomeoplayer-wallpaper-resources.json",
+      "sha256": "cf2e74a42ff24938f70b0df4983adeb7bb2ab4bbe0b4cc4baf4c2db06eb4324c",
+      "size": 4387
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/angle-metal-delta-provenance.json",
+      "sha256": "fd67e426e62bb95e6ebb751106f34850099cd022f7674c5db38df79b6f2c3e53",
+      "size": 9883
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/async-native-capture-delta-provenance.json",
+      "sha256": "43570c709894ec10339b39044169e585a1683276903c65bb27a205ed558aa804",
+      "size": 45374
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/engine-build-provenance.json",
+      "sha256": "2ea8c4844b767b33a16d2adf3b14a912fe63825e7ab16b60055f1a39dfe11868",
+      "size": 1632
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/engine-pinned-manifest.xml",
+      "sha256": "74e568adaba5a7678945831ce3ae06eb47d870371ed8de6340f17040466d8701",
+      "size": 12050
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/engine-receipt.json",
+      "sha256": "761ad014b50f1b7641c4217a59e2d0dd85890a80fdd79ba5790df68b2868bf15",
+      "size": 1806
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/engine-source-provenance.json",
+      "sha256": "74016d455b12a8be8ce831b19a998335218495427f67aa5b531f36fd3d7b51f4",
+      "size": 8340
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/iosurface-transport-delta-provenance.json",
+      "sha256": "52627e1d22db99f2894c772c1da4cb936ec212aab7c03ea0424b7838156f4fa6",
+      "size": 130782
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/managed-host-provenance.json",
+      "sha256": "616df4ea241795695cca4f2dc0e6bc3776989f5ed05b32964bb4325310639637",
+      "size": 45470
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/native-shutdown-regression.json",
+      "sha256": "8f249ac9b106be9472b5cad9b0fdc4bc80df38cf9176a7c2614c5dfe2deffec5",
+      "size": 4670
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0018r1-iosurface-candidate-delta.json",
+      "sha256": "e5bc4fc0805ea3c789e52d5e8970597a4f7bfbae262dc5c5e55200803b86928b",
+      "size": 6440
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0018r1-iosurface-candidate-receipt.json",
+      "sha256": "b8dd03c05cd68b0015116f9f63673c9c2e4800fa0946d7ddc9bc2cde5535bbc9",
+      "size": 34994
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0019-angle-candidate-delta.json",
+      "sha256": "8c31a85bb96dfa74021f43a739efec2c5edb248750d1fb079b5b743bbeb19b9e",
+      "size": 2729
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0019-angle-candidate-receipt.json",
+      "sha256": "d7119cfbdf637fd7f261534470238b7ce76add161efdcd3ab0e5dcbe801e7bf7",
+      "size": 11134
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0020-angle-candidate-delta.json",
+      "sha256": "cdfa2beca80bff7ad6cf831a435daa7836129f11c972afba053b1374ae4be04c",
+      "size": 2894
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0020-angle-candidate-receipt.json",
+      "sha256": "bb964ebd269c9e0f91ac09ebd06eb0ea0c93054b7fc278f0df7ae1980925c116",
+      "size": 16122
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0021-angle-diagnostics-receipt.json",
+      "sha256": "f51f6ce190927103d40f2bd1657212e094bd6990a581e8811d1acf4d913a143c",
+      "size": 6741
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0021-gfxstream-diagnostics-receipt.json",
+      "sha256": "77b21a79e77d00cea5eee4b6b506f0fd639d8a6fe85f4fec82f0052ec8d11961",
+      "size": 10768
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0021-gpu-compose-blit-diagnostics-delta.json",
+      "sha256": "e1a7e62cd149055eb1a072f9eea8e58a572f7109550f9e92f88cf5d01e7a1c8f",
+      "size": 2865
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0022-gles-shader-trace-delta.json",
+      "sha256": "5591c2d3709f4bac82363ff24fa9f30c8951f267792d449b8a9c3df8503ea648",
+      "size": 4072
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0022-gles-shader-trace-receipt.json",
+      "sha256": "dd8d21e02c02e03436c4511e0cad91f898ee00df3d3ff6e36078ed9dc466136f",
+      "size": 6883
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0023-followup-state-trace-delta.json",
+      "sha256": "22def5c113ad655e11567536232327aa4addacc9c7dbe56004755c4c5cef5538",
+      "size": 4831
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0023-followup-state-trace-receipt.json",
+      "sha256": "a174596dfcf4a39f91ec8f7dfd956082a6526a0d5cebb6a33fd87dae99ee4e3a",
+      "size": 6236
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0024-native-gl-state-query-delta.json",
+      "sha256": "9dd9fc1cc86b8e153155df8939a5bc0c258ce10bbdf5b36b6bd49300181ee8e7",
+      "size": 5799
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0024-native-gl-state-query-receipt.json",
+      "sha256": "849fbd93a18214da9f224383a61193d6d9ff3c24e7458e894fc4c87d52fd880d",
+      "size": 7421
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0025-final-pixel-probe-delta.json",
+      "sha256": "d23f7b77b837bb5ce097fda4f5214e394177155c9083d195ea2ede2b6d93e658",
+      "size": 5785
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0025-final-pixel-probe-receipt.json",
+      "sha256": "be8408bc1489f9964772156286902204716dfb80a882e3bbaf1c67ee371737b4",
+      "size": 7687
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0026-raster-contract-build-receipt.json",
+      "sha256": "fcdac68dab3ddfa4bb351307367e05ee0ae2e15914efb5d957e5dd977767af4e",
+      "size": 6533
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0026-raster-contract-delta.json",
+      "sha256": "2483989a9808f364bab002bd1229058823d307a532a578ba33b898fe42f87fe6",
+      "size": 5384
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0027-intermediate-raster-probe-build-receipt.json",
+      "sha256": "f0c6e122cbafc384830219311bd0d0600a7522b9ec1219da066bdf0d02195593",
+      "size": 12508
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0027-intermediate-raster-probe-delta.json",
+      "sha256": "60020e9925016e31fbe8feaa70a9aeb7177425c8412611fdc6caad17f2633df1",
+      "size": 5610
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0028-final-raster-state-probe-build-receipt.json",
+      "sha256": "c7c3f5bd3ec35ad83ace431961b5ed39de9463013167d4132003997087a9a379",
+      "size": 12917
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0028-final-raster-state-probe-delta.json",
+      "sha256": "8a4febb7618498db66e856013895d0f25f8d1989379642f15facef23df478b1f",
+      "size": 6675
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
+      "sha256": "4e56f80dfb79816a55bfc7530ff7478620dbc1e4da553331b5979c6f087d9950",
+      "size": 14453
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0029-final-gl-error-probe-delta.json",
+      "sha256": "6e03a60357393b6377430409b47558d6b07b9b3f51c61a90226827beded750c4",
+      "size": 4323
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0041-gpu-model-candidate-delta.json",
+      "sha256": "bd631ac8e772a6ca0d9c917ad1acf49919ded23f3663ac3bc79f3547d10e17c8",
+      "size": 1029
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0041-gpu-model-candidate-receipt.json",
+      "sha256": "4dbc88cdb0fedee71d5f83b695fada45f05fbdad5238facb534495b324930e3f",
+      "size": 2692
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0042-gpu-model-candidate-delta.json",
+      "sha256": "0ecb42f41987f4052c0402f4ea4eb8c53a4353bd8d4c4d833eb91b201f37c6e0",
+      "size": 4939
+    },
+    {
+      "kind": "regular",
+      "path": "provenance/host/new0042-gpu-model-candidate-receipt.json",
+      "sha256": "c74816c7064ee6db778fcaa4b3632ddaf81b483b5f6cec7879eb5cdf5b53d6db",
+      "size": 20966402
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/NOTICE.txt",
+      "sha256": "e76f7204429f1f7c2371d745037a8f25f60fecd620bb970e8d117f0f5cf0aa17",
+      "size": 5403674
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/VerifiedBootParams.textproto",
+      "sha256": "86cce1edd36810402c9fffc4fd2a4200754e93290f2ad904293b49bf3d86c99a",
+      "size": 356
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/advancedFeatures.ini",
+      "sha256": "a57f5ac2c59b48654e87f630354feb0fe7e6c88198f6af04187c66be5d54c66f",
+      "size": 733
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/build.prop",
+      "sha256": "25fb743d2688d8418aa3ca89bcd1ea3b1977ee94c43b38cc46f380bac6e7d424",
+      "size": 5207
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/empty_data_disk",
+      "sha256": "e4dc7c33a83013f3d9eb9b5a5693c912e83a9c7f978933b5c7600039dbfde903",
+      "size": 107
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/local.prop",
+      "sha256": "49b05d093a46d35d85df01fb99133f077fcc725cc49efe1a1bedae884d24e20b",
+      "size": 46
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/GoldfishSkinConfig",
+      "sha256": "763b66cad27dc57354f456bb763e27acf8859059890e6515daba90e77c906b75",
+      "size": 783
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/emulator/config/radioconfig.xml",
+      "sha256": "534a81b662ad62fc70ec0ea22715670524a05a066afc9fdac8e7c0f5a7789cd7",
+      "size": 1433
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/emulator/version.txt",
+      "sha256": "5473738546fe1e52dd625dffa4ac1d8f9fb4964e4be9e159bbae8212d0a2c03d",
+      "size": 101
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml",
+      "sha256": "c2557e604beea20b67642cdbb14ae7b792f804e4476b3f6cf47035690234f436",
+      "size": 297
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/modem_simulator/iccprofile_for_carrierapitests.xml",
+      "sha256": "dc4b5f5344f084fc44f89250bbcf2b12e452eb98c104e4ef3ec115366eb6ce32",
+      "size": 16537
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/modem_simulator/iccprofile_for_sim0.xml",
+      "sha256": "a2744726a306b18d7547251026201aa5c6a9e120aa1555992eeb8b0a3b4aa6d9",
+      "size": 14647
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/misc/modem_simulator/iccprofile_for_sim_tel_alaska.xml",
+      "sha256": "462cc26ddaa9d6c470a2d9415771c80e323b526b1863f099accb298955b14db3",
+      "size": 14474
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/data/nativetest64/librenderengine_test/librenderengine_test",
+      "sha256": "26d7be91c4eaf1d6ebd44a3ab5828cb2fad174f1f653a5ba02cc3475be686e25",
+      "size": 6515712
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/encryptionkey.img",
+      "sha256": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
+      "size": 18874368
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/kernel-ranchu",
+      "sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "size": 15943962
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/kernel_cmdline.txt",
+      "sha256": "5bd6571f46a3e593053a7c6c37f4eed840c0da2278506fa53d1ff021e9d4d8e4",
+      "size": 16
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/ramdisk.img",
+      "sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "size": 1823993
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/source.properties",
+      "sha256": "17e87bddf1ac37ea16dfda511e464951929f6fe2e716a4c52a20d4f771bccf2b",
+      "size": 410
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "f134302b3857d82780ca483e98fc5fcff36ef13b3f36f27ceb967f2b43fc72c1",
+      "size": 3232759808
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/userdata.img",
+      "sha256": "4921a013c954836730c4099536b8f00b2381c75cf4c0b78d5e166c5b301063b7",
+      "size": 576716800
+    },
+    {
+      "kind": "regular",
+      "path": "system-images/android-36/meomeo/arm64-v8a/vendor.img",
+      "sha256": "43d5f1454a50c95fb7b187aada83531c12ae91c9c04cda4f86663edbf98b8177",
+      "size": 111149056
+    }
+  ],
+  "guest_source_provenance": {
+    "path": "provenance/guest/managed-guest-provenance.json",
+    "sha256": "25ed4f9b6ec6ce60c22dfff9bae28268e481d4928090ccc93362f36a46c0b246"
+  },
+  "host_source_provenance": {
+    "path": "provenance/host/managed-host-provenance.json",
+    "sha256": "616df4ea241795695cca4f2dc0e6bc3776989f5ed05b32964bb4325310639637"
+  },
+  "package_id": "meomeoplayer;android-16;arm64-v8a",
+  "product": "MeoMeoPlayer",
+  "product_id": "meomeo_arm64",
+  "release_id": "gpu0042-host062-gpu0043-new0010-20261025",
+  "schema": "meomeoplayer.managed-android-system.v1",
+  "variant": "userdebug"
+}

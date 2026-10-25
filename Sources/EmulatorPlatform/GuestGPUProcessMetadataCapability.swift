@@ -19,8 +19,6 @@ enum GuestGPUProcessMetadataCapability {
     static let expectedSourceAfterSHA256 = "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07"
     static let expectedSourceProjectFile = "hardware/google/gfxstream/guest/OpenglSystemCommon/HostConnection.cpp"
     static let expectedPatchBasename = "new0010-gfxstream-process-metadata.patch"
-    static let expectedPatchScriptBasename = "apply-gfxstream-process-metadata-patch.py"
-    static let expectedReportBasename = ".meomeoplayer-gfxstream-process-metadata-patch.json"
     static let expectedReceiptBasename = "meomeoplayer-gfxstream-process-metadata-patch.json"
     static let expectedSourceInventoryPath = "provenance/guest/aosp-source.sha256"
     static let expectedArtifactInventoryPath = "provenance/guest/aosp-artifacts.sha256"
@@ -128,7 +126,7 @@ enum GuestGPUProcessMetadataCapability {
         }
 
         let receipt = try readObject(at: receiptURL, label: "process metadata receipt")
-        try validateReceipt(receipt, receiptSHA256: receiptSHA, guest: guest)
+        try validateReceipt(receipt)
 
         return Evidence(
             guestProvenancePath: guestPath,
@@ -187,42 +185,24 @@ enum GuestGPUProcessMetadataCapability {
     }
 
     private static func validateGuestProcessFields(_ guest: [String: Any], receiptSHA256: String) throws {
-        let status = guest["gfxstream_process_metadata_status"] as? String
-        guard status == "applied" || status == "already_applied" else {
-            throw ValidationError.unavailable("The guest process metadata patch is not recorded as applied.")
+        let expectedSourceHashes: [String: String] = [
+            "gfxstream-process-metadata-patch": expectedPatchSHA256,
+            "gfxstream-process-metadata-patch-script": expectedPatchScriptSHA256,
+            "gfxstream-process-metadata-report": receiptSHA256,
+            "gfxstream-process-metadata-report-export": receiptSHA256,
+        ]
+        guard let processPatch = guest["gfxstream_process_metadata_patch"] as? [String: Any],
+              Set(processPatch.keys) == Set(["receipt_path", "receipt_sha256", "source_hashes"]),
+              processPatch["receipt_path"] as? String == expectedReceiptPath,
+              processPatch["receipt_sha256"] as? String == receiptSHA256,
+              let sourceHashes = processPatch["source_hashes"] as? [String: Any],
+              Set(sourceHashes.keys) == Set(expectedSourceHashes.keys) else {
+            throw ValidationError.unavailable("The guest process metadata patch record is missing or incompatible with the reviewed producer contract.")
         }
-        guard guest["gfxstream_process_metadata_patch_script_sha256"] as? String == expectedPatchScriptSHA256,
-              guest["gfxstream_process_metadata_patch_sha256"] as? String == expectedPatchSHA256,
-              guest["gfxstream_process_metadata_source_revision"] as? String == expectedSourceRevision,
-              guest["gfxstream_process_metadata_source_sha256"] as? String == expectedSourceAfterSHA256,
-              guest["gfxstream_process_metadata_report_sha256"] as? String == receiptSHA256,
-              guest["gfxstream_process_metadata_report_export_sha256"] as? String == receiptSHA256,
-              guest["gfxstream_process_metadata_runtime_verified"] as? String == "false" else {
-            throw ValidationError.unavailable("The guest process metadata provenance is incomplete or incompatible with the reviewed patch.")
-        }
-        _ = try requireRecordedPath(
-            guest["gfxstream_process_metadata_patch_script"],
-            basename: expectedPatchScriptBasename,
-            label: "guest process metadata helper"
-        )
-        _ = try requireRecordedPath(
-            guest["gfxstream_process_metadata_patch"],
-            basename: expectedPatchBasename,
-            label: "guest process metadata patch"
-        )
-        _ = try requireRecordedPath(
-            guest["gfxstream_process_metadata_report"],
-            basename: expectedReportBasename,
-            label: "guest process metadata report"
-        )
-        let exportPath = try requireRecordedPath(
-            guest["gfxstream_process_metadata_report_export"],
-            basename: expectedReceiptBasename,
-            label: "guest process metadata exported receipt"
-        )
-        let bindings = try requireBindings(guest)
-        guard bindings["gfxstream_process_metadata_report_export"]?.recordedPath == exportPath else {
-            throw ValidationError.unavailable("The guest receipt binding does not match its recorded export path.")
+        for (role, expected) in expectedSourceHashes {
+            guard sourceHashes[role] as? String == expected else {
+                throw ValidationError.unavailable("The guest process metadata source hash for \(role) is incompatible with the reviewed producer contract.")
+            }
         }
     }
 
@@ -240,7 +220,7 @@ enum GuestGPUProcessMetadataCapability {
         }
     }
 
-    private static func validateReceipt(_ receipt: [String: Any], receiptSHA256: String, guest: [String: Any]) throws {
+    private static func validateReceipt(_ receipt: [String: Any]) throws {
         let expectedKeys: Set<String> = [
             "schema", "status", "patch", "source_project", "source_revision",
             "expected_source_revision", "source_revision_match", "changed_files",
@@ -249,7 +229,6 @@ enum GuestGPUProcessMetadataCapability {
         guard Set(receipt.keys) == expectedKeys,
               receipt["schema"] as? String == expectedSchema,
               let status = receipt["status"] as? String,
-              status == (guest["gfxstream_process_metadata_status"] as? String),
               receipt["source_project"] as? String == expectedSourceProject,
               receipt["source_revision"] as? String == expectedSourceRevision,
               receipt["expected_source_revision"] as? String == expectedSourceRevision,
@@ -295,7 +274,6 @@ enum GuestGPUProcessMetadataCapability {
         guard status == "applied" || status == "already_applied" else {
             throw ValidationError.unavailable("The guest process metadata receipt does not report an applied patch.")
         }
-        _ = receiptSHA256
     }
 
     private static func requireBindings(_ guest: [String: Any]) throws -> [String: Binding] {
