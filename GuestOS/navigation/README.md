@@ -33,6 +33,41 @@ TouchInteractionService's existing Overview IPC and key-driven Recents paths
 remain available; this patch does not change `mInputConsumer`, overview
 commands, or application scrolling.
 
+## Home activity system-bar handoff
+
+`GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java` keeps the
+status bar available over the launcher wallpaper and requests only the
+navigation-bar inset to be hidden through the Android 16
+`WindowInsetsController`. It deliberately does not set
+`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, `SYSTEM_UI_FLAG_IMMERSIVE_STICKY`, or
+`SYSTEM_UI_FLAG_HIDE_NAVIGATION`: those app-level immersive options are
+documented to allow hidden bars to reappear through user interaction or an
+edge swipe. The legacy `setSystemUiVisibility` call contains layout flags only
+so a decor replacement cannot change the launcher's edge-to-edge geometry.
+
+The product overlay and managed startup policy remain the authority for the
+absence of an Android navigation surface:
+`config_showNavigationBar=false`, interaction mode `0`, and
+`qemu.hw.mainkeys=1`. The Home activity change therefore does not replace or
+weaken the explicit host Back/Home/Recent controls. It also leaves Home's own
+app-grid fling, search, dock, and ordinary scrolling behavior intact; those
+are application gestures rather than system navigation.
+
+The Android documentation describes `BEHAVIOR_DEFAULT` as still allowing
+hidden bars to be revealed with system gestures, while
+`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` explicitly reveals transient bars.
+Because this managed product has no software navigation surface, Home leaves
+the behavior unset and relies on the product navigation policy instead of
+selecting either reveal behavior. A built guest runtime test must still verify
+that WindowManager has no navigation-bar window and that bottom/side swipes do
+not change the foreground task; this source change alone is not runtime proof.
+
+References:
+
+- <https://developer.android.com/reference/android/view/WindowInsetsController>
+- <https://developer.android.com/reference/android/view/View#SYSTEM_UI_FLAG_IMMERSIVE_STICKY>
+- <https://developer.android.com/develop/ui/views/layout/immersive>
+
 ## Build integration
 
 `apply-quickstep-hidden-navigation.py` runs after the pinned repo sync and

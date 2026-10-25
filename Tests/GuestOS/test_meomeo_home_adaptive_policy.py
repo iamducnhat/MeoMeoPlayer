@@ -248,6 +248,34 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("// HOME is the root surface for this task.", self.source)
         self.assertIn("return true;", self.source)
 
+    def test_home_does_not_opt_into_edge_revealed_immersive_navigation(self) -> None:
+        start = self.source.index("    private void hideSystemBars()")
+        end = self.source.index("    /**\n     * Android's system dynamic palette", start)
+        method = self.source[start:end]
+
+        # Navigation-bar absence belongs to the managed product overlay and
+        # qemu.hw.mainkeys. Home only requests the navigation inset be hidden
+        # and keeps its fallback flags layout-only, so an app-level immersive
+        # reveal policy cannot reintroduce a bottom gesture or indicator.
+        self.assertIn(
+            "controller.hide(WindowInsets.Type.navigationBars());",
+            method,
+        )
+        self.assertIn("View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN", method)
+        self.assertIn("View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION", method)
+        self.assertIn("View.SYSTEM_UI_FLAG_LAYOUT_STABLE", method)
+        self.assertNotIn("setSystemBarsBehavior", method)
+        self.assertNotIn("BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE", method)
+        self.assertNotIn("SYSTEM_UI_FLAG_IMMERSIVE", method)
+        self.assertNotIn("SYSTEM_UI_FLAG_HIDE_NAVIGATION", method)
+
+        navigation_contract = (ROOT / "GuestOS/navigation/README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("config_showNavigationBar=false", navigation_contract)
+        self.assertIn("qemu.hw.mainkeys=1", navigation_contract)
+        self.assertIn("WindowManager has no navigation-bar window", navigation_contract)
+
 
 if __name__ == "__main__":
     unittest.main()

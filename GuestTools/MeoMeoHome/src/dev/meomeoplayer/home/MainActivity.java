@@ -834,8 +834,9 @@ public final class MainActivity extends Activity {
             // first onCreate pass Android may not have installed a DecorView
             // yet, and Android 16's PhoneWindow implementation dereferences
             // that view while resolving getInsetsController(). The window
-            // flags below are safe before content is attached; appearance and
-            // transient-bar hiding are applied by hideSystemBars() after
+            // flags below are safe before content is attached; status-bar
+            // appearance and navigation-inset hiding are applied by
+            // hideSystemBars() after
             // setContentView (and again when focus returns).
             window.setDecorFitsSystemWindows(false);
         }
@@ -861,12 +862,10 @@ public final class MainActivity extends Activity {
                 controller = window.getInsetsController();
             } catch (RuntimeException ignored) {
                 // A focus callback can race a decor replacement. The legacy
-                // flags below still provide the same behavior when the
-                // platform controller is temporarily unavailable.
+                // layout flags below still preserve edge-to-edge geometry
+                // while the controller is temporarily unavailable.
             }
             if (controller != null) {
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 controller.setSystemBarsAppearance(
                         // The HOME canvas is a photograph in both themes.
                         // Keep status icons light over its top scrim instead
@@ -877,13 +876,12 @@ public final class MainActivity extends Activity {
             }
         }
         if (decor != null) {
-            // Draw behind the transparent status bar, hide only navigation
-            // bars. Keep the legacy path for guest builds whose framework
-            // controller is unavailable during a transient focus change.
+            // Keep the legacy path layout-only. The managed product overlay
+            // and qemu.hw.mainkeys=1 own navigation-bar absence; this
+            // activity must not opt into deprecated immersive navigation
+            // behavior or ask Android to reveal bars from an edge swipe.
             decor.setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
