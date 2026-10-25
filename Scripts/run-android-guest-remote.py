@@ -48,6 +48,7 @@ TREES = (("source/GuestOS", REPO_ROOT / "GuestOS"), ("source/GuestTools", REPO_R
 FILES = (
     ("source/Scripts/build-android-guest.sh", SCRIPT_DIR / "build-android-guest.sh"),
     ("source/Scripts/patch-guest-safety-center.py", SCRIPT_DIR / "patch-guest-safety-center.py"),
+    ("source/Scripts/patch-guest-permission-dialog.py", SCRIPT_DIR / "patch-guest-permission-dialog.py"),
     ("source/Scripts/validate-meomeo-gms-bundle.py", SCRIPT_DIR / "validate-meomeo-gms-bundle.py"),
     ("source/Scripts/validate-meomeo-app-resources.py", SCRIPT_DIR / "validate-meomeo-app-resources.py"),
     ("source/Scripts/validate-default-wallpaper.py", SCRIPT_DIR / "validate-default-wallpaper.py"),
@@ -536,6 +537,7 @@ from pathlib import Path
 
 ROOTS = ("source/GuestOS", "source/GuestTools", "source/Scripts/build-android-guest.sh",
          "source/Scripts/patch-guest-safety-center.py",
+         "source/Scripts/patch-guest-permission-dialog.py",
          "source/Scripts/validate-meomeo-gms-bundle.py", "source/Scripts/validate-meomeo-app-resources.py",
          "source/Scripts/validate-default-wallpaper.py",
          "source/Scripts/inspect-apk-lineage.java",
@@ -627,7 +629,7 @@ def main() -> int:
         rows.extend(collect(path, relative, run))
     if sorted(item.name for item in (run / "source").iterdir()) != ["GuestOS", "GuestTools", "Scripts"]:
         raise RuntimeError("unexpected source top-level entry")
-    if sorted(item.name for item in (run / "source/Scripts").iterdir()) != ["build-android-guest.sh", "inspect-apk-lineage.java", "patch-guest-safety-center.py", "validate-default-wallpaper.py", "validate-meomeo-app-resources.py", "validate-meomeo-gms-bundle.py"]:
+    if sorted(item.name for item in (run / "source/Scripts").iterdir()) != ["build-android-guest.sh", "inspect-apk-lineage.java", "patch-guest-permission-dialog.py", "patch-guest-safety-center.py", "validate-default-wallpaper.py", "validate-meomeo-app-resources.py", "validate-meomeo-gms-bundle.py"]:
         raise RuntimeError("unexpected source/Scripts entry")
     if sorted(item.name for item in (run / "inputs").iterdir()) != ["google-bundle"]:
         raise RuntimeError("unexpected inputs entry")

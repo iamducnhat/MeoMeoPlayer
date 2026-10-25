@@ -228,6 +228,33 @@ class GuestRemoteBuildTests(unittest.TestCase):
             {row["path"] for row in plan.inventory.payload["records"]},
         )
         self.assertTrue((extracted / "source/Scripts/patch-guest-safety-center.py").is_file())
+        self.assertIn(
+            "source/Scripts/patch-guest-permission-dialog.py",
+            {row["path"] for row in plan.inventory.payload["records"]},
+        )
+        self.assertTrue((extracted / "source/Scripts/patch-guest-permission-dialog.py").is_file())
+
+    def test_render_verifier_rejects_missing_permission_dialog_helper(self) -> None:
+        args = module.build_parser().parse_args(self.base)
+        plan = module.make_plan(args)
+        archive_path = self.root / "stage.tar"
+        with archive_path.open("wb") as stream:
+            module.write_stage_tar(stream, plan)
+        extracted = self.root / "remote-run"
+        extracted.mkdir()
+        with tarfile.open(archive_path, "r") as archive:
+            archive.extractall(extracted)
+
+        helper = extracted / "source/Scripts/patch-guest-permission-dialog.py"
+        self.assertTrue(helper.is_file())
+        helper.unlink()
+        report = extracted / "provenance" / "verification-missing-helper.json"
+        result = subprocess.run(
+            [sys.executable, str(extracted / "provenance" / "verify-source.py"), str(extracted), str(report)],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source/Scripts/patch-guest-permission-dialog.py", result.stderr)
 
     def test_transfer_streams_tar_to_local_receiver_and_detaches_closed_stdin(self) -> None:
         args = module.build_parser().parse_args(self.base)
