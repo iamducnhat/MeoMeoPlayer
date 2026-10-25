@@ -24,6 +24,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -152,6 +153,118 @@ def run(argv: list[str], *, cwd: Path | None = None) -> str:
         detail = (result.stderr or result.stdout).strip()
         fail(f"command failed ({result.returncode}): {shlex.join(argv)}\n{detail}")
     return result.stdout
+
+
+def stable_tree_entry(path: Path, relative: Path) -> dict[str, Any]:
+    """Capture one tree entry while rejecting a bounded copy-time mutation."""
+
+    try:
+        before = path.lstat()
+    except OSError as exc:
+        fail(f"could not stat tree entry {path}: {exc}")
+    if stat.S_ISLNK(before.st_mode):
+        try:
+            target = os.readlink(path)
+            after = path.lstat()
+        except OSError as exc:
+            fail(f"could not read symlink tree entry {path}: {exc}")
+        identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+        identity_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+        if identity_before != identity_after or target != os.readlink(path):
+            fail(f"tree entry mutated while being captured: {path}")
+        return {"kind": "symlink", "path": relative.as_posix(), "target": target}
+    if not stat.S_ISREG(before.st_mode):
+        fail(f"tree contains an unsupported entry: {path}")
+    digest = sha256_file(path, f"tree entry {relative}")
+    try:
+        after = path.lstat()
+    except OSError as exc:
+        fail(f"could not re-stat tree entry {path}: {exc}")
+    identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+    identity_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+    if identity_before != identity_after:
+        fail(f"tree entry mutated while being hashed: {path}")
+    return {
+        "kind": "regular",
+        "path": relative.as_posix(),
+        "sha256": digest,
+        "size_bytes": before.st_size,
+    }
+
+
+def tree_manifest(root: Path, label: str) -> list[dict[str, Any]]:
+    """Return a deterministic manifest for a source or staged project tree."""
+
+    root = directory(root, label)
+    entries: list[dict[str, Any]] = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if ".git" in relative.parts:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            continue
+        entries.append(stable_tree_entry(path, relative))
+    return entries
+
+
+def source_project_manifest(source_project: Path) -> tuple[str, list[dict[str, Any]]]:
+    """Hash the pinned gfxstream project used to seed a complete overlay.
+
+    The AndroidEngine checkout intentionally carries reviewed working-tree
+    postimages outside the small GPU0042 overlay.  A complete staged project
+    must therefore be reproducible from the exact tree that was inspected at
+    plan time.  The nested gfxstream repository HEAD binds the source lineage;
+    the manifest digest also binds its current tracked and untracked
+    postimages without copying the repository metadata into the build stage.
+    """
+
+    source_project = directory(source_project, "gfxstream source project")
+    try:
+        git_head = run(["/usr/bin/git", "-C", str(source_project), "rev-parse", "HEAD"]).strip()
+    except CandidateBuildError:
+        raise
+    if git_head != SOURCE_COMMIT:
+        fail(
+            "gfxstream source project is not at the reviewed commit: "
+            f"expected {SOURCE_COMMIT}, got {git_head or '<empty>'}"
+        )
+
+    entries = tree_manifest(source_project, "gfxstream source project")
+    return git_head, entries
+
+
+def manifest_digest(entries: list[dict[str, Any]]) -> str:
+    return sha256_bytes(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def reviewed_source_snapshot(
+    source_project: Path, entries: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Bind a pre-captured tree manifest to the reviewed nested-repo HEAD."""
+
+    source_project = directory(source_project, "gfxstream source project")
+    git_head = run(["/usr/bin/git", "-C", str(source_project), "rev-parse", "HEAD"]).strip()
+    if git_head != SOURCE_COMMIT:
+        fail(
+            "gfxstream source project is not at the reviewed commit: "
+            f"expected {SOURCE_COMMIT}, got {git_head or '<empty>'}"
+        )
+    return {
+        "git_head": git_head,
+        "file_count": len(entries),
+        "manifest_sha256": manifest_digest(entries),
+    }
+
+
+def source_project_snapshot(source_project: Path) -> dict[str, Any]:
+    """Hash the pinned gfxstream project used to seed a complete overlay."""
+
+    git_head, entries = source_project_manifest(source_project)
+    return {
+        "git_head": git_head,
+        "file_count": len(entries),
+        "manifest_sha256": manifest_digest(entries),
+    }
 
 
 def parse_patch_paths(patch: Path) -> set[str]:
@@ -837,6 +950,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     provenance = load_patch_provenance(provenance_path)
     identity = validate_identity_lineage(provenance, patch_paths)
     baseline = load_gpu0042_baseline(baseline_path, receipt_path, source_root)
+    source_snapshot = source_project_snapshot(source_root / PROJECT)
     closure = dependency_closure(baseline, patch_paths)
     reuse = reuse_proof(baseline, closure, patch_paths)
     if not reuse["eligible"]:
@@ -872,8 +986,10 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "source_inputs": {
             "source_root": str(source_root),
             "gfxstream_project": str(source_root / PROJECT),
+            "gfxstream_project_snapshot": source_snapshot,
             "baseline_candidate": str(baseline_path),
             "baseline_closure": "GPU0042 final object/depfile directory",
+            "staged_overlay_mode": "complete_pinned_project_plus_verified_gpu0042_overlay",
         },
         "dependency_closure": closure,
         "reuse_proof": reuse,
@@ -929,6 +1045,7 @@ def rewrite_compile_command(
     depfile: Path,
     old_source: Path | None = None,
     new_overlay_project: Path | None = None,
+    canonical_project: Path | None = None,
 ) -> list[str]:
     rewritten = list(command)
     for option, value in (("-MT", str(object_path)), ("-MF", str(depfile)), ("-o", str(object_path))):
@@ -960,7 +1077,55 @@ def rewrite_compile_command(
             option_prefix = "-I" if token.startswith("-I") else ""
             rewritten_tokens.append(option_prefix + new_prefix + suffix)
         rewritten = rewritten_tokens
-        include_indices = [index for index, token in enumerate(rewritten) if token.startswith("-I")]
+        if canonical_project is not None:
+            # The accepted command line contains both direct gfxstream roots
+            # and roots spelled through external/qemu/../../hardware.  The
+            # latter normalize to the canonical source tree and therefore
+            # bypass the staged project even when the overlay roots appear
+            # first.  Rewrite every absolute argument that resolves inside
+            # the canonical project, including attached -Ifoo spellings, to
+            # the corresponding path in the complete staged project.  Keep
+            # unrelated Android/QEMU dependencies on their original roots.
+            canonical_root = Path(os.path.abspath(os.fspath(canonical_project)))
+            staged_root = Path(os.path.abspath(os.fspath(new_overlay_project)))
+
+            def rewrite_project_argument(token: str) -> str:
+                option = ""
+                raw = token
+                for prefix in (
+                    "-isystem",
+                    "-iquote",
+                    "-idirafter",
+                    "-include",
+                    "-imacros",
+                    "-I",
+                    "-F",
+                ):
+                    if token.startswith(prefix) and len(token) > len(prefix):
+                        option = prefix
+                        raw = token[len(prefix):]
+                        break
+                if not os.path.isabs(raw):
+                    return token
+                # Keep the command's lexical /var versus /private spelling;
+                # realpath would rewrite that macOS alias and make the
+                # generated command needlessly differ from the receipt.
+                resolved = Path(os.path.abspath(os.path.normpath(raw)))
+                try:
+                    relative = resolved.relative_to(canonical_root)
+                except ValueError:
+                    return token
+                return option + str(staged_root / relative)
+
+            rewritten = [rewrite_project_argument(token) for token in rewritten]
+        include_indices = [
+            index
+            for index, token in enumerate(rewritten)
+            if token == "-I"
+            or token.startswith("-I")
+            or token in {"-isystem", "-iquote", "-idirafter"}
+            or token.startswith(("-isystem", "-iquote", "-idirafter"))
+        ]
         if include_indices:
             index = include_indices[0]
             rewritten[index:index] = [
@@ -970,35 +1135,110 @@ def rewrite_compile_command(
     return rewritten
 
 
-def stage_overlay(stage: Path, baseline: Path, patch: Path) -> Path:
+def materialize_complete_project_overlay(
+    source_project: Path,
+    destination_project: Path,
+    expected_source_snapshot: dict[str, Any] | None = None,
+) -> Path:
+    """Copy and verify the pinned project before any postimage is layered.
+
+    The source is captured before and after the copy, and the destination is
+    compared against the complete source manifest.  This bounded three-way
+    check catches a source mutation during copying as well as a partial or
+    altered staged copy.  GPU0042 postimages are deliberately layered by the
+    caller only after this seed verification succeeds.
+    """
+
+    directory(source_project, "gfxstream source project")
+    source_entries = tree_manifest(source_project, "gfxstream source project")
+    source_snapshot = None
+    if expected_source_snapshot is not None:
+        source_snapshot = reviewed_source_snapshot(source_project, source_entries)
+        if source_snapshot != expected_source_snapshot:
+            fail(
+                "gfxstream source snapshot changed between GPU0043 plan and build: "
+                f"expected {expected_source_snapshot}, got {source_snapshot}"
+            )
+    if os.path.lexists(destination_project):
+        fail(f"refusing to overwrite staged gfxstream project: {destination_project}")
+    destination_project.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    # The nested .git metadata is not a source input and must not be copied
+    # into the candidate staging root.
+    shutil.copytree(
+        source_project,
+        destination_project,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(".git"),
+    )
+    staged_entries = tree_manifest(destination_project, "staged gfxstream project")
+    if staged_entries != source_entries:
+        fail("staged gfxstream seed manifest does not match the planned source manifest")
+    source_after_entries = tree_manifest(source_project, "gfxstream source project")
+    if source_after_entries != source_entries:
+        fail("gfxstream source project changed during staged copy")
+    if expected_source_snapshot is not None:
+        source_after = reviewed_source_snapshot(source_project, source_after_entries)
+        if source_after != source_snapshot:
+            fail(
+                "gfxstream source project changed during staged copy: "
+                f"before {source_snapshot}, after {source_after}"
+            )
+    return destination_project
+
+
+def stage_overlay(
+    stage: Path,
+    baseline: Path,
+    patch: Path,
+    source_root: Path,
+    baseline_receipt: Path,
+    expected_source_snapshot: dict[str, Any] | None = None,
+) -> Path:
+    """Materialize a complete, immutable project overlay before patching.
+
+    GPU0042's overlay is intentionally sparse.  Copying only its changed
+    translation units lets quoted includes escape into the canonical source
+    tree, so a transitive recompilation can silently consume a preimage
+    header.  Seed the staged project from the pinned gfxstream tree, overlay
+    the verified GPU0042 postimages, then apply GPU0043.  This keeps every
+    quoted include inside one project root while preserving the existing
+    baseline source/object/hash checks.
+    """
+
     overlay = stage / "overlay"
     baseline_overlay = baseline / "overlay"
-    source_project = Path(str(stage / "source" / PROJECT))
-    if baseline_overlay.is_dir():
-        shutil.copytree(baseline_overlay, overlay, symlinks=True)
-    else:
-        source_root = Path(str(baseline / "source" / PROJECT))
-        if not source_root.is_dir():
-            fail("GPU0042 baseline has neither an overlay nor a source gfxstream tree")
-        (overlay / PROJECT).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source_root, overlay / PROJECT, symlinks=True)
+    source_project = source_root / PROJECT
+    baseline_overlay_project = baseline_overlay / PROJECT if baseline_overlay.is_dir() else None
+    if baseline_overlay_project is not None and not baseline_overlay_project.is_dir():
+        fail("GPU0042 overlay has no gfxstream project tree")
+    overlay_project = materialize_complete_project_overlay(
+        source_project,
+        overlay / PROJECT,
+        expected_source_snapshot,
+    )
+    if baseline_overlay_project is not None:
+        shutil.copytree(
+            baseline_overlay_project,
+            overlay_project,
+            symlinks=True,
+            dirs_exist_ok=True,
+        )
     # The accepted GPU0042 overlay intentionally contains only its own
     # postimages.  GPU0043's process-scope patch updates the identity header
     # inherited from the GPU0041 source tree, so materialize any missing patch
     # paths from that recorded source origin before applying the patch.
-    baseline_receipt = resolve_baseline_receipt(baseline, None)
     receipt = read_json(baseline_receipt, "GPU0042 candidate receipt")
     old_candidate = receipt.get("source_inputs", {}).get("baseline_candidate")
     if isinstance(old_candidate, str) and old_candidate:
         old_project = Path(old_candidate).expanduser().resolve() / "source" / PROJECT
         for relative in parse_patch_paths(patch):
             source = old_project / relative
-            destination = overlay / PROJECT / relative
+            destination = overlay_project / relative
             if source.is_file() and not destination.exists():
                 destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
     for relative in parse_patch_paths(patch):
-        if not (overlay / PROJECT / relative).exists():
+        if not (overlay_project / relative).exists():
             fail(f"GPU0043 patch path is absent from staged overlay: {relative}")
     # Patches are normally repository-root paths.  The fallback handles a
     # project-relative patch emitted by the native worker.
@@ -1010,13 +1250,13 @@ def stage_overlay(stage: Path, baseline: Path, patch: Path) -> Path:
         run(["/usr/bin/git", "-C", str(stage), "apply", "--directory=overlay", str(patch)])
         return overlay / PROJECT
     probe = subprocess.run(
-        ["/usr/bin/git", "-C", str(overlay / PROJECT), "apply", "--check", str(patch)],
+        ["/usr/bin/git", "-C", str(overlay_project), "apply", "--check", str(patch)],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
     if probe.returncode != 0:
         fail(f"GPU0043 patch does not apply to the GPU0042 overlay: {(probe.stderr or probe.stdout).strip()}")
-    run(["/usr/bin/git", "-C", str(overlay / PROJECT), "apply", str(patch)])
-    return overlay / PROJECT
+    run(["/usr/bin/git", "-C", str(overlay_project), "apply", str(patch)])
+    return overlay_project
 
 
 def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
@@ -1037,7 +1277,14 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
     published = False
     try:
         stage.mkdir(mode=0o700, parents=True)
-        overlay_project = stage_overlay(stage, baseline["candidate"], absolute(args.patch, "GPU0043 patch"))
+        overlay_project = stage_overlay(
+            stage,
+            baseline["candidate"],
+            absolute(args.patch, "GPU0043 patch"),
+            baseline["source_root"],
+            baseline["receipt_path"],
+            plan.get("source_inputs", {}).get("gfxstream_project_snapshot"),
+        )
         object_root = stage / OBJECT_RELATIVE
         object_root.mkdir(mode=0o755, parents=True)
         compile_results: list[dict[str, Any]] = []
@@ -1067,6 +1314,7 @@ def build_candidate(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str,
                 depfile=destination_depfile,
                 old_source=record["source"],
                 new_overlay_project=overlay_project,
+                canonical_project=baseline["source_root"] / PROJECT,
             )
             run(command, cwd=overlay_project)
             regular(destination_object, f"compiled object {member}")

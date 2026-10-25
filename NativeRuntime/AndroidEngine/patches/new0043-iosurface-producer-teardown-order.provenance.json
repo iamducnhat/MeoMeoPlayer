@@ -1,0 +1,121 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0043-iosurface-producer-teardown-order.patch",
+  "schema": "meomeoplayer.android-engine.gpu0043-iosurface-producer-teardown-order.v1",
+  "scope_status": "prepared_not_applied",
+  "review_status": "owner_fix_prepared_parent_review_pending_no_build",
+  "target": [
+    "host/render_window.h",
+    "host/render_window.cpp",
+    "host/frame_buffer.cpp"
+  ],
+  "change_scope": {
+    "operations": [
+      "join the non-threaded RenderWindow repost worker after dispatcher queue stop/drain and before IOSurface capture stop or CMD_FINALIZE",
+      "make the join helper idempotent by checking optional presence and std::thread::joinable",
+      "serialize FrameBuffer::Impl::stopIOSurfaceCaptureService with m_lock",
+      "leave FrameBuffer::Impl::~Impl direct m_iosurfaceCapture.reset under its existing m_lock to avoid recursive locking"
+    ],
+    "no_capture_protocol_change": true,
+    "no_fence_union_change": true,
+    "no_gpu_identity_change": true,
+    "no_software_rendering_fallback": true,
+    "no_tests_added": true
+  },
+  "lifetime_chain": {
+    "non_threaded_active": {
+      "order": [
+        "stopAccepting",
+        "removeSubWindow",
+        "stopQueue -> waitForEmpty on both bounded channels -> stop both channels",
+        "joinRepostThread",
+        "FrameBuffer::stopIOSurfaceCaptureService (under FrameBuffer m_lock)",
+        "clearCurrentFrameDispatcher",
+        "stop regular repost channel (idempotent)",
+        "CMD_FINALIZE",
+        "joinRepostThread (idempotent second call)"
+      ],
+      "reason": "MessageChannel::waitForEmpty observes queued count, not a command already dequeued and executing; the join closes that in-flight producer window before capture service destruction."
+    },
+    "threaded_inactive": {
+      "behavior": "mRepostThread is not emplaced when useThread() is true, so joinRepostThread is a no-op; the existing mThread/CMD_FINALIZE wait remains unchanged.",
+      "boundary": "This bounded delta does not add a threaded render-channel barrier before capture stop and therefore does not claim to close that separate path."
+    },
+    "no_dispatcher": "The early owner path has no capture-service stop call; the existing final channel stop precedes the final guarded join. No new join is inserted before an un-stopped queue."
+  },
+  "source_clone": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0043-fence-poll-lock-scope-20261025/source-clone",
+    "mode": "GPU0043 derived full-identity plus fence-union postimage with this owner teardown delta",
+    "base_fence_scope_provenance": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-iosurface-fence-poll-lock-scope.provenance.json",
+    "base_union_provenance": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model-fence-poll-lock-scope.provenance.json",
+    "identity_provenance": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.provenance.json",
+    "file_count": 1927,
+    "total_bytes": 60397367,
+    "changed_files_preimage_sha256": {
+      "host/render_window.h": "94e4fe69b22b3103ef884fed697708e4baa3438068db2b98f3b983ec2d9fee2f",
+      "host/render_window.cpp": "8fd4facb2ecc4778b1e1deb28efaf222a09846d7a859cb233d9992f5d5333d39",
+      "host/frame_buffer.cpp": "7336a51159be3cd52e24f34448734773163517018620c735322410237cc8d119"
+    },
+    "changed_files_postimage_sha256": {
+      "host/render_window.h": "22369a4a84409484e65f8cd1183a18be5728d9b2b202e21ba0edb15b0b745418",
+      "host/render_window.cpp": "2d5b9cc44db07553eceb6f0220b89dce0d954271c9e5a9be819e81197007ae4f",
+      "host/frame_buffer.cpp": "e428d0d6be29a910a26b5903fcb70eda50df151362c656fb2f23ed121ce30c99"
+    },
+    "changed_files_preimage_bytes": {
+      "host/render_window.h": 9269,
+      "host/render_window.cpp": 30652,
+      "host/frame_buffer.cpp": 247510
+    },
+    "changed_files_postimage_bytes": {
+      "host/render_window.h": 9522,
+      "host/render_window.cpp": 31033,
+      "host/frame_buffer.cpp": 247796
+    }
+  },
+  "postimages": {
+    "host/render_window.h": "22369a4a84409484e65f8cd1183a18be5728d9b2b202e21ba0edb15b0b745418",
+    "host/render_window.cpp": "2d5b9cc44db07553eceb6f0220b89dce0d954271c9e5a9be819e81197007ae4f",
+    "host/frame_buffer.cpp": "e428d0d6be29a910a26b5903fcb70eda50df151362c656fb2f23ed121ce30c99"
+  },
+  "preimages": {
+    "host/render_window.h": "94e4fe69b22b3103ef884fed697708e4baa3438068db2b98f3b983ec2d9fee2f",
+    "host/render_window.cpp": "8fd4facb2ecc4778b1e1deb28efaf222a09846d7a859cb233d9992f5d5333d39",
+    "host/frame_buffer.cpp": "7336a51159be3cd52e24f34448734773163517018620c735322410237cc8d119"
+  },
+  "patch_sha256": "3e5036ea5600d1e51a369643899f15cf9b6db46a0c3167b919362b07625a88b5",
+  "generated_from": {
+    "gfxstream_source_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "gpu0043_identity_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.patch",
+    "gpu0043_fence_union_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model-fence-poll-lock-scope.patch",
+    "teardown_source_clone_preimage": "/tmp/meomeo-gpu0043-teardown-preimage",
+    "derivation_note": "The patch is generated from the external clone postimage after the exact GPU0043 identity/fence-union image was materialized; no canonical Android engine source was edited."
+  },
+  "verification": {
+    "forward_git_apply_check": "pass",
+    "forward_postimage_compare": "pass",
+    "reverse_git_apply_check": "pass",
+    "native_compile": "not_run_by_scope",
+    "native_link": "not_run_by_scope",
+    "runtime_launch": "not_run_by_scope",
+    "vm_adb_gui_attach": "not_used_by_scope",
+    "source_order_review": {
+      "pass": [
+        "joinRepostThread is called after dispatcher stopQueue/waitForEnqueuers and before stopIOSurfaceCaptureService",
+        "the existing final join call is replaced by the same idempotent helper",
+        "stopIOSurfaceCaptureService acquires m_lock while Impl destructor keeps its direct reset under the already-held lock",
+        "the no-thread branch still emplaces exactly one repost thread and the threaded branch still emplaces none",
+        "threaded-path comment explicitly records that its render-channel barrier remains outside this local helper"
+      ],
+      "not_claimed": [
+        "raw sVirtioGpuOps/flushResource callbacks outside FrameBufferCallbackLease remain a separate lifetime gap",
+        "a threaded render-channel command cannot race capture stop",
+        "a driver wait or capture worker is guaranteed to terminate promptly"
+      ]
+    }
+  },
+  "limitations": [
+    "No build, link, VM, ADB, GUI, or runtime test was run by this bounded review.",
+    "The owner fix addresses the reachable non-threaded repost producer race only.",
+    "The broader raw callback singleton/lifetime gap is unresolved and must not be represented as fixed by this patch.",
+    "The threaded RenderWindow branch remains governed by its existing mThread/CMD_FINALIZE lifecycle."
+  ]
+}
