@@ -55,6 +55,40 @@ enum InstanceCommand: String, Codable, Sendable {
     }
 }
 
+/// The bounded terminal process observation written with the instance
+/// heartbeat. It is deliberately one latest record, bound to the exact
+/// runtime session epoch and engine PID, so a manager can distinguish an
+/// actual waited exit from a stale status file or a vanished child app.
+struct InstanceStopObservation: Codable, Sendable, Equatable {
+    enum Source: String, Codable, Sendable {
+        case orderlyStop
+        case unexpectedExit
+    }
+
+    enum TerminationMode: String, Codable, Sendable {
+        case graceful
+        case sigtermEscalated
+        case sigkillEscalated
+        case observedUnexpectedExit
+    }
+
+    enum TerminationReason: String, Codable, Sendable {
+        case exit
+        case uncaughtSignal
+    }
+
+    let sessionEpoch: UUID
+    let processID: Int32
+    let exitStatus: Int32
+    let observedAt: Date
+    let source: Source
+    let waitedForExit: Bool
+    let terminationMode: TerminationMode
+    /// Optional only for backward-compatible decoding of older heartbeats.
+    /// Newly produced records always carry the Foundation termination reason.
+    let terminationReason: TerminationReason?
+}
+
 struct InstanceCommandEnvelope: Codable, Sendable {
     let id: UUID
     let command: InstanceCommand
@@ -90,6 +124,7 @@ struct InstanceStatusEnvelope: Codable, Sendable {
     let remoteObservation: RuntimeObservation?
     let adbSerial: String?
     let frameFPS: Double?
+    let stopObservation: InstanceStopObservation?
 
     init(
         id: UUID,
@@ -100,7 +135,8 @@ struct InstanceStatusEnvelope: Codable, Sendable {
         message: String?,
         remoteObservation: RuntimeObservation? = nil,
         adbSerial: String? = nil,
-        frameFPS: Double? = nil
+        frameFPS: Double? = nil,
+        stopObservation: InstanceStopObservation? = nil
     ) {
         self.id = id
         self.phase = phase
@@ -111,6 +147,7 @@ struct InstanceStatusEnvelope: Codable, Sendable {
         self.remoteObservation = remoteObservation
         self.adbSerial = adbSerial
         self.frameFPS = frameFPS
+        self.stopObservation = stopObservation
     }
 }
 

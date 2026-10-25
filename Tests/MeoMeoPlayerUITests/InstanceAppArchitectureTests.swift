@@ -110,32 +110,58 @@ final class InstanceAppArchitectureTests: XCTestCase {
         observation.imei = "860130047165554"
         observation.renderer = "host"
         observation.screenSize = "1600x900"
+        let epoch = UUID()
+        let stopObservation = InstanceStopObservation(
+            sessionEpoch: epoch,
+            processID: 42,
+            exitStatus: 0,
+            observedAt: Date(),
+            source: .orderlyStop,
+            waitedForExit: true,
+            terminationMode: .graceful,
+            terminationReason: .exit
+        )
         let status = InstanceStatusEnvelope(
             id: id,
             phase: .running,
             processID: 42,
-            runtimeEpoch: UUID(),
+            runtimeEpoch: epoch,
             updatedAt: Date(),
             message: "Ready",
             remoteObservation: observation,
             adbSerial: "emulator-5556",
-            frameFPS: 59.8
+            frameFPS: 59.8,
+            stopObservation: stopObservation
         )
         let encoded = try JSONEncoder.meoMeo.encode(status)
         let decoded = try JSONDecoder.meoMeo.decode(InstanceStatusEnvelope.self, from: encoded)
         XCTAssertEqual(decoded.remoteObservation, observation)
         XCTAssertEqual(decoded.adbSerial, "emulator-5556")
         XCTAssertEqual(decoded.frameFPS, 59.8)
+        let decodedStopObservation = try XCTUnwrap(decoded.stopObservation)
+        XCTAssertEqual(decodedStopObservation.sessionEpoch, stopObservation.sessionEpoch)
+        XCTAssertEqual(decodedStopObservation.processID, stopObservation.processID)
+        XCTAssertEqual(decodedStopObservation.exitStatus, stopObservation.exitStatus)
+        XCTAssertEqual(decodedStopObservation.source, stopObservation.source)
+        XCTAssertEqual(decodedStopObservation.waitedForExit, stopObservation.waitedForExit)
+        XCTAssertEqual(decodedStopObservation.terminationMode, stopObservation.terminationMode)
+        XCTAssertEqual(decodedStopObservation.terminationReason, stopObservation.terminationReason)
+        XCTAssertEqual(
+            Int(decodedStopObservation.observedAt.timeIntervalSince1970),
+            Int(stopObservation.observedAt.timeIntervalSince1970)
+        )
 
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         legacy.removeValue(forKey: "remoteObservation")
         legacy.removeValue(forKey: "adbSerial")
         legacy.removeValue(forKey: "frameFPS")
+        legacy.removeValue(forKey: "stopObservation")
         let legacyData = try JSONSerialization.data(withJSONObject: legacy)
         let legacyDecoded = try JSONDecoder.meoMeo.decode(InstanceStatusEnvelope.self, from: legacyData)
         XCTAssertNil(legacyDecoded.remoteObservation)
         XCTAssertNil(legacyDecoded.adbSerial)
         XCTAssertNil(legacyDecoded.frameFPS)
+        XCTAssertNil(legacyDecoded.stopObservation)
     }
 
     func testInstanceStatusWriterFlushesNewestSnapshotAcrossStopAndRestart() async throws {
@@ -165,10 +191,22 @@ final class InstanceAppArchitectureTests: XCTestCase {
             processID: nil,
             runtimeEpoch: nil,
             updatedAt: Date(),
-            message: nil
+            message: nil,
+            stopObservation: InstanceStopObservation(
+                sessionEpoch: firstEpoch,
+                processID: 42,
+                exitStatus: 0,
+                observedAt: Date(),
+                source: .orderlyStop,
+                waitedForExit: true,
+                terminationMode: .graceful,
+                terminationReason: .exit
+            )
         ))
         XCTAssertEqual(channel.readStatus()?.phase, .stopped)
         XCTAssertNil(channel.readStatus()?.runtimeEpoch)
+        XCTAssertEqual(channel.readStatus()?.stopObservation?.sessionEpoch, firstEpoch)
+        XCTAssertEqual(channel.readStatus()?.stopObservation?.terminationMode, .graceful)
 
         // A later boot must not be overwritten by a status from the previous
         // runtime epoch after the terminal flush has completed.
@@ -184,6 +222,7 @@ final class InstanceAppArchitectureTests: XCTestCase {
         XCTAssertEqual(status.phase, .running)
         XCTAssertEqual(status.runtimeEpoch, restartedEpoch)
         XCTAssertEqual(status.message, "new runtime")
+        XCTAssertNil(status.stopObservation, "A new running epoch must not carry the prior terminal observation")
     }
 
     func testInstanceBundleHasUniqueBundleIdentityAndDoesNotDuplicateResources() throws {

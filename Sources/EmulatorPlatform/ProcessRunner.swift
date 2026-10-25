@@ -4,6 +4,55 @@ import Foundation
 import Darwin
 #endif
 
+/// The way a running child was observed to terminate.
+///
+/// The mode is recorded by the lifecycle primitive that requested or observed
+/// termination. It must not be inferred from the numeric exit status: a
+/// process can exit with the same status after a graceful request or after an
+/// escalation.
+public enum ProcessTerminationMode: String, Codable, Sendable, Equatable {
+    case graceful
+    case sigtermEscalated
+    case sigkillEscalated
+    case observedUnexpectedExit
+}
+
+/// Foundation's termination reason retained in a portable, Codable form.
+/// The raw status alone cannot distinguish a normal `exit(11)` from a signal
+/// termination that happens to report the same integer to the caller.
+public enum ProcessTerminationReason: String, Codable, Sendable, Equatable {
+    case exit
+    case uncaughtSignal
+}
+
+/// A bounded, point-in-time observation of a process that has actually
+/// terminated. `waitedForExit` is true only after `RunningProcess.result()`
+/// has observed the termination handler and drained both output streams.
+public struct ProcessTerminationObservation: Codable, Sendable, Equatable {
+    public let processID: Int32
+    public let status: Int32
+    public let observedAt: Date
+    public let mode: ProcessTerminationMode
+    public let reason: ProcessTerminationReason
+    public let waitedForExit: Bool
+
+    public init(
+        processID: Int32,
+        status: Int32,
+        observedAt: Date,
+        mode: ProcessTerminationMode,
+        reason: ProcessTerminationReason,
+        waitedForExit: Bool
+    ) {
+        self.processID = processID
+        self.status = status
+        self.observedAt = observedAt
+        self.mode = mode
+        self.reason = reason
+        self.waitedForExit = waitedForExit
+    }
+}
+
 /// The result of one direct child-process invocation.
 public struct ProcessResult: Sendable, Equatable {
     public let stdout: Data
@@ -79,10 +128,32 @@ public final class RunningProcess: @unchecked Sendable {
     private let stderrCapture: BoundedPipeCapture
     private let lock = NSLock()
     private var exitStatus: Int32?
+    private var terminationReason: ProcessTerminationReason?
+    private var terminationMode: ProcessTerminationMode?
+    private var terminationObservedAt: Date?
     private var waiters: [CheckedContinuation<Int32, Never>] = []
 
     public var processID: Int32 { process.processIdentifier }
     public var isRunning: Bool { process.isRunning }
+
+    /// Available after the termination handler has observed the child exit.
+    /// A live process intentionally has no observation.
+    public var terminationObservation: ProcessTerminationObservation? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let status = exitStatus,
+              let mode = terminationMode,
+              let reason = terminationReason,
+              let observedAt = terminationObservedAt else { return nil }
+        return ProcessTerminationObservation(
+            processID: process.processIdentifier,
+            status: status,
+            observedAt: observedAt,
+            mode: mode,
+            reason: reason,
+            waitedForExit: true
+        )
+    }
 
     init(process: Process, stdout: Pipe, stderr: Pipe, outputLimit: Int) {
         self.process = process
@@ -101,7 +172,10 @@ public final class RunningProcess: @unchecked Sendable {
 
     func start() throws {
         process.terminationHandler = { [weak self] process in
-            self?.didTerminate(status: process.terminationStatus)
+            self?.didTerminate(
+                status: process.terminationStatus,
+                reason: process.terminationReason == .uncaughtSignal ? .uncaughtSignal : .exit
+            )
         }
         do {
             try process.run()
@@ -149,8 +223,7 @@ public final class RunningProcess: @unchecked Sendable {
 
     /// Request a graceful termination.  The caller may then await `result()`.
     public func requestTerminate() {
-        guard process.isRunning else { return }
-        process.terminate()
+        _ = requestTerminateIfRunning(mode: .sigtermEscalated)
     }
 
     /// Wait for a child that has already received an application-level
@@ -178,11 +251,12 @@ public final class RunningProcess: @unchecked Sendable {
     /// leave a reader blocked forever.
     @discardableResult
     public func terminateAndDrain(grace: TimeInterval = 2.0) async -> ProcessResult {
-        requestTerminate()
+        _ = requestTerminateIfRunning(mode: .sigtermEscalated)
 
         _ = await waitForExit(timeout: max(0, grace))
 
         if process.isRunning {
+            markTerminationMode(.sigkillEscalated)
             forceKill()
         }
         return await result()
@@ -200,12 +274,19 @@ public final class RunningProcess: @unchecked Sendable {
         gracefulTimeout: TimeInterval,
         terminateGrace: TimeInterval = 2.0
     ) async -> ProcessResult {
+        // A process that was already gone before this lifecycle operation was
+        // entered is an observed unexpected exit. Do not label it graceful
+        // merely because the caller later asked for shutdown.
+        guard process.isRunning else { return await result() }
+        markTerminationMode(.graceful)
         if await waitForExit(timeout: max(0, gracefulTimeout)) == nil {
-            requestTerminate()
-            _ = await waitForExit(timeout: max(0, terminateGrace))
+            if requestTerminateIfRunning(mode: .sigtermEscalated) {
+                _ = await waitForExit(timeout: max(0, terminateGrace))
+            }
         }
 
         if process.isRunning {
+            markTerminationMode(.sigkillEscalated)
             forceKill()
         }
         return await result()
@@ -227,13 +308,33 @@ public final class RunningProcess: @unchecked Sendable {
 #endif
     }
 
-    private func didTerminate(status: Int32) {
+    @discardableResult
+    private func requestTerminateIfRunning(mode: ProcessTerminationMode?) -> Bool {
+        guard process.isRunning else { return false }
+        if let mode { markTerminationMode(mode) }
+        process.terminate()
+        return true
+    }
+
+    private func markTerminationMode(_ mode: ProcessTerminationMode) {
+        lock.lock()
+        if exitStatus == nil { terminationMode = mode }
+        lock.unlock()
+    }
+
+    private func didTerminate(status: Int32, reason: ProcessTerminationReason) {
+        let observedAt = Date()
         lock.lock()
         guard exitStatus == nil else {
             lock.unlock()
             return
         }
         exitStatus = status
+        terminationReason = reason
+        terminationObservedAt = observedAt
+        if terminationMode == nil {
+            terminationMode = .observedUnexpectedExit
+        }
         let continuations = waiters
         waiters.removeAll(keepingCapacity: false)
         lock.unlock()

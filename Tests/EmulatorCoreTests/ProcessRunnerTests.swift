@@ -118,7 +118,46 @@ final class ProcessRunnerTests: XCTestCase {
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.termMarker.path))
         XCTAssertEqual(result.status, 99, "The test child should exit through its SIGTERM trap.")
+        let termination = try XCTUnwrap(fixture.process.terminationObservation)
+        XCTAssertEqual(termination.status, result.status)
+        XCTAssertEqual(termination.mode, .sigtermEscalated)
+        XCTAssertEqual(termination.reason, .exit)
+        XCTAssertTrue(termination.waitedForExit)
         try? FileManager.default.removeItem(at: fixture.directory)
+    }
+
+    func testUnexpectedExitProducesAnObservedTerminationRecord() async throws {
+        let process = try ProcessRunner.launch(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exit 11"]
+        )
+        let result = await process.result()
+
+        XCTAssertEqual(result.status, 11)
+        let termination = try XCTUnwrap(process.terminationObservation)
+        XCTAssertEqual(termination.status, 11)
+        XCTAssertEqual(termination.mode, .observedUnexpectedExit)
+        XCTAssertEqual(termination.reason, .exit)
+        XCTAssertTrue(termination.waitedForExit)
+    }
+
+    func testGracefulStopRecordsSigkillWhenChildIgnoresSigterm() async throws {
+        let process = try ProcessRunner.launch(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "trap '' TERM; while :; do :; done"]
+        )
+
+        let result = await process.terminateAfterGracefulRequest(
+            gracefulTimeout: 0.05,
+            terminateGrace: 0.05
+        )
+
+        XCTAssertNotEqual(result.status, -1)
+        let termination = try XCTUnwrap(process.terminationObservation)
+        XCTAssertEqual(termination.status, result.status)
+        XCTAssertEqual(termination.mode, .sigkillEscalated)
+        XCTAssertEqual(termination.reason, .uncaughtSignal)
+        XCTAssertTrue(termination.waitedForExit)
     }
 
     func testCancelledGracefulStopKeepsItsBoundedWaitAndCleansUp() async throws {

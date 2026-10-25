@@ -53,12 +53,18 @@ final class AppModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var phases: [UUID: DevicePhase] = [:]
     @Published var sessions: [UUID: RuntimeSession] = [:]
+    /// The latest terminal process observation is retained until the next
+    /// launch and copied into the instance heartbeat. It is intentionally
+    /// bounded to one record per device; the session epoch prevents a later
+    /// start from being mistaken for the process that produced it.
+    private var lastStopObservations: [UUID: InstanceStopObservation] = [:]
     @Published var activeConfigurations: [UUID: DeviceConfiguration] = [:]
     @Published var observations: [UUID: RuntimeObservation] = [:]
     /// Read-only snapshots published by a per-instance child. The manager
     /// never adopts the child's ADB client or runtime session to display them.
     @Published private(set) var remoteADBSerials: [UUID: String] = [:]
     @Published private(set) var remoteFrameFPS: [UUID: Double] = [:]
+    @Published private(set) var remoteStopObservations: [UUID: InstanceStopObservation] = [:]
     @Published var activity: [ActivityEntry] = []
     @Published var apkInstallFilename: [UUID: String] = [:]
     @Published var apkInstallStatus: [UUID: String] = [:]
@@ -467,6 +473,11 @@ final class AppModel: ObservableObject {
         guard sessions[id] == expectedSession,
               runtime.activeSessions[id] == nil,
               phases[id] != .stopping else { return }
+        let stopObservation = makeStopObservation(
+            id: id,
+            session: expectedSession,
+            source: .unexpectedExit
+        )
         cancelManagedRootControl(id)
         invalidateAPKInstall(id)
         // The watcher owns a guest process and remote JAR. Reap it before
@@ -497,6 +508,10 @@ final class AppModel: ObservableObject {
             error = "Android stopped unexpectedly. Open Runtime Log in the player for details, then try again."
             log(id, "Android process exited", level: "error")
         }
+        if let stopObservation {
+            lastStopObservations[id] = stopObservation
+        }
+        publishInstanceStatus(id: id)
     }
 
     private struct ManagedRootContext {
@@ -1085,6 +1100,12 @@ final class AppModel: ObservableObject {
     /// one process cannot adopt or control another process's runtime.
     private func applyRemoteStatus(_ status: InstanceStatusEnvelope, for id: UUID) {
         guard role.isManager else { return }
+        if status.phase.isActive {
+            // A fresh runtime supersedes the previous terminal observation.
+            remoteStopObservations[id] = nil
+        } else {
+            remoteStopObservations[id] = status.stopObservation
+        }
         guard status.phase.isActive else {
             observations[id] = nil
             remoteADBSerials[id] = nil
@@ -1126,7 +1147,8 @@ final class AppModel: ObservableObject {
                     processID: nil,
                     runtimeEpoch: nil,
                     updatedAt: Date(),
-                    message: nil
+                    message: nil,
+                    stopObservation: status.stopObservation
                 )
             }
         }
@@ -1288,7 +1310,8 @@ final class AppModel: ObservableObject {
             message: progress[id],
             remoteObservation: observations[id],
             adbSerial: sessions[id]?.adbSerial,
-            frameFPS: bridges[id]?.fps
+            frameFPS: bridges[id]?.fps,
+            stopObservation: lastStopObservations[id]
         )
     }
 
@@ -1305,6 +1328,35 @@ final class AppModel: ObservableObject {
         guard case .instance(let ownedID) = role, ownedID == id,
               let writer = instanceStatusWriter else { return }
         await writer.flush(instanceStatus(id: id))
+    }
+
+    /// Copy the runtime's actual termination observation while the exact
+    /// session is still known. A missing runtime observation is deliberately
+    /// represented by nil rather than synthesized from `isRunning == false`;
+    /// the latter cannot prove that the child was waited/reaped.
+    private func makeStopObservation(
+        id: UUID,
+        session: RuntimeSession,
+        source: InstanceStopObservation.Source
+    ) -> InstanceStopObservation? {
+        guard let binding = runtime.lastProcessTerminationObservations[id],
+              binding.sessionEpoch == session.epoch,
+              binding.observation.processID == session.processID,
+              let mode = InstanceStopObservation.TerminationMode(rawValue: binding.observation.mode.rawValue),
+              let reason = InstanceStopObservation.TerminationReason(rawValue: binding.observation.reason.rawValue) else {
+            return nil
+        }
+        let observation = binding.observation
+        return InstanceStopObservation(
+            sessionEpoch: session.epoch,
+            processID: session.processID,
+            exitStatus: observation.status,
+            observedAt: observation.observedAt,
+            source: source,
+            waitedForExit: observation.waitedForExit,
+            terminationMode: mode,
+            terminationReason: reason
+        )
     }
 
     private func sendInstanceCommand(_ command: InstanceCommand, id: UUID, attempt: Int = 0) {
@@ -2119,6 +2171,9 @@ final class AppModel: ObservableObject {
         launchInstance.configuration.maxFPS = DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchInstance.configuration.maxFPS)
         resolvedSDKByDevice[id] = selectedSDK
         verifiedManagedBindingByDevice.remove(id)
+        // A new launch owns a new runtime epoch. Do not let a terminal
+        // observation from the previous process survive into its heartbeat.
+        lastStopObservations[id] = nil
         error = nil; phases[id] = .preparing; activeConfigurations[id] = launchInstance.configuration; progress[id] = "Preparing Android…"
         let startJobToken = UUID()
         startJobTokens[id] = startJobToken
@@ -2347,10 +2402,15 @@ final class AppModel: ObservableObject {
                     await self.bridges[id]?.stopAndDrain()
                     guard self.isCurrentStartJob(id, token: startJobToken),
                           self.sessions[id] == startedSession else { return }
-                    try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
+                    _ = try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
                     guard self.isCurrentStartJob(id, token: startJobToken),
                           self.sessions[id] == startedSession else { return }
-                    self.finishStop(id, expectedSession: startedSession)
+                    let stopObservation = self.makeStopObservation(
+                        id: id,
+                        session: startedSession,
+                        source: .orderlyStop
+                    )
+                    self.finishStop(id, expectedSession: startedSession, stopObservation: stopObservation)
                 } else {
                     // No runtime session was created by this task. Avoid a
                     // nil-fenced watcher/bridge cleanup that could belong to
@@ -2376,10 +2436,18 @@ final class AppModel: ObservableObject {
                     await self.bridges[id]?.stopAndDrain()
                     guard self.isCurrentStartJob(id, token: startJobToken),
                           self.sessions[id] == startedSession else { return }
-                    try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
+                    _ = try? await self.runtime.stop(session: startedSession, sdk: selectedSDK)
                     guard self.isCurrentStartJob(id, token: startJobToken),
                           self.sessions[id] == startedSession else { return }
+                    let stopObservation = self.makeStopObservation(
+                        id: id,
+                        session: startedSession,
+                        source: .orderlyStop
+                    )
                     self.bridges[id]?.stop(); self.bridges[id] = nil; self.activeConfigurations[id] = nil; self.sessions[id] = nil; self.clients[id] = nil
+                    if let stopObservation {
+                        self.lastStopObservations[id] = stopObservation
+                    }
                 } else {
                     // Nothing owned a runtime session, so leave any unrelated
                     // bridge/watcher untouched and only surface the failure if
@@ -2402,6 +2470,7 @@ final class AppModel: ObservableObject {
                 self.phases[id] = .failed; self.progress[id] = message
                 self.error = message
                 self.log(id, message, level: "error")
+                self.publishInstanceStatus(id: id)
             }
         }
     }
@@ -2463,7 +2532,15 @@ final class AppModel: ObservableObject {
             do {
                 try await runtime.stop(session: session, sdk: sdk)
                 guard sessions[id] == session else { return }
-                finishStop(id, expectedSession: session)
+                let stopObservation = makeStopObservation(
+                    id: id,
+                    session: session,
+                    source: .orderlyStop
+                )
+                if stopObservation == nil {
+                    log(id, "Android stopped, but no waited process termination observation was available", level: "warning")
+                }
+                finishStop(id, expectedSession: session, stopObservation: stopObservation)
                 await flushInstanceStatus(id: id)
                 if let status = runtime.lastProcessExitStatuses[id], status != 0 {
                     report(OrbitError.message("Android stopped with exit status \(status). Open Runtime Log for details."), id: id)
@@ -2471,7 +2548,16 @@ final class AppModel: ObservableObject {
                     log(id, "Device stopped")
                 }
             }
-            catch { report(error, id: id); phases[id] = .failed }
+            catch {
+                if sessions[id] == session,
+                   let stopObservation = makeStopObservation(id: id, session: session, source: .orderlyStop) {
+                    lastStopObservations[id] = stopObservation
+                }
+                report(error, id: id)
+                phases[id] = .failed
+                publishInstanceStatus(id: id)
+                await flushInstanceStatus(id: id)
+            }
         }
     }
 
@@ -2507,11 +2593,15 @@ final class AppModel: ObservableObject {
             guard sessions[id] == session else { continue }
             await bridges[id]?.stopAndDrain()
             guard sessions[id] == session else { continue }
-            try? await runtime.stop(session: session, sdk: sdk)
+            _ = try? await runtime.stop(session: session, sdk: sdk)
+            let stopObservation = makeStopObservation(id: id, session: session, source: .orderlyStop)
+            if stopObservation == nil {
+                log(id, "Android stopped, but no waited process termination observation was available", level: "warning")
+            }
             if let status = runtime.lastProcessExitStatuses[id], status != 0 {
                 log(id, "Android shutdown process exit status \(status)", level: "warning")
             }
-            finishStop(id, expectedSession: session)
+            finishStop(id, expectedSession: session, stopObservation: stopObservation)
             await flushInstanceStatus(id: id)
         }
     }
@@ -3395,9 +3485,16 @@ final class AppModel: ObservableObject {
         )
     }
 
-    private func finishStop(_ id: UUID, expectedSession: RuntimeSession? = nil) {
+    private func finishStop(
+        _ id: UUID,
+        expectedSession: RuntimeSession? = nil,
+        stopObservation: InstanceStopObservation? = nil
+    ) {
         if let expectedSession, sessions[id] != expectedSession {
             return
+        }
+        if let stopObservation {
+            lastStopObservations[id] = stopObservation
         }
         pauseOperationTokens[id] = nil
         pauseOperationTasks[id]?.cancel()
@@ -3445,6 +3542,11 @@ final class AppModel: ObservableObject {
                     guard self.sessions[session.deviceID] == session,
                           self.phases[session.deviceID] != .stopping,
                           !self.runtime.isRunning(session: session) else { return }
+                    let stopObservation = self.makeStopObservation(
+                        id: session.deviceID,
+                        session: session,
+                        source: .unexpectedExit
+                    )
                     self.bridges[session.deviceID]?.stop(); self.bridges[session.deviceID] = nil
                     self.sessions[session.deviceID] = nil; self.clients[session.deviceID] = nil
                     self.resolvedSDKByDevice[session.deviceID] = nil
@@ -3454,6 +3556,10 @@ final class AppModel: ObservableObject {
                     self.phases[session.deviceID] = .failed
                     self.progress[session.deviceID] = "The Android process exited. Open the runtime log for details."
                     self.log(session.deviceID, "Android process exited", level: "error")
+                    if let stopObservation {
+                        self.lastStopObservations[session.deviceID] = stopObservation
+                    }
+                    self.publishInstanceStatus(id: session.deviceID)
                     return
                 }
                 if self.phase(session.deviceID) == .paused || self.pauseOperationTasks[session.deviceID] != nil {

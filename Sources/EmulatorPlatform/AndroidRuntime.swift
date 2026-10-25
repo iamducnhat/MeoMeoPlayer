@@ -333,6 +333,22 @@ internal enum AndroidRuntimeIOSurfacePreflight {
     }
 }
 
+/// A termination record bound to the exact runtime epoch that produced it.
+/// Keeping this binding next to the observation prevents a late callback from
+/// a previous process from being mistaken for the current device's stop.
+/// It describes the owned Android engine PID; the separately hosted player
+/// process has no safe lifecycle handle in this runtime path and remains an
+/// explicit external-join input for native promotion evidence.
+public struct RuntimeProcessTerminationObservation: Sendable, Equatable {
+    public let sessionEpoch: UUID
+    public let observation: ProcessTerminationObservation
+
+    public init(sessionEpoch: UUID, observation: ProcessTerminationObservation) {
+        self.sessionEpoch = sessionEpoch
+        self.observation = observation
+    }
+}
+
 @MainActor
 public final class AndroidRuntime: ObservableObject {
     public let baseDirectory: URL
@@ -398,6 +414,12 @@ public final class AndroidRuntime: ObservableObject {
     /// canonical instance.
     public private(set) var unresolvedManagedGuestUpgradeTransactions: [URL]
     public private(set) var lastProcessExitStatuses: [UUID: Int32] = [:]
+    /// The latest actual termination observation for each device. This is
+    /// intentionally bounded to one record per device; the instance
+    /// heartbeat copies it into its durable terminal status before clearing
+    /// the live session. The mode comes from RunningProcess' lifecycle path,
+    /// never from the numeric exit status.
+    public private(set) var lastProcessTerminationObservations: [UUID: RuntimeProcessTerminationObservation] = [:]
     /// The complete raw evidence remains in `emulator.log`; this bounded
     /// message lets a host observer explain a renderer startup teardown even
     /// when the process stayed alive long enough to outlive `start()`.
@@ -2152,6 +2174,7 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("The prior private netsimd cleanup has not been verified; preserve the runtime data for inspection")
         }
         lastProcessExitStatuses.removeValue(forKey: instance.id)
+        lastProcessTerminationObservations.removeValue(forKey: instance.id)
         lastStartupFailureMessages.removeValue(forKey: instance.id)
         ownedNetsimDaemons.removeValue(forKey: instance.id)
         lastNetsimCleanupReports.removeValue(forKey: instance.id)
@@ -2742,7 +2765,12 @@ public final class AndroidRuntime: ObservableObject {
         guard ownsSessionLifecycleOperation(session, process: process) else {
             throw OrbitError.message("The runtime session changed during process termination")
         }
-        lastProcessExitStatuses[session.deviceID] = result.status
+        recordProcessTermination(
+            deviceID: session.deviceID,
+            sessionEpoch: session.epoch,
+            process: process,
+            result: result
+        )
         writeLog(result, to: prepared.logURL)
         await cleanupOwnedNetsimDaemon(for: session)
         guard ownsSessionLifecycleOperation(session, process: process) else {
@@ -5589,7 +5617,12 @@ public final class AndroidRuntime: ObservableObject {
             return
         }
         defer { endSessionLifecycleOperation(operation, session: currentSession) }
-        lastProcessExitStatuses[deviceID] = result.status
+        recordProcessTermination(
+            deviceID: deviceID,
+            sessionEpoch: currentSession.epoch,
+            process: process,
+            result: result
+        )
         writeLog(result, to: logURL)
         if let prepared = preparedDevices[deviceID] {
             // QEMU has already exited on this path, but netsimd may still be
@@ -5628,6 +5661,33 @@ public final class AndroidRuntime: ObservableObject {
             data.append(result.stderr)
         }
         try? data.write(to: url, options: [.atomic])
+    }
+
+    /// Publish a process result only together with the observation produced by
+    /// `RunningProcess` after its termination handler fired. Keeping the
+    /// legacy status dictionary populated preserves existing diagnostics and
+    /// callers while the structured observation carries the lifecycle mode.
+    private func recordProcessTermination(
+        deviceID: UUID,
+        sessionEpoch: UUID,
+        process: RunningProcess,
+        result: ProcessResult
+    ) {
+        lastProcessExitStatuses[deviceID] = result.status
+        guard let observation = process.terminationObservation,
+              observation.waitedForExit,
+              observation.status == result.status else {
+            lastProcessTerminationObservations.removeValue(forKey: deviceID)
+            return
+        }
+        guard observation.processID == process.processID else {
+            lastProcessTerminationObservations.removeValue(forKey: deviceID)
+            return
+        }
+        lastProcessTerminationObservations[deviceID] = RuntimeProcessTerminationObservation(
+            sessionEpoch: sessionEpoch,
+            observation: observation
+        )
     }
 
     private func allocatePorts() throws -> (console: Int, grpc: Int, adbServer: Int) {
