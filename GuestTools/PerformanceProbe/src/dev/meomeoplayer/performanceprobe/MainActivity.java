@@ -399,29 +399,43 @@ public final class MainActivity extends Activity {
         }
         if (!decision.schedulesCallback()) return;
 
-        long delayNanos = Math.max(0L, decision.dueNano - System.nanoTime());
-        long delayMillis = Math.max(1L, (delayNanos + 999_999L) / 1_000_000L);
+        long delayMillis = FrameRateReapplyPolicy.delayMillisUntil(
+                decision.dueNano, System.nanoTime());
         final long generation = decision.generation;
-        boolean posted = mainHandler.postDelayed(() -> {
-            FrameRateReapplyPolicy.Decision callback = displayRateReapplyPolicy
-                    .onScheduledCallback(generation, System.nanoTime());
-            if (callback.kind == FrameRateReapplyPolicy.DecisionKind.EXECUTE) {
-                metrics.recordDisplayRateReapplyCallback(display,
-                        FrameRateReapplyPolicy.DecisionKind.EXECUTE);
-                if (!finishing.get() && gpuSurfaceAvailable && gpuView != null) {
-                    metrics.requestFrameRate(gpuView.getHolder().getSurface(), currentDisplay(),
-                            targetFpsStrategy, "display-change");
-                }
-            } else if (callback.kind == FrameRateReapplyPolicy.DecisionKind.STALE_CALLBACK
-                    || callback.kind == FrameRateReapplyPolicy.DecisionKind.CLOSED) {
-                metrics.recordDisplayRateReapplyCallback(display, callback.kind);
-            }
-        }, delayMillis);
+        boolean posted = mainHandler.postDelayed(
+                () -> dispatchDisplayRateReapplyCallback(display, generation), delayMillis);
         if (posted) {
             metrics.recordDisplayRateReapplyPost(display, true);
         } else {
             displayRateReapplyPolicy.cancelScheduledCallback(generation);
             metrics.recordDisplayRateReapplyPost(display, false);
+        }
+    }
+
+    private void dispatchDisplayRateReapplyCallback(Display display, long generation) {
+        if (displayRateReapplyPolicy == null) return;
+        FrameRateReapplyPolicy.Decision callback = displayRateReapplyPolicy
+                .onScheduledCallback(generation, System.nanoTime());
+        metrics.recordDisplayRateReapplyCallback(display, callback.kind);
+        if (callback.kind == FrameRateReapplyPolicy.DecisionKind.EXECUTE) {
+            if (!finishing.get() && gpuSurfaceAvailable && gpuView != null) {
+                metrics.requestFrameRate(gpuView.getHolder().getSurface(), currentDisplay(),
+                        targetFpsStrategy, "display-change");
+            }
+        } else if (callback.kind == FrameRateReapplyPolicy.DecisionKind.TOO_EARLY) {
+            if (finishing.get() || !gpuSurfaceAvailable || gpuView == null) {
+                displayRateReapplyPolicy.cancelScheduledCallback(generation);
+                metrics.recordDisplayRateReapplyEarlyRetryPost(false);
+                return;
+            }
+            long delayMillis = FrameRateReapplyPolicy.delayMillisUntil(
+                    callback.dueNano, System.nanoTime());
+            boolean posted = mainHandler.postDelayed(
+                    () -> dispatchDisplayRateReapplyCallback(display, generation), delayMillis);
+            metrics.recordDisplayRateReapplyEarlyRetryPost(posted);
+            if (!posted) {
+                displayRateReapplyPolicy.cancelScheduledCallback(generation);
+            }
         }
     }
 
@@ -1386,6 +1400,12 @@ public final class MainActivity extends Activity {
         private int displayChangeReapplyCoalescedCount;
         private int displayChangeReapplyBudgetExhaustedCount;
         private int displayChangeReapplyStaleCallbackCount;
+        private int displayChangeReapplyCallbackCount;
+        private int displayChangeReapplyExecutedCount;
+        private int displayChangeReapplyTooEarlyCount;
+        private int displayChangeReapplyEarlyRetryExhaustedCount;
+        private int displayChangeReapplyEarlyRetryPostCount;
+        private int displayChangeReapplyEarlyRetryPostRejectedCount;
         private String displayListenerStatus = "not_registered";
         private DisplaySnapshot initialDisplayModes;
         private DisplaySnapshot afterFrameRateRequestDisplayModes;
@@ -1595,9 +1615,27 @@ public final class MainActivity extends Activity {
         void recordDisplayRateReapplyCallback(Display display,
                 FrameRateReapplyPolicy.DecisionKind kind) {
             synchronized (lock) {
+                displayChangeReapplyCallbackCount++;
+                if (kind == FrameRateReapplyPolicy.DecisionKind.EXECUTE) {
+                    displayChangeReapplyExecutedCount++;
+                } else if (kind == FrameRateReapplyPolicy.DecisionKind.TOO_EARLY) {
+                    displayChangeReapplyTooEarlyCount++;
+                } else if (kind == FrameRateReapplyPolicy.DecisionKind.EARLY_RETRY_EXHAUSTED) {
+                    displayChangeReapplyEarlyRetryExhaustedCount++;
+                }
                 if (kind == FrameRateReapplyPolicy.DecisionKind.STALE_CALLBACK
                         || kind == FrameRateReapplyPolicy.DecisionKind.CLOSED) {
                     displayChangeReapplyStaleCallbackCount++;
+                }
+            }
+        }
+
+        void recordDisplayRateReapplyEarlyRetryPost(boolean posted) {
+            synchronized (lock) {
+                if (posted) {
+                    displayChangeReapplyEarlyRetryPostCount++;
+                } else {
+                    displayChangeReapplyEarlyRetryPostRejectedCount++;
                 }
             }
         }
@@ -1831,6 +1869,11 @@ public final class MainActivity extends Activity {
                         displayChangeReapplyPostCount, displayChangeReapplyCoalescedCount,
                         displayChangeReapplyBudgetExhaustedCount,
                         displayChangeReapplyStaleCallbackCount,
+                        displayChangeReapplyCallbackCount, displayChangeReapplyExecutedCount,
+                        displayChangeReapplyTooEarlyCount,
+                        displayChangeReapplyEarlyRetryExhaustedCount,
+                        displayChangeReapplyEarlyRetryPostCount,
+                        displayChangeReapplyEarlyRetryPostRejectedCount,
                         displayListenerStatus, new ArrayList<>(frameRateDiagnosticEvents),
                         diagnosticEventDropped,
                         initialDisplayModes, afterFrameRateRequestDisplayModes, finalDisplayModes);
@@ -2125,6 +2168,8 @@ public final class MainActivity extends Activity {
             field(out, "display_change_reapply_enabled",
                     TARGET_FPS_STRATEGY_REAPPLY_AFTER_FIRST_SWAP.equals(s.targetFpsStrategy)).append(',');
             field(out, "display_change_reapply_budget", DISPLAY_RATE_REAPPLY_BUDGET).append(',');
+            field(out, "display_change_reapply_early_retry_budget",
+                    FrameRateReapplyPolicy.DEFAULT_EARLY_CALLBACK_RETRY_BUDGET).append(',');
             field(out, "display_change_reapply_post_count", s.displayChangeReapplyPostCount).append(',');
             field(out, "display_change_reapply_coalesced_count",
                     s.displayChangeReapplyCoalescedCount).append(',');
@@ -2132,6 +2177,18 @@ public final class MainActivity extends Activity {
                     s.displayChangeReapplyBudgetExhaustedCount).append(',');
             field(out, "display_change_reapply_stale_callback_count",
                     s.displayChangeReapplyStaleCallbackCount).append(',');
+            field(out, "display_change_reapply_callback_count",
+                    s.displayChangeReapplyCallbackCount).append(',');
+            field(out, "display_change_reapply_executed_count",
+                    s.displayChangeReapplyExecutedCount).append(',');
+            field(out, "display_change_reapply_too_early_count",
+                    s.displayChangeReapplyTooEarlyCount).append(',');
+            field(out, "display_change_reapply_early_retry_exhausted_count",
+                    s.displayChangeReapplyEarlyRetryExhaustedCount).append(',');
+            field(out, "display_change_reapply_early_retry_post_count",
+                    s.displayChangeReapplyEarlyRetryPostCount).append(',');
+            field(out, "display_change_reapply_early_retry_post_rejected_count",
+                    s.displayChangeReapplyEarlyRetryPostRejectedCount).append(',');
             field(out, "display_listener_status", s.displayListenerStatus).append(',');
             field(out, "event_count", s.frameRateDiagnosticEvents.size()).append(',');
             field(out, "event_dropped", s.frameRateDiagnosticDropped).append(',');
@@ -2525,6 +2582,12 @@ public final class MainActivity extends Activity {
             final int displayChangeReapplyCoalescedCount;
             final int displayChangeReapplyBudgetExhaustedCount;
             final int displayChangeReapplyStaleCallbackCount;
+            final int displayChangeReapplyCallbackCount;
+            final int displayChangeReapplyExecutedCount;
+            final int displayChangeReapplyTooEarlyCount;
+            final int displayChangeReapplyEarlyRetryExhaustedCount;
+            final int displayChangeReapplyEarlyRetryPostCount;
+            final int displayChangeReapplyEarlyRetryPostRejectedCount;
             final String displayListenerStatus;
             final List<FrameRateDiagnosticEvent> frameRateDiagnosticEvents;
             final int frameRateDiagnosticDropped;
@@ -2564,6 +2627,12 @@ public final class MainActivity extends Activity {
                     int displayChangeReapplyCoalescedCount,
                     int displayChangeReapplyBudgetExhaustedCount,
                     int displayChangeReapplyStaleCallbackCount,
+                    int displayChangeReapplyCallbackCount,
+                    int displayChangeReapplyExecutedCount,
+                    int displayChangeReapplyTooEarlyCount,
+                    int displayChangeReapplyEarlyRetryExhaustedCount,
+                    int displayChangeReapplyEarlyRetryPostCount,
+                    int displayChangeReapplyEarlyRetryPostRejectedCount,
                     String displayListenerStatus, List<FrameRateDiagnosticEvent> frameRateDiagnosticEvents,
                     int frameRateDiagnosticDropped, DisplaySnapshot initialDisplayModes,
                     DisplaySnapshot afterFrameRateRequestDisplayModes,
@@ -2638,6 +2707,14 @@ public final class MainActivity extends Activity {
                 this.displayChangeReapplyCoalescedCount = displayChangeReapplyCoalescedCount;
                 this.displayChangeReapplyBudgetExhaustedCount = displayChangeReapplyBudgetExhaustedCount;
                 this.displayChangeReapplyStaleCallbackCount = displayChangeReapplyStaleCallbackCount;
+                this.displayChangeReapplyCallbackCount = displayChangeReapplyCallbackCount;
+                this.displayChangeReapplyExecutedCount = displayChangeReapplyExecutedCount;
+                this.displayChangeReapplyTooEarlyCount = displayChangeReapplyTooEarlyCount;
+                this.displayChangeReapplyEarlyRetryExhaustedCount =
+                        displayChangeReapplyEarlyRetryExhaustedCount;
+                this.displayChangeReapplyEarlyRetryPostCount = displayChangeReapplyEarlyRetryPostCount;
+                this.displayChangeReapplyEarlyRetryPostRejectedCount =
+                        displayChangeReapplyEarlyRetryPostRejectedCount;
                 this.displayListenerStatus = displayListenerStatus;
                 this.frameRateDiagnosticEvents = frameRateDiagnosticEvents;
                 this.frameRateDiagnosticDropped = frameRateDiagnosticDropped;

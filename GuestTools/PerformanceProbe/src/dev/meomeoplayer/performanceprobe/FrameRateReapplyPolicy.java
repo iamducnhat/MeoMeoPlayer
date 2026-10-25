@@ -15,6 +15,7 @@ final class FrameRateReapplyPolicy {
     static final int MAX_TARGET_FPS = 240;
     static final int DEFAULT_DISPLAY_REAPPLY_BUDGET = 4;
     static final long DEFAULT_COALESCE_WINDOW_NANOS = 16_000_000L;
+    static final int DEFAULT_EARLY_CALLBACK_RETRY_BUDGET = 4;
 
     enum DecisionKind {
         DISABLED,
@@ -26,6 +27,7 @@ final class FrameRateReapplyPolicy {
         BUDGET_EXHAUSTED,
         EXECUTE,
         TOO_EARLY,
+        EARLY_RETRY_EXHAUSTED,
         STALE_CALLBACK,
         CLOSED,
         CANCELLED
@@ -64,6 +66,7 @@ final class FrameRateReapplyPolicy {
     private long pendingGeneration;
     private long pendingDueNano;
     private int displayReapplyCount;
+    private int earlyCallbackRetryCount;
 
     FrameRateReapplyPolicy(int targetFps) {
         this(targetFps, DEFAULT_DISPLAY_REAPPLY_BUDGET, DEFAULT_COALESCE_WINDOW_NANOS);
@@ -86,6 +89,7 @@ final class FrameRateReapplyPolicy {
         pendingGeneration = 0L;
         pendingDueNano = 0L;
         displayReapplyCount = 0;
+        earlyCallbackRetryCount = 0;
         surfaceReady = true;
         return decision(DecisionKind.SURFACE_RECREATED, 0L);
     }
@@ -101,6 +105,7 @@ final class FrameRateReapplyPolicy {
         pending = false;
         pendingGeneration = 0L;
         pendingDueNano = 0L;
+        earlyCallbackRetryCount = 0;
         surfaceReady = false;
         return decision(closed ? DecisionKind.CLOSED : DecisionKind.SURFACE_DESTROYED, 0L);
     }
@@ -115,6 +120,7 @@ final class FrameRateReapplyPolicy {
         pending = true;
         pendingGeneration = generation;
         pendingDueNano = nowNano + coalesceWindowNanos;
+        earlyCallbackRetryCount = 0;
         return decision(DecisionKind.SCHEDULED, pendingGeneration, pendingDueNano);
     }
 
@@ -125,11 +131,20 @@ final class FrameRateReapplyPolicy {
             return decision(DecisionKind.STALE_CALLBACK, callbackGeneration);
         }
         if (nowNano < pendingDueNano) {
+            if (earlyCallbackRetryCount >= DEFAULT_EARLY_CALLBACK_RETRY_BUDGET) {
+                pending = false;
+                pendingGeneration = 0L;
+                pendingDueNano = 0L;
+                earlyCallbackRetryCount = 0;
+                return decision(DecisionKind.EARLY_RETRY_EXHAUSTED, callbackGeneration);
+            }
+            earlyCallbackRetryCount++;
             return decision(DecisionKind.TOO_EARLY, callbackGeneration, pendingDueNano);
         }
         pending = false;
         pendingGeneration = 0L;
         pendingDueNano = 0L;
+        earlyCallbackRetryCount = 0;
         displayReapplyCount++;
         return decision(DecisionKind.EXECUTE, callbackGeneration);
     }
@@ -143,6 +158,7 @@ final class FrameRateReapplyPolicy {
         pending = false;
         pendingGeneration = 0L;
         pendingDueNano = 0L;
+        earlyCallbackRetryCount = 0;
         return decision(DecisionKind.CANCELLED, callbackGeneration);
     }
 
@@ -152,8 +168,24 @@ final class FrameRateReapplyPolicy {
         pending = false;
         pendingGeneration = 0L;
         pendingDueNano = 0L;
+        earlyCallbackRetryCount = 0;
         surfaceReady = false;
         return decision(DecisionKind.CLOSED, 0L);
+    }
+
+    /**
+     * Converts a monotonic deadline into a positive Handler delay. The minimum
+     * delay prevents an early callback from becoming a same-loop busy retry;
+     * the policy separately bounds the number of early callback retries.
+     */
+    static long delayMillisUntil(long dueNano, long nowNano) {
+        if (dueNano <= nowNano) return 1L;
+        long remainingNano = dueNano - nowNano;
+        long delayMillis = remainingNano / 1_000_000L;
+        if (remainingNano % 1_000_000L != 0L && delayMillis < Long.MAX_VALUE) {
+            delayMillis++;
+        }
+        return Math.max(1L, delayMillis);
     }
 
     synchronized boolean isSurfaceReady() {

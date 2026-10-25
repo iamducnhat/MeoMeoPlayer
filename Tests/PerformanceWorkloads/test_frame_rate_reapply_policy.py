@@ -84,6 +84,35 @@ public final class FrameRateReapplyPolicyHarness {
                 FrameRateReapplyPolicy.DecisionKind.EXECUTE,
                 recreated.onScheduledCallback(fresh.generation, 20L).kind);
 
+        FrameRateReapplyPolicy earlyDispatch = new FrameRateReapplyPolicy(240, 2, 100L);
+        earlyDispatch.onSurfaceCreated();
+        FrameRateReapplyPolicy.Decision earlyRequest = earlyDispatch.onDisplayChanged(1_000L);
+        expect("early-dispatch retry is still pending",
+                FrameRateReapplyPolicy.DecisionKind.TOO_EARLY,
+                earlyDispatch.onScheduledCallback(earlyRequest.generation, 1_099L).kind);
+        expect("early-dispatch retry delay is positive", 1L,
+                FrameRateReapplyPolicy.delayMillisUntil(1_100L, 1_099L));
+        expect("early-dispatch retry progresses to request",
+                FrameRateReapplyPolicy.DecisionKind.EXECUTE,
+                earlyDispatch.onScheduledCallback(earlyRequest.generation, 1_100L).kind);
+
+        FrameRateReapplyPolicy boundedEarly = new FrameRateReapplyPolicy(240, 2, 100L);
+        boundedEarly.onSurfaceCreated();
+        FrameRateReapplyPolicy.Decision boundedRequest = boundedEarly.onDisplayChanged(2_000L);
+        for (int retry = 0;
+                retry < FrameRateReapplyPolicy.DEFAULT_EARLY_CALLBACK_RETRY_BUDGET;
+                retry++) {
+            expect("bounded early retry remains explicit",
+                    FrameRateReapplyPolicy.DecisionKind.TOO_EARLY,
+                    boundedEarly.onScheduledCallback(boundedRequest.generation, 1_999L).kind);
+        }
+        expect("early retry budget closes pending callback",
+                FrameRateReapplyPolicy.DecisionKind.EARLY_RETRY_EXHAUSTED,
+                boundedEarly.onScheduledCallback(boundedRequest.generation, 1_999L).kind);
+        expect("new display change can recover after bounded retry failure",
+                FrameRateReapplyPolicy.DecisionKind.SCHEDULED,
+                boundedEarly.onDisplayChanged(2_100L).kind);
+
         FrameRateReapplyPolicy sixty = new FrameRateReapplyPolicy(60, 1, 0L);
         sixty.onSurfaceCreated();
         FrameRateReapplyPolicy.Decision sixtyRequest = sixty.onDisplayChanged(30L);

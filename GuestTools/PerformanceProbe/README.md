@@ -191,10 +191,16 @@ second `onDrawFrame` entry, then permits at most four display-change-triggered
 reapply callbacks per surface generation. Consecutive display-change events
 within a bounded coalescing window share one callback; callbacks from a
 destroyed or replaced surface are discarded by a lifecycle generation fence.
+If the handler dispatches a callback before its coalescing deadline, the probe
+records the early outcome and retries the same generation after the remaining
+deadline interval, with a separate bounded retry budget; it never spins or
+silently leaves the pending callback wedged. The early-retry counters are
+diagnostic scheduling telemetry and do not claim a display-rate change.
 The diagnostic records the trigger (`initial`, `first-swap`, or
-`display-change`), scheduled/coalesced/budget-exhausted outcomes, and the
-bounded policy counters. That entry is a Java callback boundary after the
-first GLSurfaceView callback has returned (and therefore brackets the normal
+`display-change`), scheduled/coalesced/budget-exhausted outcomes, callback
+outcomes, and the bounded policy counters. That entry is a Java callback
+boundary after the first GLSurfaceView callback has returned (and therefore
+brackets the normal
 GLSurfaceView swap path); Java callback timing still does not prove a physical
 display scanout rate. The default strategy remains `initial`, with only the
 first request. No per-frame Display polling is added. This policy changes
