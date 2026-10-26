@@ -1,18 +1,18 @@
 # MeoMeo Root app icon
 
-The adaptive app icon uses the official Phosphor Icons Bold
-`shield-check` vector, matching the Root glyph shown by MeoMeoHome. The
-foreground keeps the original 256x256 path geometry and scales it into the
+The adaptive app icon uses the official Phosphor Icons Regular
+`shield-check` vector, one weight lighter than the launcher utility glyphs.
+The foreground keeps the original 256x256 path geometry and scales it into the
 adaptive foreground safe zone; Android still applies the product's framework
 `config_icon_mask`. The background is the stable MeoMeo Root violet
 `#6949AA`, while the foreground remains white in light and dark mode.
 
 - Upstream repository: <https://github.com/phosphor-icons/core>
 - Upstream commit: `2b75f3ad12b420c9504ef05df8d2564a28f8500e`
-- Source: <https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/shield-check-bold.svg>
-- Source SHA-256: `da3d313e3cec48b0cf45865d791f4838b5841df2ef564467d02b15ff20f507f3`
+- Source: <https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/shield-check.svg>
+- Source SHA-256: `bb04d552c0baaaabd90f7eb60760cb0c7ddb7e9f47e4b76e9599ddd7dfd8eaa7`
 - License: `assets-source/LICENSE-Phosphor.txt` (MIT)
-- Local original: `assets-source/shield-check-bold.svg` (POSIX newline retained; local SHA-256 `e0a0d1b3931eeaeecd6cb3c2135cd1c9e06bb5144e4c9bf40c1f61f2e8f4bd94`)
+- Local original: `assets-source/shield-check-regular.svg` (POSIX newline retained; local SHA-256 `e0ed8d2d4c6f7c0baed041114f3ab967a400f467790b9b9ecfcfc8728fd99480`)
 - Android foreground: `res/drawable/ic_root_foreground.xml`
 - Conversion: preserve the 256x256 path, set the Android vector viewport to
   108x108, and use a 0.20 scale with 28.4/108 translation. The source
@@ -42,8 +42,9 @@ does not redraw or fetch them at runtime.
 | Search | [`magnifying-glass-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/magnifying-glass-bold.svg) | `@drawable/phosphor_magnifying_glass_bold` | `e3a0e04a382593151944bf238229f4818b0df929f3bdd2604982e8f497cff0d3` |
 | Clear | [`x-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg) | `@drawable/phosphor_x_bold` | `9ed3a23b3d73b421769413b4c68a09985df1f8e68036591683c9577cdec79e79` |
 
-The root-consent foreground notification uses the same pinned Phosphor Bold
-`shield-check` source as the adaptive app icon. The notification copy resolves
+The root-consent foreground notification keeps the pinned Phosphor Bold
+`shield-check` source. The app icon uses Regular so the small launcher glyph
+does not carry the heavier notification weight. The notification copy resolves
 the authenticated caller UID to installed application labels before it is
 posted; it falls back to the UID when package metadata is unavailable.
 

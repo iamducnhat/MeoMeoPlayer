@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,6 +12,7 @@ HOME_SOURCE = (
 )
 HOME_README = ROOT / "GuestTools/MeoMeoHome/README.md"
 HOME_MANIFEST = ROOT / "GuestTools/MeoMeoHome/AndroidManifest.xml"
+HOME_BUILD = ROOT / "Scripts/build-home.sh"
 HOME_BUDGET = (
     ROOT
     / "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/GuestHomeBudget.java"
@@ -23,6 +25,7 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         cls.source = HOME_SOURCE.read_text(encoding="utf-8")
         cls.readme = HOME_README.read_text(encoding="utf-8")
         cls.manifest = HOME_MANIFEST.read_text(encoding="utf-8")
+        cls.build_script = HOME_BUILD.read_text(encoding="utf-8")
         cls.budget_source = HOME_BUDGET.read_text(encoding="utf-8")
 
     def test_home_and_drawer_use_native_reference_caption_for_adaptive_columns(self) -> None:
@@ -67,7 +70,10 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("text.setIncludeFontPadding(true)", self.source)
         self.assertIn("ViewGroup.LayoutParams.WRAP_CONTENT", self.source)
         self.assertNotIn("singleLineLabels()", self.source)
-        self.assertNotIn("fontScale =", self.source)
+        # Reading the native fontScale is required for the compact layout
+        # decision; assigning Configuration.fontScale would mutate Android's
+        # accessibility setting and remains forbidden below.
+        self.assertNotIn("Configuration.fontScale =", self.source)
 
     def test_search_is_a_separate_home_affordance_and_dock_contains_apps_only(self) -> None:
         self.assertNotIn("searchInDock", self.source)
@@ -78,12 +84,59 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn("Search remains a separate", self.readme)
         self.assertIn("never inserted as a sixth dock item", self.readme)
 
+    def test_home_uses_shared_continuous_corner_contract(self) -> None:
+        self.assertIn("MeoMeoContinuousCornerDrawable.create", self.source)
+        self.assertIn("MeoMeoCornerPath.addContinuousRoundRect", self.source)
+        self.assertIn("MeoMeoDesignTokens", self.source)
+        self.assertIn('shared_ui_source="$repo_dir/GuestTools/MeoMeoUI/src"', self.build_script)
+        self.assertIn('find "$shared_ui_source" -type f -name \'*.java\'', self.build_script)
+        self.assertIn('"${shared_ui_sources[@]}"', self.build_script)
+
+        # The launcher must not retain a second local rounded-rectangle path
+        # behind the shared foundation. The straight wallpaper scrim remains
+        # a GradientDrawable, but every Home-owned rounded surface and legacy
+        # icon container is delegated to the shared drawable/path.
+        self.assertNotIn("canvas.drawRoundRect", self.source)
+        self.assertNotIn("path.addRoundRect", self.source)
+        self.assertIn("private Drawable roundRect(int color, int radius)", self.source)
+        self.assertIn("private Drawable strokeRect(int color, int strokeColor, int radius)", self.source)
+        self.assertIn("private final MeoMeoContinuousCornerDrawable container", self.source)
+        self.assertIn(
+            "if (icon instanceof AdaptiveIconDrawable) {\n            return icon;",
+            self.source,
+        )
+        self.assertNotIn("new IconTileDrawable(icon, Color.TRANSPARENT", self.source)
+
+    def test_launch_transition_uses_real_visible_icon_and_framework_return_boundary(self) -> None:
+        self.assertIn("ActivityOptions.makeScaleUpAnimation", self.source)
+        self.assertIn("source.getGlobalVisibleRect(visible)", self.source)
+        self.assertIn("visible.width() != source.getWidth()", self.source)
+        self.assertIn("visible.height() != source.getHeight()", self.source)
+        self.assertIn("source.getAlpha() <= 0.01f", self.source)
+        self.assertIn("overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE", self.source)
+        self.assertIn("meomeo_home_exit", self.source)
+        self.assertIn("The framework still owns the incoming activity's final transition", self.source)
+        self.assertIn("does not claim a cross-package icon morph", self.readme)
+
+    def test_home_actions_remain_native_platform_routes(self) -> None:
+        required_source_markers = (
+            "new PopupMenu(this, anchor)",
+            "Settings.ACTION_APPLICATION_DETAILS_SETTINGS",
+            "Intent.ACTION_UNINSTALL_PACKAGE",
+            "new AlertDialog.Builder(this)",
+            "private EditText searchField",
+            "packageManager.queryIntentActivities",
+        )
+        for marker in required_source_markers:
+            self.assertIn(marker, self.source)
+        self.assertIn("PackageInstaller", self.readme)
+        self.assertIn("KEYCODE_APP_SWITCH", self.readme)
+
     def test_no_global_density_or_font_override_is_added_to_home(self) -> None:
         forbidden = (
             "setDensity",
             "wm density",
             "Configuration.fontScale =",
-            "fontScale = 1",
             "scaledDensity =",
         )
         for marker in forbidden:
@@ -178,8 +231,31 @@ class MeoMeoHomeAdaptivePolicyTests(unittest.TestCase):
         self.assertIn('return "Play Store";', self.source)
         self.assertIn('return "Root";', self.source)
         self.assertIn("holder.text.setContentDescription(app.label)", self.source)
-        self.assertIn('android:versionName="0.9.26"', self.manifest)
-        self.assertIn('android:versionCode="2026102507"', self.manifest)
+        version_name = re.search(r'android:versionName="([^"]+)"', self.manifest)
+        version_code = re.search(r'android:versionCode="([^"]+)"', self.manifest)
+        self.assertIsNotNone(version_name)
+        self.assertIsNotNone(version_code)
+        self.assertIn(
+            f"package is MeoMeoHome {version_name.group(1)}, version code",
+            self.readme,
+        )
+        self.assertIn(version_code.group(1), self.readme)
+
+    def test_compact_large_font_search_uses_icon_target_and_safe_dock_inset(self) -> None:
+        # The large-font compact flow changes only the Search presentation. It
+        # keeps the native 48dp target, leaves the user's fontScale untouched,
+        # and reserves the fixed dock through the ScrollView viewport rather
+        # than drawing a second dock into the scroll content.
+        self.assertIn("private boolean compactSearchIconOnly()", self.source)
+        self.assertIn("fontScale >= 1.5f", self.source)
+        self.assertIn("pill.setMinimumWidth(dp(iconOnly ? 48 : 144))", self.source)
+        self.assertIn('pill.setTooltipText("Search apps")', self.source)
+        self.assertIn("(Gravity.TOP | Gravity.END)", self.source)
+        self.assertIn("searchPillLayout.setMarginEnd(dp(8))", self.source)
+        self.assertIn("compact_search_safe_edge", self.source)
+        self.assertIn("scrollParams.bottomMargin = dp(dockHeightDp() + compactHomeDockBottomMarginDp())", self.source)
+        self.assertIn("int scrollBottom = systemBottomInset", self.source)
+        self.assertIn("+ dp(dockHeightDp() + compactHomeDockBottomMarginDp())", self.source)
 
     def test_drawer_hides_home_descendants_and_restores_search_focus(self) -> None:
         self.assertIn("homeGridVisibilityBeforeDrawer", self.source)

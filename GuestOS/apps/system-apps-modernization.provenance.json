@@ -1,0 +1,37 @@
+{
+  "schema": "meomeo.system-apps-modernization.v1",
+  "status": "resource_overlay_only",
+  "source_checkout": "/srv/meomeoplayer/aosp-android-16",
+  "aosp_release_profile": "bp4a",
+  "projects": {
+    "packages/apps/DeskClock": {
+      "revision": "862d59edb22a4dba31066ece596e87c1cbfe36d0",
+      "manifest_package": "com.android.deskclock",
+      "preimage_manifest": "GuestOS/apps/pinned-resource-preimages.json"
+    },
+    "packages/apps/DocumentsUI": {
+      "revision": "ca99454776b47322576e6dfb5f00cb778e3b3fd0",
+      "manifest_package": "com.android.documentsui",
+      "preimage_manifest": "GuestOS/apps/pinned-resource-preimages.json",
+      "required_build_flag": "build/release/aconfig/bp4a/com.android.documentsui.flags/use_material3_flag_values.textproto",
+      "required_build_flag_state": "ENABLED"
+    }
+  },
+  "design_contract": {
+    "smoothing_fraction": 0.6,
+    "radius_policy": "shared MeoMeoUI radius tokens; resource-only Material3 shapes use the same radius values",
+    "spacing_dp": [4, 8, 12, 16, 24],
+    "minimum_touch_target_dp": 48,
+    "font_scale": "system-controlled; no font clamping or text hiding",
+    "day_night": "semantic palette with Android 31+ system dynamic color aliases and explicit API 30 fallback",
+    "behavior": "native AOSP DeskClock alarms/timers/stopwatch and DocumentsUI picker/file operations are preserved",
+    "icons": {
+      "DocumentsUI": "resource-only layer leaves the upstream adaptive icon resources intact; the separate UI-patch provenance records a verified Phosphor Regular candidate glyph",
+      "DeskClock": "resource-only layer leaves the upstream icon resources intact; the separate UI-patch provenance records a verified Phosphor Regular adaptive-icon candidate"
+    }
+  },
+  "source_patch": {
+    "applied": false,
+    "reason": "Native AOSP Material 3 resource branch and resource overlays satisfy this bounded scope; no application source rewrite is authorized."
+  }
+}

@@ -80,6 +80,15 @@ CANONICAL_APP_PACKAGES = {
     "home": "dev.meomeoplayer.home",
     "root": "dev.meomeoplayer.root",
 }
+# The product browser is a newer optional app role.  Legacy exports remain
+# valid without it; once the browser source row and compiled proof are both
+# present, the same canonical-manifest and resource gates become mandatory.
+CANONICAL_OPTIONAL_APP_MANIFESTS = {
+    "browser": Path("GuestTools/MeoMeoBrowser/AndroidManifest.xml"),
+}
+CANONICAL_OPTIONAL_APP_PACKAGES = {
+    "browser": "dev.meomeoplayer.browser",
+}
 # Exports made before source-manifest provenance was added remain readable only
 # through this exact, bounded profile.  This is a compatibility profile for
 # existing 0.9.10 exports, not a version supplied by the input receipt.
@@ -88,6 +97,43 @@ LEGACY_APP_VERSION_PROFILE = {
     "root": (2026102301, "0.5.9"),
 }
 WALLPAPER_RESOURCE_PROOF_FILENAME = "meomeoplayer-wallpaper-resources.json"
+SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME = "meomeoplayer-system-apps-modernization.json"
+SYSTEM_APPS_MODERNIZATION_SCRIPT_RELATIVE = "GuestOS/apps/apply-system-apps-modernization.py"
+SYSTEM_APPS_MODERNIZATION_PROVENANCE_RELATIVE = "GuestOS/apps/system-apps-modernization.provenance.json"
+SYSTEM_APPS_MODERNIZATION_REPORT_RELATIVE = ".meomeoplayer-system-apps-modernization.json"
+SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256 = "ee9540055df126e133271e49d709f245f24aba662c30fbcad54a57b46785c3b5"
+SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256 = "fe12cdd521c4163265b71a86d93c66d2f7653861a04f705471c0bc95fe42c925"
+SYSTEM_APPS_MODERNIZATION_RECEIPT_SCHEMA = "meomeo.system-apps-modernization-check.v1"
+SYSTEM_APPS_UI_PATCH_REPORT_FILENAME = "meomeoplayer-system-apps-ui-patches.json"
+SYSTEM_APPS_UI_PATCH_SCRIPT_RELATIVE = "GuestOS/apps/apply-system-apps-ui-patches.py"
+SYSTEM_APPS_UI_PATCH_PROVENANCE_RELATIVE = "GuestOS/apps/system-apps-ui-patches.provenance.json"
+SYSTEM_APPS_UI_PATCH_DESKCLOCK_RELATIVE = "GuestOS/apps/patches/deskclock-meomeoui.patch"
+SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_RELATIVE = "GuestOS/apps/patches/documentsui-meomeoui.patch"
+SYSTEM_APPS_UI_PATCH_REPORT_RELATIVE = ".meomeoplayer-system-apps-ui-patches.json"
+SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256 = "3ff049206f4f8ebd1af8f288665d7f289d6573a23165df58ca4596689c7d9d86"
+SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256 = "199eafc711438ec555f3d81a05f00ca5497e45e77fa65b5c255369b73a71a4e2"
+SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256 = "1f606ea814c7f9580134ffd7dab559d790584117abfe82039d7cd58b2dfa93ff"
+SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256 = "33cda744f79b1ac939c6ec5747bdb768ef0ab730b37340ffb68240177a2777c7"
+SYSTEM_APPS_UI_PATCH_RECEIPT_SCHEMA = "meomeo.system-apps-ui-patches.v1"
+SYSTEM_APPS_UI_PATCH_PROJECT_REVISIONS = {
+    "DeskClock": "862d59edb22a4dba31066ece596e87c1cbfe36d0",
+    "DocumentsUI": "ca99454776b47322576e6dfb5f00cb778e3b3fd0",
+}
+SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256 = {
+    "MeoMeoColorMath.java": "cd5f1be8b40ebca86765611d195feb3a67ca268448ffab839779e0d65fde412d",
+    "MeoMeoContinuousCornerDrawable.java": "0d83b4b95f2f8cf55fa53c1d62147839efdfd4b738250254b8f5ca1be89cc932",
+    "MeoMeoCornerGeometry.java": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    "MeoMeoCornerPath.java": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    "MeoMeoDensity.java": "b0449e6abe29e21da4269799a7da1e6222eeb52eb1d45b0bbd00503517071a8f",
+    "MeoMeoDesignTokens.java": "8b97b0b39e53701e76a32e6f8539c259002703540c74a82f16e966e38eafd3d5",
+    "MeoMeoIconMetrics.java": "7f5ad165aabb4c4437f830f2634952f9d38a6a5c0e27d3ff9a7a03fd4fe42c5c",
+    "MeoMeoMotion.java": "68017508a6c260f4f7e0edd71607ad5102419f47a2046960f9ad7ef3595256ff",
+}
+SYSTEM_APPS_UI_PATCH_ASSET_SHA256 = {
+    "clock-regular.svg": "b8c6c2899d2b9af48a55ba02ba6d7faf89b757915772dd24f5397f7b0d02aa5c",
+    "folder-simple-regular.svg": "64d0a5a5a35582fc369e5723b6f4095cfa581402d070108ff328befdd29b06d7",
+    "LICENSE": "b5b1f1da112d18ea2147decfd48ddc1bf2b5aeb6c265381579340e95b15a2bb2",
+}
 SAFETY_CENTER_PATCH_RECEIPT_FILENAME = "meomeoplayer-safety-center-patch.json"
 SAFETY_CENTER_PATCH_RECEIPT_SCHEMA = "meomeoplayer-guest-safety-center-patch.v1"
 PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME = "meomeoplayer-permission-dialog-patch.json"
@@ -121,6 +167,96 @@ QUICKSTEP_NAVIGATION_SOURCE_BEFORE_SHA256 = (
 QUICKSTEP_NAVIGATION_SOURCE_AFTER_SHA256 = (
     "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea"
 )
+QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME = "meomeoplayer-quickstep-modern-recents-patch.json"
+QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_SCHEMA = "meomeoplayer.quickstep-modern-recents-patch.v1"
+QUICKSTEP_MODERN_RECENTS_PATCH_RELATIVE = "GuestOS/navigation/quickstep-modern-recents.patch"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_RELATIVE = "GuestOS/navigation/apply-quickstep-modern-recents.py"
+QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_RELATIVE = ".meomeoplayer-quickstep-modern-recents-patch.json"
+QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_EXPORT_RELATIVE = QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME
+QUICKSTEP_MODERN_RECENTS_PATCH_SHA256 = "973d3421ab110de00fc8247a4ac08714a2424c9dd9c1c73956d9b872cd8ec89a"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256 = "95c66232fdbd96dae42fc94811fd9fb76fbc85197e5f090d0516bbc0360b8533"
+QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT = "packages/apps/Launcher3"
+QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION = "bbd0e27be08cf2f957b62f5af95669b3203b92a0"
+QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_TAG_OBJECT = "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
+QUICKSTEP_MODERN_RECENTS_SHARED_UI_SOURCES = (
+    {
+        "path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+        "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    },
+    {
+        "path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+        "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    },
+)
+QUICKSTEP_MODERN_RECENTS_SOURCE_FILES = (
+    {
+        "path": "packages/apps/Launcher3/quickstep/res/values/dimens.xml",
+        "blob_sha1": "1b0a6ed69516cf11c26a95eafad86b6d39011e8c",
+        "before_sha256": "33ca5caf64a8a44e012128be2cd721d820a4f5dab5b7d09e6ded98a2955f5d37",
+        "after_sha256": "156ca9c0d9bbfe4892cf5272b8c6028ef9f2e1032233a0744e68ad2938c70f84",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/res/values-w225dp/dimens.xml",
+        "blob_sha1": None,
+        "before_sha256": None,
+        "after_sha256": "3554921270318afa51807a5b2769d9f173cabe06ac3332cb4cd17738e3cbebff",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/MeoMeoRecentsGeometry.kt",
+        "blob_sha1": None,
+        "before_sha256": None,
+        "after_sha256": "80fb9ec6b4300d3a566cfd5ea318b0a22499f1ea894a2aee5eec021e1e48ad81",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt",
+        "blob_sha1": "dabb20b92d21ed1dfb5c41e99785544dddc80302",
+        "before_sha256": "9c9c835d2f5e7f869dbdc85cf5747621e575df6d531bcb887d61e7a8bda465d8",
+        "after_sha256": "a9c80b62a78edc2f97dd84aebea961f74a8aa81564e8a60059cab7fdf9c4965d",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt",
+        "blob_sha1": "b6928ae67b1d48ebb9df88a9d4b13ddfae56d7ea",
+        "before_sha256": "3cda99dccfd26828e32461a726fd5cd72aae09fc6fc0ecb799b3c2d9461f8ba4",
+        "after_sha256": "37cf75bc3d470de3f0a66690fa529621724496aa61b4e9971ff7a7643341eb12",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskMenuView.kt",
+        "blob_sha1": "da61ab1739a751dc9aee525c206a05a7ec7fad8d",
+        "before_sha256": "6a9bf7112ca58d0de2d80d6a4dbfb9ebaf4174bd4753a2dddab1e405526ae384",
+        "after_sha256": "198d6ed812aeebbcd77fc6b14ca3017e61a0bce98e3010980f023f2feaee536c",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java",
+        "blob_sha1": "a39100eec2af1fe135a46fc1b15fba207e447eee",
+        "before_sha256": "2f9ed587bab426395830ad11882b96816608bbc379ccfadfb18ebe50e0ad40a7",
+        "after_sha256": "0a4b2d35639ef7da27ba07d22cf9440992b9d6f459ea78c72e44e6273bfa96db",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+        "blob_sha1": None,
+        "before_sha256": None,
+        "after_sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    },
+    {
+        "path": "packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+        "blob_sha1": None,
+        "before_sha256": None,
+        "after_sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    },
+)
+QUICKSTEP_MODERN_RECENTS_SCOPE = {
+    "actual_quickstep_task_cards": True,
+    "actual_snapshot_thumbnails": True,
+    "actual_task_action_popup": True,
+    "task_stack_snapshot_binding_launch_dismiss_switch_preserved": True,
+    "continuous_corner_smoothing": 0.60,
+    "compact_max_width_dp": 225,
+    "compact_font_scale_threshold": 1.5,
+    "font_scale_mutated_or_clamped": False,
+    "platform_touch_target_shrunk": False,
+    "activity_root_clipped": False,
+    "software_rendering_requested": False,
+}
 SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME = "meomeoplayer-systemui-compact-qs-patch.json"
 SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_SCHEMA = "meomeoplayer.android16-systemui-compact-qs-patch.v1"
 SYSTEMUI_COMPACT_QS_PATCH_RELATIVE = (
@@ -316,6 +452,101 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_INVENTORY_ROLES = {
     "checkout_report": "systemui-compact-notification-scroll-patch-report",
     "exported_report": "systemui-compact-notification-scroll-patch-report-export",
 }
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME = (
+    "meomeoplayer-systemui-continuous-corners-patch.json"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_SCHEMA = (
+    "meomeoplayer.android16-systemui-continuous-corners-patch.v1"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RELATIVE = (
+    "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_RELATIVE = (
+    "GuestOS/systemui/apply-continuous-corners-patch.py"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_RELATIVE = (
+    "GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_RELATIVE = (
+    ".meomeoplayer-systemui-continuous-corners-patch.json"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_EXPORT_RELATIVE = (
+    SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256 = (
+    "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256 = (
+    "1d2ccfb55b3f0c7670e9ded2e7360cbd6d4d2ddc26818022bb78e05ffff974c8"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256 = (
+    "68d5ff1c6ba63e41dd9725271f03c284b5f04e45880ddb9eb820dee35b292796"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT = "frameworks/base"
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION = (
+    "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+)
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_FILES = (
+    {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+        "sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+        "sha256": "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+        "sha256": "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+        "sha256": "d72852fa7b606a63305c4d8691c32cb928d30a8154f777850a1d13f1d63491af",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+        "sha256": "dacd9040b751e05fb4c71cda900a605189766e531165d703e56d7e72c6b04797",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+        "sha256": "d98ba2d0bf7e0810dfbba60275757f7fb2e0449f421236c90e7d8780861fa1b8",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+        "sha256": "9b3ae0da937113e904137aeabc79372ead3377d8f89c2cc6b4de39b90362b003",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+        "sha256": "bdb312a2003d908081356f7bd25e821a93af9f2d668ec62832b4b3e312a0ec82",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+        "sha256": "11a13b7dd8b81cb489c438345d429a86176d8d2f780326907b97167627347e34",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+        "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    },
+    {
+        "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+        "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    },
+)
+SYSTEMUI_CONTINUOUS_CORNERS_SCOPE = {
+    "notification_rows_and_stack_clip": True,
+    "quick_settings_tiles_and_footer": True,
+    "volume_panel_and_media_output": True,
+    "full_activity_root_clip": False,
+    "input_or_accessibility_bounds_changed": False,
+    "font_scale_clamped": False,
+}
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_INVENTORY_ROLES = {
+    "patch": "systemui-continuous-corners-patch",
+    "helper": "systemui-continuous-corners-patch-script",
+    "provenance": "systemui-continuous-corners-provenance",
+    "checkout_report": "systemui-continuous-corners-patch-report",
+    "exported_report": "systemui-continuous-corners-patch-report-export",
+}
 SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME = "meomeoplayer-volume-panel-patch.json"
 SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_SCHEMA = "meomeoplayer.volume-panel-accessibility-patch.v1"
 SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_RELATIVE = "GuestOS/systemui/patch-volume-panel.py"
@@ -490,6 +721,16 @@ GUEST_RECORDED_PATHS = (
 # copied into the managed package.
 GUEST_OPTIONAL_RECORDED_PATHS = (
     ("wallpaper_resources", "wallpaper_resources", WALLPAPER_RESOURCE_PROOF_FILENAME),
+    (
+        "system_apps_modernization_report_export",
+        "system_apps_modernization_report_export",
+        SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+    ),
+    (
+        "system_apps_ui_patches_report_export",
+        "system_apps_ui_patches_report_export",
+        SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
+    ),
     # Android 16 exports that apply the reviewed Quickstep navigation patch
     # carry its exported receipt alongside the mandatory Safety Center proof.
     # The role remains optional so older guest exports retain compatibility;
@@ -498,6 +739,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "quickstep_navigation_patch_report_export",
         "quickstep_navigation_patch_report_export",
         QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "quickstep_modern_recents_patch_report_export",
+        "quickstep_modern_recents_patch_report_export",
+        QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME,
     ),
     (
         "systemui_compact_qs_patch_report_export",
@@ -518,6 +764,11 @@ GUEST_OPTIONAL_RECORDED_PATHS = (
         "systemui_compact_notification_scroll_patch_report_export",
         "systemui_compact_notification_scroll_patch_report_export",
         SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME,
+    ),
+    (
+        "systemui_continuous_corners_patch_report_export",
+        "systemui_continuous_corners_patch_report_export",
+        SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME,
     ),
     (
         "permission_dialog_patch_report_export",
@@ -729,7 +980,7 @@ def _android_component_name(package: str, raw_name: Any, label: str) -> str:
     return name
 
 
-def canonical_app_contracts() -> dict[str, dict[str, Any]]:
+def canonical_app_contracts(*, include_optional: bool = False) -> dict[str, dict[str, Any]]:
     """Read the package/version/launcher contract from this source checkout.
 
     APK receipts are build evidence, not an authority for their own expected
@@ -742,7 +993,12 @@ def canonical_app_contracts() -> dict[str, dict[str, Any]]:
     repository_root = Path(__file__).resolve().parents[1]
     android_namespace = "{http://schemas.android.com/apk/res/android}"
     contracts: dict[str, dict[str, Any]] = {}
-    for role, relative_path in CANONICAL_APP_MANIFESTS.items():
+    manifest_map = dict(CANONICAL_APP_MANIFESTS)
+    package_map = dict(CANONICAL_APP_PACKAGES)
+    if include_optional:
+        manifest_map.update(CANONICAL_OPTIONAL_APP_MANIFESTS)
+        package_map.update(CANONICAL_OPTIONAL_APP_PACKAGES)
+    for role, relative_path in manifest_map.items():
         manifest = repository_root / relative_path
         regular_file(manifest, f"canonical {role} app manifest")
         try:
@@ -751,7 +1007,7 @@ def canonical_app_contracts() -> dict[str, dict[str, Any]]:
             fail(f"canonical {role} app manifest cannot be parsed: {manifest}: {exc}")
         root = document.getroot()
         package = root.attrib.get("package", "")
-        expected_package = CANONICAL_APP_PACKAGES[role]
+        expected_package = package_map[role]
         if package != expected_package:
             fail(
                 f"canonical {role} app manifest package must be "
@@ -802,6 +1058,44 @@ def canonical_app_contracts() -> dict[str, dict[str, Any]]:
                 f"canonical {role} app manifest must declare exactly one "
                 f"MAIN/LAUNCHER component; got {sorted(launchers)!r}"
             )
+        if role == "browser":
+            view_schemes: set[str] = set()
+            for component in root.iter():
+                component_kind = component.tag.rsplit("}", 1)[-1]
+                if component_kind not in {"activity", "activity-alias"}:
+                    continue
+                for intent_filter in component:
+                    if intent_filter.tag.rsplit("}", 1)[-1] != "intent-filter":
+                        continue
+                    actions = {
+                        child.attrib.get(f"{android_namespace}name")
+                        for child in intent_filter
+                        if child.tag.rsplit("}", 1)[-1] == "action"
+                    }
+                    categories = {
+                        child.attrib.get(f"{android_namespace}name")
+                        for child in intent_filter
+                        if child.tag.rsplit("}", 1)[-1] == "category"
+                    }
+                    if (
+                        "android.intent.action.VIEW" not in actions
+                        or not {
+                            "android.intent.category.DEFAULT",
+                            "android.intent.category.BROWSABLE",
+                        }.issubset(categories)
+                    ):
+                        continue
+                    view_schemes.update(
+                        child.attrib.get(f"{android_namespace}scheme")
+                        for child in intent_filter
+                        if child.tag.rsplit("}", 1)[-1] == "data"
+                        and child.attrib.get(f"{android_namespace}scheme") in {"http", "https"}
+                    )
+            if view_schemes != {"http", "https"}:
+                fail(
+                    "canonical browser app manifest must handle VIEW/DEFAULT/BROWSABLE "
+                    f"http and https intents; got {sorted(view_schemes)!r}"
+                )
         contracts[role] = {
             "package": package,
             "version_code": int(version_code),
@@ -845,8 +1139,12 @@ def validate_app_resource_proof(
     if not isinstance(platform_cert, str) or not HASH_RE.fullmatch(platform_cert):
         fail(f"{label} has no valid platform certificate digest")
     apps = value.get("apps")
-    if not isinstance(apps, dict) or set(apps) != {"home", "root"}:
-        fail(f"{label} must contain exactly Home and Root app records")
+    if not isinstance(apps, dict):
+        fail(f"{label} apps must be an object")
+    app_roles = set(apps)
+    if app_roles not in ({"home", "root"}, {"home", "root", "browser"}):
+        fail(f"{label} must contain Home and Root, with Browser only as a complete new role")
+    browser_shipping = "browser" in app_roles
     resource_contracts = {
         "home": {
             "resources": {
@@ -899,6 +1197,38 @@ def validate_app_resource_proof(
                 "mipmap/ic_launcher": ".xml",
             },
         },
+        "browser": {
+            "resources": {
+                "drawable/ic_arrow_clockwise",
+                "drawable/ic_arrow_left",
+                "drawable/ic_arrow_right",
+                "drawable/ic_bookmarks_simple",
+                "drawable/ic_dots_three_vertical",
+                "drawable/ic_download_simple",
+                "drawable/ic_globe_regular",
+                "drawable/ic_info",
+                "drawable/ic_magnifying_glass",
+                "drawable/ic_plus",
+                "drawable/ic_share_network",
+                "drawable/ic_star",
+                "drawable/ic_x",
+            },
+            "payload_suffixes": {
+                "drawable/ic_arrow_clockwise": ".xml",
+                "drawable/ic_arrow_left": ".xml",
+                "drawable/ic_arrow_right": ".xml",
+                "drawable/ic_bookmarks_simple": ".xml",
+                "drawable/ic_dots_three_vertical": ".xml",
+                "drawable/ic_download_simple": ".xml",
+                "drawable/ic_globe_regular": ".xml",
+                "drawable/ic_info": ".xml",
+                "drawable/ic_magnifying_glass": ".xml",
+                "drawable/ic_plus": ".xml",
+                "drawable/ic_share_network": ".xml",
+                "drawable/ic_star": ".xml",
+                "drawable/ic_x": ".xml",
+            },
+        },
     }
     # The pre-source-manifest proof format is a reviewed legacy export. Keep
     # its Home resource surface exact so old 0.9.10 proofs remain verifiable;
@@ -933,7 +1263,10 @@ def validate_app_resource_proof(
         },
         "root": resource_contracts["root"],
     }
-    canonical = canonical_app_contracts()
+    canonical = canonical_app_contracts(include_optional=browser_shipping)
+    if browser_shipping and "source_contracts" not in value:
+        fail(f"{label} Browser app records require source_contracts")
+    contract_roles = ("home", "root", "browser") if browser_shipping else ("home", "root")
     contracts = {
         role: {
             **resource_contracts[role],
@@ -942,7 +1275,7 @@ def validate_app_resource_proof(
             "version_name": canonical[role]["version_name"],
             "activity": canonical[role]["activity"],
         }
-        for role in ("home", "root")
+        for role in contract_roles
     }
     legacy_contracts = {
         role: {
@@ -960,8 +1293,11 @@ def validate_app_resource_proof(
         contracts = legacy_contracts
     else:
         source_contracts = value.get("source_contracts")
-        if not isinstance(source_contracts, dict) or set(source_contracts) != {"home", "root"}:
-            fail(f"{label} source_contracts must contain exactly Home and Root records")
+        if not isinstance(source_contracts, dict) or set(source_contracts) != set(contracts):
+            fail(
+                f"{label} source_contracts must contain exactly the compiled app roles: "
+                f"{sorted(contracts)!r}"
+            )
         expected_source_fields = {
             "manifest_path",
             "manifest_sha256",
@@ -1002,6 +1338,11 @@ def validate_app_resource_proof(
         if (
             receipt_contract.get("home_version_code") != contracts["home"]["version_code"]
             or receipt_contract.get("root_version_code") != contracts["root"]["version_code"]
+            or (
+                browser_shipping
+                and receipt_contract.get("browser_version_code")
+                != contracts["browser"]["version_code"]
+            )
         ):
             fail(f"{label} contract versions do not match the canonical source manifests")
     for role, contract in contracts.items():
@@ -1041,8 +1382,9 @@ def validate_app_resource_proof(
             entry = payloads.get(resource)
             if not isinstance(entry, str) or not entry.startswith(f"res/{resource_type}") or Path(entry).name != resource_name + expected_suffix:
                 fail(f"{label} {role} is missing payload for {resource}")
-    if apps["home"]["signer_cert_sha256"].lower() != apps["root"]["signer_cert_sha256"].lower():
-        fail(f"{label} Home and Root signer certificates differ")
+    signer_values = {apps[role]["signer_cert_sha256"].lower() for role in contracts}
+    if len(signer_values) != 1:
+        fail(f"{label} product app signer certificates differ")
     return proof, actual_hash, value
 
 
@@ -1570,6 +1912,18 @@ GUEST_SOURCE_TREE_PATHS = {
     "guest-root": "GuestTools/MeoMeoRoot",
     "systemui": "GuestOS/systemui",
 }
+# The browser role is optional only for already-produced legacy exports.  A
+# new export that records this row must also carry a browser APK proof; the
+# package gate below enforces that pair instead of weakening the four core
+# source-tree requirements above.
+GUEST_OPTIONAL_SOURCE_TREE_PATHS = {
+    # The Java foundation is staged once into the AOSP device tree and
+    # compiled into each product APK. Keep this optional for already-produced
+    # legacy exports, but bind it whenever a newer browser-aware export records
+    # the shared source tree.
+    "guest-ui": "GuestTools/MeoMeoUI",
+    "guest-browser": "GuestTools/MeoMeoBrowser",
+}
 GUEST_SOURCE_FILE_PATHS = {
     "safety-center-patch-script": "Scripts/patch-guest-safety-center.py",
     "safety-center-patch-report": ".meomeoplayer-safety-center-patch.json",
@@ -1585,6 +1939,20 @@ GUEST_SOURCE_FILE_PATHS = {
 # older, already-built guest exports, but when present they must be typed and
 # path-bound just like the required source inventory rows.
 GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
+    # Native AOSP DeskClock/DocumentsUI modernization is resource-only and
+    # remains optional for legacy exports. A newer export must carry the
+    # complete helper/provenance/receipt set so the package boundary cannot
+    # silently accept an unrecorded app overlay.
+    "system-apps-modernization-script": SYSTEM_APPS_MODERNIZATION_SCRIPT_RELATIVE,
+    "system-apps-modernization-provenance": SYSTEM_APPS_MODERNIZATION_PROVENANCE_RELATIVE,
+    "system-apps-modernization-report": SYSTEM_APPS_MODERNIZATION_REPORT_RELATIVE,
+    "system-apps-modernization-report-export": SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+    "system-apps-ui-patches-script": SYSTEM_APPS_UI_PATCH_SCRIPT_RELATIVE,
+    "system-apps-ui-patches-provenance": SYSTEM_APPS_UI_PATCH_PROVENANCE_RELATIVE,
+    "system-apps-ui-patches-deskclock": SYSTEM_APPS_UI_PATCH_DESKCLOCK_RELATIVE,
+    "system-apps-ui-patches-documentsui": SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_RELATIVE,
+    "system-apps-ui-patches-report": SYSTEM_APPS_UI_PATCH_REPORT_RELATIVE,
+    "system-apps-ui-patches-report-export": SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
     # Quickstep records are optional for old Android 16 exports.  A present
     # navigation tree/patch/report set is accepted only under these exact
     # role names and suffixes; unknown rows remain rejected below.
@@ -1593,6 +1961,10 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "quickstep-navigation-patch": QUICKSTEP_NAVIGATION_PATCH_RELATIVE,
     "quickstep-navigation-patch-report": QUICKSTEP_NAVIGATION_PATCH_REPORT_RELATIVE,
     "quickstep-navigation-patch-report-export": QUICKSTEP_NAVIGATION_PATCH_REPORT_EXPORT_RELATIVE,
+    "quickstep-modern-recents-patch-script": QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_RELATIVE,
+    "quickstep-modern-recents-patch": QUICKSTEP_MODERN_RECENTS_PATCH_RELATIVE,
+    "quickstep-modern-recents-patch-report": QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_RELATIVE,
+    "quickstep-modern-recents-patch-report-export": QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_EXPORT_RELATIVE,
     "systemui-compact-qs-patch": SYSTEMUI_COMPACT_QS_PATCH_RELATIVE,
     "systemui-compact-qs-patch-script": SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-qs-patch-report": SYSTEMUI_COMPACT_QS_PATCH_REPORT_RELATIVE,
@@ -1609,6 +1981,11 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "systemui-compact-notification-scroll-patch-script": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_RELATIVE,
     "systemui-compact-notification-scroll-patch-report": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_RELATIVE,
     "systemui-compact-notification-scroll-patch-report-export": SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_EXPORT_RELATIVE,
+    "systemui-continuous-corners-patch": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RELATIVE,
+    "systemui-continuous-corners-patch-script": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_RELATIVE,
+    "systemui-continuous-corners-provenance": SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_RELATIVE,
+    "systemui-continuous-corners-patch-report": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_RELATIVE,
+    "systemui-continuous-corners-patch-report-export": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_EXPORT_RELATIVE,
     "volume-panel-patch-script": SYSTEMUI_VOLUME_PANEL_PATCH_SCRIPT_RELATIVE,
     "volume-panel-patch-report": SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_RELATIVE,
     "volume-panel-patch-report-export": SYSTEMUI_VOLUME_PANEL_PATCH_REPORT_EXPORT_RELATIVE,
@@ -1630,6 +2007,16 @@ GUEST_OPTIONAL_SOURCE_FILE_PATHS = {
     "renderengine-context-priority-report-export": RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME,
 }
 GUEST_SOURCE_SUFFIX_PATHS = {
+    "system-apps-modernization-script",
+    "system-apps-modernization-provenance",
+    "system-apps-modernization-report",
+    "system-apps-modernization-report-export",
+    "system-apps-ui-patches-script",
+    "system-apps-ui-patches-provenance",
+    "system-apps-ui-patches-deskclock",
+    "system-apps-ui-patches-documentsui",
+    "system-apps-ui-patches-report",
+    "system-apps-ui-patches-report-export",
     "safety-center-patch-script",
     "safety-center-patch-report",
     "safety-center-patch-report-export",
@@ -1638,6 +2025,10 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "quickstep-navigation-patch",
     "quickstep-navigation-patch-report",
     "quickstep-navigation-patch-report-export",
+    "quickstep-modern-recents-patch-script",
+    "quickstep-modern-recents-patch",
+    "quickstep-modern-recents-patch-report",
+    "quickstep-modern-recents-patch-report-export",
     "systemui-compact-qs-patch",
     "systemui-compact-qs-patch-script",
     "systemui-compact-qs-patch-report",
@@ -1654,6 +2045,11 @@ GUEST_SOURCE_SUFFIX_PATHS = {
     "systemui-compact-notification-scroll-patch-script",
     "systemui-compact-notification-scroll-patch-report",
     "systemui-compact-notification-scroll-patch-report-export",
+    "systemui-continuous-corners-patch",
+    "systemui-continuous-corners-patch-script",
+    "systemui-continuous-corners-provenance",
+    "systemui-continuous-corners-patch-report",
+    "systemui-continuous-corners-patch-report-export",
     "volume-panel-patch-script",
     "volume-panel-patch-report",
     "volume-panel-patch-report-export",
@@ -1681,6 +2077,14 @@ QUICKSTEP_SOURCE_ROLES = frozenset(
         "quickstep-navigation-patch",
         "quickstep-navigation-patch-report",
         "quickstep-navigation-patch-report-export",
+    }
+)
+QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES = frozenset(
+    {
+        "quickstep-modern-recents-patch-script",
+        "quickstep-modern-recents-patch",
+        "quickstep-modern-recents-patch-report",
+        "quickstep-modern-recents-patch-report-export",
     }
 )
 SYSTEMUI_COMPACT_QS_SOURCE_ROLES = frozenset(
@@ -1715,12 +2119,41 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_SOURCE_ROLES = frozenset(
         "systemui-compact-notification-scroll-patch-report-export",
     }
 )
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES = frozenset(
+    {
+        "systemui-continuous-corners-patch",
+        "systemui-continuous-corners-patch-script",
+        "systemui-continuous-corners-provenance",
+        "systemui-continuous-corners-patch-report",
+        "systemui-continuous-corners-patch-report-export",
+    }
+)
 PERMISSION_DIALOG_SOURCE_ROLES = frozenset(
     {
         "permission-dialog-patch-script",
         "permission-dialog-patch-report",
         "permission-dialog-patch-report-export",
         "permission-dialog-styles",
+    }
+)
+GUEST_BROWSER_SOURCE_ROLES = frozenset({"guest-browser"})
+GUEST_UI_SOURCE_ROLES = frozenset({"guest-ui"})
+SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES = frozenset(
+    {
+        "system-apps-modernization-script",
+        "system-apps-modernization-provenance",
+        "system-apps-modernization-report",
+        "system-apps-modernization-report-export",
+    }
+)
+SYSTEM_APPS_UI_PATCH_SOURCE_ROLES = frozenset(
+    {
+        "system-apps-ui-patches-script",
+        "system-apps-ui-patches-provenance",
+        "system-apps-ui-patches-deskclock",
+        "system-apps-ui-patches-documentsui",
+        "system-apps-ui-patches-report",
+        "system-apps-ui-patches-report-export",
     }
 )
 
@@ -1738,7 +2171,11 @@ def _validate_guest_source_path(role: str, raw_path: str, expected_suffix: str) 
     path = PurePosixPath(raw_path)
     if ".." in path.parts or "." in path.parts:
         fail(f"guest source hashes has an unsafe path for {role}: {raw_path!r}")
-    if role in GUEST_SOURCE_TREE_PATHS or role in GUEST_SOURCE_SUFFIX_PATHS:
+    if (
+        role in GUEST_SOURCE_TREE_PATHS
+        or role in GUEST_OPTIONAL_SOURCE_TREE_PATHS
+        or role in GUEST_SOURCE_SUFFIX_PATHS
+    ):
         if not (raw_path == expected_suffix or raw_path.endswith("/" + expected_suffix)):
             fail(f"guest source hashes has an unexpected {role} path: {raw_path!r}")
         return
@@ -1759,7 +2196,11 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
     regular_file(path, "guest source hashes")
     result: dict[str, str] = {}
     required_paths = {**GUEST_SOURCE_TREE_PATHS, **GUEST_SOURCE_FILE_PATHS}
-    expected_paths = {**required_paths, **GUEST_OPTIONAL_SOURCE_FILE_PATHS}
+    expected_paths = {
+        **required_paths,
+        **GUEST_OPTIONAL_SOURCE_TREE_PATHS,
+        **GUEST_OPTIONAL_SOURCE_FILE_PATHS,
+    }
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
@@ -1783,12 +2224,48 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
     missing = sorted(set(required_paths) - set(result))
     if missing:
         fail(f"guest source hashes is missing record: {missing[0]}")
+    system_apps_present = SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES & set(result)
+    if (
+        system_apps_present
+        and system_apps_present != SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES
+    ):
+        missing_system_apps = sorted(
+            SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES - system_apps_present
+        )
+        fail(
+            "guest source hashes stock app modernization records must be complete; "
+            f"missing {missing_system_apps[0]}"
+        )
+    system_apps_ui_present = SYSTEM_APPS_UI_PATCH_SOURCE_ROLES & set(result)
+    if (
+        system_apps_ui_present
+        and system_apps_ui_present != SYSTEM_APPS_UI_PATCH_SOURCE_ROLES
+    ):
+        missing_system_apps_ui = sorted(
+            SYSTEM_APPS_UI_PATCH_SOURCE_ROLES - system_apps_ui_present
+        )
+        fail(
+            "guest source hashes stock app UI patch records must be complete; "
+            f"missing {missing_system_apps_ui[0]}"
+        )
     quickstep_present = QUICKSTEP_SOURCE_ROLES & set(result)
     if quickstep_present and quickstep_present != QUICKSTEP_SOURCE_ROLES:
         missing_quickstep = sorted(QUICKSTEP_SOURCE_ROLES - quickstep_present)
         fail(
             "guest source hashes Quickstep navigation records must be complete; "
             f"missing {missing_quickstep[0]}"
+        )
+    modern_recents_present = QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES & set(result)
+    if (
+        modern_recents_present
+        and modern_recents_present != QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES
+    ):
+        missing_modern_recents = sorted(
+            QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES - modern_recents_present
+        )
+        fail(
+            "guest source hashes Quickstep modern Recents records must be complete; "
+            f"missing {missing_modern_recents[0]}"
         )
     systemui_present = SYSTEMUI_COMPACT_QS_SOURCE_ROLES & set(result)
     if systemui_present and systemui_present != SYSTEMUI_COMPACT_QS_SOURCE_ROLES:
@@ -1817,6 +2294,18 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
         fail(
             "guest source hashes SystemUI compact notification-scroll records must be complete; "
             f"missing {missing_scroll[0]}"
+        )
+    continuous_corners_present = SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES & set(result)
+    if (
+        continuous_corners_present
+        and continuous_corners_present != SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES
+    ):
+        missing_continuous_corners = sorted(
+            SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES - continuous_corners_present
+        )
+        fail(
+            "guest source hashes SystemUI continuous-corners records must be complete; "
+            f"missing {missing_continuous_corners[0]}"
         )
     volume_present = SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES & set(result)
     if volume_present and volume_present != SYSTEMUI_VOLUME_PANEL_SOURCE_ROLES:
@@ -1857,6 +2346,256 @@ def parse_guest_source_inventory(path: Path) -> dict[str, str]:
             f"missing {missing_renderengine_context_priority[0]}"
         )
     return result
+
+
+def validate_system_apps_modernization_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Bind the native DeskClock/DocumentsUI overlay receipt to the guest.
+
+    The receipt is intentionally small and resource-only.  Its source/helper
+    hashes are checked against the reviewed files, while the exported JSON is
+    checked against both source inventory copies and the product artifact
+    inventory.  This keeps a self-consistent but unreviewed overlay from
+    crossing the managed-package boundary.
+    """
+    receipt = named_guest_input(
+        path,
+        SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+        "stock app modernization receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    for role, field, expected in (
+        (
+            "system-apps-modernization-script",
+            "system_apps_modernization_script_sha256",
+            SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256,
+        ),
+        (
+            "system-apps-modernization-provenance",
+            "system_apps_modernization_provenance_sha256",
+            SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256,
+        ),
+    ):
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        if source_hash != expected:
+            fail(f"guest source hashes {role} does not match the reviewed stock app modernization file")
+        if required_hash(guest_fields.get(field), f"guest provenance {field}") != source_hash:
+            fail(f"guest provenance {field} does not match source role {role}")
+    for role, field in (
+        (
+            "system-apps-modernization-report",
+            "system_apps_modernization_report_sha256",
+        ),
+        (
+            "system-apps-modernization-report-export",
+            "system_apps_modernization_report_export_sha256",
+        ),
+    ):
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        provenance_hash = required_hash(
+            guest_fields.get(field), f"guest provenance {field}"
+        )
+        if source_hash != actual_receipt_sha or provenance_hash != actual_receipt_sha:
+            fail("stock app modernization receipt does not match source/provenance hashes")
+    artifact_sha = artifact_hashes.get(SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME)
+    if artifact_sha != actual_receipt_sha:
+        fail("stock app modernization receipt does not match the artifact inventory")
+
+    value = load_json(receipt, "stock app modernization receipt")
+    expected_keys = {
+        "schema",
+        "mode",
+        "aosp_root",
+        "overlay_root",
+        "overlay_files",
+        "failures",
+        "staged_destination",
+    }
+    if set(value) != expected_keys:
+        fail("stock app modernization receipt has unexpected fields")
+    if value.get("schema") != SYSTEM_APPS_MODERNIZATION_RECEIPT_SCHEMA:
+        fail("stock app modernization receipt has an unsupported schema")
+    if value.get("mode") != "apply" or value.get("failures") != []:
+        fail("stock app modernization receipt does not report a passing apply")
+    for field in ("aosp_root", "overlay_root", "staged_destination"):
+        raw = value.get(field)
+        candidate = PurePosixPath(raw) if isinstance(raw, str) else None
+        if (
+            candidate is None
+            or not candidate.is_absolute()
+            or ".." in candidate.parts
+            or "\\" in raw
+            or any(character.isspace() for character in raw)
+        ):
+            fail(f"stock app modernization receipt {field} path is invalid")
+    overlay_files = value.get("overlay_files")
+    if not isinstance(overlay_files, list) or not overlay_files:
+        fail("stock app modernization receipt has no overlay files")
+    for item in overlay_files:
+        if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+            fail("stock app modernization receipt overlay file record is malformed")
+        relative = item.get("path")
+        relative_path = PurePosixPath(relative) if isinstance(relative, str) else None
+        if (
+            relative_path is None
+            or relative_path.is_absolute()
+            or ".." in relative_path.parts
+            or "\\" in relative
+            or any(character.isspace() for character in relative)
+            or relative_path.parts[0:1] not in (("DeskClock",), ("DocumentsUI",))
+        ):
+            fail("stock app modernization receipt contains an invalid overlay file path")
+        required_hash(item.get("sha256"), "stock app modernization overlay file SHA-256")
+    return value
+
+
+def validate_system_apps_ui_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Bind the native DeskClock/DocumentsUI source-patch receipt.
+
+    The source helper is intentionally separate from the resource overlay
+    helper.  Keep both receipts independently typed and require the exact
+    pinned helper, patch payloads, app revisions, shared Java bytes, and
+    Phosphor asset hashes before a product can cross the package boundary.
+    """
+    receipt = named_guest_input(
+        path,
+        SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
+        "stock app UI patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    source_expectations = (
+        (
+            "system-apps-ui-patches-script",
+            "system_apps_ui_patches_script_sha256",
+            SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256,
+        ),
+        (
+            "system-apps-ui-patches-provenance",
+            "system_apps_ui_patches_provenance_sha256",
+            SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256,
+        ),
+        (
+            "system-apps-ui-patches-deskclock",
+            "system_apps_ui_patches_deskclock_sha256",
+            SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256,
+        ),
+        (
+            "system-apps-ui-patches-documentsui",
+            "system_apps_ui_patches_documentsui_sha256",
+            SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256,
+        ),
+    )
+    for role, field, expected in source_expectations:
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        if source_hash != expected:
+            fail(f"guest source hashes {role} does not match the reviewed source")
+        if required_hash(guest_fields.get(field), f"guest provenance {field}") != source_hash:
+            fail(f"guest provenance {field} does not match source role {role}")
+    for role, field in (
+        (
+            "system-apps-ui-patches-report",
+            "system_apps_ui_patches_report_sha256",
+        ),
+        (
+            "system-apps-ui-patches-report-export",
+            "system_apps_ui_patches_report_export_sha256",
+        ),
+    ):
+        if required_hash(source_records.get(role), f"guest source hashes {role}") != actual_receipt_sha:
+            fail("stock app UI patch receipt does not match source inventory")
+        if required_hash(guest_fields.get(field), f"guest provenance {field}") != actual_receipt_sha:
+            fail("stock app UI patch receipt does not match guest provenance")
+    if artifact_hashes.get(SYSTEM_APPS_UI_PATCH_REPORT_FILENAME) != actual_receipt_sha:
+        fail("stock app UI patch receipt does not match the artifact inventory")
+
+    value = load_json(receipt, "stock app UI patch receipt")
+    expected_keys = {
+        "schema",
+        "mode",
+        "aosp_root",
+        "shared_ui_root",
+        "shared_ui_sha256",
+        "phosphor_assets",
+        "projects",
+        "source_only",
+        "runtime_verified",
+    }
+    if set(value) != expected_keys:
+        fail("stock app UI patch receipt has unexpected fields")
+    if value.get("schema") != SYSTEM_APPS_UI_PATCH_RECEIPT_SCHEMA:
+        fail("stock app UI patch receipt has an unsupported schema")
+    if value.get("mode") != "apply" or value.get("source_only") is not True:
+        fail("stock app UI patch receipt does not report a source-only apply")
+    if value.get("runtime_verified") is not False:
+        fail("stock app UI patch receipt cannot claim runtime verification")
+    for field in ("aosp_root", "shared_ui_root"):
+        raw = value.get(field)
+        candidate = PurePosixPath(raw) if isinstance(raw, str) else None
+        if (
+            candidate is None
+            or not candidate.is_absolute()
+            or ".." in candidate.parts
+            or "\\" in raw
+            or any(character.isspace() for character in raw)
+        ):
+            fail(f"stock app UI patch receipt {field} path is invalid")
+    if value.get("shared_ui_sha256") != SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256:
+        fail("stock app UI patch receipt shared MeoMeoUI hashes are not pinned")
+    if value.get("phosphor_assets") != SYSTEM_APPS_UI_PATCH_ASSET_SHA256:
+        fail("stock app UI patch receipt Phosphor asset hashes are not pinned")
+    projects = value.get("projects")
+    if not isinstance(projects, dict) or set(projects) != set(SYSTEM_APPS_UI_PATCH_PROJECT_REVISIONS):
+        fail("stock app UI patch receipt does not cover exactly DeskClock and DocumentsUI")
+    expected_source_hashes = {
+        f"src/dev/meomeoplayer/ui/{name}": digest
+        for name, digest in SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256.items()
+    }
+    expected_patch_hashes = {
+        "DeskClock": SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256,
+        "DocumentsUI": SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256,
+    }
+    for app, expected_revision in SYSTEM_APPS_UI_PATCH_PROJECT_REVISIONS.items():
+        record = projects.get(app)
+        if not isinstance(record, dict):
+            fail(f"stock app UI patch receipt {app} record is malformed")
+        for field in ("project", "patch"):
+            raw = record.get(field)
+            candidate = PurePosixPath(raw) if isinstance(raw, str) else None
+            if (
+                candidate is None
+                or not candidate.is_absolute()
+                or ".." in candidate.parts
+                or "\\" in raw
+                or any(character.isspace() for character in raw)
+            ):
+                fail(f"stock app UI patch receipt {app} {field} path is invalid")
+        if record.get("revision") != expected_revision:
+            fail(f"stock app UI patch receipt {app} revision is not pinned")
+        if record.get("patch_sha256") != expected_patch_hashes[app]:
+            fail(f"stock app UI patch receipt {app} patch hash is not pinned")
+        if record.get("source_state") != "applied":
+            fail(f"stock app UI patch receipt {app} source state is not applied")
+        expected_bp_state = "patched" if app == "DeskClock" else "base"
+        if record.get("android_bp_state") != expected_bp_state:
+            fail(f"stock app UI patch receipt {app} Android.bp state is unexpected")
+        if record.get("source_hashes") != expected_source_hashes:
+            fail(f"stock app UI patch receipt {app} shared source hashes are not pinned")
+    return value
 
 
 def validate_safety_center_patch_receipt(
@@ -2234,6 +2973,184 @@ def validate_quickstep_navigation_patch_receipt(
         fail(
             "Quickstep navigation patch receipt runtime_verified must be false for "
             "the not-boot-verified guest export"
+        )
+    return value
+
+
+def validate_quickstep_modern_recents_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional pinned Quickstep modern Recents receipt.
+
+    This is a source-only contract.  It binds the helper, patch, checkout
+    receipt, exported receipt, shared MeoMeoUI source, and all nine Launcher3
+    post-image files.  It does not turn a successful source apply into a
+    booted or visual/runtime acceptance claim.
+    """
+    receipt = named_guest_input(
+        path,
+        QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME,
+        "Quickstep modern Recents patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    expected_export_sha = required_hash(
+        guest_fields.get("quickstep_modern_recents_patch_report_export_sha256"),
+        "guest provenance quickstep_modern_recents_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != expected_export_sha:
+        fail(
+            "Quickstep modern Recents patch receipt export SHA-256 mismatch: "
+            f"expected {expected_export_sha}, got {actual_receipt_sha}"
+        )
+    inventory_export_sha = required_hash(
+        source_records.get("quickstep-modern-recents-patch-report-export"),
+        "guest source hashes quickstep-modern-recents-patch-report-export",
+    )
+    if actual_receipt_sha != inventory_export_sha:
+        fail(
+            "Quickstep modern Recents patch receipt does not match the source "
+            f"inventory: expected {inventory_export_sha}, got {actual_receipt_sha}"
+        )
+    artifact_export_sha = artifact_hashes.get(
+        QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME
+    )
+    if artifact_export_sha is None:
+        fail(
+            "guest artifact hashes is missing "
+            f"{QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME}"
+        )
+    if actual_receipt_sha != artifact_export_sha:
+        fail(
+            "Quickstep modern Recents patch receipt does not match the artifact "
+            f"inventory: expected {artifact_export_sha}, got {actual_receipt_sha}"
+        )
+
+    expected_source_hashes = {
+        "quickstep-modern-recents-patch-script": QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256,
+        "quickstep-modern-recents-patch": QUICKSTEP_MODERN_RECENTS_PATCH_SHA256,
+    }
+    for role, field in (
+        (
+            "quickstep-modern-recents-patch-script",
+            "quickstep_modern_recents_patch_script_sha256",
+        ),
+        ("quickstep-modern-recents-patch", "quickstep_modern_recents_patch_sha256"),
+        (
+            "quickstep-modern-recents-patch-report",
+            "quickstep_modern_recents_patch_report_sha256",
+        ),
+        (
+            "quickstep-modern-recents-patch-report-export",
+            "quickstep_modern_recents_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field), f"guest provenance {field}"
+        )
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        expected_source_hash = expected_source_hashes.get(role)
+        if expected_source_hash is not None and source_hash != expected_source_hash:
+            fail(
+                f"guest source hashes {role} does not match the reviewed Quickstep "
+                f"modern Recents source: expected {expected_source_hash}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    value = load_json(receipt, "Quickstep modern Recents patch receipt")
+    if value.get("schema") != QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_SCHEMA:
+        fail(
+            "Quickstep modern Recents patch receipt has an unsupported schema: "
+            f"{value.get('schema')!r}"
+        )
+    status = value.get("status")
+    if status not in {"applied", "already_applied"}:
+        fail(
+            "Quickstep modern Recents patch receipt does not report an applied patch"
+        )
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("Quickstep modern Recents patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT:
+        fail(
+            "Quickstep modern Recents patch receipt has an unexpected source project"
+        )
+    if (
+        value.get("source_project_revision")
+        != QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION
+    ):
+        fail(
+            "Quickstep modern Recents patch receipt has an unexpected source "
+            "project revision"
+        )
+    if (
+        value.get("source_project_tag_object")
+        != QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_TAG_OBJECT
+    ):
+        fail(
+            "Quickstep modern Recents patch receipt has an unexpected source "
+            "project tag object"
+        )
+    if value.get("patch") != {
+        "path": QUICKSTEP_MODERN_RECENTS_PATCH_RELATIVE,
+        "sha256": QUICKSTEP_MODERN_RECENTS_PATCH_SHA256,
+    }:
+        fail("Quickstep modern Recents patch receipt patch record changed")
+    if value.get("shared_ui_sources") != list(QUICKSTEP_MODERN_RECENTS_SHARED_UI_SOURCES):
+        fail(
+            "Quickstep modern Recents patch receipt shared_ui_sources do not "
+            "match the reviewed contract"
+        )
+    if value.get("scope") != QUICKSTEP_MODERN_RECENTS_SCOPE:
+        fail(
+            "Quickstep modern Recents patch receipt scope does not match the "
+            "reviewed contract"
+        )
+    expected_source_files = [
+        {
+            "path": item["path"],
+            "status": status,
+            "blob_sha1": item["blob_sha1"],
+            "before_sha256": item["before_sha256"],
+            "after_sha256": item["after_sha256"],
+        }
+        for item in QUICKSTEP_MODERN_RECENTS_SOURCE_FILES
+    ]
+    if value.get("source_files") != expected_source_files:
+        fail(
+            "Quickstep modern Recents patch receipt source_files do not match "
+            "the reviewed nine-file contract"
+        )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "Quickstep modern Recents patch receipt runtime_verified must be false"
+        )
+    if (
+        guest_fields.get("quickstep_modern_recents_patch_status")
+        not in {"applied", "already_applied"}
+    ):
+        fail(
+            "guest provenance quickstep_modern_recents_patch_status is not an "
+            "applied status"
+        )
+    if (
+        guest_fields.get("quickstep_modern_recents_source_revision")
+        != QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION
+    ):
+        fail(
+            "guest provenance quickstep_modern_recents_source_revision does not "
+            "match the reviewed revision"
+        )
+    if guest_fields.get("quickstep_modern_recents_runtime_verified") != "false":
+        fail(
+            "guest provenance quickstep_modern_recents_runtime_verified must be false"
         )
     return value
 
@@ -2807,6 +3724,180 @@ def validate_systemui_compact_notification_scroll_patch_receipt(
     return value
 
 
+def validate_systemui_continuous_corners_patch_receipt(
+    path: Path,
+    source_records: dict[str, str],
+    artifact_hashes: dict[str, str],
+    guest_fields: dict[str, str],
+) -> dict[str, Any]:
+    """Validate the optional pinned SystemUI continuous-corners receipt.
+
+    This contract is deliberately source-only.  It binds the helper, patch,
+    provenance record, checkout receipt, exported receipt, and all eleven
+    post-image SystemUI source hashes.  It does not turn a successful source
+    apply into a booted or visual/runtime acceptance claim.
+    """
+    receipt = named_guest_input(
+        path,
+        SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME,
+        "SystemUI continuous-corners patch receipt",
+    )
+    actual_receipt_sha = sha256_file(receipt)
+    expected_export_sha = required_hash(
+        guest_fields.get("systemui_continuous_corners_patch_report_export_sha256"),
+        "guest provenance systemui_continuous_corners_patch_report_export_sha256",
+    )
+    if actual_receipt_sha != expected_export_sha:
+        fail(
+            "SystemUI continuous-corners patch receipt export SHA-256 mismatch: "
+            f"expected {expected_export_sha}, got {actual_receipt_sha}"
+        )
+    inventory_export_sha = required_hash(
+        source_records.get("systemui-continuous-corners-patch-report-export"),
+        "guest source hashes systemui-continuous-corners-patch-report-export",
+    )
+    if actual_receipt_sha != inventory_export_sha:
+        fail(
+            "SystemUI continuous-corners patch receipt does not match the source "
+            f"inventory: expected {inventory_export_sha}, got {actual_receipt_sha}"
+        )
+    artifact_export_sha = artifact_hashes.get(
+        SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME
+    )
+    if artifact_export_sha is None:
+        fail(
+            "guest artifact hashes is missing "
+            f"{SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME}"
+        )
+    if actual_receipt_sha != artifact_export_sha:
+        fail(
+            "SystemUI continuous-corners patch receipt does not match the artifact "
+            f"inventory: expected {artifact_export_sha}, got {actual_receipt_sha}"
+        )
+
+    expected_source_hashes = {
+        "systemui-continuous-corners-patch": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256,
+        "systemui-continuous-corners-patch-script": SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256,
+        "systemui-continuous-corners-provenance": SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256,
+    }
+    for role, field in (
+        (
+            "systemui-continuous-corners-patch",
+            "systemui_continuous_corners_patch_sha256",
+        ),
+        (
+            "systemui-continuous-corners-patch-script",
+            "systemui_continuous_corners_patch_script_sha256",
+        ),
+        (
+            "systemui-continuous-corners-provenance",
+            "systemui_continuous_corners_provenance_sha256",
+        ),
+        (
+            "systemui-continuous-corners-patch-report",
+            "systemui_continuous_corners_patch_report_sha256",
+        ),
+        (
+            "systemui-continuous-corners-patch-report-export",
+            "systemui_continuous_corners_patch_report_export_sha256",
+        ),
+    ):
+        provenance_hash = required_hash(
+            guest_fields.get(field), f"guest provenance {field}"
+        )
+        source_hash = required_hash(
+            source_records.get(role), f"guest source hashes {role}"
+        )
+        expected_source_hash = expected_source_hashes.get(role)
+        if expected_source_hash is not None and source_hash != expected_source_hash:
+            fail(
+                f"guest source hashes {role} does not match the reviewed SystemUI "
+                f"continuous-corners source: expected {expected_source_hash}, got {source_hash}"
+            )
+        if provenance_hash != source_hash:
+            fail(
+                f"guest provenance {field} does not match source role {role}: "
+                f"expected {source_hash}, got {provenance_hash}"
+            )
+
+    value = load_json(receipt, "SystemUI continuous-corners patch receipt")
+    if value.get("schema") != SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_SCHEMA:
+        fail(
+            "SystemUI continuous-corners patch receipt has an unsupported schema: "
+            f"{value.get('schema')!r}"
+        )
+    if value.get("status") not in {"applied", "already_applied"}:
+        fail(
+            "SystemUI continuous-corners patch receipt does not report an applied patch"
+        )
+    if value.get("aosp_tag") != AOSP_TAG:
+        fail("SystemUI continuous-corners patch receipt has an unexpected AOSP tag")
+    if value.get("source_project") != SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT:
+        fail(
+            "SystemUI continuous-corners patch receipt has an unexpected source project"
+        )
+    if value.get("source_project_revision") != SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION:
+        fail(
+            "SystemUI continuous-corners patch receipt has an unexpected source "
+            "project revision"
+        )
+    if guest_fields.get("systemui_continuous_corners_source_revision") != SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION:
+        fail(
+            "guest provenance systemui_continuous_corners_source_revision does not "
+            "match the reviewed SystemUI revision"
+        )
+    if guest_fields.get("systemui_continuous_corners_patch_status") not in {
+        "applied",
+        "already_applied",
+    }:
+        fail(
+            "guest provenance systemui_continuous_corners_patch_status is not an "
+            "applied status"
+        )
+    if guest_fields.get("systemui_continuous_corners_runtime_verified") != "false":
+        fail(
+            "guest provenance systemui_continuous_corners_runtime_verified must be "
+            "false for the not-boot-verified guest export"
+        )
+    expected_source_files = [dict(record) for record in SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_FILES]
+    if value.get("source_files") != expected_source_files:
+        fail(
+            "SystemUI continuous-corners patch receipt source_files do not match "
+            "the reviewed 11-file post-image contract"
+        )
+    patch = value.get("patch")
+    if not isinstance(patch, dict):
+        fail("SystemUI continuous-corners patch receipt is missing its patch record")
+    if patch.get("path") != SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RELATIVE:
+        fail(
+            "SystemUI continuous-corners patch receipt has an unexpected patch path: "
+            f"{patch.get('path')!r}"
+        )
+    patch_sha = required_hash(
+        patch.get("sha256"),
+        "SystemUI continuous-corners patch receipt patch.sha256",
+    )
+    if patch_sha != SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256:
+        fail(
+            "SystemUI continuous-corners patch receipt patch.sha256 does not match "
+            f"the reviewed patch: expected {SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256}, got {patch_sha}"
+        )
+    if value.get("provenance_path") != SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_RELATIVE:
+        fail(
+            "SystemUI continuous-corners patch receipt has an unexpected provenance path"
+        )
+    if value.get("scope") != SYSTEMUI_CONTINUOUS_CORNERS_SCOPE:
+        fail(
+            "SystemUI continuous-corners patch receipt scope does not match the "
+            "reviewed consumer-only contract"
+        )
+    if value.get("runtime_verified") is not False:
+        fail(
+            "SystemUI continuous-corners patch receipt runtime_verified must be false"
+        )
+    return value
+
+
 def validate_systemui_volume_panel_patch_receipt(
     path: Path,
     source_records: dict[str, str],
@@ -3291,6 +4382,95 @@ def require_guest_provenance(
             fields.get("quickstep_navigation_patch_report_export_sha256"),
             "guest provenance quickstep_navigation_patch_report_export_sha256",
         )
+    quickstep_modern_recents_fields = (
+        "quickstep_modern_recents_patch_script",
+        "quickstep_modern_recents_patch_script_sha256",
+        "quickstep_modern_recents_patch",
+        "quickstep_modern_recents_patch_sha256",
+        "quickstep_modern_recents_patch_status",
+        "quickstep_modern_recents_source_revision",
+        "quickstep_modern_recents_patch_report",
+        "quickstep_modern_recents_patch_report_sha256",
+        "quickstep_modern_recents_patch_report_export",
+        "quickstep_modern_recents_patch_report_export_sha256",
+        "quickstep_modern_recents_runtime_verified",
+    )
+    quickstep_modern_recents_present = [
+        fields.get(field) is not None for field in quickstep_modern_recents_fields
+    ]
+    if any(quickstep_modern_recents_present) and not all(
+        quickstep_modern_recents_present
+    ):
+        fail(
+            "guest provenance Quickstep modern Recents patch fields must be "
+            "provided as one complete path-and-digest set"
+        )
+    if all(quickstep_modern_recents_present):
+        recorded_guest_path(
+            fields.get("quickstep_modern_recents_patch_script"),
+            "quickstep_modern_recents_patch_script",
+            Path(QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("quickstep_modern_recents_patch_script_sha256"),
+            "guest provenance quickstep_modern_recents_patch_script_sha256",
+        ) != QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256:
+            fail(
+                "guest provenance Quickstep modern Recents helper hash does not "
+                "match the reviewed helper"
+            )
+        recorded_guest_path(
+            fields.get("quickstep_modern_recents_patch"),
+            "quickstep_modern_recents_patch",
+            Path(QUICKSTEP_MODERN_RECENTS_PATCH_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("quickstep_modern_recents_patch_sha256"),
+            "guest provenance quickstep_modern_recents_patch_sha256",
+        ) != QUICKSTEP_MODERN_RECENTS_PATCH_SHA256:
+            fail(
+                "guest provenance Quickstep modern Recents patch hash does not "
+                "match the reviewed patch"
+            )
+        if fields.get("quickstep_modern_recents_patch_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance quickstep_modern_recents_patch_status must be "
+                "applied or already_applied"
+            )
+        if (
+            fields.get("quickstep_modern_recents_source_revision")
+            != QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION
+        ):
+            fail(
+                "guest provenance quickstep_modern_recents_source_revision does "
+                "not match the reviewed revision"
+            )
+        recorded_guest_path(
+            fields.get("quickstep_modern_recents_patch_report"),
+            "quickstep_modern_recents_patch_report",
+            Path(QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_RELATIVE).name,
+        )
+        required_hash(
+            fields.get("quickstep_modern_recents_patch_report_sha256"),
+            "guest provenance quickstep_modern_recents_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("quickstep_modern_recents_patch_report_export"),
+            "quickstep_modern_recents_patch_report_export",
+            QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("quickstep_modern_recents_patch_report_export_sha256"),
+            "guest provenance quickstep_modern_recents_patch_report_export_sha256",
+        )
+        if fields.get("quickstep_modern_recents_runtime_verified") != "false":
+            fail(
+                "guest provenance quickstep_modern_recents_runtime_verified must "
+                "be false for the not-boot-verified guest export"
+            )
     systemui_fields = (
         "systemui_compact_qs_patch_script",
         "systemui_compact_qs_patch_script_sha256",
@@ -3572,6 +4752,105 @@ def require_guest_provenance(
                 "guest provenance systemui_compact_notification_scroll_runtime_verified "
                 "must be false for the not-boot-verified guest export"
             )
+    continuous_corners_fields = (
+        "systemui_continuous_corners_patch_script",
+        "systemui_continuous_corners_patch_script_sha256",
+        "systemui_continuous_corners_patch",
+        "systemui_continuous_corners_patch_sha256",
+        "systemui_continuous_corners_provenance",
+        "systemui_continuous_corners_provenance_sha256",
+        "systemui_continuous_corners_patch_status",
+        "systemui_continuous_corners_source_revision",
+        "systemui_continuous_corners_patch_report",
+        "systemui_continuous_corners_patch_report_sha256",
+        "systemui_continuous_corners_patch_report_export",
+        "systemui_continuous_corners_patch_report_export_sha256",
+        "systemui_continuous_corners_runtime_verified",
+    )
+    continuous_corners_present = [
+        fields.get(field) is not None for field in continuous_corners_fields
+    ]
+    if any(continuous_corners_present) and not all(continuous_corners_present):
+        fail(
+            "guest provenance SystemUI continuous-corners patch fields must be "
+            "provided as one complete path-and-digest set"
+        )
+    if all(continuous_corners_present):
+        recorded_guest_path(
+            fields.get("systemui_continuous_corners_patch_script"),
+            "systemui_continuous_corners_patch_script",
+            Path(SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("systemui_continuous_corners_patch_script_sha256"),
+            "guest provenance systemui_continuous_corners_patch_script_sha256",
+        ) != SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256:
+            fail(
+                "guest provenance SystemUI continuous-corners helper hash does not "
+                "match the reviewed helper"
+            )
+        recorded_guest_path(
+            fields.get("systemui_continuous_corners_patch"),
+            "systemui_continuous_corners_patch",
+            Path(SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("systemui_continuous_corners_patch_sha256"),
+            "guest provenance systemui_continuous_corners_patch_sha256",
+        ) != SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256:
+            fail(
+                "guest provenance SystemUI continuous-corners patch hash does not "
+                "match the reviewed patch"
+            )
+        recorded_guest_path(
+            fields.get("systemui_continuous_corners_provenance"),
+            "systemui_continuous_corners_provenance",
+            Path(SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("systemui_continuous_corners_provenance_sha256"),
+            "guest provenance systemui_continuous_corners_provenance_sha256",
+        ) != SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256:
+            fail(
+                "guest provenance SystemUI continuous-corners provenance hash does "
+                "not match the reviewed record"
+            )
+        if fields.get("systemui_continuous_corners_patch_status") not in {
+            "applied",
+            "already_applied",
+        }:
+            fail(
+                "guest provenance systemui_continuous_corners_patch_status must be "
+                "applied or already_applied"
+            )
+        if fields.get("systemui_continuous_corners_source_revision") != SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION:
+            fail(
+                "guest provenance systemui_continuous_corners_source_revision does "
+                "not match the reviewed revision"
+            )
+        recorded_guest_path(
+            fields.get("systemui_continuous_corners_patch_report"),
+            "systemui_continuous_corners_patch_report",
+            Path(SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_RELATIVE).name,
+        )
+        required_hash(
+            fields.get("systemui_continuous_corners_patch_report_sha256"),
+            "guest provenance systemui_continuous_corners_patch_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("systemui_continuous_corners_patch_report_export"),
+            "systemui_continuous_corners_patch_report_export",
+            SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME,
+        )
+        required_hash(
+            fields.get("systemui_continuous_corners_patch_report_export_sha256"),
+            "guest provenance systemui_continuous_corners_patch_report_export_sha256",
+        )
+        if fields.get("systemui_continuous_corners_runtime_verified") != "false":
+            fail(
+                "guest provenance systemui_continuous_corners_runtime_verified must "
+                "be false for the not-boot-verified guest export"
+            )
     permission_fields = (
         "permission_dialog_patch_script",
         "permission_dialog_patch_script_sha256",
@@ -3831,6 +5110,162 @@ def require_guest_provenance(
                 "guest provenance renderengine_context_priority_runtime_verified must "
                 "be false for the not-boot-verified guest export"
             )
+    system_apps_fields = (
+        "system_apps_modernization_script",
+        "system_apps_modernization_script_sha256",
+        "system_apps_modernization_provenance",
+        "system_apps_modernization_provenance_sha256",
+        "system_apps_modernization_preimage_manifest",
+        "system_apps_modernization_preimage_manifest_sha256",
+        "system_apps_modernization_status",
+        "system_apps_modernization_report",
+        "system_apps_modernization_report_sha256",
+        "system_apps_modernization_report_export",
+        "system_apps_modernization_report_export_sha256",
+    )
+    system_apps_present = [fields.get(field) is not None for field in system_apps_fields]
+    if any(system_apps_present) and not all(system_apps_present):
+        fail(
+            "guest provenance stock app modernization fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(system_apps_present):
+        recorded_guest_path(
+            fields.get("system_apps_modernization_script"),
+            "system_apps_modernization_script",
+            Path(SYSTEM_APPS_MODERNIZATION_SCRIPT_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("system_apps_modernization_script_sha256"),
+            "guest provenance system_apps_modernization_script_sha256",
+        ) != SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256:
+            fail("guest provenance stock app modernization helper hash does not match the reviewed helper")
+        recorded_guest_path(
+            fields.get("system_apps_modernization_provenance"),
+            "system_apps_modernization_provenance",
+            Path(SYSTEM_APPS_MODERNIZATION_PROVENANCE_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("system_apps_modernization_provenance_sha256"),
+            "guest provenance system_apps_modernization_provenance_sha256",
+        ) != SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256:
+            fail("guest provenance stock app modernization provenance hash does not match the reviewed record")
+        preimage = required_string(
+            fields.get("system_apps_modernization_preimage_manifest"),
+            "guest provenance system_apps_modernization_preimage_manifest",
+        )
+        preimage_path = PurePosixPath(preimage)
+        if (
+            not preimage_path.is_absolute()
+            or ".." in preimage_path.parts
+            or preimage_path.name != "preimages.json"
+        ):
+            fail("guest provenance stock app preimage manifest path is invalid")
+        required_hash(
+            fields.get("system_apps_modernization_preimage_manifest_sha256"),
+            "guest provenance system_apps_modernization_preimage_manifest_sha256",
+        )
+        if fields.get("system_apps_modernization_status") != "PASSED":
+            fail("guest provenance system_apps_modernization_status must be PASSED")
+        recorded_guest_path(
+            fields.get("system_apps_modernization_report"),
+            "system_apps_modernization_report",
+            Path(SYSTEM_APPS_MODERNIZATION_REPORT_RELATIVE).name,
+        )
+        required_hash(
+            fields.get("system_apps_modernization_report_sha256"),
+            "guest provenance system_apps_modernization_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("system_apps_modernization_report_export"),
+            "system_apps_modernization_report_export",
+            SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+        )
+        required_hash(
+            fields.get("system_apps_modernization_report_export_sha256"),
+            "guest provenance system_apps_modernization_report_export_sha256",
+        )
+    system_apps_ui_fields = (
+        "system_apps_ui_patches_script",
+        "system_apps_ui_patches_script_sha256",
+        "system_apps_ui_patches_provenance",
+        "system_apps_ui_patches_provenance_sha256",
+        "system_apps_ui_patches_deskclock",
+        "system_apps_ui_patches_deskclock_sha256",
+        "system_apps_ui_patches_documentsui",
+        "system_apps_ui_patches_documentsui_sha256",
+        "system_apps_ui_patches_status",
+        "system_apps_ui_patches_report",
+        "system_apps_ui_patches_report_sha256",
+        "system_apps_ui_patches_report_export",
+        "system_apps_ui_patches_report_export_sha256",
+        "system_apps_ui_patches_runtime_verified",
+    )
+    system_apps_ui_present = [fields.get(field) is not None for field in system_apps_ui_fields]
+    if any(system_apps_ui_present) and not all(system_apps_ui_present):
+        fail(
+            "guest provenance stock app UI patch fields must be provided "
+            "as one complete path-and-digest set"
+        )
+    if all(system_apps_ui_present):
+        recorded_guest_path(
+            fields.get("system_apps_ui_patches_script"),
+            "system_apps_ui_patches_script",
+            Path(SYSTEM_APPS_UI_PATCH_SCRIPT_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("system_apps_ui_patches_script_sha256"),
+            "guest provenance system_apps_ui_patches_script_sha256",
+        ) != SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256:
+            fail("guest provenance stock app UI patch helper hash does not match the reviewed helper")
+        recorded_guest_path(
+            fields.get("system_apps_ui_patches_provenance"),
+            "system_apps_ui_patches_provenance",
+            Path(SYSTEM_APPS_UI_PATCH_PROVENANCE_RELATIVE).name,
+        )
+        if required_hash(
+            fields.get("system_apps_ui_patches_provenance_sha256"),
+            "guest provenance system_apps_ui_patches_provenance_sha256",
+        ) != SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256:
+            fail("guest provenance stock app UI patch provenance hash does not match the reviewed record")
+        for field, relative in (
+            (
+                "system_apps_ui_patches_deskclock",
+                SYSTEM_APPS_UI_PATCH_DESKCLOCK_RELATIVE,
+            ),
+            (
+                "system_apps_ui_patches_documentsui",
+                SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_RELATIVE,
+            ),
+        ):
+            recorded_guest_path(fields.get(field), field, Path(relative).name)
+        for field in (
+            "system_apps_ui_patches_deskclock_sha256",
+            "system_apps_ui_patches_documentsui_sha256",
+        ):
+            required_hash(fields.get(field), f"guest provenance {field}")
+        if fields.get("system_apps_ui_patches_status") != "PASSED":
+            fail("guest provenance system_apps_ui_patches_status must be PASSED")
+        recorded_guest_path(
+            fields.get("system_apps_ui_patches_report"),
+            "system_apps_ui_patches_report",
+            Path(SYSTEM_APPS_UI_PATCH_REPORT_RELATIVE).name,
+        )
+        required_hash(
+            fields.get("system_apps_ui_patches_report_sha256"),
+            "guest provenance system_apps_ui_patches_report_sha256",
+        )
+        recorded_guest_path(
+            fields.get("system_apps_ui_patches_report_export"),
+            "system_apps_ui_patches_report_export",
+            SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
+        )
+        required_hash(
+            fields.get("system_apps_ui_patches_report_export_sha256"),
+            "guest provenance system_apps_ui_patches_report_export_sha256",
+        )
+        if fields.get("system_apps_ui_patches_runtime_verified") != "false":
+            fail("guest provenance system_apps_ui_patches_runtime_verified must be false")
     root_record = fields.get("root", "")
     # This is a source-build contract, not a label the packager may invent.
     # Keep the positive route at the beginning so text such as "not
@@ -4638,6 +6073,18 @@ def write_guest_wrapper(
     renderengine_context_priority_receipt_path: str | None = None,
     renderengine_context_priority_receipt_sha256: str | None = None,
     renderengine_context_priority_source_hashes: dict[str, str] | None = None,
+    system_apps_modernization_receipt_path: str | None = None,
+    system_apps_modernization_receipt_sha256: str | None = None,
+    system_apps_modernization_source_hashes: dict[str, str] | None = None,
+    system_apps_ui_patches_receipt_path: str | None = None,
+    system_apps_ui_patches_receipt_sha256: str | None = None,
+    system_apps_ui_patches_source_hashes: dict[str, str] | None = None,
+    systemui_continuous_corners_receipt_path: str | None = None,
+    systemui_continuous_corners_receipt_sha256: str | None = None,
+    systemui_continuous_corners_source_hashes: dict[str, str] | None = None,
+    quickstep_modern_recents_receipt_path: str | None = None,
+    quickstep_modern_recents_receipt_sha256: str | None = None,
+    quickstep_modern_recents_source_hashes: dict[str, str] | None = None,
 ) -> None:
     images = {
         role: {
@@ -4837,6 +6284,80 @@ def write_guest_wrapper(
         or renderengine_context_priority_source_hashes is not None
     ):
         fail("RenderEngine context-priority hash bindings require a receipt path")
+    if system_apps_modernization_receipt_path is not None:
+        if (
+            system_apps_modernization_receipt_sha256 is None
+            or system_apps_modernization_source_hashes is None
+        ):
+            fail("stock app modernization receipt is missing its hash bindings")
+        wrapper["system_apps_modernization"] = {
+            "receipt_path": system_apps_modernization_receipt_path,
+            "receipt_sha256": system_apps_modernization_receipt_sha256,
+            "source_hashes": system_apps_modernization_source_hashes,
+        }
+    elif (
+        system_apps_modernization_receipt_sha256 is not None
+        or system_apps_modernization_source_hashes is not None
+    ):
+        fail("stock app modernization hash bindings require a receipt path")
+    if system_apps_ui_patches_receipt_path is not None:
+        if (
+            system_apps_ui_patches_receipt_sha256 is None
+            or system_apps_ui_patches_source_hashes is None
+        ):
+            fail("stock app UI patch receipt is missing its hash bindings")
+        wrapper["system_apps_ui_patches"] = {
+            "receipt_path": system_apps_ui_patches_receipt_path,
+            "receipt_sha256": system_apps_ui_patches_receipt_sha256,
+            "source_hashes": system_apps_ui_patches_source_hashes,
+        }
+    elif (
+        system_apps_ui_patches_receipt_sha256 is not None
+        or system_apps_ui_patches_source_hashes is not None
+    ):
+        fail("stock app UI patch hash bindings require a receipt path")
+    if systemui_continuous_corners_receipt_path is not None:
+        if (
+            systemui_continuous_corners_receipt_sha256 is None
+            or systemui_continuous_corners_source_hashes is None
+        ):
+            fail(
+                "SystemUI continuous-corners patch receipt is missing its hash "
+                "bindings"
+            )
+        wrapper["systemui_continuous_corners_patch"] = {
+            "receipt_path": systemui_continuous_corners_receipt_path,
+            "receipt_sha256": systemui_continuous_corners_receipt_sha256,
+            "source_hashes": systemui_continuous_corners_source_hashes,
+        }
+    elif (
+        systemui_continuous_corners_receipt_sha256 is not None
+        or systemui_continuous_corners_source_hashes is not None
+    ):
+        fail(
+            "SystemUI continuous-corners patch hash bindings require a receipt path"
+        )
+    if quickstep_modern_recents_receipt_path is not None:
+        if (
+            quickstep_modern_recents_receipt_sha256 is None
+            or quickstep_modern_recents_source_hashes is None
+        ):
+            fail(
+                "Quickstep modern Recents patch receipt is missing its hash "
+                "bindings"
+            )
+        wrapper["quickstep_modern_recents_patch"] = {
+            "receipt_path": quickstep_modern_recents_receipt_path,
+            "receipt_sha256": quickstep_modern_recents_receipt_sha256,
+            "source_hashes": quickstep_modern_recents_source_hashes,
+        }
+    elif (
+        quickstep_modern_recents_receipt_sha256 is not None
+        or quickstep_modern_recents_source_hashes is not None
+    ):
+        fail(
+            "Quickstep modern Recents patch hash bindings require a receipt path"
+        )
     if google is not None:
         wrapper["google_bundle_input"] = google
     write_json_atomic(destination, wrapper)
@@ -5004,11 +6525,42 @@ def package(args: argparse.Namespace) -> Path:
                 guest_fields.get("wallpaper_resources_sha256"),
             )
         guest_source_records = parse_guest_source_inventory(source_hash_path)
+        browser_source_recorded = bool(
+            GUEST_BROWSER_SOURCE_ROLES & set(guest_source_records)
+        )
+        shared_ui_source_recorded = bool(
+            GUEST_UI_SOURCE_ROLES & set(guest_source_records)
+        )
+        browser_proof_recorded = "browser" in _app_resources.get("apps", {})
+        if browser_source_recorded != browser_proof_recorded:
+            fail(
+                "guest browser source inventory and compiled APK proof must be "
+                "present together"
+            )
+        if browser_source_recorded != shared_ui_source_recorded:
+            fail(
+                "guest shared MeoMeoUI source inventory and browser source "
+                "inventory must be present together"
+            )
         quickstep_source_recorded = bool(QUICKSTEP_SOURCE_ROLES & set(guest_source_records))
         quickstep_provenance_recorded = "quickstep_navigation_patch_report_export" in guest_fields
         if quickstep_source_recorded != quickstep_provenance_recorded:
             fail(
                 "guest Quickstep navigation source inventory and provenance "
+                "records must be present together"
+            )
+        quickstep_modern_recents_source_recorded = bool(
+            QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES & set(guest_source_records)
+        )
+        quickstep_modern_recents_provenance_recorded = (
+            "quickstep_modern_recents_patch_report_export" in guest_fields
+        )
+        if (
+            quickstep_modern_recents_source_recorded
+            != quickstep_modern_recents_provenance_recorded
+        ):
+            fail(
+                "guest Quickstep modern Recents source inventory and provenance "
                 "records must be present together"
             )
         systemui_source_recorded = bool(
@@ -5020,6 +6572,17 @@ def package(args: argparse.Namespace) -> Path:
         if systemui_source_recorded != systemui_provenance_recorded:
             fail(
                 "guest SystemUI compact QS source inventory and provenance "
+                "records must be present together"
+            )
+        continuous_corners_source_recorded = bool(
+            SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES & set(guest_source_records)
+        )
+        continuous_corners_provenance_recorded = (
+            "systemui_continuous_corners_patch_report_export" in guest_fields
+        )
+        if continuous_corners_source_recorded != continuous_corners_provenance_recorded:
+            fail(
+                "guest SystemUI continuous-corners source inventory and provenance "
                 "records must be present together"
             )
         battery_source_recorded = bool(
@@ -5099,6 +6662,28 @@ def package(args: argparse.Namespace) -> Path:
                 "guest RenderEngine context-priority source inventory and provenance "
                 "records must be present together"
             )
+        system_apps_source_recorded = bool(
+            SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES & set(guest_source_records)
+        )
+        system_apps_provenance_recorded = (
+            "system_apps_modernization_report_export" in guest_fields
+        )
+        if system_apps_source_recorded != system_apps_provenance_recorded:
+            fail(
+                "guest stock app modernization source inventory and provenance "
+                "records must be present together"
+            )
+        system_apps_ui_source_recorded = bool(
+            SYSTEM_APPS_UI_PATCH_SOURCE_ROLES & set(guest_source_records)
+        )
+        system_apps_ui_provenance_recorded = (
+            "system_apps_ui_patches_report_export" in guest_fields
+        )
+        if system_apps_ui_source_recorded != system_apps_ui_provenance_recorded:
+            fail(
+                "guest stock app UI patch source inventory and provenance records "
+                "must be present together"
+            )
         safety_center_receipt_path = named_guest_input(
             guest_product / SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
             SAFETY_CENTER_PATCH_RECEIPT_FILENAME,
@@ -5138,6 +6723,24 @@ def package(args: argparse.Namespace) -> Path:
                 "quickstep-navigation-patch-report-export": guest_source_records[
                     "quickstep-navigation-patch-report-export"
                 ],
+            }
+        quickstep_modern_recents_receipt_path: Path | None = None
+        quickstep_modern_recents_source_hashes: dict[str, str] | None = None
+        if "quickstep_modern_recents_patch_report_export" in guest_fields:
+            quickstep_modern_recents_receipt_path = named_guest_input(
+                guest_product / QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME,
+                QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME,
+                "Quickstep modern Recents patch receipt",
+            )
+            validate_quickstep_modern_recents_patch_receipt(
+                quickstep_modern_recents_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            quickstep_modern_recents_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(QUICKSTEP_MODERN_RECENTS_SOURCE_ROLES)
             }
         systemui_receipt_path: Path | None = None
         systemui_source_hashes: dict[str, str] | None = None
@@ -5251,6 +6854,24 @@ def package(args: argparse.Namespace) -> Path:
                     "systemui-compact-notification-scroll-patch-report-export"
                 ],
             }
+        continuous_corners_receipt_path: Path | None = None
+        continuous_corners_source_hashes: dict[str, str] | None = None
+        if "systemui_continuous_corners_patch_report_export" in guest_fields:
+            continuous_corners_receipt_path = named_guest_input(
+                guest_product / SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME,
+                SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME,
+                "SystemUI continuous-corners patch receipt",
+            )
+            validate_systemui_continuous_corners_patch_receipt(
+                continuous_corners_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            continuous_corners_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_ROLES)
+            }
         permission_dialog_receipt_path: Path | None = None
         permission_dialog_source_hashes: dict[str, str] | None = None
         if "permission_dialog_patch_report_export" in guest_fields:
@@ -5323,6 +6944,42 @@ def package(args: argparse.Namespace) -> Path:
                 role: guest_source_records[role]
                 for role in sorted(RENDERENGINE_CONTEXT_PRIORITY_SOURCE_ROLES)
             }
+        system_apps_receipt_path: Path | None = None
+        system_apps_source_hashes: dict[str, str] | None = None
+        if "system_apps_modernization_report_export" in guest_fields:
+            system_apps_receipt_path = named_guest_input(
+                guest_product / SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+                SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME,
+                "stock app modernization receipt",
+            )
+            validate_system_apps_modernization_receipt(
+                system_apps_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            system_apps_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(SYSTEM_APPS_MODERNIZATION_SOURCE_ROLES)
+            }
+        system_apps_ui_receipt_path: Path | None = None
+        system_apps_ui_source_hashes: dict[str, str] | None = None
+        if "system_apps_ui_patches_report_export" in guest_fields:
+            system_apps_ui_receipt_path = named_guest_input(
+                guest_product / SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
+                SYSTEM_APPS_UI_PATCH_REPORT_FILENAME,
+                "stock app UI patch receipt",
+            )
+            validate_system_apps_ui_patch_receipt(
+                system_apps_ui_receipt_path,
+                guest_source_records,
+                artifact_hashes,
+                guest_fields,
+            )
+            system_apps_ui_source_hashes = {
+                role: guest_source_records[role]
+                for role in sorted(SYSTEM_APPS_UI_PATCH_SOURCE_ROLES)
+            }
         format_root = absolute(args.emulator_format_root, "emulator-format root") if args.emulator_format_root else None
         emulator_root, emulator_hashes, emulator_inputs_path = canonical_emulator_context(
             guest_product,
@@ -5351,6 +7008,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths["wallpaper_resources"] = wallpaper_resources_path
         if quickstep_receipt_path is not None:
             guest_input_paths["quickstep_navigation_patch_report_export"] = quickstep_receipt_path
+        if quickstep_modern_recents_receipt_path is not None:
+            guest_input_paths[
+                "quickstep_modern_recents_patch_report_export"
+            ] = quickstep_modern_recents_receipt_path
         if systemui_receipt_path is not None:
             guest_input_paths["systemui_compact_qs_patch_report_export"] = systemui_receipt_path
         if statusbar_battery_receipt_path is not None:
@@ -5363,6 +7024,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "systemui_compact_notification_scroll_patch_report_export"
             ] = compact_notification_scroll_receipt_path
+        if continuous_corners_receipt_path is not None:
+            guest_input_paths[
+                "systemui_continuous_corners_patch_report_export"
+            ] = continuous_corners_receipt_path
         if permission_dialog_receipt_path is not None:
             guest_input_paths["permission_dialog_patch_report_export"] = permission_dialog_receipt_path
         if volume_panel_receipt_path is not None:
@@ -5375,6 +7040,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "renderengine_context_priority_report_export"
             ] = renderengine_context_priority_receipt_path
+        if system_apps_receipt_path is not None:
+            guest_input_paths[
+                "system_apps_modernization_report_export"
+            ] = system_apps_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
@@ -5473,14 +7142,18 @@ def package(args: argparse.Namespace) -> Path:
         guest_wallpaper_resources_dest = staging / "provenance" / "guest" / WALLPAPER_RESOURCE_PROOF_FILENAME
         guest_safety_center_dest = staging / "provenance" / "guest" / SAFETY_CENTER_PATCH_RECEIPT_FILENAME
         guest_quickstep_dest = staging / "provenance" / "guest" / QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME
+        guest_quickstep_modern_recents_dest = staging / "provenance" / "guest" / QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME
         guest_systemui_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_QS_PATCH_RECEIPT_FILENAME
         guest_statusbar_battery_dest = staging / "provenance" / "guest" / SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME
         guest_compact_notification_width_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_RECEIPT_FILENAME
         guest_compact_notification_scroll_dest = staging / "provenance" / "guest" / SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME
+        guest_continuous_corners_dest = staging / "provenance" / "guest" / SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME
         guest_permission_dialog_dest = staging / "provenance" / "guest" / PERMISSION_DIALOG_PATCH_RECEIPT_FILENAME
         guest_volume_panel_dest = staging / "provenance" / "guest" / SYSTEMUI_VOLUME_PANEL_PATCH_RECEIPT_FILENAME
         guest_gfxstream_process_dest = staging / "provenance" / "guest" / GFXSTREAM_PROCESS_METADATA_PATCH_RECEIPT_FILENAME
         guest_renderengine_context_priority_dest = staging / "provenance" / "guest" / RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME
+        guest_system_apps_dest = staging / "provenance" / "guest" / SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME
+        guest_system_apps_ui_dest = staging / "provenance" / "guest" / SYSTEM_APPS_UI_PATCH_REPORT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -5516,6 +7189,15 @@ def package(args: argparse.Namespace) -> Path:
                     quickstep_receipt_path,
                     guest_quickstep_dest,
                     "Quickstep navigation patch receipt",
+                ),
+            )
+        if quickstep_modern_recents_receipt_path is not None:
+            provenance_copies.insert(
+                7,
+                (
+                    quickstep_modern_recents_receipt_path,
+                    guest_quickstep_modern_recents_dest,
+                    "Quickstep modern Recents patch receipt",
                 ),
             )
         if systemui_receipt_path is not None:
@@ -5554,6 +7236,14 @@ def package(args: argparse.Namespace) -> Path:
                     "SystemUI compact notification-scroll patch receipt",
                 ),
             )
+        if continuous_corners_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    continuous_corners_receipt_path,
+                    guest_continuous_corners_dest,
+                    "SystemUI continuous-corners patch receipt",
+                )
+            )
         if permission_dialog_receipt_path is not None:
             provenance_copies.insert(
                 10,
@@ -5587,6 +7277,22 @@ def package(args: argparse.Namespace) -> Path:
                     "RenderEngine context-priority receipt",
                 )
             )
+        if system_apps_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    system_apps_receipt_path,
+                    guest_system_apps_dest,
+                    "stock app modernization receipt",
+                )
+            )
+        if system_apps_ui_receipt_path is not None:
+            provenance_copies.append(
+                (
+                    system_apps_ui_receipt_path,
+                    guest_system_apps_ui_dest,
+                    "stock app UI patch receipt",
+                )
+            )
         for source, dest, label in provenance_copies:
             copied_hashes[dest] = add_provenance_file(
                 source,
@@ -5616,6 +7322,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "quickstep_navigation_patch_report_export"
             ] = f"provenance/guest/{QUICKSTEP_NAVIGATION_PATCH_RECEIPT_FILENAME}"
+        if quickstep_modern_recents_receipt_path is not None:
+            package_input_paths[
+                "quickstep_modern_recents_patch_report_export"
+            ] = f"provenance/guest/{QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME}"
         if systemui_receipt_path is not None:
             package_input_paths[
                 "systemui_compact_qs_patch_report_export"
@@ -5632,6 +7342,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "systemui_compact_notification_scroll_patch_report_export"
             ] = f"provenance/guest/{SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_RECEIPT_FILENAME}"
+        if continuous_corners_receipt_path is not None:
+            package_input_paths[
+                "systemui_continuous_corners_patch_report_export"
+            ] = f"provenance/guest/{SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME}"
         if permission_dialog_receipt_path is not None:
             package_input_paths[
                 "permission_dialog_patch_report_export"
@@ -5648,6 +7362,14 @@ def package(args: argparse.Namespace) -> Path:
             package_input_paths[
                 "renderengine_context_priority_report_export"
             ] = f"provenance/guest/{RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME}"
+        if system_apps_receipt_path is not None:
+            package_input_paths[
+                "system_apps_modernization_report_export"
+            ] = f"provenance/guest/{SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME}"
+        if system_apps_ui_receipt_path is not None:
+            package_input_paths[
+                "system_apps_ui_patches_report_export"
+            ] = f"provenance/guest/{SYSTEM_APPS_UI_PATCH_REPORT_FILENAME}"
         package_input_destinations = {
             "manifest_lock": guest_lock_dest,
             "source_hashes": guest_source_dest,
@@ -5660,6 +7382,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "quickstep_navigation_patch_report_export"
             ] = guest_quickstep_dest
+        if quickstep_modern_recents_receipt_path is not None:
+            package_input_destinations[
+                "quickstep_modern_recents_patch_report_export"
+            ] = guest_quickstep_modern_recents_dest
         if systemui_receipt_path is not None:
             package_input_destinations[
                 "systemui_compact_qs_patch_report_export"
@@ -5676,6 +7402,10 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "systemui_compact_notification_scroll_patch_report_export"
             ] = guest_compact_notification_scroll_dest
+        if continuous_corners_receipt_path is not None:
+            package_input_destinations[
+                "systemui_continuous_corners_patch_report_export"
+            ] = guest_continuous_corners_dest
         if permission_dialog_receipt_path is not None:
             package_input_destinations[
                 "permission_dialog_patch_report_export"
@@ -5692,6 +7422,14 @@ def package(args: argparse.Namespace) -> Path:
             package_input_destinations[
                 "renderengine_context_priority_report_export"
             ] = guest_renderengine_context_priority_dest
+        if system_apps_receipt_path is not None:
+            package_input_destinations[
+                "system_apps_modernization_report_export"
+            ] = guest_system_apps_dest
+        if system_apps_ui_receipt_path is not None:
+            package_input_destinations[
+                "system_apps_ui_patches_report_export"
+            ] = guest_system_apps_ui_dest
         if wallpaper_resources_path is not None:
             package_input_paths["wallpaper_resources"] = f"provenance/guest/{WALLPAPER_RESOURCE_PROOF_FILENAME}"
             package_input_destinations["wallpaper_resources"] = guest_wallpaper_resources_dest
@@ -5801,6 +7539,34 @@ def package(args: argparse.Namespace) -> Path:
             ),
             copied_hashes.get(guest_renderengine_context_priority_dest),
             renderengine_context_priority_source_hashes,
+            (
+                f"provenance/guest/{SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME}"
+                if system_apps_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_system_apps_dest),
+            system_apps_source_hashes,
+            (
+                f"provenance/guest/{SYSTEM_APPS_UI_PATCH_REPORT_FILENAME}"
+                if system_apps_ui_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_system_apps_ui_dest),
+            system_apps_ui_source_hashes,
+            (
+                f"provenance/guest/{SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME}"
+                if continuous_corners_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_continuous_corners_dest),
+            continuous_corners_source_hashes,
+            (
+                f"provenance/guest/{QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME}"
+                if quickstep_modern_recents_receipt_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_quickstep_modern_recents_dest),
+            quickstep_modern_recents_source_hashes,
         )
         staged_engine = staging / "emulator" / "emulator"
         write_host_wrapper(

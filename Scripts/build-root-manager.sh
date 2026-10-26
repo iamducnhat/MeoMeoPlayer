@@ -10,6 +10,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd "$script_dir/.." && pwd)"
 source_dir="$repo_dir/GuestOS/device/meomeo/meomeo_arm64/MeoMeoRoot/RootManager"
+shared_ui_source="$repo_dir/GuestTools/MeoMeoUI/src"
 
 output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
@@ -72,6 +73,10 @@ done
 manifest_path="$source_dir/AndroidManifest.xml"
 [[ -f "$manifest_path" ]] || {
     echo "Root manager manifest is missing: $manifest_path" >&2
+    exit 2
+}
+[[ -d "$shared_ui_source" ]] || {
+    echo "Shared MeoMeoUI foundation is missing: $shared_ui_source" >&2
     exit 2
 }
 if [[ -z "$root_version_code" || -z "$root_version_name" ]]; then
@@ -161,6 +166,9 @@ java_sources=()
 while IFS= read -r source_file; do
     java_sources+=("$source_file")
 done < <(find "$source_dir/src" -type f -name '*.java' -print | sort)
+while IFS= read -r source_file; do
+    java_sources+=("$source_file")
+done < <(find "$shared_ui_source" -type f -name '*.java' -print | sort)
 [[ "${#java_sources[@]}" -gt 0 ]] || { echo "Root manager Java sources are missing" >&2; exit 1; }
 generated_sources=()
 while IFS= read -r source_file; do

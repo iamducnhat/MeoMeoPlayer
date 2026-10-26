@@ -1,0 +1,62 @@
+{
+  "schema": "meomeoplayer.android16-systemui-continuous-corners-provenance.v1",
+  "aosp_tag": "android-16.0.0_r4",
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch",
+    "sha256": "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+  },
+  "geometry": {
+    "source": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui",
+    "smoothing_fraction": 0.6,
+    "path_adapter": "MeoMeoCornerPath",
+    "geometry_sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    "path_adapter_sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    "systemui_staged_paths": [
+      "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+      "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java"
+    ]
+  },
+  "consumers": [
+    {
+      "surface": "notifications",
+      "paths": [
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java"
+      ],
+      "behavior": "Replace row and stack rounded paths with the shared continuous-corner path while retaining the existing bounds, roundness state, clipping, and interaction model."
+    },
+    {
+      "surface": "quick_settings",
+      "paths": [
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+      ],
+      "behavior": "Use the shared Compose shape for tile and footer surfaces; tile state, animation, semantics, and touch bounds remain AOSP-owned."
+    },
+    {
+      "surface": "volume_and_media_output",
+      "paths": [
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"
+      ],
+      "behavior": "Use the shared Compose shape for existing button, panel, card, and icon surfaces without changing their state or accessibility semantics."
+    }
+  ],
+  "source_scope": {
+    "full_activity_clip": false,
+    "launcher_or_quickstep": false,
+    "third_party_canvas_interception": false,
+    "font_scale_clamping": false,
+    "touch_target_changes": false,
+    "runtime_verified": false
+  },
+  "limitations": [
+    "This record proves pinned source and patch provenance only.",
+    "AOSP compilation, booted rendering, dynamic color, accessibility traversal, and animation smoothness require a subsequent guest build and runtime QA.",
+    "The shared geometry is product-owned Figma-style continuous-corner math; it does not claim to copy a private Pixel or Apple implementation."
+  ]
+}

@@ -36,7 +36,7 @@ enum OrbitAppRole: Equatable, Sendable {
     }
 }
 
-enum InstanceCommand: String, Codable, Sendable {
+enum InstanceCommand: String, Codable, Sendable, Equatable {
     case start
     case stop
     case pause
@@ -52,6 +52,138 @@ enum InstanceCommand: String, Codable, Sendable {
         case .start, .open, .settings, .controls:
             return false
         }
+    }
+}
+
+/// Fences the child instance's implicit launch intent from a manual Stop.
+///
+/// The manager's start command intentionally has no runtime epoch because it
+/// is also valid while the device is stopped.  A local stop therefore needs a
+/// separate, process-local ordering fence: an older queued start must not
+/// become an implicit restart, while a newly issued explicit Start must still
+/// be able to resume the device.
+struct InstanceLifecycleFence: Sendable, Equatable {
+    private(set) var generation: UInt64 = 0
+    private(set) var lastManualStopIssuedAt: Date?
+    private(set) var activeIntentID: UUID?
+
+    mutating func markManualStop(at issuedAt: Date) {
+        generation &+= 1
+        if lastManualStopIssuedAt.map({ issuedAt > $0 }) ?? true {
+            lastManualStopIssuedAt = issuedAt
+        }
+    }
+
+    @discardableResult
+    mutating func beginExplicitStart(intentID: UUID = UUID()) -> UUID {
+        generation &+= 1
+        activeIntentID = intentID
+        return intentID
+    }
+
+    @discardableResult
+    mutating func beginImplicitStart() -> UUID {
+        if let activeIntentID { return activeIntentID }
+        let intentID = UUID()
+        activeIntentID = intentID
+        return intentID
+    }
+
+    mutating func finishStop() {
+        activeIntentID = nil
+    }
+
+    func acceptsStartCommand(issuedAt: Date) -> Bool {
+        guard let lastManualStopIssuedAt else { return true }
+        return issuedAt > lastManualStopIssuedAt
+    }
+
+    func acceptsStopCommand(intentID: UUID?) -> Bool {
+        guard let intentID else { return true }
+        return activeIntentID == intentID
+    }
+
+    func acceptsDeferredLaunch(
+        generation: UInt64,
+        suppressed: Bool,
+        phaseIsActive: Bool
+    ) -> Bool {
+        self.generation == generation && !suppressed && !phaseIsActive
+    }
+}
+
+/// Manager-owned identity for a start command that may still be waiting for
+/// the child process to publish its first matching heartbeat.  The record is
+/// deliberately per-instance and keeps the command acknowledgement separate
+/// from whatever stale process happens to be reporting in the meantime.
+struct InstanceStartIntentRecord: Sendable, Equatable {
+    let id: UUID
+    let issuedAt: Date
+    var commandPublished = false
+    var observedActive = false
+}
+
+/// A heartbeat may update the manager only when it belongs to the pending
+/// start or stop acknowledgement.  This prevents an older child (A) from
+/// replacing a newer explicit start intent (B), or from clearing B with a
+/// terminal heartbeat that carries no matching identity.
+enum InstanceLifecycleStatusFence {
+    /// Accept an observed status only when it belongs to the manager's exact
+    /// pending intent. A stopped child clears its runtime/lifecycle fields
+    /// before its terminal heartbeat, so that one legacy shape is accepted
+    /// only when the immutable stop observation carries the exact runtime
+    /// epoch captured by the manager's acknowledgement.
+    static func accepts(
+        statusLifecycleIntentID: UUID?,
+        statusRuntimeEpoch: UUID? = nil,
+        statusStopObservationSessionEpoch: UUID? = nil,
+        statusIsTerminal: Bool = false,
+        pendingIntentID: UUID?,
+        acknowledgedIntentID: UUID?,
+        acknowledgedRuntimeEpoch: UUID? = nil,
+        observedIntentID: UUID? = nil,
+        observedRuntimeEpoch: UUID? = nil
+    ) -> Bool {
+        if let pendingIntentID {
+            if statusLifecycleIntentID == pendingIntentID { return true }
+            guard statusIsTerminal,
+                  acknowledgedIntentID == pendingIntentID,
+                  statusLifecycleIntentID == nil else { return false }
+            return terminalIdentityMatches(
+                statusRuntimeEpoch: statusRuntimeEpoch,
+                statusStopObservationSessionEpoch: statusStopObservationSessionEpoch,
+                acknowledgedRuntimeEpoch: acknowledgedRuntimeEpoch
+            )
+        }
+        if let acknowledgedIntentID {
+            if statusLifecycleIntentID == acknowledgedIntentID { return true }
+            guard statusIsTerminal, statusLifecycleIntentID == nil else { return false }
+            return terminalIdentityMatches(
+                statusRuntimeEpoch: statusRuntimeEpoch,
+                statusStopObservationSessionEpoch: statusStopObservationSessionEpoch,
+                acknowledgedRuntimeEpoch: acknowledgedRuntimeEpoch
+            )
+        }
+        if let observedIntentID {
+            if statusLifecycleIntentID == observedIntentID { return true }
+            guard statusIsTerminal, statusLifecycleIntentID == nil else { return false }
+            return terminalIdentityMatches(
+                statusRuntimeEpoch: statusRuntimeEpoch,
+                statusStopObservationSessionEpoch: statusStopObservationSessionEpoch,
+                acknowledgedRuntimeEpoch: observedRuntimeEpoch
+            )
+        }
+        return true
+    }
+
+    private static func terminalIdentityMatches(
+        statusRuntimeEpoch: UUID?,
+        statusStopObservationSessionEpoch: UUID?,
+        acknowledgedRuntimeEpoch: UUID?
+    ) -> Bool {
+        guard let acknowledgedRuntimeEpoch else { return false }
+        return statusRuntimeEpoch == acknowledgedRuntimeEpoch
+            || statusStopObservationSessionEpoch == acknowledgedRuntimeEpoch
     }
 }
 
@@ -95,19 +227,24 @@ struct InstanceCommandEnvelope: Codable, Sendable {
     let nonce: String
     let issuedAt: Date
     let runtimeEpoch: UUID?
+    /// Binds a Stop to the Start intent that created the runtime. It is
+    /// optional for backwards-compatible commands from older manager builds.
+    let lifecycleIntentID: UUID?
 
     init(
         id: UUID,
         command: InstanceCommand,
         nonce: String,
         issuedAt: Date,
-        runtimeEpoch: UUID? = nil
+        runtimeEpoch: UUID? = nil,
+        lifecycleIntentID: UUID? = nil
     ) {
         self.id = id
         self.command = command
         self.nonce = nonce
         self.issuedAt = issuedAt
         self.runtimeEpoch = runtimeEpoch
+        self.lifecycleIntentID = lifecycleIntentID
     }
 }
 
@@ -116,6 +253,9 @@ struct InstanceStatusEnvelope: Codable, Sendable {
     let phase: DevicePhase
     let processID: Int32?
     let runtimeEpoch: UUID?
+    /// The current start/recovery intent. A manager can use this identity to
+    /// stop a child before it has published a runtime epoch.
+    let lifecycleIntentID: UUID?
     let updatedAt: Date
     let message: String?
     /// Optional fields were added after the original status protocol. Keep
@@ -133,6 +273,7 @@ struct InstanceStatusEnvelope: Codable, Sendable {
         runtimeEpoch: UUID?,
         updatedAt: Date,
         message: String?,
+        lifecycleIntentID: UUID? = nil,
         remoteObservation: RuntimeObservation? = nil,
         adbSerial: String? = nil,
         frameFPS: Double? = nil,
@@ -142,6 +283,7 @@ struct InstanceStatusEnvelope: Codable, Sendable {
         self.phase = phase
         self.processID = processID
         self.runtimeEpoch = runtimeEpoch
+        self.lifecycleIntentID = lifecycleIntentID
         self.updatedAt = updatedAt
         self.message = message
         self.remoteObservation = remoteObservation
@@ -173,8 +315,20 @@ struct InstanceControlChannel: Sendable {
     var statusURL: URL { directory.appendingPathComponent("status.json") }
     var manifestURL: URL { directory.appendingPathComponent("manifest.json") }
 
-    func write(_ command: InstanceCommand, issuedAt: Date = Date(), runtimeEpoch: UUID? = nil) throws {
-        let envelope = InstanceCommandEnvelope(id: instanceID, command: command, nonce: nonce, issuedAt: issuedAt, runtimeEpoch: runtimeEpoch)
+    func write(
+        _ command: InstanceCommand,
+        issuedAt: Date = Date(),
+        runtimeEpoch: UUID? = nil,
+        lifecycleIntentID: UUID? = nil
+    ) throws {
+        let envelope = InstanceCommandEnvelope(
+            id: instanceID,
+            command: command,
+            nonce: nonce,
+            issuedAt: issuedAt,
+            runtimeEpoch: runtimeEpoch,
+            lifecycleIntentID: lifecycleIntentID
+        )
         let data = try JSONEncoder.meoMeo.encode(envelope)
         let file = directory.appendingPathComponent("command-\(UUID().uuidString).json")
         try data.write(to: file, options: .atomic)
@@ -371,10 +525,51 @@ final class InstanceStatusWriter: @unchecked Sendable {
     }
 }
 
+private enum MeoMeoDateCoding {
+    private static func formatter(includeFractionalSeconds: Bool) -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        var options: ISO8601DateFormatter.Options = [
+            .withInternetDateTime,
+            .withDashSeparatorInDate,
+            .withColonSeparatorInTime,
+        ]
+        if includeFractionalSeconds {
+            options.insert(.withFractionalSeconds)
+        }
+        formatter.formatOptions = options
+        return formatter
+    }
+
+    static func encode(_ date: Date, into encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(formatter(includeFractionalSeconds: true).string(from: date))
+    }
+
+    static func decode(from decoder: Decoder) throws -> Date {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        if let date = formatter(includeFractionalSeconds: true).date(from: value)
+            ?? formatter(includeFractionalSeconds: false).date(from: value) {
+            return date
+        }
+        throw DecodingError.dataCorruptedError(
+            in: container,
+            debugDescription: "Expected an ISO-8601 date with or without fractional seconds."
+        )
+    }
+}
+
 extension JSONEncoder {
     static var meoMeo: JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        // Foundation's shorthand `.iso8601` drops subsecond precision on
+        // some SDKs. Lifecycle fences use Date ordering, so that can turn a
+        // Stop followed by a Start in the same wall-clock second into an
+        // ambiguous pair. Emit fractional seconds while retaining the
+        // decoder's legacy no-fraction compatibility below.
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            try MeoMeoDateCoding.encode(date, into: encoder)
+        }
         encoder.outputFormatting = [.sortedKeys]
         return encoder
     }
@@ -383,7 +578,9 @@ extension JSONEncoder {
 extension JSONDecoder {
     static var meoMeo: JSONDecoder {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            try MeoMeoDateCoding.decode(from: decoder)
+        }
         return decoder
     }
 }

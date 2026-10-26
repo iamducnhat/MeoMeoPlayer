@@ -1,0 +1,1600 @@
+{
+  "schema": "meomeo.system-app-inventory.v1",
+  "status": "readonly_snapshot_source_bound_runtime_unverified",
+  "snapshot": {
+    "inventory": {
+      "path": "QA/host075-home0926-new0011-native-20261025/cold-image-bootstrap/os-ux-2026-before/packages.txt",
+      "sha256": "816342dd986d494fef5f5bb0264e41f978efd160a8d27d37430a00b8b474609d",
+      "bytes": 19111
+    },
+    "package_count": 180,
+    "unique_package_count": 180
+  },
+  "source_bindings": {
+    "lightweight_policy": {
+      "path": "GuestOS/device/meomeo/meomeo_arm64/lightweight-policy.json",
+      "sha256": "491d40df3bb67dff411e273d5d77416f8f54f93ba54bc8b3455440486be8e23a",
+      "bytes": 13276
+    },
+    "home_policy_source": {
+      "path": "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java",
+      "sha256": "f3ba4bcdf8ddf4e3c4d7e81840b91f38779e15f92728d2db74f56af7be87fef2",
+      "bytes": 198606
+    },
+    "product_module_source": {
+      "path": "GuestOS/device/meomeo/meomeo_arm64/Android.bp",
+      "sha256": "75c2d832b960d195282330b0d7ebc46c760b7e03f674930c871f6addea3035aa",
+      "bytes": 5305
+    }
+  },
+  "home_contract": {
+    "default_hidden_packages": [
+      "com.android.browser",
+      "com.android.calendar",
+      "com.android.camera2",
+      "com.android.contacts",
+      "com.android.deskclock",
+      "com.android.dialer",
+      "com.android.documentsui",
+      "com.android.email",
+      "com.android.gallery3d",
+      "com.android.messaging",
+      "com.android.music",
+      "com.android.quicksearchbox",
+      "com.android.stk",
+      "com.google.android.apps.photos",
+      "com.google.android.documentsui",
+      "org.chromium.webview_shell"
+    ],
+    "pinned_product_tools": [
+      "com.android.documentsui",
+      "com.android.settings",
+      "com.android.vending",
+      "dev.meomeoplayer.root"
+    ],
+    "show_system_apps_scope": "Reveal installed launcher-resolved entries hidden by the default grid policy; do not synthesize absent packages or provider rows.",
+    "search_scope": "Home's search/filter may include all installed launcher entries."
+  },
+  "modernization": {
+    "source_implemented_packages": [
+      "com.android.deskclock",
+      "com.android.documentsui",
+      "dev.meomeoplayer.home",
+      "dev.meomeoplayer.root"
+    ],
+    "source_expected_product_surfaces_not_observed": [
+      "dev.meomeoplayer.browser"
+    ],
+    "runtime_verified_packages": [],
+    "runtime_verification": {
+      "status": "not_verified",
+      "evidence": []
+    },
+    "untouched_installed_user_surfaces": [
+      "com.android.dialer",
+      "com.android.dreams.phototable",
+      "com.android.htmlviewer",
+      "com.android.messaging",
+      "com.android.photopicker",
+      "com.android.quicksearchbox",
+      "com.android.settings",
+      "com.android.soundpicker",
+      "com.android.traceur",
+      "com.android.wallpaper",
+      "com.android.wallpaper.livepicker",
+      "com.android.wallpapercropper"
+    ],
+    "notes": [
+      "DeskClock and DocumentsUI source overlays are recorded as implemented in the checkout; this saved package snapshot does not prove their runtime appearance.",
+      "Home and RootManager are product-owned native app surfaces; this saved package snapshot does not prove the current source revision is installed.",
+      "Browser source/product registration exists, but dev.meomeoplayer.browser is absent from this saved package snapshot.",
+      "Calendar and Contacts UI packages are absent; their providers are installed and remain protected.",
+      "No Gallery UI package is observed; PhotoPicker and the PhotoTable dream are separate packages.",
+      "Runtime labels remain pending a fresh package list and screenshot/behavior evidence from the matching image."
+    ]
+  },
+  "lightweight_policy": {
+    "safe_disable_user": [
+      {
+        "package": "com.android.dreams.basic",
+        "build_module": "BasicDreams",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "DreamManagerService"
+        ]
+      },
+      {
+        "package": "com.android.calendar",
+        "build_module": "Calendar",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "com.android.providers.calendar",
+          "CalendarProvider"
+        ]
+      },
+      {
+        "package": "com.android.camera2",
+        "build_module": "Camera2",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "camera.provider",
+          "android.hardware.camera"
+        ]
+      },
+      {
+        "package": "com.android.contacts",
+        "build_module": "Contacts",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "com.android.providers.contacts",
+          "ContactsProvider"
+        ]
+      },
+      {
+        "package": "com.android.gallery3d",
+        "build_module": "Gallery2",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "MediaProvider",
+          "ExternalStorageProvider"
+        ]
+      },
+      {
+        "package": "com.android.email",
+        "build_module": "Email",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "WebView",
+          "PermissionController",
+          "DownloadProvider"
+        ]
+      },
+      {
+        "package": "com.android.music",
+        "build_module": "Music",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "MediaProvider",
+          "AudioFlinger"
+        ]
+      },
+      {
+        "package": "com.android.browser",
+        "build_module": "Browser2",
+        "installed_in_snapshot": false,
+        "decision": "not_observed_in_snapshot",
+        "protected_dependencies": [
+          "WebView",
+          "PermissionController",
+          "DownloadProvider"
+        ]
+      }
+    ],
+    "core_keep": [
+      {
+        "package": "dev.meomeoplayer.home",
+        "installed_in_snapshot": true,
+        "kind": "product_owned"
+      },
+      {
+        "package": "dev.meomeoplayer.browser",
+        "installed_in_snapshot": false,
+        "kind": "product_owned"
+      },
+      {
+        "package": "dev.meomeoplayer.root",
+        "installed_in_snapshot": true,
+        "kind": "product_owned"
+      },
+      {
+        "package": "com.android.vending",
+        "installed_in_snapshot": true,
+        "kind": "google_play_runtime"
+      },
+      {
+        "package": "com.google.android.gms",
+        "installed_in_snapshot": true,
+        "kind": "google_play_runtime"
+      },
+      {
+        "package": "com.google.android.gsf",
+        "installed_in_snapshot": true,
+        "kind": "google_play_runtime"
+      },
+      {
+        "package": "com.android.settings",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.systemui",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.providers.media",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.externalstorage",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.permissioncontroller",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.inputmethod.latin",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.providers.settings",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.webview",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.google.android.webview",
+        "installed_in_snapshot": false,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.packageinstaller",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.google.android.packageinstaller",
+        "installed_in_snapshot": false,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.google.android.documentsui",
+        "installed_in_snapshot": false,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.documentsui",
+        "installed_in_snapshot": true,
+        "kind": "framework_and_install"
+      },
+      {
+        "package": "com.android.providers.calendar",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.contacts",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.downloads",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.media",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.media.module",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.externalstorage",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.telephony",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.providers.blockednumber",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.captiveportallogin",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      },
+      {
+        "package": "com.android.location.fused",
+        "installed_in_snapshot": true,
+        "kind": "providers_and_runtime_services"
+      }
+    ],
+    "rule": "Build-time override candidates are separate from Home visibility. Do not remove providers or claim that Show system apps can restore a package absent from the image."
+  },
+  "unexpected_snapshot_findings": {
+    "non_installable_override_artifact": {
+      "package": "dev.meomeoplayer.lightweight.overrides",
+      "apk_path": "/product/app/MeoMeoLightweightOptionalAppOverrides/MeoMeoLightweightOptionalAppOverrides.apk",
+      "source_declares_installable": false,
+      "source_contract": "GuestOS/device/meomeo/meomeo_arm64/Android.bp",
+      "interpretation": "The snapshot contains an APK for a module currently declared installable:false; this is a stale or source/image mismatch, not evidence that the module may be removed at runtime."
+    }
+  },
+  "observed_packages": [
+    {
+      "package": "android",
+      "apk_path": "/system/framework/framework-res.apk",
+      "partition": "system",
+      "role": "framework_runtime",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "android.auto_generated_characteristics_rro",
+      "apk_path": "/product/overlay/framework-res__emulator__auto_generated_characteristics_rro.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "android.auto_generated_rro_vendor__",
+      "apk_path": "/vendor/overlay/framework-res__meomeo_arm64__auto_generated_rro_vendor.apk",
+      "partition": "vendor",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "android.ext.services",
+      "apk_path": "/apex/com.android.extservices/priv-app/ExtServices-sminus@BP4A.251205.006/ExtServices-sminus.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "android.ext.shared",
+      "apk_path": "/system/app/ExtShared/ExtShared.apk",
+      "partition": "system",
+      "role": "framework_runtime",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.DeviceAsWebcam",
+      "apk_path": "/system/priv-app/DeviceAsWebcam/DeviceAsWebcam.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.adservices.api",
+      "apk_path": "/apex/com.android.adservices/priv-app/AdServicesApk@BP4A.251205.006/AdServicesApk.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.apps.tag",
+      "apk_path": "/system/priv-app/Tag/Tag.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.appsearch.apk",
+      "apk_path": "/apex/com.android.appsearch/priv-app/com.android.appsearch.apk@BP4A.251205.006/com.android.appsearch.apk.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.avatarpicker",
+      "apk_path": "/system_ext/priv-app/AvatarPicker/AvatarPicker.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.backupconfirm",
+      "apk_path": "/system/priv-app/BackupRestoreConfirmation/BackupRestoreConfirmation.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.bips",
+      "apk_path": "/system/priv-app/BuiltInPrintService/BuiltInPrintService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.bluetooth",
+      "apk_path": "/apex/com.android.bt/app/Bluetooth@BP4A.251205.006/Bluetooth.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.bluetoothmidiservice",
+      "apk_path": "/system/app/BluetoothMidiService/BluetoothMidiService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.bookmarkprovider",
+      "apk_path": "/system/app/BookmarkProvider/BookmarkProvider.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.calllogbackup",
+      "apk_path": "/system/priv-app/CallLogBackup/CallLogBackup.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cameraextensions",
+      "apk_path": "/system/app/CameraExtensionsProxy/CameraExtensionsProxy.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.captiveportallogin",
+      "apk_path": "/system/app/CaptivePortalLogin/CaptivePortalLogin.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.carrierconfig",
+      "apk_path": "/system_ext/priv-app/CarrierConfig/CarrierConfig.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.carrierconfig.auto_generated_rro_vendor__",
+      "apk_path": "/vendor/overlay/CarrierConfig__meomeo_arm64__auto_generated_rro_vendor.apk",
+      "partition": "vendor",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.carrierdefaultapp",
+      "apk_path": "/system/app/CarrierDefaultApp/CarrierDefaultApp.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cellbroadcastreceiver",
+      "apk_path": "/system/priv-app/CellBroadcastLegacyApp/CellBroadcastLegacyApp.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cellbroadcastreceiver.module",
+      "apk_path": "/apex/com.android.cellbroadcast/priv-app/CellBroadcastApp@BP4A.251205.006/CellBroadcastApp.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cellbroadcastservice",
+      "apk_path": "/apex/com.android.cellbroadcast/priv-app/CellBroadcastServiceModule@BP4A.251205.006/CellBroadcastServiceModule.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.certinstaller",
+      "apk_path": "/system/app/CertInstaller/CertInstaller.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.companiondevicemanager",
+      "apk_path": "/system/app/CompanionDeviceManager/CompanionDeviceManager.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.companiondevicemanager.auto_generated_characteristics_rro",
+      "apk_path": "/product/overlay/CompanionDeviceManager__emulator__auto_generated_characteristics_rro.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.connectivity.resources",
+      "apk_path": "/apex/com.android.tethering/priv-app/ServiceConnectivityResources@BP4A.251205.006/ServiceConnectivityResources.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.connectivity.resources.goldfish.overlay",
+      "apk_path": "/vendor/overlay/goldfish_overlay_connectivity_gsi.apk",
+      "partition": "vendor",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.credentialmanager",
+      "apk_path": "/system/priv-app/CredentialManager/CredentialManager.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cts.ctsshim",
+      "apk_path": "/apex/com.android.apex.cts.shim/app/CtsShim@MAIN/CtsShim.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.cts.priv.ctsshim",
+      "apk_path": "/apex/com.android.apex.cts.shim/priv-app/CtsShimPriv@MAIN/CtsShimPriv.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.deskclock",
+      "apk_path": "/product/app/DeskClock/DeskClock.apk",
+      "partition": "product",
+      "role": "source_implemented_surface_runtime_unverified",
+      "home_visibility_policy": "hidden_by_default_if_launcher_resolved"
+    },
+    {
+      "package": "com.android.devicediagnostics",
+      "apk_path": "/system/priv-app/DeviceDiagnostics/DeviceDiagnostics.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.devicelockcontroller",
+      "apk_path": "/apex/com.android.devicelock/priv-app/DeviceLockController@BP4A.251205.006/DeviceLockController.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.dialer",
+      "apk_path": "/product/priv-app/Dialer/Dialer.apk",
+      "partition": "product",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "hidden_by_default_if_launcher_resolved"
+    },
+    {
+      "package": "com.android.documentsui",
+      "apk_path": "/system/priv-app/DocumentsUI/DocumentsUI.apk",
+      "partition": "system",
+      "role": "source_implemented_surface_runtime_unverified",
+      "home_visibility_policy": "pinned_product_tool"
+    },
+    {
+      "package": "com.android.dreams.phototable",
+      "apk_path": "/product/app/PhotoTable/PhotoTable.apk",
+      "partition": "product",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.dynsystem",
+      "apk_path": "/system/priv-app/DynamicSystemInstallationService/DynamicSystemInstallationService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.egg",
+      "apk_path": "/system/app/EasterEgg/EasterEgg.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.emergency",
+      "apk_path": "/system_ext/priv-app/EmergencyInfo/EmergencyInfo.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.emulator.multidisplay",
+      "apk_path": "/system_ext/priv-app/MultiDisplayProvider/MultiDisplayProvider.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.emulator.radio.config",
+      "apk_path": "/system_ext/priv-app/EmulatorRadioConfig/EmulatorRadioConfig.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.externalstorage",
+      "apk_path": "/system/priv-app/ExternalStorageProvider/ExternalStorageProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.federatedcompute.services",
+      "apk_path": "/apex/com.android.ondevicepersonalization/app/FederatedCompute@BP4A.251205.006/FederatedCompute.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.health.connect.backuprestore",
+      "apk_path": "/apex/com.android.healthfitness/app/HealthConnectBackupRestore@BP4A.251205.006/HealthConnectBackupRestore.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.healthconnect.controller",
+      "apk_path": "/apex/com.android.healthfitness/priv-app/HealthConnectController@BP4A.251205.006/HealthConnectController.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.hotspot2.osulogin",
+      "apk_path": "/apex/com.android.wifi/app/OsuLogin@BP4A.251205.006/OsuLogin.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.htmlviewer",
+      "apk_path": "/system/app/HTMLViewer/HTMLViewer.apk",
+      "partition": "system",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.imsserviceentitlement",
+      "apk_path": "/product/priv-app/ImsServiceEntitlement/ImsServiceEntitlement.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.inputdevices",
+      "apk_path": "/system/priv-app/InputDevices/InputDevices.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.inputmethod.latin",
+      "apk_path": "/product/app/LatinIME/LatinIME.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.intentresolver",
+      "apk_path": "/system/priv-app/IntentResolver/IntentResolver.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.corner",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationCorner/DisplayCutoutEmulationCornerOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.double",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationDouble/DisplayCutoutEmulationDoubleOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.emu01",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationEmu01/DisplayCutoutEmulationEmu01Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.hole",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationHole/DisplayCutoutEmulationHoleOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.tall",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationTall/DisplayCutoutEmulationTallOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.display.cutout.emulation.waterfall",
+      "apk_path": "/product/overlay/DisplayCutoutEmulationWaterfall/DisplayCutoutEmulationWaterfallOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_2_xl",
+      "apk_path": "/product/overlay/EmulationPixel2XL/EmulationPixel2XLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_3",
+      "apk_path": "/product/overlay/EmulationPixel3/EmulationPixel3Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_3_xl",
+      "apk_path": "/product/overlay/EmulationPixel3XL/EmulationPixel3XLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_3a",
+      "apk_path": "/product/overlay/EmulationPixel3a/EmulationPixel3aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_3a_xl",
+      "apk_path": "/product/overlay/EmulationPixel3aXL/EmulationPixel3aXLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_4",
+      "apk_path": "/product/overlay/EmulationPixel4/EmulationPixel4Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_4_xl",
+      "apk_path": "/product/overlay/EmulationPixel4XL/EmulationPixel4XLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_4a",
+      "apk_path": "/product/overlay/EmulationPixel4a/EmulationPixel4aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_5",
+      "apk_path": "/product/overlay/EmulationPixel5/EmulationPixel5Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_6",
+      "apk_path": "/product/overlay/EmulationPixel6/EmulationPixel6Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_6_pro",
+      "apk_path": "/product/overlay/EmulationPixel6Pro/EmulationPixel6ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_6a",
+      "apk_path": "/product/overlay/EmulationPixel6a/EmulationPixel6aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_7",
+      "apk_path": "/product/overlay/EmulationPixel7/EmulationPixel7Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_7_pro",
+      "apk_path": "/product/overlay/EmulationPixel7Pro/EmulationPixel7ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_7a",
+      "apk_path": "/product/overlay/EmulationPixel7a/EmulationPixel7aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_8",
+      "apk_path": "/product/overlay/EmulationPixel8/EmulationPixel8Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_8_pro",
+      "apk_path": "/product/overlay/EmulationPixel8Pro/EmulationPixel8ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_8a",
+      "apk_path": "/product/overlay/EmulationPixel8a/EmulationPixel8aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.emulation.pixel_fold",
+      "apk_path": "/product/overlay/EmulationPixelFold/EmulationPixelFoldOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.ranchu.commonoverlay",
+      "apk_path": "/product/overlay/RanchuCommonOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.systemui.navbar.gestural",
+      "apk_path": "/product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.systemui.navbar.threebutton",
+      "apk_path": "/product/overlay/NavigationBarMode3Button/NavigationBarMode3ButtonOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.systemui.navbar.transparent",
+      "apk_path": "/product/overlay/TransparentNavigationBar/TransparentNavigationBarOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.internal.systemui.navbar.twobutton",
+      "apk_path": "/product/overlay/NavigationBarMode2Button/NavigationBarMode2ButtonOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.keychain",
+      "apk_path": "/system/app/KeyChain/KeyChain.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.launcher3",
+      "apk_path": "/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.localtransport",
+      "apk_path": "/system/priv-app/LocalTransport/LocalTransport.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.location.fused",
+      "apk_path": "/system/priv-app/FusedLocation/FusedLocation.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.managedprovisioning",
+      "apk_path": "/system/priv-app/ManagedProvisioning/ManagedProvisioning.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.messaging",
+      "apk_path": "/product/app/messaging/messaging.apk",
+      "partition": "product",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "hidden_by_default_if_launcher_resolved"
+    },
+    {
+      "package": "com.android.mms.service",
+      "apk_path": "/system/priv-app/MmsService/MmsService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.modulemetadata",
+      "apk_path": "/product/app/ModuleMetadata/ModuleMetadata.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.mtp",
+      "apk_path": "/system/priv-app/MtpService/MtpService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.musicfx",
+      "apk_path": "/system/priv-app/MusicFX/MusicFX.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.networkstack",
+      "apk_path": "/system/priv-app/NetworkStack/NetworkStack.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.networkstack.tethering",
+      "apk_path": "/apex/com.android.tethering/priv-app/TetheringNext@BP4A.251205.006/TetheringNext.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.networkstack.tethering.emulator",
+      "apk_path": "/product/overlay/EmulatorTetheringConfigOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.nfc",
+      "apk_path": "/apex/com.android.nfcservices/priv-app/NfcNciApex@BP4A.251205.006/NfcNciApex.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.ondevicepersonalization.services",
+      "apk_path": "/apex/com.android.ondevicepersonalization/priv-app/OnDevicePersonalization@BP4A.251205.006/OnDevicePersonalization.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.ons",
+      "apk_path": "/system/priv-app/ONS/ONS.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.packageinstaller",
+      "apk_path": "/system/priv-app/PackageInstaller/PackageInstaller.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.pacprocessor",
+      "apk_path": "/system/app/PacProcessor/PacProcessor.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.permissioncontroller",
+      "apk_path": "/apex/com.android.permission/priv-app/PermissionController@BP4A.251205.006/PermissionController.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.phone",
+      "apk_path": "/system/priv-app/TeleService/TeleService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.phone.auto_generated_characteristics_rro",
+      "apk_path": "/product/overlay/TeleService__emulator__auto_generated_characteristics_rro.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.phone.auto_generated_rro_vendor__",
+      "apk_path": "/vendor/overlay/TeleService__meomeo_arm64__auto_generated_rro_vendor.apk",
+      "partition": "vendor",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.photopicker",
+      "apk_path": "/apex/com.android.mediaprovider/priv-app/Photopicker@BP4A.251205.006/Photopicker.apk",
+      "partition": "apex",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.printservice.recommendation",
+      "apk_path": "/system/app/PrintRecommendationService/PrintRecommendationService.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.printspooler",
+      "apk_path": "/system/app/PrintSpooler/PrintSpooler.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.blockednumber",
+      "apk_path": "/system/priv-app/BlockedNumberProvider/BlockedNumberProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.calendar",
+      "apk_path": "/system/priv-app/CalendarProvider/CalendarProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.contactkeys",
+      "apk_path": "/system/priv-app/E2eeContactKeysProvider/E2eeContactKeysProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.contacts",
+      "apk_path": "/system/priv-app/ContactsProvider/ContactsProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.downloads",
+      "apk_path": "/system/priv-app/DownloadProvider/DownloadProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.downloads.ui",
+      "apk_path": "/system/priv-app/DownloadProviderUi/DownloadProviderUi.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.media",
+      "apk_path": "/system/priv-app/MediaProviderLegacy/MediaProviderLegacy.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.media.module",
+      "apk_path": "/apex/com.android.mediaprovider/priv-app/MediaProvider@BP4A.251205.006/MediaProvider.apk",
+      "partition": "apex",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.partnerbookmarks",
+      "apk_path": "/system/app/PartnerBookmarksProvider/PartnerBookmarksProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.settings",
+      "apk_path": "/system/priv-app/SettingsProvider/SettingsProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.telephony",
+      "apk_path": "/system/priv-app/TelephonyProvider/TelephonyProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.telephony.auto_generated_characteristics_rro",
+      "apk_path": "/product/overlay/TelephonyProvider__emulator__auto_generated_characteristics_rro.apk",
+      "partition": "product",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.providers.userdictionary",
+      "apk_path": "/system/priv-app/UserDictionaryProvider/UserDictionaryProvider.apk",
+      "partition": "system",
+      "role": "protected_provider_or_storage",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.proxyhandler",
+      "apk_path": "/system/priv-app/ProxyHandler/ProxyHandler.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.quicksearchbox",
+      "apk_path": "/product/app/QuickSearchBox/QuickSearchBox.apk",
+      "partition": "product",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "hidden_by_default_if_launcher_resolved"
+    },
+    {
+      "package": "com.android.rkpdapp",
+      "apk_path": "/apex/com.android.rkpd/priv-app/rkpdapp@BP4A.251205.006/rkpdapp.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.role.notes.enabled",
+      "apk_path": "/product/overlay/NotesRoleEnabled/NotesRoleEnabledOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.safetycenter.resources",
+      "apk_path": "/apex/com.android.permission/priv-app/SafetyCenterResources@BP4A.251205.006/SafetyCenterResources.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.sdksandbox",
+      "apk_path": "/apex/com.android.adservices/app/SdkSandbox@BP4A.251205.006/SdkSandbox.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.sdksetup",
+      "apk_path": "/system_ext/priv-app/SdkSetup/SdkSetup.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.se",
+      "apk_path": "/system/app/SecureElement/SecureElement.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.server.deviceconfig.resources",
+      "apk_path": "/apex/com.android.configinfrastructure/app/DeviceConfigServiceResources@BP4A.251205.006/DeviceConfigServiceResources.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.server.telecom",
+      "apk_path": "/system/priv-app/Telecom/Telecom.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.settings",
+      "apk_path": "/system_ext/priv-app/Settings/Settings.apk",
+      "partition": "system_ext",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "pinned_product_tool"
+    },
+    {
+      "package": "com.android.settings.intelligence",
+      "apk_path": "/product/priv-app/SettingsIntelligence/SettingsIntelligence.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.sharedstoragebackup",
+      "apk_path": "/system/priv-app/SharedStorageBackup/SharedStorageBackup.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.shell",
+      "apk_path": "/system/priv-app/Shell/Shell.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.simappdialog",
+      "apk_path": "/system/app/SimAppDialog/SimAppDialog.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.soundpicker",
+      "apk_path": "/system/priv-app/SoundPicker/SoundPicker.apk",
+      "partition": "system",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.statementservice",
+      "apk_path": "/product/priv-app/StatementService/StatementService.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.stk",
+      "apk_path": "/system/app/Stk/Stk.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "hidden_by_default_if_launcher_resolved"
+    },
+    {
+      "package": "com.android.storagemanager",
+      "apk_path": "/system_ext/priv-app/StorageManager/StorageManager.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui",
+      "apk_path": "/system_ext/priv-app/SystemUI/SystemUI.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.accessibility.accessibilitymenu",
+      "apk_path": "/system_ext/app/AccessibilityMenu/AccessibilityMenu.apk",
+      "partition": "system_ext",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.auto_generated_rro_vendor__",
+      "apk_path": "/vendor/overlay/SystemUI__meomeo_arm64__auto_generated_rro_vendor.apk",
+      "partition": "vendor",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_3",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel3/SystemUIEmulationPixel3Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_3_xl",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel3XL/SystemUIEmulationPixel3XLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_3a",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel3a/SystemUIEmulationPixel3aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_3a_xl",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel3aXL/SystemUIEmulationPixel3aXLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_4",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel4/SystemUIEmulationPixel4Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_4_xl",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel4XL/SystemUIEmulationPixel4XLOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_4a",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel4a/SystemUIEmulationPixel4aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_5",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel5/SystemUIEmulationPixel5Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_6",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel6/SystemUIEmulationPixel6Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_6_pro",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel6Pro/SystemUIEmulationPixel6ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_6a",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel6a/SystemUIEmulationPixel6aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_7",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel7/SystemUIEmulationPixel7Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_7_pro",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel7Pro/SystemUIEmulationPixel7ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_7a",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel7a/SystemUIEmulationPixel7aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_8",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel8/SystemUIEmulationPixel8Overlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_8_pro",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel8Pro/SystemUIEmulationPixel8ProOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_8a",
+      "apk_path": "/product/overlay/SystemUIEmulationPixel8a/SystemUIEmulationPixel8aOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.systemui.emulation.pixel_fold",
+      "apk_path": "/product/overlay/SystemUIEmulationPixelFold/SystemUIEmulationPixelFoldOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.theme.font.notoserifsource",
+      "apk_path": "/product/overlay/FontNotoSerifSource/FontNotoSerifSourceOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.traceur",
+      "apk_path": "/system/app/Traceur/Traceur.apk",
+      "partition": "system",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.uwb.resources",
+      "apk_path": "/apex/com.android.uwb/priv-app/ServiceUwbResources@BP4A.251205.006/ServiceUwbResources.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.uwb.resources.goldfish.overlay",
+      "apk_path": "/product/overlay/UwbOverlay.apk",
+      "partition": "product",
+      "role": "overlay_or_device_configuration",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.vending",
+      "apk_path": "/data/app/~~E4k1n2VAdNoEMV7W65Qk4w==/com.android.vending-j9N25wHWYuLPPcD1TkjsMw==/base.apk",
+      "partition": "data",
+      "role": "google_runtime",
+      "home_visibility_policy": "pinned_product_tool"
+    },
+    {
+      "package": "com.android.virtualmachine.res",
+      "apk_path": "/apex/com.android.virt/app/android.system.virtualmachine.res@BP4A.251205.006/android.system.virtualmachine.res.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.vpndialogs",
+      "apk_path": "/system/priv-app/VpnDialogs/VpnDialogs.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wallpaper",
+      "apk_path": "/system_ext/priv-app/ThemePicker/ThemePicker.apk",
+      "partition": "system_ext",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wallpaper.livepicker",
+      "apk_path": "/system/priv-app/LiveWallpapersPicker/LiveWallpapersPicker.apk",
+      "partition": "system",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wallpaperbackup",
+      "apk_path": "/system/app/WallpaperBackup/WallpaperBackup.apk",
+      "partition": "system",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wallpapercropper",
+      "apk_path": "/system_ext/priv-app/WallpaperCropper/WallpaperCropper.apk",
+      "partition": "system_ext",
+      "role": "installed_untouched_user_surface",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.webview",
+      "apk_path": "/product/app/webview/webview.apk",
+      "partition": "product",
+      "role": "protected_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wifi.dialog",
+      "apk_path": "/apex/com.android.wifi/app/WifiDialog@BP4A.251205.006/WifiDialog.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.android.wifi.resources",
+      "apk_path": "/apex/com.android.wifi/priv-app/ServiceWifiResources@BP4A.251205.006/ServiceWifiResources.apk",
+      "partition": "apex",
+      "role": "apex_runtime_component",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.google.android.gms",
+      "apk_path": "/data/app/~~-ugHGbgUv9rD9XdnPDrrrg==/com.google.android.gms-Np5480tObTeiu-m5_cx5RA==/base.apk",
+      "partition": "data",
+      "role": "google_runtime",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "com.google.android.gsf",
+      "apk_path": "/system_ext/priv-app/MeoMeoGsf/MeoMeoGsf.apk",
+      "partition": "system_ext",
+      "role": "google_runtime",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "dev.meomeoplayer.home",
+      "apk_path": "/product/priv-app/MeoMeoHome/MeoMeoHome.apk",
+      "partition": "product",
+      "role": "source_implemented_surface_runtime_unverified",
+      "home_visibility_policy": "home_owner"
+    },
+    {
+      "package": "dev.meomeoplayer.lightweight.overrides",
+      "apk_path": "/product/app/MeoMeoLightweightOptionalAppOverrides/MeoMeoLightweightOptionalAppOverrides.apk",
+      "partition": "product",
+      "role": "unexpected_policy_module_artifact",
+      "home_visibility_policy": "not_determined_from_package_list"
+    },
+    {
+      "package": "dev.meomeoplayer.root",
+      "apk_path": "/data/app/~~NZqv7N1VcpGY6iKj-wsQmw==/dev.meomeoplayer.root-dU9ENEsUbR6RE7xnV0_p5g==/base.apk",
+      "partition": "data",
+      "role": "source_implemented_surface_runtime_unverified",
+      "home_visibility_policy": "pinned_product_tool"
+    }
+  ]
+}

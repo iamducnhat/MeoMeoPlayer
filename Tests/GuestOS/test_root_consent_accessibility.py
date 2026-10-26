@@ -37,8 +37,8 @@ class RootConsentAccessibilityTests(unittest.TestCase):
     def test_root_manifest_is_bumped_for_compact_consent_fix(self) -> None:
         root = ET.parse(ROOT_MANIFEST).getroot()
         android = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(root.attrib[f"{android}versionCode"], "2026102503")
-        self.assertEqual(root.attrib[f"{android}versionName"], "0.5.13")
+        self.assertEqual(root.attrib[f"{android}versionCode"], "2026102505")
+        self.assertEqual(root.attrib[f"{android}versionName"], "0.5.15")
 
     def test_details_scroll_and_native_actions_are_separate(self) -> None:
         source = consent_source()
@@ -79,10 +79,10 @@ class RootConsentAccessibilityTests(unittest.TestCase):
             "    /**\n     * A horizontal icon/text row",
         )
         self.assertIn("widthDp < 280f", inset)
-        self.assertIn("return dp(12)", inset)
-        self.assertIn("return dp(16)", inset)
-        self.assertIn("button.setMinHeight(dp(48));", source)
-        self.assertIn("button.setMinWidth(dp(48));", source)
+        self.assertIn("MeoMeoDesignTokens.NARROW_DIALOG_INSET_DP", inset)
+        self.assertIn("MeoMeoDesignTokens.COMPACT_DIALOG_INSET_DP", inset)
+        self.assertIn("button.setMinHeight(dp(MeoMeoDesignTokens.MIN_TARGET_DP));", source)
+        self.assertIn("button.setMinWidth(dp(MeoMeoDesignTokens.MIN_TARGET_DP));", source)
         self.assertIn("setMaxHeight(contentHeight)", source)
 
     def test_short_landscape_uses_measured_two_pane_compact_layout(self) -> None:

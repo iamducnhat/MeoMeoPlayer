@@ -43,8 +43,15 @@ class LightweightProductPolicyTests(unittest.TestCase):
         blueprint = ANDROID_BP.read_text()
         self.assertNotIn("PRODUCT_PACKAGES := $(filter-out", product)
         self.assertIn("PRODUCT_PACKAGES += MeoMeoLightweightOptionalAppOverrides", product)
+        self.assertRegex(product, r"PRODUCT_PACKAGES \+= \\\s+MeoMeoHome \\\s+MeoMeoBrowser")
+        self.assertRegex(
+            product,
+            r"PRODUCT_PACKAGES \+= MeoMeoBrowserLegacyOptionalAppOverrides",
+        )
         self.assertRegex(product, r"ifeq \(\$\(MEOMEO_LIGHTWEIGHT_PROFILE\),gaming_4gb\)")
         self.assertIn('name: "MeoMeoLightweightOptionalAppOverrides"', blueprint)
+        self.assertIn('name: "MeoMeoBrowser"', blueprint)
+        self.assertIn('name: "MeoMeoBrowserLegacyOptionalAppOverrides"', blueprint)
         self.assertIn("installable: false", blueprint)
         for module in (
             "BasicDreams",
@@ -54,9 +61,15 @@ class LightweightProductPolicyTests(unittest.TestCase):
             "Gallery2",
             "Email",
             "Music",
-            "Browser2",
         ):
             self.assertIn(f'"{module}"', blueprint)
+        self.assertRegex(
+            blueprint,
+            r'name: "MeoMeoBrowserLegacyOptionalAppOverrides"[\s\S]*?overrides: \["Browser2"\]',
+        )
+        lightweight_block = blueprint.split('name: "MeoMeoLightweightOptionalAppOverrides"', 1)[1]
+        lightweight_block = lightweight_block.split('name: "MeoMeoBrowserLegacyOptionalAppOverrides"', 1)[0]
+        self.assertNotIn('"Browser2"', lightweight_block)
 
     def test_policy_explains_aosp_inheritance_and_override_evidence(self) -> None:
         policy = json.loads(POLICY.read_text())

@@ -39,6 +39,11 @@ GMS_BUNDLE="${MEOMEOPLAYER_GMS_BUNDLE:-}"
 GMS_MODE="required"
 GMS_MODE_FLAG_SEEN=0
 REQUIRE_GMS=1
+# The native AOSP DeskClock/DocumentsUI overlay is gated by the public,
+# repository-pinned preimage manifest.  Operators may still provide an
+# explicit absolute manifest through the environment or CLI for an audited
+# alternate checkout; the default remains an immutable file in this tree.
+SYSTEM_APPS_PREIMAGE_MANIFEST="${MEOMEOPLAYER_SYSTEM_APPS_PREIMAGE_MANIFEST:-${REPO_ROOT}/GuestOS/apps/pinned-resource-preimages.json}"
 
 die() {
     printf 'build-android-guest: error: %s\n' "$*" >&2
@@ -130,7 +135,27 @@ stage_owned_sources() {
     local overlay_src="$2"
     local guest_home_src="$3"
     local guest_root_src="$4"
-    local aosp_tag="$5"
+    local guest_ui_src=""
+    local guest_browser_src=""
+    local aosp_tag
+    if [[ "$#" -eq 5 ]]; then
+        # Keep the small source-staging helper compatible with its existing
+        # shell fixture. The actual Android guest build always passes the
+        # shared UI and browser sources as later inputs and therefore remains
+        # fail-closed at the preflight and product-proof gates above.
+        aosp_tag="$5"
+    elif [[ "$#" -eq 6 ]]; then
+        # Preserve the intermediate browser-aware fixture contract while the
+        # shared foundation is introduced as the seventh argument.
+        guest_browser_src="$5"
+        aosp_tag="$6"
+    elif [[ "$#" -eq 7 ]]; then
+        guest_ui_src="$5"
+        guest_browser_src="$6"
+        aosp_tag="$7"
+    else
+        die "stage_owned_sources expects 5, 6, or 7 arguments; got $#"
+    fi
     local stage_marker="${staged_device_dir}/.meomeoplayer-managed"
 
     # A symlink must never turn the managed-tree cleanup into a write or
@@ -152,6 +177,12 @@ stage_owned_sources() {
     # generated destination before adding the separately owned Home/Root trees.
     make_staged_tree_writable "$staged_device_dir"
     cp -a "$guest_home_src" "$staged_device_dir/MeoMeoHome"
+    if [[ -n "$guest_ui_src" ]]; then
+        cp -a "$guest_ui_src" "$staged_device_dir/MeoMeoUI"
+    fi
+    if [[ -n "$guest_browser_src" ]]; then
+        cp -a "$guest_browser_src" "$staged_device_dir/MeoMeoBrowser"
+    fi
     mkdir -p "$staged_device_dir/MeoMeoRoot"
     cp -a "${guest_root_src}/." "$staged_device_dir/MeoMeoRoot"
 
@@ -246,6 +277,8 @@ Options:
   --min-free-gib N      required free space on AOSP filesystem (default: 400)
   --min-ram-gib N       nominal physical RAM floor; 5% kernel reserve allowed (default: 48)
   --gms-bundle PATH     operator-provided signed Play Store/GMS/GSF bundle
+  --system-app-preimage-manifest PATH
+                        exact pinned DeskClock/DocumentsUI resource preimage manifest
   --require-gms         compatibility spelling; external bundle is required by default
   --development-without-google
                         explicitly build a root-only engineering image
@@ -294,6 +327,11 @@ while (($# > 0)); do
         --gms-bundle)
             (($# >= 2)) || die "--gms-bundle needs a path"
             GMS_BUNDLE="$2"
+            shift 2
+            ;;
+        --system-app-preimage-manifest)
+            (($# >= 2)) || die "--system-app-preimage-manifest needs a path"
+            SYSTEM_APPS_PREIMAGE_MANIFEST="$2"
             shift 2
             ;;
         --require-gms)
@@ -401,9 +439,29 @@ fi
 OVERLAY_SRC="${REPO_ROOT}/GuestOS/device/meomeo/meomeo_arm64"
 GUEST_HOME_SRC="${REPO_ROOT}/GuestTools/MeoMeoHome"
 GUEST_ROOT_SRC="${REPO_ROOT}/GuestTools/MeoMeoRoot"
-GUEST_HOME_EXPECTED_VERSION_CODE="2026102507"
-GUEST_HOME_EXPECTED_VERSION_NAME="0.9.26"
+GUEST_UI_SRC="${REPO_ROOT}/GuestTools/MeoMeoUI"
+GUEST_BROWSER_SRC="${REPO_ROOT}/GuestTools/MeoMeoBrowser"
+SYSTEM_APPS_MODERNIZATION_SCRIPT="${REPO_ROOT}/GuestOS/apps/apply-system-apps-modernization.py"
+SYSTEM_APPS_MODERNIZATION_PROVENANCE="${REPO_ROOT}/GuestOS/apps/system-apps-modernization.provenance.json"
+SYSTEM_APPS_MODERNIZATION_OVERLAY="${OVERLAY_SRC}/overlay/packages/apps"
+SYSTEM_APPS_MODERNIZATION_REPORT_NAME="meomeoplayer-system-apps-modernization.json"
+SYSTEM_APPS_MODERNIZATION_SCRIPT_EXPECTED_SHA256="ee9540055df126e133271e49d709f245f24aba662c30fbcad54a57b46785c3b5"
+SYSTEM_APPS_MODERNIZATION_PROVENANCE_EXPECTED_SHA256="fe12cdd521c4163265b71a86d93c66d2f7653861a04f705471c0bc95fe42c925"
+SYSTEM_APPS_UI_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/apps/apply-system-apps-ui-patches.py"
+SYSTEM_APPS_UI_PATCH_PROVENANCE="${REPO_ROOT}/GuestOS/apps/system-apps-ui-patches.provenance.json"
+SYSTEM_APPS_UI_PATCH_DESKCLOCK="${REPO_ROOT}/GuestOS/apps/patches/deskclock-meomeoui.patch"
+SYSTEM_APPS_UI_PATCH_DOCUMENTSUI="${REPO_ROOT}/GuestOS/apps/patches/documentsui-meomeoui.patch"
+SYSTEM_APPS_UI_PATCH_REPORT_NAME="meomeoplayer-system-apps-ui-patches.json"
+SYSTEM_APPS_UI_PATCH_SCRIPT_EXPECTED_SHA256="3ff049206f4f8ebd1af8f288665d7f289d6573a23165df58ca4596689c7d9d86"
+SYSTEM_APPS_UI_PATCH_PROVENANCE_EXPECTED_SHA256="199eafc711438ec555f3d81a05f00ca5497e45e77fa65b5c255369b73a71a4e2"
+SYSTEM_APPS_UI_PATCH_DESKCLOCK_EXPECTED_SHA256="1f606ea814c7f9580134ffd7dab559d790584117abfe82039d7cd58b2dfa93ff"
+SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_EXPECTED_SHA256="33cda744f79b1ac939c6ec5747bdb768ef0ab730b37340ffb68240177a2777c7"
+GUEST_HOME_EXPECTED_VERSION_CODE="2026102508"
+GUEST_HOME_EXPECTED_VERSION_NAME="0.9.27"
 GUEST_HOME_EXPECTED_INSTALL_RELATIVE="product/priv-app/MeoMeoHome/MeoMeoHome.apk"
+GUEST_BROWSER_EXPECTED_VERSION_CODE="2026102501"
+GUEST_BROWSER_EXPECTED_VERSION_NAME="1.0.0"
+GUEST_BROWSER_EXPECTED_INSTALL_RELATIVE="product/app/MeoMeoBrowser/MeoMeoBrowser.apk"
 SAFETY_CENTER_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-safety-center.py"
 VOLUME_PANEL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/patch-volume-panel.py"
 PERMISSION_DIALOG_PATCH_SCRIPT="${REPO_ROOT}/Scripts/patch-guest-permission-dialog.py"
@@ -415,6 +473,11 @@ ROOT_MANAGER_SRC="${OVERLAY_SRC}/MeoMeoRoot/RootManager"
 QUICKSTEP_NAVIGATION_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-quickstep-hidden-navigation.py"
 QUICKSTEP_NAVIGATION_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-hidden-navigation.patch"
 QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256="bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-quickstep-modern-recents.py"
+QUICKSTEP_MODERN_RECENTS_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-modern-recents.patch"
+QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_NAME="meomeoplayer-quickstep-modern-recents-patch.json"
+QUICKSTEP_MODERN_RECENTS_PATCH_EXPECTED_SHA256="973d3421ab110de00fc8247a4ac08714a2424c9dd9c1c73956d9b872cd8ec89a"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_EXPECTED_SHA256="95c66232fdbd96dae42fc94811fd9fb76fbc85197e5f090d0516bbc0360b8533"
 SYSTEMUI_COMPACT_QS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-compact-qs-patch.py"
 SYSTEMUI_COMPACT_QS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
 SYSTEMUI_COMPACT_QS_PATCH_EXPECTED_SHA256="a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
@@ -432,6 +495,13 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui
 SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-notification-scroll.patch"
 SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPECTED_SHA256="f3a095eb94bbc4e38443b12fe928af8bf0bd7e04ff9f08c67c8f42fabfbdaab8"
 SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_EXPECTED_SHA256="9c9f9ddde1679373582fc1d6f828836f13b4bb5041a41e05648cff003b1ecfc8"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-continuous-corners-patch.py"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch"
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE="${REPO_ROOT}/GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_NAME="meomeoplayer-systemui-continuous-corners-patch.json"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPECTED_SHA256="69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256="1d2ccfb55b3f0c7670e9ded2e7360cbd6d4d2ddc26818022bb78e05ffff974c8"
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256="68d5ff1c6ba63e41dd9725271f03c284b5f04e45880ddb9eb820dee35b292796"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -466,8 +536,42 @@ RENDERENGINE_CONTEXT_PRIORITY_AFTER_HASH_TEST="7ce28d720e5dd165db01eca082dd6fef7
 [[ -f "${OVERLAY_SRC}/Android.bp" ]] || die "missing guest Soong definition: ${OVERLAY_SRC}/Android.bp"
 [[ -f "${GUEST_HOME_SRC}/AndroidManifest.xml" ]] || die "missing separately owned guest app: ${GUEST_HOME_SRC}/AndroidManifest.xml"
 [[ -d "${GUEST_HOME_SRC}/src" ]] || die "missing separately owned guest app source: ${GUEST_HOME_SRC}/src"
+[[ -d "${GUEST_UI_SRC}/src/dev/meomeoplayer/ui" ]] || die "missing shared MeoMeoUI foundation: ${GUEST_UI_SRC}/src/dev/meomeoplayer/ui"
+[[ -f "${GUEST_BROWSER_SRC}/AndroidManifest.xml" ]] || die "missing separately owned guest browser: ${GUEST_BROWSER_SRC}/AndroidManifest.xml"
+[[ -d "${GUEST_BROWSER_SRC}/src" ]] || die "missing separately owned guest browser source: ${GUEST_BROWSER_SRC}/src"
+[[ -d "${GUEST_BROWSER_SRC}/res" ]] || die "missing separately owned guest browser resources: ${GUEST_BROWSER_SRC}/res"
 [[ -f "${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h" ]] || die "missing root protocol: ${GUEST_ROOT_SRC}/protocol/meomeo_root_protocol.h"
 [[ -f "${ROOT_MANAGER_SRC}/AndroidManifest.xml" ]] || die "missing root manager manifest: ${ROOT_MANAGER_SRC}/AndroidManifest.xml"
+[[ -f "$SYSTEM_APPS_MODERNIZATION_SCRIPT" && ! -L "$SYSTEM_APPS_MODERNIZATION_SCRIPT" ]] || die "missing stock app modernization helper: ${SYSTEM_APPS_MODERNIZATION_SCRIPT}"
+[[ -f "$SYSTEM_APPS_MODERNIZATION_PROVENANCE" && ! -L "$SYSTEM_APPS_MODERNIZATION_PROVENANCE" ]] || die "missing stock app modernization provenance: ${SYSTEM_APPS_MODERNIZATION_PROVENANCE}"
+[[ -d "$SYSTEM_APPS_MODERNIZATION_OVERLAY" && ! -L "$SYSTEM_APPS_MODERNIZATION_OVERLAY" ]] || die "missing stock app modernization overlay: ${SYSTEM_APPS_MODERNIZATION_OVERLAY}"
+[[ -f "$SYSTEM_APPS_UI_PATCH_SCRIPT" && ! -L "$SYSTEM_APPS_UI_PATCH_SCRIPT" ]] || die "missing stock app UI patch helper: ${SYSTEM_APPS_UI_PATCH_SCRIPT}"
+[[ -f "$SYSTEM_APPS_UI_PATCH_PROVENANCE" && ! -L "$SYSTEM_APPS_UI_PATCH_PROVENANCE" ]] || die "missing stock app UI patch provenance: ${SYSTEM_APPS_UI_PATCH_PROVENANCE}"
+[[ -f "$SYSTEM_APPS_UI_PATCH_DESKCLOCK" && ! -L "$SYSTEM_APPS_UI_PATCH_DESKCLOCK" ]] || die "missing DeskClock UI source patch: ${SYSTEM_APPS_UI_PATCH_DESKCLOCK}"
+[[ -f "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI" && ! -L "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI" ]] || die "missing DocumentsUI UI source patch: ${SYSTEM_APPS_UI_PATCH_DOCUMENTSUI}"
+[[ -n "$SYSTEM_APPS_PREIMAGE_MANIFEST" ]] || die "stock app modernization requires the repository-pinned preimage manifest or --system-app-preimage-manifest (or MEOMEOPLAYER_SYSTEM_APPS_PREIMAGE_MANIFEST)"
+[[ "$SYSTEM_APPS_PREIMAGE_MANIFEST" = /* ]] || die "--system-app-preimage-manifest must be an absolute path"
+[[ -f "$SYSTEM_APPS_PREIMAGE_MANIFEST" && ! -L "$SYSTEM_APPS_PREIMAGE_MANIFEST" ]] || die "stock app preimage manifest is missing or symlinked: ${SYSTEM_APPS_PREIMAGE_MANIFEST}"
+SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256="$(sha256sum "$SYSTEM_APPS_MODERNIZATION_SCRIPT" | awk '{print $1}')"
+SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256="$(sha256sum "$SYSTEM_APPS_MODERNIZATION_PROVENANCE" | awk '{print $1}')"
+SYSTEM_APPS_PREIMAGE_MANIFEST_SHA256="$(sha256sum "$SYSTEM_APPS_PREIMAGE_MANIFEST" | awk '{print $1}')"
+SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_SCRIPT" | awk '{print $1}')"
+SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_PROVENANCE" | awk '{print $1}')"
+SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_DESKCLOCK" | awk '{print $1}')"
+SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI" | awk '{print $1}')"
+[[ "$SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app modernization helper"
+[[ "$SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app modernization provenance"
+[[ "$SYSTEM_APPS_PREIMAGE_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app preimage manifest"
+[[ "$SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256" == "$SYSTEM_APPS_MODERNIZATION_SCRIPT_EXPECTED_SHA256" ]] || die "stock app modernization helper hash changed: ${SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256}"
+[[ "$SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256" == "$SYSTEM_APPS_MODERNIZATION_PROVENANCE_EXPECTED_SHA256" ]] || die "stock app modernization provenance hash changed: ${SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256}"
+[[ "$SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app UI patch helper"
+[[ "$SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app UI patch provenance"
+[[ "$SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash DeskClock UI source patch"
+[[ "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash DocumentsUI UI source patch"
+[[ "$SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256" == "$SYSTEM_APPS_UI_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "stock app UI patch helper hash changed: ${SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256}"
+[[ "$SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256" == "$SYSTEM_APPS_UI_PATCH_PROVENANCE_EXPECTED_SHA256" ]] || die "stock app UI patch provenance hash changed: ${SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256}"
+[[ "$SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256" == "$SYSTEM_APPS_UI_PATCH_DESKCLOCK_EXPECTED_SHA256" ]] || die "DeskClock UI source patch hash changed: ${SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256}"
+[[ "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256" == "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_EXPECTED_SHA256" ]] || die "DocumentsUI UI source patch hash changed: ${SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256}"
 [[ -f "$SAFETY_CENTER_PATCH_SCRIPT" && ! -L "$SAFETY_CENTER_PATCH_SCRIPT" ]] || die "missing guest Safety Center patch helper: ${SAFETY_CENTER_PATCH_SCRIPT}"
 [[ -f "$VOLUME_PANEL_PATCH_SCRIPT" && ! -L "$VOLUME_PANEL_PATCH_SCRIPT" ]] || die "missing guest Volume Panel patch helper: ${VOLUME_PANEL_PATCH_SCRIPT}"
 [[ -f "$PERMISSION_DIALOG_PATCH_SCRIPT" && ! -L "$PERMISSION_DIALOG_PATCH_SCRIPT" ]] || die "missing guest Permission dialog patch helper: ${PERMISSION_DIALOG_PATCH_SCRIPT}"
@@ -479,6 +583,12 @@ QUICKSTEP_NAVIGATION_PATCH_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH" | a
 [[ "$QUICKSTEP_NAVIGATION_PATCH_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_EXPECTED_SHA256" ]] || die "Quickstep navigation patch hash changed: ${QUICKSTEP_NAVIGATION_PATCH_SHA256}"
 QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep navigation patch helper"
+[[ -f "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT" && ! -L "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT" ]] || die "missing Quickstep modern Recents patch helper: ${QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT}"
+[[ -f "$QUICKSTEP_MODERN_RECENTS_PATCH" && ! -L "$QUICKSTEP_MODERN_RECENTS_PATCH" ]] || die "missing Quickstep modern Recents source patch: ${QUICKSTEP_MODERN_RECENTS_PATCH}"
+QUICKSTEP_MODERN_RECENTS_PATCH_SHA256="$(sha256sum "$QUICKSTEP_MODERN_RECENTS_PATCH" | awk '{print $1}')"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256="$(sha256sum "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT" | awk '{print $1}')"
+[[ "$QUICKSTEP_MODERN_RECENTS_PATCH_SHA256" == "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPECTED_SHA256" ]] || die "Quickstep modern Recents patch hash changed: ${QUICKSTEP_MODERN_RECENTS_PATCH_SHA256}"
+[[ "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256" == "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "Quickstep modern Recents patch helper hash changed: ${QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256}"
 [[ -f "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT" ]] || die "missing SystemUI compact QS patch helper: ${SYSTEMUI_COMPACT_QS_PATCH_SCRIPT}"
 [[ -f "$SYSTEMUI_COMPACT_QS_PATCH" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH" ]] || die "missing SystemUI compact QS source patch: ${SYSTEMUI_COMPACT_QS_PATCH}"
 SYSTEMUI_COMPACT_QS_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_QS_PATCH" | awk '{print $1}')"
@@ -506,6 +616,15 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256="$(sha256sum "$SYSTEMUI_COMPAC
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPECTED_SHA256" ]] || die "SystemUI compact notification-scroll patch hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SHA256}"
 SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "SystemUI compact notification-scroll patch helper hash changed: ${SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256}"
+[[ -f "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT" && ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT" ]] || die "missing SystemUI continuous-corners patch helper: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT}"
+[[ -f "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH" && ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH" ]] || die "missing SystemUI continuous-corners source patch: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH}"
+[[ -f "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE" && ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE" ]] || die "missing SystemUI continuous-corners provenance: ${SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE}"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256="$(sha256sum "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH" | awk '{print $1}')"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256="$(sha256sum "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT" | awk '{print $1}')"
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256="$(sha256sum "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE" | awk '{print $1}')"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256" == "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPECTED_SHA256" ]] || die "SystemUI continuous-corners patch hash changed: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256}"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256" == "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256" ]] || die "SystemUI continuous-corners patch helper hash changed: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256}"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256" == "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256" ]] || die "SystemUI continuous-corners provenance hash changed: ${SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256}"
 [[ -f "$GFXSTREAM_BIND_SYNC_PATCH" && ! -L "$GFXSTREAM_BIND_SYNC_PATCH" ]] || die "missing gfxstream ColorBuffer bind-sync patch: ${GFXSTREAM_BIND_SYNC_PATCH}"
 GFXSTREAM_BIND_SYNC_PATCH_SHA256="$(sha256sum "$GFXSTREAM_BIND_SYNC_PATCH" | awk '{print $1}')"
 [[ "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" == "$GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256" ]] || die "gfxstream ColorBuffer bind-sync patch hash changed: ${GFXSTREAM_BIND_SYNC_PATCH_SHA256}"
@@ -566,6 +685,78 @@ python3 "$QUICKSTEP_NAVIGATION_PATCH_SCRIPT" \
 [[ -s "$QUICKSTEP_NAVIGATION_PATCH_REPORT" ]] || die "Quickstep navigation patch helper returned without a receipt: ${QUICKSTEP_NAVIGATION_PATCH_REPORT}"
 QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_REPORT" | awk '{print $1}')"
 [[ "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep navigation patch receipt"
+
+# Apply the source-only modern Recents patch after the hidden-navigation guard.
+# The helper validates the pinned Launcher3 revision, shared MeoMeoUI bytes,
+# and the complete post-image contract before any Ninja target runs.
+QUICKSTEP_MODERN_RECENTS_PATCH_REPORT="$PWD/.meomeoplayer-quickstep-modern-recents-patch.json"
+log "applying the pinned Quickstep modern Recents source patch"
+python3 "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT" \
+    --aosp-root "$PWD" \
+    --patch "$QUICKSTEP_MODERN_RECENTS_PATCH" \
+    --report "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" \
+    >/dev/null || die "could not apply the pinned Quickstep modern Recents patch"
+[[ -f "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" && ! -L "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" ]] || die "Quickstep modern Recents patch receipt is missing or symlinked: $QUICKSTEP_MODERN_RECENTS_PATCH_REPORT"
+QUICKSTEP_MODERN_RECENTS_PATCH_INFO="$(python3 - "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    value = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"malformed Quickstep modern Recents patch receipt: {error}")
+if value.get("schema") != "meomeoplayer.quickstep-modern-recents-patch.v1":
+    raise SystemExit("Quickstep modern Recents patch receipt has an unsupported schema")
+if value.get("status") not in {"applied", "already_applied"}:
+    raise SystemExit("Quickstep modern Recents patch receipt does not report an applied patch")
+if value.get("aosp_tag") != "android-16.0.0_r4":
+    raise SystemExit("Quickstep modern Recents patch receipt has an unexpected AOSP tag")
+if value.get("source_project") != "packages/apps/Launcher3":
+    raise SystemExit("Quickstep modern Recents patch receipt has an unexpected source project")
+if value.get("source_project_revision") != "bbd0e27be08cf2f957b62f5af95669b3203b92a0":
+    raise SystemExit("Quickstep modern Recents patch receipt has an unexpected source revision")
+if value.get("source_project_tag_object") != "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e":
+    raise SystemExit("Quickstep modern Recents patch receipt has an unexpected tag object")
+if value.get("patch") != {
+    "path": "GuestOS/navigation/quickstep-modern-recents.patch",
+    "sha256": "973d3421ab110de00fc8247a4ac08714a2424c9dd9c1c73956d9b872cd8ec89a",
+}:
+    raise SystemExit("Quickstep modern Recents patch record does not match the reviewed patch")
+if value.get("shared_ui_sources") != [
+    {"path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java", "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"},
+    {"path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java", "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"},
+]:
+    raise SystemExit("Quickstep modern Recents shared UI source contract changed")
+if value.get("source_files") is not list or len(value["source_files"]) != 9:
+    raise SystemExit("Quickstep modern Recents receipt must contain the reviewed nine source files")
+if value.get("scope", {}).get("font_scale_mutated_or_clamped") is not False:
+    raise SystemExit("Quickstep modern Recents receipt cannot mutate or clamp font scale")
+if value.get("scope", {}).get("platform_touch_target_shrunk") is not False:
+    raise SystemExit("Quickstep modern Recents receipt cannot shrink platform touch targets")
+if value.get("scope", {}).get("activity_root_clipped") is not False:
+    raise SystemExit("Quickstep modern Recents receipt cannot clip an activity root")
+if value.get("scope", {}).get("software_rendering_requested") is not False:
+    raise SystemExit("Quickstep modern Recents receipt cannot request software rendering")
+if value.get("runtime_verified") is not False:
+    raise SystemExit("Quickstep modern Recents patch receipt cannot claim runtime verification")
+print(f"status={value['status']}")
+print(f"source_revision={value['source_project_revision']}")
+PY
+)" || die "Quickstep modern Recents patch receipt failed strict source validation"
+QUICKSTEP_MODERN_RECENTS_PATCH_STATUS=""
+QUICKSTEP_MODERN_RECENTS_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) QUICKSTEP_MODERN_RECENTS_PATCH_STATUS="$value" ;;
+        source_revision) QUICKSTEP_MODERN_RECENTS_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$QUICKSTEP_MODERN_RECENTS_PATCH_INFO"
+[[ "$QUICKSTEP_MODERN_RECENTS_PATCH_STATUS" == "applied" || "$QUICKSTEP_MODERN_RECENTS_PATCH_STATUS" == "already_applied" ]] || die "Quickstep modern Recents patch did not report a verified status"
+[[ "$QUICKSTEP_MODERN_RECENTS_SOURCE_REVISION" == "bbd0e27be08cf2f957b62f5af95669b3203b92a0" ]] || die "Quickstep modern Recents patch did not report the pinned source revision"
+QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_SHA256="$(sha256sum "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" | awk '{print $1}')"
+[[ "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Quickstep modern Recents patch receipt"
 
 # Keep the Safety Center registration in the pinned AOSP module source. The
 # helper only accepts the exact Android 16 r4 raw-v36 config and strings, and
@@ -870,7 +1061,87 @@ GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256="$(git -C device/generic/goldfish diff HEAD --
 # carry the marker created below; otherwise the script refuses to overwrite an
 # unrelated AOSP device tree.
 STAGED_DEVICE_DIR="${AOSP_ROOT}/device/meomeo/meomeo_arm64"
-stage_owned_sources "$STAGED_DEVICE_DIR" "$OVERLAY_SRC" "$GUEST_HOME_SRC" "$GUEST_ROOT_SRC" "$AOSP_TAG"
+stage_owned_sources "$STAGED_DEVICE_DIR" "$OVERLAY_SRC" "$GUEST_HOME_SRC" "$GUEST_ROOT_SRC" "$GUEST_UI_SRC" "$GUEST_BROWSER_SRC" "$AOSP_TAG"
+
+# Apply the exact native DeskClock/DocumentsUI source patch after source
+# staging and before any Soong/Ninja target.  The helper is read-only by
+# default, validates both pinned app revisions and the embedded shared
+# MeoMeoUI bytes, then records the applied source state in a typed receipt.
+# This is separate from the resource-only modernization helper below: both
+# gates are required, and neither is a runtime/visual acceptance claim.
+SYSTEM_APPS_UI_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-system-apps-ui-patches.json"
+log "applying the pinned native DeskClock/DocumentsUI UI source patches"
+python3 "$SYSTEM_APPS_UI_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --shared-ui-root "$GUEST_UI_SRC/src/dev/meomeoplayer/ui" \
+    --apply \
+    --report "$SYSTEM_APPS_UI_PATCH_REPORT" \
+    >/dev/null || die "native stock app UI source patch gate failed"
+[[ -f "$SYSTEM_APPS_UI_PATCH_REPORT" && ! -L "$SYSTEM_APPS_UI_PATCH_REPORT" ]] || die "stock app UI patch receipt is missing or symlinked: ${SYSTEM_APPS_UI_PATCH_REPORT}"
+python3 - "$SYSTEM_APPS_UI_PATCH_REPORT" <<'PY' || die "stock app UI patch receipt is not a passing source apply report"
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    value = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"malformed stock app UI patch receipt: {error}")
+if value.get("schema") != "meomeo.system-apps-ui-patches.v1":
+    raise SystemExit("stock app UI patch receipt has an unsupported schema")
+if value.get("mode") != "apply" or value.get("source_only") is not True:
+    raise SystemExit("stock app UI patch receipt did not record a source-only apply")
+if value.get("runtime_verified") is not False:
+    raise SystemExit("stock app UI patch receipt cannot claim runtime verification")
+projects = value.get("projects")
+if not isinstance(projects, dict) or set(projects) != {"DeskClock", "DocumentsUI"}:
+    raise SystemExit("stock app UI patch receipt does not cover both native apps")
+for app, project in projects.items():
+    if project.get("source_state") != "applied":
+        raise SystemExit(f"{app} source patch was not applied")
+    if app == "DeskClock" and project.get("android_bp_state") != "patched":
+        raise SystemExit("DeskClock Android.bp source patch was not applied")
+PY
+SYSTEM_APPS_UI_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SYSTEM_APPS_UI_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app UI patch receipt"
+
+# Validate the pinned AOSP app preimages and stage only the reviewed native
+# DeskClock/DocumentsUI resource overlay.  This runs after product-owned source
+# staging so the helper's destination is the exact tree that Soong will read;
+# it emits a receipt even though no AOSP app source file is rewritten.
+SYSTEM_APPS_MODERNIZATION_REPORT="${AOSP_ROOT}/.meomeoplayer-system-apps-modernization.json"
+log "validating and staging native DeskClock/DocumentsUI modernization"
+python3 "$SYSTEM_APPS_MODERNIZATION_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --preimage-manifest "$SYSTEM_APPS_PREIMAGE_MANIFEST" \
+    --overlay-root "$SYSTEM_APPS_MODERNIZATION_OVERLAY" \
+    --apply \
+    --report "$SYSTEM_APPS_MODERNIZATION_REPORT" \
+    >/dev/null || die "stock app modernization preimage/overlay gate failed"
+[[ -f "$SYSTEM_APPS_MODERNIZATION_REPORT" && ! -L "$SYSTEM_APPS_MODERNIZATION_REPORT" ]] || die "stock app modernization receipt is missing or symlinked: ${SYSTEM_APPS_MODERNIZATION_REPORT}"
+python3 - "$SYSTEM_APPS_MODERNIZATION_REPORT" <<'PY' || die "stock app modernization receipt is not a passing apply report"
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    value = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"malformed stock app modernization receipt: {error}")
+if value.get("schema") != "meomeo.system-apps-modernization-check.v1":
+    raise SystemExit("stock app modernization receipt has an unsupported schema")
+if value.get("mode") != "apply":
+    raise SystemExit("stock app modernization receipt did not record apply mode")
+failures = value.get("failures")
+if failures != []:
+    raise SystemExit(f"stock app modernization receipt contains failures: {failures!r}")
+if not value.get("staged_destination"):
+    raise SystemExit("stock app modernization receipt has no staged destination")
+PY
+SYSTEM_APPS_MODERNIZATION_REPORT_SHA256="$(sha256sum "$SYSTEM_APPS_MODERNIZATION_REPORT" | awk '{print $1}')"
+[[ "$SYSTEM_APPS_MODERNIZATION_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash stock app modernization receipt"
 
 # The compact notification-scroll patch adds the resource consumed by the
 # overlay below. Apply it before resource-name validation so the validator
@@ -959,6 +1230,87 @@ done <<< "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_INFO"
 [[ -f "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" ]] || die "SystemUI compact notification-width patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT}"
 SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT" | awk '{print $1}')"
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_WIDTH_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI compact notification-width patch receipt"
+
+# Apply the bounded continuous-corner SystemUI patch against the pinned
+# frameworks/base checkout.  The helper discovers the reviewed patch beside
+# itself, verifies the exact 11-file post-image contract, and emits a typed
+# source-only receipt.  It deliberately does not claim booted/runtime UI
+# validation.
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT="${AOSP_ROOT}/.meomeoplayer-systemui-continuous-corners-patch.json"
+python3 "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --report "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" \
+    >/dev/null || die "could not apply the pinned SystemUI continuous-corners patch"
+[[ -f "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" && ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" ]] || die "SystemUI continuous-corners patch receipt is missing or symlinked: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT}"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_INFO="$(python3 - "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    value = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"malformed SystemUI continuous-corners patch receipt: {error}")
+
+expected_files = [
+    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt", "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7"),
+    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt", "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1"),
+    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt", "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517"),
+    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt", "d72852fa7b606a63305c4d8691c32cb928d30a8154f777850a1d13f1d63491af"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt", "dacd9040b751e05fb4c71cda900a605189766e531165d703e56d7e72c6b04797"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt", "d98ba2d0bf7e0810dfbba60275757f7fb2e0449f421236c90e7d8780861fa1b8"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java", "9b3ae0da937113e904137aeabc79372ead3377d8f89c2cc6b4de39b90362b003"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java", "bdb312a2003d908081356f7bd25e821a93af9f2d668ec62832b4b3e312a0ec82"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java", "11a13b7dd8b81cb489c438345d429a86176d8d2f780326907b97167627347e34"),
+    ("frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java", "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"),
+    ("frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java", "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"),
+]
+if value.get("schema") != "meomeoplayer.android16-systemui-continuous-corners-patch.v1":
+    raise SystemExit("SystemUI continuous-corners patch receipt has an unsupported schema")
+if value.get("status") not in {"applied", "already_applied"}:
+    raise SystemExit("SystemUI continuous-corners patch receipt does not report an applied patch")
+if value.get("aosp_tag") != "android-16.0.0_r4":
+    raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected AOSP tag")
+if value.get("source_project") != "frameworks/base":
+    raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected source project")
+if value.get("source_project_revision") != "45034f0663f960d9ee5fb0a101a4732b71f6e2f4":
+    raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected source revision")
+if value.get("patch") != {"path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch", "sha256": "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"}:
+    raise SystemExit("SystemUI continuous-corners patch record does not match the reviewed patch")
+if value.get("provenance_path") != "GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json":
+    raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected provenance path")
+expected_scope = {
+    "notification_rows_and_stack_clip": True,
+    "quick_settings_tiles_and_footer": True,
+    "volume_panel_and_media_output": True,
+    "full_activity_root_clip": False,
+    "input_or_accessibility_bounds_changed": False,
+    "font_scale_clamped": False,
+}
+if value.get("scope") != expected_scope:
+    raise SystemExit("SystemUI continuous-corners patch scope does not match the reviewed contract")
+expected_source_files = [{"path": path, "sha256": digest} for path, digest in expected_files]
+if value.get("source_files") != expected_source_files:
+    raise SystemExit("SystemUI continuous-corners patch source_files do not match the reviewed 11-file contract")
+if value.get("runtime_verified") is not False:
+    raise SystemExit("SystemUI continuous-corners patch receipt cannot claim runtime verification")
+print(f"status={value['status']}")
+print(f"source_revision={value['source_project_revision']}")
+PY
+)" || die "SystemUI continuous-corners patch receipt failed strict source validation"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_STATUS=""
+SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_REVISION=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        status) SYSTEMUI_CONTINUOUS_CORNERS_PATCH_STATUS="$value" ;;
+        source_revision) SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_REVISION="$value" ;;
+    esac
+done <<< "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_INFO"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_STATUS" == "applied" || "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_STATUS" == "already_applied" ]] || die "SystemUI continuous-corners patch did not report a verified status"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_REVISION" == "45034f0663f960d9ee5fb0a101a4732b71f6e2f4" ]] || die "SystemUI continuous-corners patch did not report the pinned source revision"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_SHA256="$(sha256sum "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the SystemUI continuous-corners patch receipt"
 log "validating framework default wallpaper overlay qualifiers"
 python3 "${REPO_ROOT}/Scripts/validate-default-wallpaper.py" \
     --overlay-root "$OVERLAY_SRC" \
@@ -1110,6 +1462,24 @@ fi
 
 [[ -d "$PRODUCT_OUT" ]] || die "build returned without creating product output directory: ${PRODUCT_OUT}"
 
+# Preserve the exact source-patch decision beside the image artifacts.  The
+# package boundary verifies this export against the checkout receipt and the
+# source inventory before it can be relocated into a managed package.
+SYSTEM_APPS_UI_PATCH_EXPORT="${PRODUCT_OUT}/${SYSTEM_APPS_UI_PATCH_REPORT_NAME}"
+[[ ! -L "$SYSTEM_APPS_UI_PATCH_EXPORT" ]] || die "refusing a symlink at the stock app UI patch export path: ${SYSTEM_APPS_UI_PATCH_EXPORT}"
+cp -- "$SYSTEM_APPS_UI_PATCH_REPORT" "$SYSTEM_APPS_UI_PATCH_EXPORT"
+SYSTEM_APPS_UI_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEM_APPS_UI_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEM_APPS_UI_PATCH_EXPORT_SHA256" == "$SYSTEM_APPS_UI_PATCH_REPORT_SHA256" ]] || die "stock app UI patch export receipt does not match the checkout receipt"
+
+# Preserve the preimage/overlay decision in the product export so the package
+# boundary can bind the compiled image to the exact native app modernization
+# check that produced it.
+SYSTEM_APPS_MODERNIZATION_EXPORT="${PRODUCT_OUT}/${SYSTEM_APPS_MODERNIZATION_REPORT_NAME}"
+[[ ! -L "$SYSTEM_APPS_MODERNIZATION_EXPORT" ]] || die "refusing a symlink at the stock app modernization export path: ${SYSTEM_APPS_MODERNIZATION_EXPORT}"
+cp -- "$SYSTEM_APPS_MODERNIZATION_REPORT" "$SYSTEM_APPS_MODERNIZATION_EXPORT"
+SYSTEM_APPS_MODERNIZATION_EXPORT_SHA256="$(sha256sum "$SYSTEM_APPS_MODERNIZATION_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEM_APPS_MODERNIZATION_EXPORT_SHA256" == "$SYSTEM_APPS_MODERNIZATION_REPORT_SHA256" ]] || die "stock app modernization export receipt does not match the checkout receipt"
+
 # Keep the exact source-patch receipt beside the exported product evidence.
 # The raw receipt remains in the checkout and is still hashed below; this
 # product copy makes the patch decision survive the bounded guest export.
@@ -1141,6 +1511,12 @@ cp -- "$QUICKSTEP_NAVIGATION_PATCH_REPORT" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
 QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256="$(sha256sum "$QUICKSTEP_NAVIGATION_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" == "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" ]] || die "Quickstep navigation patch export receipt does not match the checkout receipt"
 
+QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT="$PRODUCT_OUT/$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_NAME"
+[[ -f "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" && ! -L "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" ]] || die "Quickstep modern Recents patch receipt is missing or a symlink: $QUICKSTEP_MODERN_RECENTS_PATCH_REPORT"
+[[ ! -L "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT" ]] || die "refusing a symlink at the Quickstep modern Recents patch export path: $QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT"
+cp -- "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT"
+QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT_SHA256="$(sha256sum "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT_SHA256" == "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_SHA256" ]] || die "Quickstep modern Recents patch export receipt does not match the checkout receipt"
 SYSTEMUI_COMPACT_QS_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-systemui-compact-qs-patch.json"
 [[ -f "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" && ! -L "$SYSTEMUI_COMPACT_QS_PATCH_REPORT" ]] || die "SystemUI compact QS patch receipt is missing or symlinked: ${SYSTEMUI_COMPACT_QS_PATCH_REPORT}"
 [[ ! -L "$SYSTEMUI_COMPACT_QS_PATCH_EXPORT" ]] || die "refusing a symlink at the SystemUI compact QS patch export path: ${SYSTEMUI_COMPACT_QS_PATCH_EXPORT}"
@@ -1168,6 +1544,13 @@ SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT="${PRODUCT_OUT}/meomeoplayer-s
 cp -- "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
 SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT" | awk '{print $1}')"
 [[ "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256" == "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256" ]] || die "SystemUI compact notification-scroll patch export receipt does not match the checkout receipt"
+
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT="${PRODUCT_OUT}/${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_NAME}"
+[[ -f "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" && ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" ]] || die "SystemUI continuous-corners patch receipt is missing or symlinked: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT}"
+[[ ! -L "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT" ]] || die "refusing a symlink at the SystemUI continuous-corners patch export path: ${SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT}"
+cp -- "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT" "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT_SHA256="$(sha256sum "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT" | awk '{print $1}')"
+[[ "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT_SHA256" == "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_SHA256" ]] || die "SystemUI continuous-corners patch export receipt does not match the checkout receipt"
 
 if [[ -n "${GFXSTREAM_BIND_SYNC_REPORT:-}" ]]; then
     GFXSTREAM_BIND_SYNC_EXPORT="${PRODUCT_OUT}/meomeoplayer-gfxstream-bind-sync-patch.json"
@@ -1249,13 +1632,16 @@ find_installed_apk() {
 
 HOME_APK_PATH="$(find_installed_apk MeoMeoHome "$GUEST_HOME_EXPECTED_INSTALL_RELATIVE")"
 ROOT_APK_PATH="$(find_installed_apk MeoMeoRoot)"
+BROWSER_APK_PATH="$(find_installed_apk MeoMeoBrowser "$GUEST_BROWSER_EXPECTED_INSTALL_RELATIVE")"
 APP_RESOURCE_PROOF="${PRODUCT_OUT}/meomeoplayer-app-resources.json"
-log "validating compiled MeoMeoHome/MeoMeoRoot APK resources and platform signer"
+log "validating compiled MeoMeoHome/MeoMeoBrowser/MeoMeoRoot APK resources and platform signer"
 python3 "${REPO_ROOT}/Scripts/validate-meomeo-app-resources.py" \
     --home-apk "$HOME_APK_PATH" \
     --root-apk "$ROOT_APK_PATH" \
+    --browser-apk "$BROWSER_APK_PATH" \
     --home-manifest "${GUEST_HOME_SRC}/AndroidManifest.xml" \
     --root-manifest "${ROOT_MANAGER_SRC}/AndroidManifest.xml" \
+    --browser-manifest "${GUEST_BROWSER_SRC}/AndroidManifest.xml" \
     --aapt2 "$AAPT2_PATH" \
     --apksigner "$APKSIGNER_PATH" \
     --expected-platform-cert-sha256 "$PLATFORM_CERT_SHA256" \
@@ -1300,6 +1686,48 @@ if source_home.get("version_code") != expected_version_code or source_home.get("
     )
 print(
     f"MeoMeoHome contract={expected_version_code}/{expected_version_name} "
+    f"install={actual_relative}"
+)
+PY
+
+python3 - "$APP_RESOURCE_PROOF" "$GUEST_BROWSER_EXPECTED_VERSION_CODE" "$GUEST_BROWSER_EXPECTED_VERSION_NAME" "$GUEST_BROWSER_EXPECTED_INSTALL_RELATIVE" "$PRODUCT_OUT" <<'PY' || die "compiled MeoMeoBrowser did not satisfy the explicit product browser version/path contract"
+import json
+from pathlib import Path
+import sys
+
+proof_path = Path(sys.argv[1])
+expected_version_code = int(sys.argv[2])
+expected_version_name = sys.argv[3]
+expected_install_relative = sys.argv[4]
+product_out = Path(sys.argv[5]).resolve()
+try:
+    proof = json.loads(proof_path.read_text(encoding="utf-8"))
+    browser = proof["apps"]["browser"]
+    actual_path = Path(browser["apk_path"]).resolve()
+    actual_relative = actual_path.relative_to(product_out).as_posix()
+except (OSError, ValueError, KeyError, TypeError) as exc:
+    raise SystemExit(f"malformed MeoMeoBrowser resource proof: {exc}")
+
+if browser.get("version_code") != expected_version_code or browser.get("version_name") != expected_version_name:
+    raise SystemExit(
+        "MeoMeoBrowser version mismatch: "
+        f"expected {expected_version_code}/{expected_version_name}, "
+        f"got {browser.get('version_code')}/{browser.get('version_name')}"
+    )
+if actual_relative != expected_install_relative:
+    raise SystemExit(
+        "MeoMeoBrowser install path mismatch: "
+        f"expected {expected_install_relative}, got {actual_relative}"
+    )
+source_browser = proof.get("source_contracts", {}).get("browser", {})
+if source_browser.get("version_code") != expected_version_code or source_browser.get("version_name") != expected_version_name:
+    raise SystemExit(
+        "MeoMeoBrowser source manifest version mismatch: "
+        f"expected {expected_version_code}/{expected_version_name}, "
+        f"got {source_browser.get('version_code')}/{source_browser.get('version_name')}"
+    )
+print(
+    f"MeoMeoBrowser contract={expected_version_code}/{expected_version_name} "
     f"install={actual_relative}"
 )
 PY
@@ -1357,7 +1785,19 @@ hash_tree() {
 {
     printf 'overlay %s  %s\n' "$(hash_tree "$OVERLAY_SRC")" "$OVERLAY_SRC"
     printf 'guest-home %s  %s\n' "$(hash_tree "$GUEST_HOME_SRC")" "$GUEST_HOME_SRC"
+    printf 'guest-ui %s  %s\n' "$(hash_tree "$GUEST_UI_SRC")" "$GUEST_UI_SRC"
+    printf 'guest-browser %s  %s\n' "$(hash_tree "$GUEST_BROWSER_SRC")" "$GUEST_BROWSER_SRC"
     printf 'guest-root %s  %s\n' "$(hash_tree "$GUEST_ROOT_SRC")" "$GUEST_ROOT_SRC"
+    printf 'system-apps-ui-patches-script %s  %s\n' "$SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256" "$SYSTEM_APPS_UI_PATCH_SCRIPT"
+    printf 'system-apps-ui-patches-provenance %s  %s\n' "$SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256" "$SYSTEM_APPS_UI_PATCH_PROVENANCE"
+    printf 'system-apps-ui-patches-deskclock %s  %s\n' "$SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256" "$SYSTEM_APPS_UI_PATCH_DESKCLOCK"
+    printf 'system-apps-ui-patches-documentsui %s  %s\n' "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256" "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI"
+    printf 'system-apps-ui-patches-report %s  %s\n' "$SYSTEM_APPS_UI_PATCH_REPORT_SHA256" "$SYSTEM_APPS_UI_PATCH_REPORT"
+    printf 'system-apps-ui-patches-report-export %s  %s\n' "$SYSTEM_APPS_UI_PATCH_EXPORT_SHA256" "$SYSTEM_APPS_UI_PATCH_EXPORT"
+    printf 'system-apps-modernization-script %s  %s\n' "$SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256" "$SYSTEM_APPS_MODERNIZATION_SCRIPT"
+    printf 'system-apps-modernization-provenance %s  %s\n' "$SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256" "$SYSTEM_APPS_MODERNIZATION_PROVENANCE"
+    printf 'system-apps-modernization-report %s  %s\n' "$SYSTEM_APPS_MODERNIZATION_REPORT_SHA256" "$SYSTEM_APPS_MODERNIZATION_REPORT"
+    printf 'system-apps-modernization-report-export %s  %s\n' "$SYSTEM_APPS_MODERNIZATION_EXPORT_SHA256" "$SYSTEM_APPS_MODERNIZATION_EXPORT"
     printf 'systemui %s  %s\n' "$(hash_tree "${REPO_ROOT}/GuestOS/systemui")" "${REPO_ROOT}/GuestOS/systemui"
     printf 'navigation %s  %s\n' "$(hash_tree "${REPO_ROOT}/GuestOS/navigation")" "${REPO_ROOT}/GuestOS/navigation"
     printf 'safety-center-patch-script %s  %s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" "$SAFETY_CENTER_PATCH_SCRIPT"
@@ -1373,6 +1813,10 @@ hash_tree() {
     printf 'quickstep-navigation-patch %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_SHA256" "$QUICKSTEP_NAVIGATION_PATCH"
     printf 'quickstep-navigation-patch-report %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_REPORT"
     printf 'quickstep-navigation-patch-report-export %s  %s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256" "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
+    printf 'quickstep-modern-recents-patch-script %s  %s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256" "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT"
+    printf 'quickstep-modern-recents-patch %s  %s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_SHA256" "$QUICKSTEP_MODERN_RECENTS_PATCH"
+    printf 'quickstep-modern-recents-patch-report %s  %s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_SHA256" "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT"
+    printf 'quickstep-modern-recents-patch-report-export %s  %s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT_SHA256" "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT"
     printf 'systemui-compact-qs-patch %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH"
     printf 'systemui-compact-qs-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT"
     printf 'systemui-compact-qs-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_QS_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_QS_PATCH_REPORT"
@@ -1389,6 +1833,11 @@ hash_tree() {
     printf 'systemui-compact-notification-scroll-patch-script %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_SCRIPT"
     printf 'systemui-compact-notification-scroll-patch-report %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_REPORT"
     printf 'systemui-compact-notification-scroll-patch-report-export %s  %s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256" "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
+    printf 'systemui-continuous-corners-patch-script %s  %s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256" "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT"
+    printf 'systemui-continuous-corners-patch %s  %s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256" "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH"
+    printf 'systemui-continuous-corners-provenance %s  %s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256" "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE"
+    printf 'systemui-continuous-corners-patch-report %s  %s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_SHA256" "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT"
+    printf 'systemui-continuous-corners-patch-report-export %s  %s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT_SHA256" "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT"
     printf 'gfxstream-bind-sync-patch %s  %s\n' "$GFXSTREAM_BIND_SYNC_PATCH_SHA256" "$GFXSTREAM_BIND_SYNC_PATCH"
     printf 'gfxstream-bind-sync-report %s  %s\n' "$GFXSTREAM_BIND_SYNC_REPORT_SHA256" "$GFXSTREAM_BIND_SYNC_REPORT"
     printf 'gfxstream-bind-sync-report-export %s  %s\n' "$GFXSTREAM_BIND_SYNC_EXPORT_SHA256" "$GFXSTREAM_BIND_SYNC_EXPORT"
@@ -1416,14 +1865,18 @@ done) > "$EMULATOR_INPUT_HASHES"
 
 : > "$ARTIFACT_HASHES"
 for artifact in \
+    meomeoplayer-system-apps-ui-patches.json \
+    meomeoplayer-system-apps-modernization.json \
     meomeoplayer-safety-center-patch.json \
     meomeoplayer-volume-panel-patch.json \
     meomeoplayer-permission-dialog-patch.json \
     meomeoplayer-quickstep-hidden-navigation-patch.json \
+    meomeoplayer-quickstep-modern-recents-patch.json \
     meomeoplayer-systemui-compact-qs-patch.json \
     meomeoplayer-systemui-statusbar-battery-patch.json \
     meomeoplayer-systemui-compact-notification-width-patch.json \
     meomeoplayer-systemui-compact-notification-scroll-patch.json \
+    meomeoplayer-systemui-continuous-corners-patch.json \
     meomeoplayer-gfxstream-bind-sync-patch.json \
     meomeoplayer-gfxstream-process-metadata-patch.json \
     meomeoplayer-renderengine-context-priority-cache-patch.json \
@@ -1460,6 +1913,31 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'goldfish_emu_img_zip_patched_sha256=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCHED_SHA256"
     printf 'goldfish_emu_img_zip_patch_sha256=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_SHA256"
     printf 'goldfish_emu_img_zip_patch_applied=%s\n' "$GOLDFISH_EMU_IMG_ZIP_PATCH_APPLIED"
+    printf 'system_apps_ui_patches_script=%s\n' "$SYSTEM_APPS_UI_PATCH_SCRIPT"
+    printf 'system_apps_ui_patches_script_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256"
+    printf 'system_apps_ui_patches_provenance=%s\n' "$SYSTEM_APPS_UI_PATCH_PROVENANCE"
+    printf 'system_apps_ui_patches_provenance_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256"
+    printf 'system_apps_ui_patches_deskclock=%s\n' "$SYSTEM_APPS_UI_PATCH_DESKCLOCK"
+    printf 'system_apps_ui_patches_deskclock_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256"
+    printf 'system_apps_ui_patches_documentsui=%s\n' "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI"
+    printf 'system_apps_ui_patches_documentsui_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256"
+    printf 'system_apps_ui_patches_status=PASSED\n'
+    printf 'system_apps_ui_patches_report=%s\n' "$SYSTEM_APPS_UI_PATCH_REPORT"
+    printf 'system_apps_ui_patches_report_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_REPORT_SHA256"
+    printf 'system_apps_ui_patches_report_export=%s\n' "$SYSTEM_APPS_UI_PATCH_EXPORT"
+    printf 'system_apps_ui_patches_report_export_sha256=%s\n' "$SYSTEM_APPS_UI_PATCH_EXPORT_SHA256"
+    printf 'system_apps_ui_patches_runtime_verified=false\n'
+    printf 'system_apps_modernization_script=%s\n' "$SYSTEM_APPS_MODERNIZATION_SCRIPT"
+    printf 'system_apps_modernization_script_sha256=%s\n' "$SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256"
+    printf 'system_apps_modernization_provenance=%s\n' "$SYSTEM_APPS_MODERNIZATION_PROVENANCE"
+    printf 'system_apps_modernization_provenance_sha256=%s\n' "$SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256"
+    printf 'system_apps_modernization_preimage_manifest=%s\n' "$SYSTEM_APPS_PREIMAGE_MANIFEST"
+    printf 'system_apps_modernization_preimage_manifest_sha256=%s\n' "$SYSTEM_APPS_PREIMAGE_MANIFEST_SHA256"
+    printf 'system_apps_modernization_status=PASSED\n'
+    printf 'system_apps_modernization_report=%s\n' "$SYSTEM_APPS_MODERNIZATION_REPORT"
+    printf 'system_apps_modernization_report_sha256=%s\n' "$SYSTEM_APPS_MODERNIZATION_REPORT_SHA256"
+    printf 'system_apps_modernization_report_export=%s\n' "$SYSTEM_APPS_MODERNIZATION_EXPORT"
+    printf 'system_apps_modernization_report_export_sha256=%s\n' "$SYSTEM_APPS_MODERNIZATION_EXPORT_SHA256"
     printf 'safety_center_patch_script=%s\n' "$SAFETY_CENTER_PATCH_SCRIPT"
     printf 'safety_center_patch_script_sha256=%s\n' "$SAFETY_CENTER_PATCH_SCRIPT_SHA256"
     printf 'safety_center_patch_report=%s\n' "$SAFETY_CENTER_PATCH_REPORT"
@@ -1486,6 +1964,17 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'quickstep_navigation_patch_report_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_REPORT_SHA256"
     printf 'quickstep_navigation_patch_report_export=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT"
     printf 'quickstep_navigation_patch_report_export_sha256=%s\n' "$QUICKSTEP_NAVIGATION_PATCH_EXPORT_SHA256"
+    printf 'quickstep_modern_recents_patch_script=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT"
+    printf 'quickstep_modern_recents_patch_script_sha256=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256"
+    printf 'quickstep_modern_recents_patch=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH"
+    printf 'quickstep_modern_recents_patch_sha256=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_SHA256"
+    printf 'quickstep_modern_recents_patch_status=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_STATUS"
+    printf 'quickstep_modern_recents_source_revision=%s\n' "$QUICKSTEP_MODERN_RECENTS_SOURCE_REVISION"
+    printf 'quickstep_modern_recents_patch_report=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT"
+    printf 'quickstep_modern_recents_patch_report_sha256=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_SHA256"
+    printf 'quickstep_modern_recents_patch_report_export=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT"
+    printf 'quickstep_modern_recents_patch_report_export_sha256=%s\n' "$QUICKSTEP_MODERN_RECENTS_PATCH_EXPORT_SHA256"
+    printf 'quickstep_modern_recents_runtime_verified=false\n'
     printf 'systemui_compact_qs_patch_script=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT"
     printf 'systemui_compact_qs_patch_script_sha256=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH_SCRIPT_SHA256"
     printf 'systemui_compact_qs_patch=%s\n' "$SYSTEMUI_COMPACT_QS_PATCH"
@@ -1532,6 +2021,19 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'systemui_compact_notification_scroll_patch_report_export=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT"
     printf 'systemui_compact_notification_scroll_patch_report_export_sha256=%s\n' "$SYSTEMUI_COMPACT_NOTIFICATION_SCROLL_PATCH_EXPORT_SHA256"
     printf 'systemui_compact_notification_scroll_runtime_verified=false\n'
+    printf 'systemui_continuous_corners_patch_script=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT"
+    printf 'systemui_continuous_corners_patch_script_sha256=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256"
+    printf 'systemui_continuous_corners_patch=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH"
+    printf 'systemui_continuous_corners_patch_sha256=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256"
+    printf 'systemui_continuous_corners_provenance=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE"
+    printf 'systemui_continuous_corners_provenance_sha256=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256"
+    printf 'systemui_continuous_corners_patch_status=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_STATUS"
+    printf 'systemui_continuous_corners_source_revision=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_REVISION"
+    printf 'systemui_continuous_corners_patch_report=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT"
+    printf 'systemui_continuous_corners_patch_report_sha256=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_SHA256"
+    printf 'systemui_continuous_corners_patch_report_export=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT"
+    printf 'systemui_continuous_corners_patch_report_export_sha256=%s\n' "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPORT_SHA256"
+    printf 'systemui_continuous_corners_runtime_verified=false\n'
     printf 'safety_center_config_sha256=%s\n' "$SAFETY_CENTER_CONFIG_SHA256"
     printf 'safety_center_strings_sha256=%s\n' "$SAFETY_CENTER_STRINGS_SHA256"
     printf 'permission_dialog_styles_sha256=%s\n' "$PERMISSION_DIALOG_STYLES_SHA256"
@@ -1602,6 +2104,9 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'play_integrity=not verified\n'
     printf 'app_resources=%s\n' "$APP_RESOURCE_PROOF"
     printf 'app_resources_sha256=%s\n' "$APP_RESOURCE_PROOF_SHA256"
+    printf 'browser_app=MeoMeoBrowser\n'
+    printf 'browser_app_version=%s/%s\n' "$GUEST_BROWSER_EXPECTED_VERSION_CODE" "$GUEST_BROWSER_EXPECTED_VERSION_NAME"
+    printf 'browser_app_install=%s\n' "$GUEST_BROWSER_EXPECTED_INSTALL_RELATIVE"
     printf 'wallpaper_resources=%s\n' "$WALLPAPER_RESOURCE_PROOF"
     printf 'wallpaper_resources_sha256=%s\n' "$WALLPAPER_RESOURCE_PROOF_SHA256"
     printf 'artifact_hashes=%s\n' "$ARTIFACT_HASHES"

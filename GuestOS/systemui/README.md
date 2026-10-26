@@ -173,6 +173,34 @@ The receipt declares the producer roles consumed by the guest packager:
 is `meomeoplayer-systemui-compact-qs-patch.json`; the Android build records
 its digest beside the existing guest artifact inventory.
 
+## Continuous-corner surface patch
+
+The bounded continuous-corner patch applies the frozen `GuestTools/MeoMeoUI`
+geometry to the actual Android 16 r4 consumers that own notification row
+backgrounds and stack clipping, Quick Settings tiles and footer actions, and
+the Compose volume/media-output panel.  It stages the two shared Java
+geometry adapters into SystemUI and wraps existing Compose shapes.  It does
+not clip an activity root, replace a notification or tile view, change touch
+targets, clamp font scale, or modify Quickstep/Launcher3.
+
+Apply it only to the pinned `frameworks/base` checkout:
+
+```sh
+python3 GuestOS/systemui/apply-continuous-corners-patch.py \
+  --aosp-root /path/to/aosp-android-16 \
+  --report /path/to/aosp-android-16/.meomeoplayer-systemui-continuous-corners.json
+```
+
+The helper requires revision
+`45034f0663f960d9ee5fb0a101a4732b71f6e2f4`, verifies patch SHA-256
+`69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7`,
+accepts only the recorded before/after hashes, applies with zero fuzz, and
+rejects a mixed or unknown source state before mutation.  Its receipt and
+`provenance/android-16.0.0_r4-continuous-corners.json` are source provenance;
+`runtime_verified` remains false until an AOSP build and actual notification,
+Quick Settings, volume, media-output, accessibility, and animation checks are
+performed on the guest.
+
 ## Phosphor system glyph layer
 
 Static SystemUI controls and the separate media, ringer and system volume

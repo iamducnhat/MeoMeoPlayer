@@ -3,6 +3,18 @@
 MeoMeoHome is the native Android 16 HOME surface used by the managed
 MeoMeoPlayer guest. It uses the platform View toolkit and PackageManager; the
 launcher does not add a second Android taskbar or a software navigation bar.
+Rounded Home surfaces and legacy icon containers use the shared
+`dev.meomeoplayer.ui` continuous-corner primitive with the product's 0.60
+smoothing token. Framework adaptive icons retain Android's own mask rather
+than receiving a nested launcher mask.
+
+Opening an app uses the real launcher control as a bounded scale-up origin when
+that control is fully visible. Android's task/window transition remains in
+charge of the return animation; Home does not claim a cross-package icon morph.
+Long-press actions, App info, and the `PackageInstaller` uninstall confirmation,
+Search/IME, and the system-app filter all use the corresponding Android
+platform surfaces. Recent is owned by privileged Quickstep through the host's
+physical `KEYCODE_APP_SWITCH` action.
 
 ## Runtime surface updates
 
@@ -47,13 +59,16 @@ position. Search and drawer text use native SP measurement with `WRAP_CONTENT`
 and a 48dp minimum where the surrounding control has a bounded height. Grid
 labels remain multiline and scrollable at large accessibility font scales.
 
-The current development package is MeoMeoHome 0.9.26, version code
-2026102507. While the app drawer is open, the Home grid is made invisible
+The current development package is MeoMeoHome 0.9.27, version code
+2026102508. While the app drawer is open, the Home grid is made invisible
 while retaining its measured bounds and outer scroll position; this keeps
 recycled Home tile descendants out of the native accessibility hierarchy.
 Dismissal restores the grid and gives the Search pill first refusal for focus.
 Long-pressing an installed app tile opens the platform PopupMenu
-with `Open` and `App info`; the Settings tile keeps its Home settings shortcut.
+with `Open` and `App info`; user-installed packages also receive the native
+`Uninstall` confirmation action. System, Play Store, Root, and launcher-owned
+packages never expose a destructive shortcut. The Settings tile keeps its
+Home settings shortcut.
 At the compact 400 x 225dp workspace used by the high-density
 accessibility matrix, HOME keeps the 48dp tile target. A native TextView
 measures the localized Settings caption as a stable reference shape. The
@@ -67,12 +82,18 @@ at 40dp inside the tile and shrinks only when the measured compact viewport
 and the native, scaled label metrics require it (with a 24dp visual floor). Inside
 the tile, the compact flow uses a 2dp grid edge, and the Home-only dock
 is 56dp high with a 4dp bottom margin. Search remains a separate
-launchpad-style pill; it is never inserted as a sixth dock item. The pill's
-visual title is the concise `Search` label while its accessibility description
-remains `Search apps`; its native content height is at least 48dp and expands
-with the measured text rather than clipping a second line. Labels retain the
-user's real SP/font scale, use the platform font padding, and are measured as
-two-line TextViews. The built-in Play Store and root tools use compact visual
+launchpad-style affordance; it is never inserted as a sixth dock item. At
+normal text scale the affordance keeps the concise visible `Search` label. In
+the compact 400 x 225dp flow at a large accessibility scale, it becomes a 48dp
+icon-only target aligned to the trailing safe edge while its accessibility
+description remains `Search apps`; the native tooltip supplies the same
+purpose for pointer users. Labels retain the user's real SP/font scale, use
+the platform font padding, and are measured as two-line TextViews.
+Launcher-owned glyphs use the official Phosphor Regular
+vectors with an optical inset; installed adaptive package icons remain
+Android's own artwork and mask. App cells have no persistent decorative plate:
+only the native transient ripple/focus feedback is drawn on interaction. The
+built-in Play Store and root tools use compact visual
 labels (`Play Store` and `Root`) while their tile content descriptions retain
 the full application names.
 
@@ -131,6 +152,12 @@ first, then closes the drawer; Back at the Home root is consumed so the Home
 task stays visible instead of exposing the previously used application. API 33
 and later use `OnBackInvokedDispatcher`; the legacy activity callback keeps the
 same state policy on the package's older runtime floor.
+
+The physical Recent button is also a platform task-model operation. The host
+sends `KEYCODE_APP_SWITCH` to the managed Android session and AOSP Quickstep
+owns the resulting `RecentsActivity`, task snapshots, and task policy. Home
+does not call the restricted public recent-task API or draw a parallel task
+switcher, so task identity remains under the privileged SystemUI owner.
 
 ### Narrow-screen column policy
 

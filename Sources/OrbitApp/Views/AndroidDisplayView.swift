@@ -989,22 +989,37 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override func scrollWheel(with event: NSEvent) {
+        let phase = Self.nativeScrollPhase(event.phase)
+        let momentumPhase = Self.nativeScrollPhase(event.momentumPhase)
+        scrollDeltaAccumulator.beginIfNeeded(phase: phase, momentumPhase: momentumPhase)
+        defer {
+            scrollDeltaAccumulator.finishIfNeeded(phase: phase, momentumPhase: momentumPhase)
+        }
         guard !consumePendingKeyRecovery() else { return }
-        guard activeTouches.isEmpty, let point = guestPoint(for: event.locationInWindow) else { return }
-        let deviceScale = event.hasPreciseScrollingDeltas ? 2.0 : 120.0
+        // Wheel events can be delivered while the pointer is just outside an
+        // aspect-fitted guest surface. Use the same transform as touch input,
+        // but clamp the wheel anchor to the nearest guest edge instead of
+        // dropping a valid scroll sample in the letterbox.
+        guard activeTouches.isEmpty,
+              let point = guestPoint(for: event.locationInWindow, allowingOutsideContent: true)
+        else { return }
         let delta = scrollDeltaAccumulator.consume(
-            deltaX: Double(event.scrollingDeltaX) * deviceScale,
-            deltaY: Double(event.scrollingDeltaY) * deviceScale,
+            deltaX: Double(event.scrollingDeltaX),
+            deltaY: Double(event.scrollingDeltaY),
             sensitivity: Double(scrollSensitivity),
-            inverted: invertScroll
+            inverted: invertScroll,
+            precise: event.hasPreciseScrollingDeltas
         )
         let dx = delta.x
         let dy = delta.y
         guard dx != 0 || dy != 0 else { return }
-        if let normalized = normalizedGuestPoint(for: event.locationInWindow),
+        if let normalized = normalizedGuestPoint(
+            for: event.locationInWindow,
+            allowingOutsideContent: true
+        ),
            let planned = stepPlanner(.scroll(at: normalized, deltaX: Double(dx), deltaY: Double(dy))),
            planned.plan.consumed {
-            execute(
+            _ = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
@@ -2362,7 +2377,10 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         )
     }
 
-    private func guestPoint(for windowPoint: NSPoint) -> (x: Int, y: Int)? {
+    private func guestPoint(
+        for windowPoint: NSPoint,
+        allowingOutsideContent: Bool = false
+    ) -> (x: Int, y: Int)? {
         let local = convert(windowPoint, from: nil)
         let topLeft = CGPoint(x: local.x, y: bounds.height - local.y)
         let guest = bridge.frameSize
@@ -2376,10 +2394,12 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             x: (bounds.width - contentWidth) / 2,
             y: (bounds.height - contentHeight) / 2
         )
-        guard topLeft.x >= origin.x,
-              topLeft.y >= origin.y,
-              topLeft.x < origin.x + contentWidth,
-              topLeft.y < origin.y + contentHeight else { return nil }
+        if !allowingOutsideContent {
+            guard topLeft.x >= origin.x,
+                  topLeft.y >= origin.y,
+                  topLeft.x < origin.x + contentWidth,
+                  topLeft.y < origin.y + contentHeight else { return nil }
+        }
         let x = (topLeft.x - origin.x) / scale
         let y = (topLeft.y - origin.y) / scale
         return (
@@ -2388,8 +2408,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         )
     }
 
-    private func normalizedGuestPoint(for windowPoint: NSPoint) -> ControlPoint? {
-        guard let pixel = guestPoint(for: windowPoint), bridge.frameSize.width > 1, bridge.frameSize.height > 1 else { return nil }
+    private func normalizedGuestPoint(
+        for windowPoint: NSPoint,
+        allowingOutsideContent: Bool = false
+    ) -> ControlPoint? {
+        guard let pixel = guestPoint(
+            for: windowPoint,
+            allowingOutsideContent: allowingOutsideContent
+        ), bridge.frameSize.width > 1, bridge.frameSize.height > 1 else { return nil }
         return try? ControlPoint(
             x: Double(pixel.x) / Double(max(1, Int(bridge.frameSize.width) - 1)),
             y: Double(pixel.y) / Double(max(1, Int(bridge.frameSize.height) - 1))
@@ -2398,5 +2424,14 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     private func vector(from start: ControlPoint, to end: ControlPoint) -> ControlVector {
         (try? ControlVector(x: end.x - start.x, y: end.y - start.y)) ?? .zero
+    }
+
+    private static func nativeScrollPhase(_ phase: NSEvent.Phase) -> NativeScrollPhase {
+        if phase.contains(.cancelled) { return .cancelled }
+        if phase.contains(.ended) { return .ended }
+        if phase.contains(.began) { return .began }
+        if phase.contains(.mayBegin) { return .mayBegin }
+        if phase.contains(.changed) { return .changed }
+        return .none
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="material_round_radius">12dp</dimen>
+    <dimen name="button_corner_radius">16dp</dimen>
+    <dimen name="search_bar_radius">20dp</dimen>
+</resources>

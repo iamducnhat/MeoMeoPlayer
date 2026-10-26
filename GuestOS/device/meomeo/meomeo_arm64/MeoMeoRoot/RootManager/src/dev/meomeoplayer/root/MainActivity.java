@@ -15,7 +15,6 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
@@ -39,6 +38,10 @@ import android.widget.SearchView;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+
+import dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable;
+import dev.meomeoplayer.ui.MeoMeoDensity;
+import dev.meomeoplayer.ui.MeoMeoDesignTokens;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -65,9 +68,10 @@ import java.util.concurrent.TimeUnit;
  * The in-guest consent surface for the developer root service.
  *
  * Root grants are stored by Android UID in meomeorootd. A UID can own more than
- * one package, so each row explicitly shows every package in that UID group.
- * This is deliberate: granting a shared UID grants every package in that
- * group, while an unlisted UID remains denied by default.
+ * one package, so each row keeps every package identity available through the
+ * row's accessibility description and the optional More > package details
+ * view. This is deliberate: granting a shared UID grants every package in
+ * that group, while an unlisted UID remains denied by default.
  */
 public final class MainActivity extends Activity {
     private static final String SU = "/system/bin/su";
@@ -95,10 +99,13 @@ public final class MainActivity extends Activity {
     private Button appMenu;
     private Button rootTestButton;
     private View notificationRecovery;
+    private View statusDetailsCard;
     private Palette palette;
     private boolean updating;
     private boolean busy;
     private boolean showSystemApps;
+    private boolean showAppDetails;
+    private boolean showStatusDetails;
     private String appQuery = "";
     private boolean compactLayout;
     private boolean largeTextLayout;
@@ -115,7 +122,10 @@ public final class MainActivity extends Activity {
         if (savedInstanceState != null) {
             appQuery = savedInstanceState.getString(STATE_QUERY, "");
             showSystemApps = savedInstanceState.getBoolean(STATE_SHOW_SYSTEM, false);
+            showAppDetails = savedInstanceState.getBoolean(STATE_SHOW_DETAILS, false);
+            showStatusDetails = savedInstanceState.getBoolean(STATE_SHOW_STATUS_DETAILS, false);
             if (appSearch != null) appSearch.setQuery(appQuery, false);
+            applyStatusDetailsVisibility();
         }
         updateNotificationRecoveryVisibility();
         refreshStatus();
@@ -123,11 +133,16 @@ public final class MainActivity extends Activity {
 
     private static final String STATE_QUERY = "dev.meomeoplayer.root.state.QUERY";
     private static final String STATE_SHOW_SYSTEM = "dev.meomeoplayer.root.state.SHOW_SYSTEM";
+    private static final String STATE_SHOW_DETAILS = "dev.meomeoplayer.root.state.SHOW_DETAILS";
+    private static final String STATE_SHOW_STATUS_DETAILS =
+            "dev.meomeoplayer.root.state.SHOW_STATUS_DETAILS";
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         outState.putString(STATE_QUERY, appQuery);
         outState.putBoolean(STATE_SHOW_SYSTEM, showSystemApps);
+        outState.putBoolean(STATE_SHOW_DETAILS, showAppDetails);
+        outState.putBoolean(STATE_SHOW_STATUS_DETAILS, showStatusDetails);
         super.onSaveInstanceState(outState);
     }
 
@@ -156,15 +171,16 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(palette.background);
         scroll.setFillViewport(true);
+        scroll.setAccessibilityPaneTitle("MeoMeo Root permissions");
         // The scroll container owns the system-bar insets.  Clipping to its
         // padding keeps a scrolled child from painting into the status-bar or
         // IME-safe viewport at high density and large font scales.
         scroll.setClipToPadding(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPaddingRelative(dp(compactLayout ? 16 : 20),
+        root.setPaddingRelative(dp(MeoMeoDesignTokens.pageInsetDp(compactLayout)),
                 dp(compactLayout ? 10 : 16),
-                dp(compactLayout ? 16 : 20),
+                dp(MeoMeoDesignTokens.pageInsetDp(compactLayout)),
                 dp(compactLayout ? 16 : 24));
         scroll.addView(root);
 
@@ -184,13 +200,17 @@ public final class MainActivity extends Activity {
             return insets;
         });
 
-        root.addView(buildTopBar());
-
         // At a short viewport with large text, keep the global root switch and
         // the app search in the first measured screen. Verbose status copy is
         // rendered as a secondary detail below the search instead of pushing
         // the primary controls below several wrapped paragraphs.
         boolean denseLargeText = compactLayout && largeTextLayout;
+        // The brand mark and title are useful orientation in a normal window,
+        // but they are not a primary permission control. Omitting that
+        // decoration in the compact large-text layout leaves the user's
+        // Search, permission heading, and root switch in one scroll surface;
+        // the activity pane title above keeps the screen announced to TalkBack.
+        if (!denseLargeText) root.addView(buildTopBar());
         boolean stackStatus = largeTextLayout && !denseLargeText;
         boolean deferVerboseStatus = denseLargeText;
 
@@ -233,10 +253,10 @@ public final class MainActivity extends Activity {
         switchRow.setGravity(stackStatus ? Gravity.START : Gravity.CENTER_VERTICAL);
         switchRow.setPaddingRelative(0, dp(compactLayout ? 5 : 14), 0, 0);
         LinearLayout switchCopy = verticalColumn();
-        TextView switchTitle = text("Root access for apps", 15, palette.primaryText);
+        TextView switchTitle = text("Root access", 15, palette.primaryText);
         switchTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         switchCopy.addView(switchTitle);
-        rootAccessDetail = text("Root access is off by default.", 12,
+        rootAccessDetail = text("Turn on access before approving an app.", 12,
                 palette.secondaryText);
         if (!denseLargeText) switchCopy.addView(rootAccessDetail);
         switchRow.addView(switchCopy, stackStatus
@@ -257,37 +277,31 @@ public final class MainActivity extends Activity {
             switchParams.gravity = Gravity.START;
             switchParams.topMargin = dp(8);
         }
-        switchRow.addView(rootSwitch, switchParams);
-        statusCard.addView(switchRow);
-        if (!denseLargeText) root.addView(statusCard, sectionParams(0));
+        if (!denseLargeText) {
+            switchRow.addView(rootSwitch, switchParams);
+            statusCard.addView(switchRow);
+            root.addView(statusCard, sectionParams(0));
+        }
 
         // At large accessibility scales a horizontal title/action row can no
         // longer reserve a readable width for both controls. Stack the
         // overflow action below the heading so the title and its summary keep
         // their start edge and never sit underneath the button in RTL.
-        boolean stackAppHeader = largeTextLayout && !denseLargeText;
-        LinearLayout appHeader = stackAppHeader ? verticalColumn() : horizontalRow();
-        appHeader.setGravity(stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout appHeaderCopy = verticalColumn();
-        TextView appTitle = text("App access", compactLayout ? 20 : 22, palette.primaryText);
+        TextView appTitle = text(denseLargeText ? "Root access" : "Permissions", denseLargeText ? 15
+                : (compactLayout ? 20 : 22), palette.primaryText);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        appTitle.setAccessibilityHeading(true);
         appHeaderCopy.addView(appTitle);
         appsSummary = text("Loading apps…", 13, palette.secondaryText);
         appsSummary.setPaddingRelative(0, dp(compactLayout ? 2 : 4), 0, 0);
+        if (denseLargeText) appsSummary.setVisibility(View.GONE);
         appHeaderCopy.addView(appsSummary);
         uidPolicySummary = text(
-                "Apps with the same UID use the same grant. Other UIDs stay denied.",
+                "Shared UIDs share one grant. Package details are in More.",
                 12, palette.tertiaryText);
         uidPolicySummary.setPaddingRelative(0, dp(compactLayout ? 3 : 5), 0, 0);
         if (!deferVerboseStatus) appHeaderCopy.addView(uidPolicySummary);
-        if (stackAppHeader) {
-            appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT));
-        } else {
-            appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        }
         // Keep the overflow action as a labelled native button. A text label
         // remains legible at large font scales and avoids a legacy platform
         // glyph whose optical weight does not match the guest's icon family.
@@ -295,12 +309,35 @@ public final class MainActivity extends Activity {
         appMenu.setContentDescription("App list options");
         appMenu.setMinWidth(dp(72));
         appMenu.setOnClickListener(view -> showAppMenu());
-        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        menuParams.gravity = stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL;
-        if (stackAppHeader) menuParams.topMargin = dp(8);
-        appHeader.addView(appMenu, menuParams);
-        if (!denseLargeText) {
+
+        LinearLayout appHeader;
+        boolean stackAppHeader = largeTextLayout && !denseLargeText;
+        if (denseLargeText) {
+            // The compact large-text surface uses this row for the primary
+            // permission heading and the global root switch. More belongs in
+            // the Search row below; keeping it out of this row prevents a
+            // labelled action from forcing Permissions down another line.
+            appHeader = horizontalRow();
+            appHeader.setGravity(Gravity.CENTER_VERTICAL);
+            appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            appHeader.addView(rootSwitch, switchParams);
+        } else {
+            appHeader = stackAppHeader ? verticalColumn() : horizontalRow();
+            appHeader.setGravity(stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL);
+            if (stackAppHeader) {
+                appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            } else {
+                appHeader.addView(appHeaderCopy, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            menuParams.gravity = stackAppHeader ? Gravity.START : Gravity.CENTER_VERTICAL;
+            if (stackAppHeader) menuParams.topMargin = dp(8);
+            appHeader.addView(appMenu, menuParams);
             root.addView(appHeader, sectionParams(compactLayout ? 14 : 24));
         }
 
@@ -318,7 +355,7 @@ public final class MainActivity extends Activity {
                 "Search installed apps by name, package name, or UID");
         appSearch.setPaddingRelative(dp(4), 0, dp(4), 0);
         appSearch.setBackground(round(palette.surfaceVariant,
-                dp(compactLayout ? 26 : 28), palette.outlineSubtle));
+                dp(MeoMeoDesignTokens.surfaceRadiusDp(compactLayout))));
         styleSearchField();
         appSearch.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
             @Override
@@ -335,24 +372,36 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        LinearLayout.LayoutParams searchParams = sectionParams(compactLayout ? 8 : 12);
+        LinearLayout.LayoutParams searchParams = denseLargeText
+                ? new LinearLayout.LayoutParams(0, dp(64), 1f)
+                : sectionParams(compactLayout ? 8 : 12);
         // SearchView's text follows the user's font scale. Give the native
         // control enough vertical room for a two-times scale without clipping
-        // the baseline or its clear/search affordances.
-        // 64dp is enough for the native SearchView at 2x font scale while
-        // leaving the global switch reachable in the 225dp compact viewport.
-        // The text itself remains at the user's requested accessibility scale.
-        searchParams.height = dp(denseLargeText ? 64
-                : (largeTextLayout ? 76 : (compactLayout ? 52 : 56)));
-        root.addView(appSearch, searchParams);
+        // the baseline or its clear/search affordances. Dense compact mode
+        // reserves 64dp in its shared Search/More row; the regular large-text
+        // mode keeps its 76dp single-row measurement. The text itself remains
+        // at the user's requested accessibility scale.
+        if (!denseLargeText) {
+            searchParams.height = dp(largeTextLayout ? 76 : (compactLayout ? 52 : 56));
+            root.addView(appSearch, searchParams);
+        }
 
         if (denseLargeText) {
-            // Dense accessibility layout: search first, then the global root
-            // switch, then the app heading.  The status explanation and
-            // policy copy follow in a dedicated card so they remain readable
-            // without hiding or shrinking the native controls.
-            root.addView(statusCard, sectionParams(8));
-            root.addView(appHeader, sectionParams(10));
+            // Dense accessibility layout: Search and More share one measured
+            // row, then Permissions and the explicit Root access switch share
+            // the next row. The app rows follow immediately; service prose is
+            // available in the deferred details card below the list.
+            LinearLayout compactSearchRow = horizontalRow();
+            compactSearchRow.setGravity(Gravity.CENTER_VERTICAL);
+            compactSearchRow.addView(appSearch, searchParams);
+            LinearLayout.LayoutParams compactMenuParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            compactMenuParams.gravity = Gravity.CENTER_VERTICAL;
+            compactMenuParams.setMarginStart(dp(8));
+            compactSearchRow.addView(appMenu, compactMenuParams);
+            root.addView(compactSearchRow, sectionParams(8));
+            root.addView(appHeader, sectionParams(8));
         }
 
         statusDetail = text("", 12, palette.secondaryText);
@@ -374,12 +423,23 @@ public final class MainActivity extends Activity {
             deferredStatusCard.addView(rootAccessDetail, sectionParams(2));
             deferredStatusCard.addView(statusDetail, sectionParams(2));
             deferredStatusCard.addView(uidPolicySummary, sectionParams(2));
-            root.addView(deferredStatusCard, sectionParams(8));
+            statusDetailsCard = deferredStatusCard;
         }
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
+        appsContainer.setBackground(round(palette.surfaceVariant,
+                dp(MeoMeoDesignTokens.surfaceRadiusDp(compactLayout))));
+        int listInset = dp(compactLayout ? 4 : 6);
+        appsContainer.setPaddingRelative(listInset, listInset, listInset, listInset);
         root.addView(appsContainer, sectionParams(compactLayout ? 8 : 10));
+        if (denseLargeText) {
+            // Service prose is useful on demand but should not displace the
+            // permission rows at 400x225dp. More > Show service details
+            // expands this same card without changing the root protocol.
+            root.addView(statusDetailsCard, sectionParams(8));
+            applyStatusDetailsVisibility();
+        }
 
         LinearLayout testCard = surfaceCard();
         testCard.setPaddingRelative(dp(compactLayout ? 14 : 16),
@@ -392,7 +452,7 @@ public final class MainActivity extends Activity {
         TextView testTitle = text("Test root access", 15, palette.primaryText);
         testTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         testCopy.addView(testTitle);
-        testCopy.addView(text("Checks that the root service can run a privileged command.",
+        testCopy.addView(text("Run a safe root service check.",
                 12, palette.secondaryText));
         testHeader.addView(testCopy, largeTextLayout
                 ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -423,7 +483,7 @@ public final class MainActivity extends Activity {
         notificationTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         notificationCard.addView(notificationTitle);
         TextView notificationDetail = text(
-                "MeoMeo Root uses notifications when Android cannot open an approval dialog directly.",
+                "Notifications are used when Android cannot open an approval dialog directly.",
                 13, palette.secondaryText);
         notificationDetail.setPaddingRelative(0, dp(4), 0, 0);
         notificationCard.addView(notificationDetail);
@@ -547,8 +607,10 @@ public final class MainActivity extends Activity {
 
     private LinearLayout surfaceCard() {
         LinearLayout card = verticalColumn();
-        card.setBackground(round(palette.surface, dp(compactLayout ? 22 : 28),
-                palette.outlineSubtle));
+        // Keep sections on one tonal surface. Repeated outlines made the
+        // permissions screen read as a stack of legacy cards.
+        card.setBackground(round(palette.surfaceVariant,
+                dp(MeoMeoDesignTokens.surfaceRadiusDp(compactLayout))));
         card.setElevation(0f);
         return card;
     }
@@ -709,9 +771,9 @@ public final class MainActivity extends Activity {
                 ? (visible ? palette.success : palette.warning)
                 : palette.neutralIndicator, dp(99)));
         String statusMessage = status.enabled
-                ? (status.rootVisible ? "Root commands are available to granted apps." :
-                "The service is enabled, but apps cannot run root commands.")
-                : "Apps cannot run root commands while the service is off.";
+                ? (status.rootVisible ? "Approved apps can request root." :
+                "Service is on, but root is unavailable.")
+                : "Root access is off.";
         boolean deferDetails = shouldDeferVerboseStatus() && visible;
         statusEyebrow.setText(deferDetails ? "ROOT SERVICE"
                 : (status.enabled ? (visible ? "Service ready" : "Root unavailable")
@@ -725,8 +787,8 @@ public final class MainActivity extends Activity {
         }
         if (rootAccessDetail != null) {
             rootAccessDetail.setText(status.enabled
-                    ? "Requests still require approval."
-                    : "Root access is off by default.");
+                    ? (visible ? "Apps still need approval." : "Root is unavailable to apps.")
+                    : "Turn on access before approving an app.");
         }
         renderCurrentApps();
     }
@@ -758,10 +820,14 @@ public final class MainActivity extends Activity {
         for (InstalledApp app : apps) {
             boolean granted = status.grantedUids.contains(app.uid);
             boolean visibleByDefault = showSystemApps || app.launchable || granted;
-            if (!visibleByDefault) continue;
-            if (query.isEmpty() || app.name.toLowerCase(java.util.Locale.ROOT).contains(query)
-                    || app.packageName.toLowerCase(java.util.Locale.ROOT).contains(query)
-                    || Integer.toString(app.uid).contains(query)) {
+            // Keep non-launchable/system packages out of the default list, but
+            // make them searchable.  Search is an explicit user action and
+            // must be able to find a hidden service/package without making the
+            // entire system-app catalog permanently noisy.
+            boolean matchesSearch = query.isEmpty() || matchesAppQuery(app, query);
+            if (query.isEmpty()) {
+                if (visibleByDefault) includedUids.add(app.uid);
+            } else if (matchesSearch) {
                 includedUids.add(app.uid);
             }
         }
@@ -792,7 +858,10 @@ public final class MainActivity extends Activity {
                 + "  ·  " + getResources().getQuantityString(
                 R.plurals.root_grant_count, status.grantedUids.size(),
                 status.grantedUids.size());
-        appsSummary.setText(summary + (showSystemApps ? "  ·  System apps shown" : ""));
+        String searchScope = !query.isEmpty() && !showSystemApps
+                ? "  ·  Search includes system apps" : "";
+        appsSummary.setText(summary + (showSystemApps ? "  ·  System apps shown" : "")
+                + searchScope);
         for (Integer uid : uids) {
             List<InstalledApp> group = grouped.get(uid);
             if (group == null || group.isEmpty()) continue;
@@ -816,13 +885,19 @@ public final class MainActivity extends Activity {
                         "Open More to show system apps.", null);
             } else {
                 renderEmptyState("No apps match your search",
-                        "Try a different app name, package, or UID.",
+                        "Searches app names, packages, UIDs, and hidden system apps.",
                         () -> {
                             appSearch.setQuery("", true);
                             appSearch.requestFocus();
                         });
             }
         }
+    }
+
+    private boolean matchesAppQuery(InstalledApp app, String query) {
+        return app.name.toLowerCase(java.util.Locale.ROOT).contains(query)
+                || app.packageName.toLowerCase(java.util.Locale.ROOT).contains(query)
+                || Integer.toString(app.uid).contains(query);
     }
 
     private void renderEmptyState(String title, String detail, final Runnable action) {
@@ -848,7 +923,8 @@ public final class MainActivity extends Activity {
     private void renderAppGroup(RootStatus status, int uid, List<InstalledApp> group) {
         LinearLayout row = largeTextLayout ? verticalColumn() : horizontalRow();
         row.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
+        row.setPaddingRelative(dp(MeoMeoDesignTokens.cardPaddingDp(compactLayout)),
+                dp(9), dp(MeoMeoDesignTokens.cardPaddingDp(compactLayout) - 2), dp(9));
         row.setBackground(makeRowBackground());
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
@@ -887,21 +963,47 @@ public final class MainActivity extends Activity {
         name.setMaxLines(Integer.MAX_VALUE);
         name.setEllipsize(null);
         details.addView(name);
-        details.addView(text("UID " + uid + (group.size() > 1 ? "  ·  shared by multiple apps" : ""),
-                12, palette.secondaryText));
-        TextView packageText = text(packages.toString(), 12, palette.tertiaryText);
-        packageText.setSingleLine(false);
-        packageText.setHorizontallyScrolling(false);
-        packageText.setMaxLines(Integer.MAX_VALUE);
-        packageText.setEllipsize(null);
-        packageText.setPaddingRelative(0, dp(3), 0, 0);
-        details.addView(packageText);
+        boolean granted = status.grantedUids.contains(uid);
+        String uidSummary = "UID " + uid
+                + (group.size() > 1 ? "  ·  shared by " + group.size() + " apps" : "");
+        details.addView(text(uidSummary, 12, palette.secondaryText));
+        if (showAppDetails) {
+            TextView packageText = text(packages.toString(), 12, palette.tertiaryText);
+            packageText.setSingleLine(false);
+            packageText.setHorizontallyScrolling(false);
+            packageText.setMaxLines(Integer.MAX_VALUE);
+            packageText.setEllipsize(null);
+            packageText.setPaddingRelative(0, dp(3), 0, 0);
+            details.addView(packageText);
+        }
+        String grantSummary;
+        if (!granted) {
+            grantSummary = "Root access not granted.";
+        } else if (!status.enabled) {
+            grantSummary = "Root grant saved for this UID; service is off.";
+        } else if (!status.rootVisible) {
+            grantSummary = "Root grant saved for this UID; root is unavailable.";
+        } else {
+            grantSummary = "Root access granted.";
+        }
+        row.setContentDescription(labels + ". " + uidSummary + ". Packages: " + packages
+                + " " + grantSummary);
         row.addView(details);
 
-        boolean granted = status.grantedUids.contains(uid);
         Button action = actionButton(granted ? "Revoke" : "Grant", granted);
-        action.setContentDescription((granted ? "Revoke root access from UID " :
-                "Grant root access to UID ") + uid);
+        String actionDescription;
+        if (!granted) {
+            actionDescription = "Grant root access to UID " + uid;
+        } else if (!status.enabled) {
+            actionDescription = "Revoke saved root grant from UID " + uid
+                    + "; service is off";
+        } else if (!status.rootVisible) {
+            actionDescription = "Revoke saved root grant from UID " + uid
+                    + "; root is unavailable";
+        } else {
+            actionDescription = "Revoke root access from UID " + uid;
+        }
+        action.setContentDescription(actionDescription);
         action.setEnabled(!busy && status.daemonAvailable);
         action.setOnClickListener(view -> updateUidGrant(uid, !granted));
         LinearLayout.LayoutParams actionParams = buttonParams();
@@ -914,7 +1016,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.bottomMargin = dp(6);
+        rowParams.bottomMargin = dp(2);
         appsContainer.addView(row, rowParams);
     }
 
@@ -922,7 +1024,8 @@ public final class MainActivity extends Activity {
         LinearLayout row = largeTextLayout ? verticalColumn() : horizontalRow();
         row.setGravity(largeTextLayout ? Gravity.START : Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(dp(10), dp(9), dp(8), dp(9));
-        row.setBackground(round(palette.warningContainer, dp(18)));
+        row.setBackground(round(palette.warningContainer,
+                dp(MeoMeoDesignTokens.ROW_RADIUS_DP)));
 
         View warningIndicator = new View(this);
         warningIndicator.setBackground(round(palette.warningText, dp(99)));
@@ -972,7 +1075,17 @@ public final class MainActivity extends Activity {
         android.view.MenuItem systemApps = menu.getMenu().add("Show system apps");
         systemApps.setCheckable(true);
         systemApps.setChecked(showSystemApps);
+        android.view.MenuItem packageDetails = menu.getMenu().add("Show package details");
+        packageDetails.setCheckable(true);
+        packageDetails.setChecked(showAppDetails);
+        android.view.MenuItem serviceDetails = null;
+        if (shouldDeferVerboseStatus()) {
+            serviceDetails = menu.getMenu().add("Show service details");
+            serviceDetails.setCheckable(true);
+            serviceDetails.setChecked(showStatusDetails);
+        }
         menu.getMenu().add("Refresh app list");
+        final android.view.MenuItem deferredServiceDetails = serviceDetails;
         menu.setOnMenuItemClickListener(item -> {
             if (item == systemApps) {
                 showSystemApps = !showSystemApps;
@@ -980,10 +1093,32 @@ public final class MainActivity extends Activity {
                 renderCurrentApps();
                 return true;
             }
+            if (item == packageDetails) {
+                showAppDetails = !showAppDetails;
+                packageDetails.setChecked(showAppDetails);
+                renderCurrentApps();
+                return true;
+            }
+            if (item == deferredServiceDetails) {
+                showStatusDetails = !showStatusDetails;
+                if (deferredServiceDetails != null) {
+                    deferredServiceDetails.setChecked(showStatusDetails);
+                }
+                applyStatusDetailsVisibility();
+                return true;
+            }
             refreshStatus();
             return true;
         });
         menu.show();
+    }
+
+    private void applyStatusDetailsVisibility() {
+        if (statusDetailsCard == null) return;
+        statusDetailsCard.setVisibility(showStatusDetails ? View.VISIBLE : View.GONE);
+        statusDetailsCard.setContentDescription(showStatusDetails
+                ? "Root service details expanded"
+                : "Root service details collapsed. Open More to show details");
     }
 
     private void updateRoot(boolean enabled) {
@@ -1180,13 +1315,18 @@ public final class MainActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(largeTextLayout ? 76 : 48));
+        // The native text measurement already grows this control when the
+        // user's font scale requires it. A 76dp minimum makes every compact
+        // action consume a full extra row at fontScale 2 even when its label
+        // fits in the regular 48dp accessibility target.
+        button.setMinHeight(dp(MeoMeoDesignTokens.MIN_TARGET_DP));
         button.setMinWidth(dp(80));
         button.setSingleLine(false);
         button.setMaxLines(Integer.MAX_VALUE);
         button.setEllipsize(null);
         button.setHorizontallyScrolling(false);
-        button.setPaddingRelative(dp(10), dp(6), dp(10), dp(6));
+        button.setPaddingRelative(dp(MeoMeoDesignTokens.cardPaddingDp(compactLayout)), dp(6),
+                dp(MeoMeoDesignTokens.cardPaddingDp(compactLayout)), dp(6));
         button.setBackground(buttonBackground(tonal));
         button.setFocusable(true);
         button.setContentDescription(label);
@@ -1200,14 +1340,18 @@ public final class MainActivity extends Activity {
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{-android.R.attr.state_enabled},
                 round(tonal ? palette.disabledContainer : palette.disabledContainer,
-                        dp(14), tonal ? palette.disabledText : palette.disabledText));
+                        dp(MeoMeoDesignTokens.controlRadiusDp(compactLayout)),
+                        tonal ? palette.disabledText : palette.disabledText));
         states.addState(new int[]{android.R.attr.state_pressed},
-                round(pressed, dp(14), tonal ? palette.primary : palette.primaryContainer));
+                round(pressed, dp(MeoMeoDesignTokens.controlRadiusDp(compactLayout)),
+                        tonal ? palette.primary : palette.primaryContainer));
         states.addState(new int[]{android.R.attr.state_focused},
-                round(focused, dp(14), palette.primary));
-        states.addState(new int[]{}, round(normal, dp(14), tonal ? palette.primary : normal));
+                round(focused, dp(MeoMeoDesignTokens.controlRadiusDp(compactLayout)), palette.primary));
+        states.addState(new int[]{}, round(normal,
+                dp(MeoMeoDesignTokens.controlRadiusDp(compactLayout)), tonal ? palette.primary : normal));
         return new RippleDrawable(ColorStateList.valueOf(rippleColor(tonal
-                ? palette.primary : palette.onPrimary)), states, round(Color.WHITE, dp(14)));
+                ? palette.primary : palette.onPrimary)), states,
+                round(Color.WHITE, dp(MeoMeoDesignTokens.controlRadiusDp(compactLayout))));
     }
 
     private int rippleColor(int source) {
@@ -1217,8 +1361,12 @@ public final class MainActivity extends Activity {
     private Drawable makeRowBackground() {
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused},
-                round(palette.surfaceFocused, dp(18), palette.primary));
-        states.addState(new int[]{}, round(palette.surfaceVariant, dp(18), palette.outline));
+                round(palette.surfaceFocused, dp(MeoMeoDesignTokens.ROW_RADIUS_DP)));
+        states.addState(new int[]{android.R.attr.state_pressed},
+                round(palette.surfaceFocused, dp(MeoMeoDesignTokens.ROW_RADIUS_DP)));
+        // appsContainer supplies the grouped-list tone; default rows remain
+        // flat while keyboard/touch focus remains visibly highlighted.
+        states.addState(new int[]{}, round(Color.TRANSPARENT, 0));
         return states;
     }
 
@@ -1243,16 +1391,13 @@ public final class MainActivity extends Activity {
         return new ColorStateList(states, colors);
     }
 
-    private GradientDrawable round(int fill, int radius) {
+    private MeoMeoContinuousCornerDrawable round(int fill, int radius) {
         return round(fill, radius, Color.TRANSPARENT);
     }
 
-    private GradientDrawable round(int fill, int radius, int stroke) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(fill);
-        drawable.setCornerRadius(radius);
-        if (stroke != Color.TRANSPARENT) drawable.setStroke(dp(1), stroke);
-        return drawable;
+    private MeoMeoContinuousCornerDrawable round(int fill, int radius, int stroke) {
+        return MeoMeoContinuousCornerDrawable.create(fill, radius, stroke,
+                stroke == Color.TRANSPARENT ? 0f : dp(1));
     }
 
     private TextView text(String value, int size, int color) {
@@ -1269,7 +1414,7 @@ public final class MainActivity extends Activity {
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return MeoMeoDensity.dp(getResources(), value);
     }
 
     private static final class Palette {

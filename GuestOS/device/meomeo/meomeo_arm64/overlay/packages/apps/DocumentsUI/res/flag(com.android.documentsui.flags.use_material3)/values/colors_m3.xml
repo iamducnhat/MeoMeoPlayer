@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background_color_m3">#F8F7FC</color>
+    <color name="background_floating_m3">#F0EEF5</color>
+    <color name="primary_m3">#4B5D8B</color>
+    <color name="secondary_m3">#D9E2FF</color>
+    <color name="hairline_m3">#D1D0D6</color>
+    <color name="color_surface_header_m3">@color/app_background_color_m3</color>
+    <color name="search_chip_text_selected_color_m3">@android:color/white</color>
+</resources>

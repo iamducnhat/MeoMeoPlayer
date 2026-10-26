@@ -51,18 +51,39 @@ second taskbar.
   the small guest window to an extracted editor surface. The same drawer is
   used for search and app browsing so the launcher does not duplicate
   HOME/search/drawer controls.
+- **Interruptible search motion.** Opening the drawer fades the scrim while
+  the native panel settles from a 0.985 scale into place. Closing uses the
+  matching short fade and scale-down. One generation token cancels the
+  previous `ViewPropertyAnimator` and ignores stale completion callbacks, so
+  a second tap, Back, or keyboard command can reverse the motion immediately.
+  Android's global animation settings disable this motion together with the
+  activity transition.
+- **Native app actions.** Long-pressing an installed user app keeps `Open` and
+  `App info` and adds `Uninstall` only when PackageManager reports a
+  non-system, non-managed package. The launcher sends Android's package
+  uninstall intent and leaves confirmation, policy errors, and final package
+  state to PackageInstaller. It never removes an app silently.
+- **Recent-task ownership.** Physical Recent is a host key route (`187`) into
+  Android's privileged SystemUI Quickstep `RecentsActivity`. `MeoMeoHome`
+  does not synthesize a task list: Android's public recent-task API is
+  restricted for ordinary callers, and a fake Home overlay would omit task
+  identity, snapshots, and system task policy. The host/SystemUI route is the
+  single source of truth; Home owns only its launcher grid and Home-only dock.
 - **Insets and rectangular guests.** System-bar and display-cutout insets are
   read from `WindowInsets`. The grid tail is calculated from the actual laid
   out dock/search positions, so density 160/240/320/480, portrait/landscape,
   large font scales, and the IME do not create a fixed overlap. At or below
-  360dp of window height, Search moves into the Home-only dock so the first
-  icon and label row remains fully visible. The viewport ends strictly before
-  fixed controls; when a window is too short, a partial
-  row can remain scrollable instead of extending under those controls. Android
-  navigation bars remain hidden; physical Back/Home/Recent controls stay with
-  the macOS host toolbar. On an exceptionally short 400x225dp guest, Search
-  moves into the dock so one 48dp-touchable app tile remains visible instead
-  of compressing or overlaying the controls.
+  360dp of window height, Search uses a compact header above the Home-only
+  dock so the first icon and label row remains fully visible. At a large
+  accessibility font scale the compact header keeps a 48dp icon-only Search
+  target with the native `Search apps` accessibility label; normal text scale
+  retains the visible `Search` label. The viewport ends strictly before fixed
+  controls; when a window is too short, the Home ScrollView can reveal a
+  partial row without drawing it under the dock. Android navigation bars
+  remain hidden; physical Back/Home/Recent controls stay with the macOS host
+  toolbar. On an exceptionally short 400x225dp guest, the compact Search
+  affordance is aligned to the trailing safe edge and the fixed dock reserves
+  its own bottom inset, so later grid rows remain reachable by scrolling.
 
   The Home label becomes one line only below 240dp. At 300dp the first row can
   therefore retain a native two-line label, including at a large accessibility
@@ -112,16 +133,26 @@ small black scrim/shadow for contrast. The app drawer remains a tonal surface
 and uses the resolved light/dark neutral text roles instead of inheriting the
 wallpaper label treatment.
 
-Home-owned system glyphs use the official Phosphor Bold family: a gear for
+All Home-owned rounded surfaces use the shared `GuestTools/MeoMeoUI` contract:
+`MeoMeoContinuousCornerDrawable` and `MeoMeoCornerPath` provide the one 0.60
+continuous-corner geometry, while `MeoMeoDesignTokens` supplies the spacing,
+target, and radius choices. This includes the search affordance, drawer panel,
+search row, favorites dock, transient focus/ripple surfaces, settings dialog
+background, frosted chrome mask, and legacy icon containers. Android adaptive
+icons that already carry a framework mask remain untouched; Home does not
+nest a second mask around them.
+
+Home-owned system glyphs use the official Phosphor Regular family: a gear for
 Settings, a simple folder for Files, a checked shield for MeoMeo Root, and the
 matching magnifier/X pair for launcher search and dismissal. They are packaged
 as Android vector drawables. Search and Close/Clear receive the active dynamic
 foreground tint at runtime. Settings, Files, and MeoMeo Root use restrained
 stable identity containers (blue, amber, and violet respectively) with white
-glyphs; Search and Close/Clear remain dynamic monochrome controls. Installed PackageManager
-artwork remains unchanged for Play Store and third-party apps. This keeps one
-intentional glyph weight across the launcher without replacing application
-branding with a generic icon pack. Provenance,
+glyphs and a generous optical inset; Search and Close/Clear remain dynamic
+monochrome controls. Installed PackageManager artwork remains unchanged for
+Play Store and third-party apps. This uses one lighter glyph weight across the
+launcher without replacing application branding with a generic icon pack.
+Provenance,
 license, pinned revision, and source hashes are recorded in
 `GuestTools/MeoMeoHome/ASSET-SOURCES.md`.
 
@@ -143,19 +174,49 @@ Installed package icons are the source of truth. Adaptive icons go directly to
 icon gets one dynamic neutral container and a small inset, clipped through the
 same `AdaptiveIconDrawable.getIconMask()` path supplied by the framework
 overlay. The launcher no longer uses arbitrary colored Arcticons tiles.
-Settings, Files, and MeoMeo Root use the explicitly selected Phosphor Bold
-product glyphs; Play Store and user apps keep their installed package artwork.
+Settings, Files, and MeoMeo Root use the explicitly selected Phosphor Regular
+product glyphs with a larger optical inset; Play Store and user apps keep their
+installed package artwork. App tiles have no persistent decorative plate:
+their wallpaper-first cells retain the native 48dp hit area and expose only a
+transient ripple/focus state when interacted with.
 The old Arcticons raster resources remain only because the managed guest
 packaging/resource-audit contract still carries them for older images; they are
 not selected by the current render path. See
 `GuestTools/MeoMeoHome/ASSET-SOURCES.md` for provenance.
 
 The source-bounded launch animation uses `ActivityOptions.makeScaleUpAnimation`
-when the clicked tile is measured. HOME's own API 34+ transition is a short
-in-place fade and 0.985-to-1.0 scale. The framework task animation overlay
-owns transitions between separate activities. The launcher skips its override
-when `Settings.Global.ANIMATOR_DURATION_SCALE` is zero. A true privileged
-icon-to-task remote transition remains outside this unprivileged HOME APK.
+when the clicked icon control is attached, visible, and fully inside the
+current window. The bounds come from that actual `ImageView` or dock button; a
+clipped/recycled child, detached view, or reduced-motion setting falls back to
+Android's normal task animation rather than using stale coordinates. HOME's own
+API 34+ transition is a short in-place fade and 0.985-to-1.0 scale, so opening
+an app does not use a leftward slide. When HOME returns, Android's task/window
+transition remains the framework owner; HOME does not claim a cross-package
+close animation. A privileged shared-element or remote icon-to-task morph
+would require cooperation from SystemUI and the target package and remains
+outside this unprivileged HOME APK.
+
+The Home control checklist is backed by platform behavior:
+
+- tapping an app uses its resolved `MAIN`/`LAUNCHER` intent and the native task
+  transition;
+- long-pressing an app uses Android's `PopupMenu` for `Open` and `App info`,
+  with `Uninstall` only for an eligible user package and Android's own
+  `PackageInstaller` confirmation screen;
+- the Settings tile opens the native Home settings dialog, whose switch is a
+  real Android `Switch` and whose state is persisted in launcher preferences;
+- Search is a real `EditText` with the platform IME, clear action, keyboard
+  focus, package-label/package-ID filtering, and an empty-result state;
+- the system-app visibility choice filters the actual PackageManager inventory;
+  it does not invent a second app catalog; and
+- Recent is intentionally not reimplemented by Home. The host's physical
+  Recent control sends `KEYCODE_APP_SWITCH`, and privileged AOSP Quickstep owns
+  the real task switcher.
+
+The source and static contract prove that these routes are wired; they do not
+prove live visual acceptance. Final guest QA must exercise each route on the
+installed platform-signed image and capture normal, empty/failure, and
+keyboard-focus states.
 
 ## Wallpaper integration
 
@@ -188,6 +249,9 @@ WallpaperManager and is never replaced by a launcher or framework update.
 
 `Scripts/build-home.sh` compiles the Java source with the local Android SDK,
 runs D8, links with aapt2, aligns with zipalign, and verifies the signed APK.
+It includes every Java source under `GuestTools/MeoMeoUI/src` before compiling
+Home, so the shared geometry and motion contract cannot silently disappear
+from a Home artifact.
 The build remains dependency-light and does not add AndroidX or a runtime
 network dependency. Static validation should include the APK resource contract
 and signer checks. A source/APK build does not prove live visual behavior;
@@ -202,3 +266,5 @@ Primary references:
 - <https://developer.android.com/develop/ui/compose/system/icon_design_adaptive>
 - <https://source.android.com/docs/core/display/adaptive-icons>
 - <https://developer.android.com/develop/ui/views/layout/edge-to-edge>
+- <https://developer.apple.com/design/human-interface-guidelines/motion>
+- <https://developer.apple.com/documentation/swiftui/adding-a-search-interface-to-your-app>

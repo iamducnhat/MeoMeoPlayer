@@ -985,6 +985,25 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertEqual(records["gfxstream-bind-sync-report"], "2" * 64)
         self.assertEqual(records["gfxstream-bind-sync-report-export"], "3" * 64)
 
+    def test_accepts_optional_browser_source_row_when_browser_is_shipped(self) -> None:
+        spec = importlib.util.spec_from_file_location("package_meomeo_browser_source_parser", SCRIPT)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        self.guest_source.write_text(
+            self.guest_source.read_text(encoding="utf-8")
+            + "guest-ui " + "5" * 64
+            + "  /srv/meomeoplayer/source/GuestTools/MeoMeoUI\n"
+            + "guest-browser " + "4" * 64
+            + "  /srv/meomeoplayer/source/GuestTools/MeoMeoBrowser\n",
+            encoding="utf-8",
+        )
+        records = module.parse_guest_source_inventory(self.guest_source)
+        self.assertEqual(records["guest-ui"], "5" * 64)
+        self.assertEqual(records["guest-browser"], "4" * 64)
+
     def test_rejects_unrecognized_guest_source_role(self) -> None:
         spec = importlib.util.spec_from_file_location("package_meomeo_strict_source_parser", SCRIPT)
         self.assertIsNotNone(spec)

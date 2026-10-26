@@ -1,0 +1,34 @@
+[
+  {
+    "path": "DeskClock/res/values/themes.xml",
+    "sha256": "8c28b46ffcaf4642f38a1b317c15ba2567f4a4ff1315755ed8ac3ea25d54d03c"
+  },
+  {
+    "path": "DeskClock/res/values/colors.xml",
+    "sha256": "21d1d56ad026d738906676631c07b438d1b641b2aa0f0feec0afd0740f36e826"
+  },
+  {
+    "path": "DeskClock/res/values/dimens.xml",
+    "sha256": "eb708eaff7438348adaff35b574c1c75f68c504ca98f78083fc80c9394d1133e"
+  },
+  {
+    "path": "DeskClock/AndroidManifest.xml",
+    "sha256": "a2dd2f65dc45020cc58c199a2a17203f1a2e317b77723aa829149563b09e7239"
+  },
+  {
+    "path": "DocumentsUI/res/values/themes.xml",
+    "sha256": "4b1f7cebe2abd7d92d0f382f927aa530ae9ca61ed29d3ed2402a8158f26c34de"
+  },
+  {
+    "path": "DocumentsUI/res/values/colors.xml",
+    "sha256": "267443acd865c67bb6480c6528ed3bae37b987bb9ac300fa39137f8b4eb340c5"
+  },
+  {
+    "path": "DocumentsUI/res/values/dimens.xml",
+    "sha256": "cdc2f53d9b86df926c091359f855beeb71d08a4a11281cc1cdac438faa283259"
+  },
+  {
+    "path": "DocumentsUI/AndroidManifest.xml",
+    "sha256": "9a50bed10044c7bc4cda5405b255897c56f74b272a0d998e35b3379e62723d8c"
+  }
+]

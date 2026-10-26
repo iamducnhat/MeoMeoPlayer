@@ -18,6 +18,29 @@ struct ManagedRootPackage: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Decides whether an accepted terminal heartbeat may retire the manager's
+/// LaunchServices open attempt. The status identity gate runs in
+/// `applyRemoteStatus`; this second token fence makes the ownership explicit:
+/// a rejected stale heartbeat cannot clear anything, and a status accepted for
+/// attempt A cannot clear a replacement attempt B that was installed while
+/// the status was being handled.
+enum InstanceOpenAttemptDecision {
+    static func shouldClearAcceptedTerminal(
+        status: InstanceStatusEnvelope,
+        statusWasAccepted: Bool,
+        attemptTokenBeforeApply: UUID?,
+        currentAttemptToken: UUID?
+    ) -> Bool {
+        guard statusWasAccepted,
+              !status.phase.isActive,
+              let attemptTokenBeforeApply,
+              currentAttemptToken == attemptTokenBeforeApply else {
+            return false
+        }
+        return true
+    }
+}
+
 /// Startup may preserve a verified installed Home when the bundled resource
 /// is intentionally older or is a same-version byte variant without fresh
 /// strict provenance. These are the only updater outcomes that leave startup
@@ -158,7 +181,47 @@ final class AppModel: ObservableObject {
     private var managerInstanceBundles: [UUID: URL] = [:]
     private var instanceAutoStartRequested = false
     private var instanceAutoStartSuppressed = false
-    private var instanceOpenAttempts: [UUID: UUID] = [:]
+    /// An implicit start is allowed to wait for package readiness, but that
+    /// waiter must be cancelled when Stop wins.  Keeping the task and the
+    /// lifecycle fence together prevents a late readiness callback from
+    /// launching a replacement runtime.
+    private var instanceAutoStartTask: Task<Void, Never>?
+    private var instanceLifecycleFence = InstanceLifecycleFence()
+    /// Child-side identity for the currently owned startup or recovered
+    /// runtime. It is also written to the heartbeat so a manager can bind a
+    /// Stop before the runtime epoch exists.
+    private var instanceLifecycleIntentID: UUID?
+    /// The manager keeps each explicit Start intent, including its issued
+    /// time and whether the exact child has acknowledged it. A heartbeat
+    /// from an older child must never replace this pending record.
+    private var instanceStartIntents: [UUID: InstanceStartIntentRecord] = [:]
+    /// Last lifecycle identity observed from an accepted heartbeat. This is
+    /// deliberately keyed by intent, rather than represented by a device-only
+    /// active bit, so a stale terminal status cannot clear a newer Start.
+    private var instanceObservedLifecycleIntentIDs: [UUID: UUID] = [:]
+    /// Runtime identity paired with the accepted lifecycle marker. This lets
+    /// a terminal heartbeat that clears both fields prove it belongs to the
+    /// same session, while rejecting an older terminal file for a replacement.
+    private var instanceObservedRuntimeEpochs: [UUID: UUID] = [:]
+    private struct InstanceStopCommandRetry {
+        let token: UUID
+        let issuedAt: Date
+        var targetLifecycleIntentID: UUID?
+        var targetRuntimeEpoch: UUID?
+    }
+    private struct InstanceStopCommandAcknowledgement {
+        let issuedAt: Date
+        let targetLifecycleIntentID: UUID?
+        let targetRuntimeEpoch: UUID?
+    }
+    private var instanceStopCommandRetries: [UUID: InstanceStopCommandRetry] = [:]
+    private var instanceStopCommandRetryTasks: [UUID: Task<Void, Never>] = [:]
+    private var instanceStopCommandAcknowledgements: [UUID: InstanceStopCommandAcknowledgement] = [:]
+    private struct InstanceOpenAttempt {
+        let token: UUID
+        let startIntentID: UUID?
+    }
+    private var instanceOpenAttempts: [UUID: InstanceOpenAttempt] = [:]
     private var storeReadable = true
     private var resolvedSDKByDevice: [UUID: SDKInstallation] = [:]
     /// A binding validated during launch or ownership-safe recovery. UI reads
@@ -286,6 +349,7 @@ final class AppModel: ObservableObject {
 
     private func recoverExistingSessions() async {
         guard case .instance(let ownedID) = role else { return }
+        let recoveryGeneration = instanceLifecycleFence.generation
         // Synchronous discovery is deliberately cache-only so app relaunch
         // never adopts a persisted PID before its complete ownership fence is
         // rechecked through bounded asynchronous process inspection.
@@ -299,10 +363,12 @@ final class AppModel: ObservableObject {
             report(error, id: ownedID)
             return
         }
+        guard instanceLifecycleFence.generation == recoveryGeneration else { return }
         for previous in lingering {
             let id = previous.deviceID
             guard id == ownedID else { continue }
             guard let instance = device(id), sessions[id] == nil, !phase(id).isActive else { continue }
+            guard instanceLifecycleFence.generation == recoveryGeneration else { return }
             var recoveryNavigationPolicyFailed = false
             var adoptedSession: RuntimeSession?
             do {
@@ -342,6 +408,14 @@ final class AppModel: ObservableObject {
                     log(id, "Recovered Android using its saved engine path. The system files could not be verified, so root controls are unavailable until they are repaired. You can still view or stop the device.", level: "warning")
                 }
                 let session = try await runtime.adoptLingeringSession(session: previous)
+                guard instanceLifecycleFence.generation == recoveryGeneration else {
+                    // A manual Stop or a newer explicit Start won while the
+                    // ownership check was suspended. The adopted process is
+                    // still ours, but it must never be attached to the stale
+                    // recovery intent.
+                    _ = try? await runtime.stop(session: session, sdk: sessionSDK)
+                    return
+                }
                 adoptedSession = session
                 resolvedSDKByDevice[id] = sessionSDK
                 if hasVerifiedManagedBinding {
@@ -349,6 +423,7 @@ final class AppModel: ObservableObject {
                 }
                 var launchConfiguration = instance.configuration
                 launchConfiguration.maxFPS = DisplayFrameRatePolicy.normalizedAndroidLaunchFPS(requested: launchConfiguration.maxFPS)
+                instanceLifecycleIntentID = instanceLifecycleFence.beginImplicitStart()
                 sessions[id] = session; activeConfigurations[id] = launchConfiguration
                 phases[id] = .booting; progress[id] = "Reconnecting to Android…"
                 let client = ADBClient(adb: sessionSDK.adb, serial: session.adbSerial, serverPort: session.adbServerPort)
@@ -436,6 +511,7 @@ final class AppModel: ObservableObject {
                 }
                 log(id, "Reconnected to Android after reopening MeoMeoPlayer")
             } catch {
+                guard instanceLifecycleFence.generation == recoveryGeneration else { return }
                 // Once adoptLingeringSession succeeds, keep the exact SDK
                 // pin even if display or observation recovery fails.  The
                 // controls must still be able to stop that owned process.
@@ -496,6 +572,7 @@ final class AppModel: ObservableObject {
               phases[id] != .stopping else { return }
         bridges[id]?.stop(); bridges[id] = nil; activeConfigurations[id] = nil
         sessions[id] = nil; clients[id] = nil
+        clearInstanceLifecycleIntentAfterTerminalStart()
         remoteADBSerials[id] = nil; remoteFrameFPS[id] = nil
         resolvedSDKByDevice[id] = nil
         verifiedManagedBindingByDevice.remove(id)
@@ -1018,22 +1095,67 @@ final class AppModel: ObservableObject {
     func device(_ id: UUID) -> DeviceInstance? { devices.first { $0.id == id } }
     func phase(_ id: UUID) -> DevicePhase { phases[id] ?? .stopped }
 
+    private func publishStartIntent(_ intent: InstanceStartIntentRecord, for id: UUID) -> Bool {
+        guard let device = device(id),
+              var pending = instanceStartIntents[id],
+              pending.id == intent.id else { return false }
+        if pending.commandPublished { return true }
+        do {
+            let channel = try instanceChannel(for: device)
+            try channel.write(
+                .start,
+                issuedAt: pending.issuedAt,
+                runtimeEpoch: nil,
+                lifecycleIntentID: pending.id
+            )
+            pending.commandPublished = true
+            instanceStartIntents[id] = pending
+            return true
+        } catch {
+            report(error, id: id)
+            return false
+        }
+    }
+
     /// Opens the per-device application.  The manager never creates a
     /// DisplayBridge or adopts the guest; the child application owns the
     /// runtime session and therefore has its own Dock item and window.
-    func openInstance(_ id: UUID) {
-        guard let device = device(id) else { return }
+    ///
+    /// When a start intent is supplied, its command is written to the fenced
+    /// channel after bundle generation but before LaunchServices is asked to
+    /// open the child. This removes the start-before-ready race without
+    /// generating a second bundle.
+    @discardableResult
+    func openInstance(_ id: UUID, startIntent: InstanceStartIntentRecord? = nil) -> Bool {
+        guard let device = device(id) else { return false }
         guard role.isManager else {
             NSApp.activate(ignoringOtherApps: true)
-            return
+            return false
+        }
+        guard instanceStartIntents[id]?.id == startIntent?.id || startIntent == nil else { return false }
+        if instanceOpenAttempts[id] != nil {
+            return startIntent.map { publishStartIntent($0, for: id) } ?? true
         }
         do {
             let generated = try instanceBundle(for: device)
+            if let startIntent {
+                guard var pending = instanceStartIntents[id], pending.id == startIntent.id else { return false }
+                if !pending.commandPublished {
+                    try generated.channel.write(
+                        .start,
+                        issuedAt: pending.issuedAt,
+                        runtimeEpoch: nil,
+                        lifecycleIntentID: pending.id
+                    )
+                    pending.commandPublished = true
+                    instanceStartIntents[id] = pending
+                }
+            }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             configuration.hides = false
             // Keep the manager and its per-instance app on the same explicit
-            // store.  OpenConfiguration only needs this one allowlisted value;
+            // store. OpenConfiguration only needs this one allowlisted value;
             // inheriting the manager's full environment could leak unrelated
             // development credentials or overrides into the child.
             configuration.environment = ["ORBIT_DATA_DIR": store.baseURL.standardizedFileURL.path]
@@ -1041,7 +1163,18 @@ final class AppModel: ObservableObject {
                 guard let error else { return }
                 Task { @MainActor in
                     guard let self else { return }
+                    if let startIntent {
+                        guard self.instanceStartIntents[id]?.id == startIntent.id else { return }
+                    } else if self.instanceStartIntents[id] != nil {
+                        // A later explicit Start owns the pending intent; an
+                        // older settings/controls open error must not erase it.
+                        return
+                    }
                     self.instanceOpenAttempts[id] = nil
+                    self.instanceStartIntents[id] = nil
+                    self.instanceObservedLifecycleIntentIDs[id] = nil
+                    self.instanceObservedRuntimeEpochs[id] = nil
+                    self.instanceStopCommandAcknowledgements[id] = nil
                     self.phases[id] = .failed
                     self.progress[id] = nil
                     self.error = "Could not open \(device.name): \(error.localizedDescription)"
@@ -1052,22 +1185,41 @@ final class AppModel: ObservableObject {
             phases[id] = wasActive ? phase(id) : .preparing
             if !wasActive {
                 progress[id] = "Opening instance…"
-                let attempt = UUID()
+                let attempt = InstanceOpenAttempt(token: UUID(), startIntentID: startIntent?.id)
                 instanceOpenAttempts[id] = attempt
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(15))
                     guard let self,
-                          self.instanceOpenAttempts[id] == attempt,
+                          self.instanceOpenAttempts[id]?.token == attempt.token,
                           self.phase(id) == .preparing else { return }
+                    if let startIntentID = attempt.startIntentID {
+                        guard self.instanceStartIntents[id]?.id == startIntentID else { return }
+                    } else if self.instanceStartIntents[id] != nil {
+                        // A Start issued while a settings/controls open was
+                        // already in flight owns the newer intent. Let that
+                        // caller decide its next attempt; never erase it from
+                        // this older timeout.
+                        return
+                    }
                     self.instanceOpenAttempts[id] = nil
+                    self.instanceStartIntents[id] = nil
+                    self.instanceObservedLifecycleIntentIDs[id] = nil
+                    self.instanceObservedRuntimeEpochs[id] = nil
+                    self.instanceStopCommandAcknowledgements[id] = nil
                     self.phases[id] = .failed
                     self.progress[id] = nil
                     self.error = "The player app did not become ready within 15 seconds. Open it from the Dock or try again."
                     self.log(id, "Timed out waiting for instance app to open", level: "error")
                 }
             }
+            return true
         } catch {
+            instanceStartIntents[id] = nil
+            instanceObservedLifecycleIntentIDs[id] = nil
+            instanceObservedRuntimeEpochs[id] = nil
+            instanceStopCommandAcknowledgements[id] = nil
             report(error, id: id)
+            return false
         }
     }
 
@@ -1079,7 +1231,16 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 for device in self.devices {
                     guard let status = self.readInstanceStatus(device.id) else { continue }
-                    if status.phase != .preparing {
+                    let attemptTokenBeforeApply = self.instanceOpenAttempts[device.id]?.token
+                    let statusWasAccepted = self.applyRemoteStatus(status, for: device.id)
+                    guard statusWasAccepted else { continue }
+                    let currentAttemptToken = self.instanceOpenAttempts[device.id]?.token
+                    if InstanceOpenAttemptDecision.shouldClearAcceptedTerminal(
+                        status: status,
+                        statusWasAccepted: statusWasAccepted,
+                        attemptTokenBeforeApply: attemptTokenBeforeApply,
+                        currentAttemptToken: currentAttemptToken
+                    ) {
                         self.instanceOpenAttempts[device.id] = nil
                     }
                     self.phases[device.id] = status.phase
@@ -1088,7 +1249,6 @@ final class AppModel: ObservableObject {
                     } else {
                         self.progress[device.id] = nil
                     }
-                    self.applyRemoteStatus(status, for: device.id)
                 }
                 try? await Task.sleep(for: .milliseconds(400))
             }
@@ -1098,19 +1258,92 @@ final class AppModel: ObservableObject {
     /// Applies only presentation facts from a child heartbeat. The manager
     /// deliberately leaves `sessions`, `clients`, and `bridges` untouched so
     /// one process cannot adopt or control another process's runtime.
-    private func applyRemoteStatus(_ status: InstanceStatusEnvelope, for id: UUID) {
-        guard role.isManager else { return }
+    private func applyRemoteStatus(_ status: InstanceStatusEnvelope, for id: UUID) -> Bool {
+        guard role.isManager else { return false }
+
+        let pendingIntentID = instanceStartIntents[id]?.id
+        let acknowledgement = instanceStopCommandAcknowledgements[id]
+        let acknowledgedIntentID = acknowledgement?.targetLifecycleIntentID
+        guard InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: status.lifecycleIntentID,
+            statusRuntimeEpoch: status.runtimeEpoch,
+            statusStopObservationSessionEpoch: status.stopObservation?.sessionEpoch,
+            statusIsTerminal: !status.phase.isActive,
+            pendingIntentID: pendingIntentID,
+            acknowledgedIntentID: acknowledgedIntentID,
+            acknowledgedRuntimeEpoch: acknowledgement?.targetRuntimeEpoch,
+            observedIntentID: instanceObservedLifecycleIntentIDs[id],
+            observedRuntimeEpoch: instanceObservedRuntimeEpochs[id]
+        ) else {
+            // Keep the currently accepted state visible while an older child
+            // (or a stale terminal heartbeat) is still writing its status.
+            log(id, "Ignored a heartbeat for a different lifecycle intent.", level: "warning")
+            return false
+        }
+
         if status.phase.isActive {
-            // A fresh runtime supersedes the previous terminal observation.
             remoteStopObservations[id] = nil
+            if let lifecycleIntentID = status.lifecycleIntentID {
+                instanceObservedLifecycleIntentIDs[id] = lifecycleIntentID
+                if let runtimeEpoch = status.runtimeEpoch {
+                    instanceObservedRuntimeEpochs[id] = runtimeEpoch
+                }
+                if var pending = instanceStartIntents[id], pending.id == lifecycleIntentID {
+                    pending.observedActive = true
+                    instanceStartIntents[id] = pending
+                }
+            }
+            // An active heartbeat for the matching intent is not a Stop ack;
+            // keep the acknowledgement until the matching terminal heartbeat.
         } else {
             remoteStopObservations[id] = status.stopObservation
+            let pendingMatches = pendingIntentID.map {
+                status.lifecycleIntentID == $0
+            } ?? false
+            let observedMatches = instanceObservedLifecycleIntentIDs[id].map {
+                status.lifecycleIntentID == $0
+            } ?? (status.lifecycleIntentID == nil && pendingIntentID == nil)
+            let observedTerminalProof: Bool = {
+                guard let observedRuntimeEpoch = instanceObservedRuntimeEpochs[id],
+                      status.lifecycleIntentID == nil else { return false }
+                return status.runtimeEpoch == observedRuntimeEpoch
+                    || status.stopObservation?.sessionEpoch == observedRuntimeEpoch
+            }()
+            let stopAcknowledged = acknowledgement.map { acknowledgement in
+                guard status.updatedAt >= acknowledgement.issuedAt else { return false }
+                if let targetIntent = acknowledgement.targetLifecycleIntentID {
+                    if status.lifecycleIntentID == targetIntent { return true }
+                    guard status.lifecycleIntentID == nil,
+                          !status.phase.isActive,
+                          let targetEpoch = acknowledgement.targetRuntimeEpoch else { return false }
+                    return status.runtimeEpoch == targetEpoch
+                        || status.stopObservation?.sessionEpoch == targetEpoch
+                }
+                if let targetEpoch = acknowledgement.targetRuntimeEpoch {
+                    return status.runtimeEpoch == targetEpoch
+                        || status.stopObservation?.sessionEpoch == targetEpoch
+                }
+                return false
+            } ?? false
+            // A terminal status may clear a pending intent only when its
+            // lifecycle identity (or the exact legacy runtime epoch) matches.
+            // In particular, a device-level active bit is never enough.
+            let terminalIntent = pendingMatches || stopAcknowledged || observedTerminalProof
+                || (pendingIntentID == nil && observedMatches
+                    && (status.phase == .failed || status.lifecycleIntentID != nil))
+            if terminalIntent {
+                instanceStartIntents[id] = nil
+                instanceObservedLifecycleIntentIDs[id] = nil
+                instanceObservedRuntimeEpochs[id] = nil
+                instanceStopCommandAcknowledgements[id] = nil
+                cancelInstanceStopCommandRetry(id)
+            }
         }
         guard status.phase.isActive else {
             observations[id] = nil
             remoteADBSerials[id] = nil
             remoteFrameFPS[id] = nil
-            return
+            return true
         }
         observations[id] = status.remoteObservation
         if let serial = status.adbSerial?.trimmingCharacters(in: .whitespacesAndNewlines), !serial.isEmpty {
@@ -1123,6 +1356,7 @@ final class AppModel: ObservableObject {
         } else {
             remoteFrameFPS[id] = nil
         }
+        return true
     }
 
     private func readInstanceStatus(_ id: UUID) -> InstanceStatusEnvelope? {
@@ -1177,22 +1411,92 @@ final class AppModel: ObservableObject {
         guard !instanceAutoStartSuppressed,
               !phase(id).isActive,
               !instanceAutoStartRequested else { return }
+        if instanceLifecycleIntentID == nil {
+            _ = instanceLifecycleFence.beginImplicitStart()
+            instanceLifecycleIntentID = instanceLifecycleFence.activeIntentID
+        }
         instanceAutoStartRequested = true
+        let generation = instanceLifecycleFence.generation
         guard managedSystemReady else {
-            Task { @MainActor [weak self] in
+            let task = Task { @MainActor [weak self] in
+                var launched = false
+                defer {
+                    if let self,
+                       self.instanceLifecycleFence.generation == generation {
+                        self.instanceAutoStartTask = nil
+                        if !launched {
+                            self.instanceAutoStartRequested = false
+                        }
+                    }
+                }
                 for _ in 0..<300 {
-                    guard let self, !Task.isCancelled else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.instanceLifecycleFence.acceptsDeferredLaunch(
+                              generation: generation,
+                              suppressed: self.instanceAutoStartSuppressed,
+                              phaseIsActive: self.phase(id).isActive
+                          ) else { return }
                     if self.managedSystemReady {
+                        guard self.instanceLifecycleFence.acceptsDeferredLaunch(
+                            generation: generation,
+                            suppressed: self.instanceAutoStartSuppressed,
+                            phaseIsActive: self.phase(id).isActive
+                        ) else { return }
+                        launched = true
                         self.startLocal(id)
                         return
                     }
-                    try? await Task.sleep(for: .milliseconds(100))
+                    do {
+                        try await Task.sleep(for: .milliseconds(100))
+                    } catch {
+                        return
+                    }
                 }
-                self?.instanceAutoStartRequested = false
             }
+            instanceAutoStartTask = task
             return
         }
+        instanceAutoStartTask = nil
         startLocal(id)
+    }
+
+    /// Explicit Start is the only operation that clears a manual-stop fence.
+    /// It also invalidates any implicit readiness waiter that may still be
+    /// suspended from the first window appearance.
+    private func startInstanceExplicitly(_ id: UUID, lifecycleIntentID: UUID? = nil) {
+        guard case .instance = role else {
+            startLocal(id)
+            return
+        }
+        let intentID = instanceLifecycleFence.beginExplicitStart(intentID: lifecycleIntentID ?? UUID())
+        instanceLifecycleIntentID = intentID
+        instanceAutoStartTask?.cancel()
+        instanceAutoStartTask = nil
+        // Route through the same readiness-aware path as implicit startup.
+        // Setting this true before the guard would wedge the child forever
+        // when the first Start command arrives before package verification.
+        instanceAutoStartRequested = false
+        instanceAutoStartSuppressed = false
+        startInstanceIfNeeded()
+    }
+
+    /// Stop wins synchronously on the main actor before any runtime cleanup
+    /// can suspend.  The fence remains in force after finishStop; otherwise a
+    /// late `.start` or a reappearing SwiftUI scene could relaunch the guest.
+    private func beginInstanceManualStop(id: UUID, issuedAt: Date = Date()) {
+        guard case .instance = role else { return }
+        instanceLifecycleFence.markManualStop(at: issuedAt)
+        instanceAutoStartTask?.cancel()
+        instanceAutoStartTask = nil
+        instanceAutoStartRequested = false
+        instanceAutoStartSuppressed = true
+    }
+
+    private func clearInstanceLifecycleIntentAfterTerminalStart() {
+        guard case .instance = role else { return }
+        instanceLifecycleFence.finishStop()
+        instanceLifecycleIntentID = nil
     }
 
     private func startInstanceCommandMonitor() {
@@ -1249,9 +1553,18 @@ final class AppModel: ObservableObject {
 
     private func processInstanceCommands(_ commands: [InstanceCommandEnvelope], id: UUID) {
         for command in commands {
+            if command.command == .stop,
+               let lifecycleIntentID = command.lifecycleIntentID,
+               !instanceLifecycleFence.acceptsStopCommand(intentID: lifecycleIntentID) {
+                log(id, "Ignored a Stop command for a different startup intent.", level: "warning")
+                continue
+            }
+            let startupStop = command.command == .stop
+                && command.runtimeEpoch == nil
+                && command.lifecycleIntentID != nil
             if command.command.requiresRuntimeEpoch {
-                guard let commandEpoch = command.runtimeEpoch,
-                      self.sessions[id]?.epoch == commandEpoch else {
+                guard startupStop
+                    || (command.runtimeEpoch.flatMap { self.sessions[id]?.epoch == $0 } == true) else {
                     let epoch = command.runtimeEpoch?.uuidString ?? "missing"
                     self.log(id, "Ignored stale instance command for runtime epoch \(epoch).", level: "warning")
                     continue
@@ -1263,10 +1576,13 @@ final class AppModel: ObservableObject {
             }
             switch command.command {
             case .start:
-                instanceAutoStartSuppressed = false
-                startLocal(id)
+                guard instanceLifecycleFence.acceptsStartCommand(issuedAt: command.issuedAt) else {
+                    log(id, "Ignored a late start command issued before the manual Stop fence.", level: "warning")
+                    continue
+                }
+                startInstanceExplicitly(id, lifecycleIntentID: command.lifecycleIntentID)
             case .stop:
-                stopLocal(id)
+                stopLocal(id, issuedAt: command.issuedAt)
             case .pause:
                 pauseLocal(id)
             case .resume:
@@ -1308,6 +1624,7 @@ final class AppModel: ObservableObject {
             runtimeEpoch: sessions[id]?.epoch,
             updatedAt: Date(),
             message: progress[id],
+            lifecycleIntentID: instanceLifecycleIntentID,
             remoteObservation: observations[id],
             adbSerial: sessions[id]?.adbSerial,
             frameFPS: bridges[id]?.fps,
@@ -1359,13 +1676,189 @@ final class AppModel: ObservableObject {
         )
     }
 
-    private func sendInstanceCommand(_ command: InstanceCommand, id: UUID, attempt: Int = 0) {
-        guard let device = device(id) else { return }
+    private func cancelInstanceStopCommandRetry(_ id: UUID) {
+        instanceStopCommandRetries[id] = nil
+        instanceStopCommandRetryTasks[id]?.cancel()
+        instanceStopCommandRetryTasks[id] = nil
+    }
+
+    private func finishInstanceStopCommandRetry(_ id: UUID, token: UUID) {
+        guard instanceStopCommandRetries[id]?.token == token else { return }
+        cancelInstanceStopCommandRetry(id)
+    }
+
+    private func scheduleInstanceStopCommandRetry(
+        id: UUID,
+        token: UUID,
+        attempt: Int
+    ) {
+        guard instanceStopCommandRetries[id]?.token == token else { return }
+        instanceStopCommandRetryTasks[id]?.cancel()
+        instanceStopCommandRetryTasks[id] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.instanceStopCommandRetries[id]?.token == token else { return }
+            self.instanceStopCommandRetryTasks[id] = nil
+            self.sendInstanceCommand(.stop, id: id, attempt: attempt + 1, stopRetryToken: token)
+        }
+    }
+
+    private func beginInstanceStopCommand(_ id: UUID, issuedAt: Date = Date()) {
+        cancelInstanceStopCommandRetry(id)
+        instanceStopCommandAcknowledgements[id] = nil
+        let token = UUID()
+        let status = readInstanceStatus(id)
+        let targetLifecycleIntentID = instanceStartIntents[id]?.id ?? status?.lifecycleIntentID
+        let targetRuntimeEpoch: UUID? = {
+            guard targetLifecycleIntentID == nil,
+                  let status,
+                  status.phase.isActive,
+                  Date().timeIntervalSince(status.updatedAt) <= 1.5 else { return nil }
+            // Legacy child builds have no lifecycle intent field. Bind the
+            // Stop to the current runtime epoch at the moment the command is
+            // issued; a later replacement must not inherit it.
+            return status.runtimeEpoch
+        }()
+        instanceStopCommandRetries[id] = InstanceStopCommandRetry(
+            token: token,
+            issuedAt: issuedAt,
+            targetLifecycleIntentID: targetLifecycleIntentID,
+            targetRuntimeEpoch: targetRuntimeEpoch
+        )
+        sendInstanceCommand(.stop, id: id, stopRetryToken: token)
+    }
+
+    private func sendInstanceCommand(
+        _ command: InstanceCommand,
+        id: UUID,
+        attempt: Int = 0,
+        stopRetryToken: UUID? = nil,
+        lifecycleIntentID: UUID? = nil
+    ) {
+        guard let device = device(id) else {
+            if let stopRetryToken { finishInstanceStopCommandRetry(id, token: stopRetryToken) }
+            return
+        }
+        if command == .stop {
+            guard let stopRetryToken,
+                  instanceStopCommandRetries[id]?.token == stopRetryToken else { return }
+        } else if stopRetryToken != nil {
+            return
+        }
         do {
             let channel = try instanceChannel(for: device)
             let status = channel.readStatus()
             let statusIsFresh = status.map { Date().timeIntervalSince($0.updatedAt) <= 1.5 } ?? false
             let runtimeEpoch = statusIsFresh ? status?.runtimeEpoch : nil
+
+            if command == .stop {
+                guard let stopRetryToken,
+                      let retry = instanceStopCommandRetries[id],
+                      retry.token == stopRetryToken else { return }
+                if statusIsFresh, status?.phase.isActive == false {
+                    let pendingStartupStop = retry.targetLifecycleIntentID != nil
+                        && instanceStartIntents[id]?.id == retry.targetLifecycleIntentID
+                        && instanceStartIntents[id]?.observedActive != true
+                    if !pendingStartupStop {
+                        finishInstanceStopCommandRetry(id, token: stopRetryToken)
+                        return
+                    }
+                }
+                let observedLifecycleIntentID = statusIsFresh ? status?.lifecycleIntentID : nil
+                let observedEpoch = statusIsFresh ? status?.runtimeEpoch : nil
+                let targetLifecycleIntentID: UUID?
+                if let target = retry.targetLifecycleIntentID {
+                    if let observedLifecycleIntentID, observedLifecycleIntentID != target {
+                        guard attempt < 20 else {
+                            finishInstanceStopCommandRetry(id, token: stopRetryToken)
+                            log(id, "Discarded a delayed stop command after the lifecycle intent changed.", level: "warning")
+                            return
+                        }
+                        // The child may still be draining the older heartbeat.
+                        // Keep the stop bound to its original intent and wait
+                        // for that exact identity; never retarget it to the
+                        // replacement just because it is currently active.
+                        scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+                        return
+                    }
+                    // A legacy child may have a live runtime epoch but no
+                    // lifecycle field. The epoch is the safe identity in
+                    // that case; retaining the manager-only intent would
+                    // make the legacy child reject an otherwise valid Stop.
+                    targetLifecycleIntentID = observedLifecycleIntentID == nil && observedEpoch != nil ? nil : target
+                } else {
+                    if let observedLifecycleIntentID {
+                        instanceStopCommandRetries[id]?.targetLifecycleIntentID = observedLifecycleIntentID
+                        targetLifecycleIntentID = observedLifecycleIntentID
+                    } else {
+                        if let targetRuntimeEpoch = retry.targetRuntimeEpoch {
+                            guard observedEpoch == targetRuntimeEpoch else {
+                                if statusIsFresh, observedEpoch != nil {
+                                    finishInstanceStopCommandRetry(id, token: stopRetryToken)
+                                    log(id, "Discarded a delayed stop command after the runtime session changed.", level: "warning")
+                                } else {
+                                    scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+                                }
+                                return
+                            }
+                        } else {
+                            // Without either lifecycle identity or an epoch
+                            // captured before Stop, a newer heartbeat may be
+                            // a replacement runtime. Wait for a safe fence;
+                            // never retarget it merely because it is current.
+                            guard statusIsFresh,
+                                  let status,
+                                  status.updatedAt <= retry.issuedAt,
+                                  observedEpoch != nil else {
+                                scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+                                return
+                            }
+                            instanceStopCommandRetries[id]?.targetRuntimeEpoch = observedEpoch
+                        }
+                        guard observedEpoch != nil else {
+                            scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+                            return
+                        }
+                        targetLifecycleIntentID = nil
+                    }
+                }
+                if let targetRuntimeEpoch = retry.targetRuntimeEpoch,
+                   let observedEpoch,
+                   targetRuntimeEpoch != observedEpoch {
+                    finishInstanceStopCommandRetry(id, token: stopRetryToken)
+                    log(id, "Discarded a delayed stop command after the runtime session changed.", level: "warning")
+                    return
+                }
+                if retry.targetRuntimeEpoch != nil,
+                   observedEpoch == nil,
+                   targetLifecycleIntentID == nil {
+                    scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+                    return
+                }
+                if let observedEpoch {
+                    instanceStopCommandRetries[id]?.targetRuntimeEpoch = observedEpoch
+                }
+                let acknowledgedRuntimeEpoch = retry.targetRuntimeEpoch ?? observedEpoch
+                try channel.write(
+                    command,
+                    issuedAt: retry.issuedAt,
+                    runtimeEpoch: observedEpoch,
+                    lifecycleIntentID: targetLifecycleIntentID
+                )
+                instanceStopCommandAcknowledgements[id] = InstanceStopCommandAcknowledgement(
+                    issuedAt: retry.issuedAt,
+                    targetLifecycleIntentID: targetLifecycleIntentID,
+                    targetRuntimeEpoch: acknowledgedRuntimeEpoch
+                )
+                finishInstanceStopCommandRetry(id, token: stopRetryToken)
+                return
+            }
+
             if command.requiresRuntimeEpoch && runtimeEpoch == nil {
                 guard attempt < 20 else {
                     report(OrbitError.message("The device has not published a live runtime session; the \(command.rawValue) command was discarded."), id: id)
@@ -1380,8 +1873,11 @@ final class AppModel: ObservableObject {
                 }
                 return
             }
-            try channel.write(command, runtimeEpoch: runtimeEpoch)
+            try channel.write(command, runtimeEpoch: runtimeEpoch, lifecycleIntentID: lifecycleIntentID)
         } catch {
+            if command == .stop, let stopRetryToken {
+                scheduleInstanceStopCommandRetry(id: id, token: stopRetryToken, attempt: attempt)
+            }
             report(error, id: id)
         }
     }
@@ -1395,8 +1891,12 @@ final class AppModel: ObservableObject {
             pendingInstanceSettingsID = id
             return
         }
+        guard openInstance(id) else { return }
+        // Generate/sign the child bundle once, then queue the command through
+        // the channel that openInstance just established. Sending first would
+        // call instanceBundle(for:) and make a second bundle while
+        // LaunchServices is still registering the first one.
         sendInstanceCommand(.settings, id: id)
-        openInstance(id)
     }
 
     func controlsWorkspace(_ id: UUID) -> ControlsEditorWorkspace {
@@ -1414,8 +1914,8 @@ final class AppModel: ObservableObject {
             pendingInstanceControlsID = id
             return
         }
+        guard openInstance(id) else { return }
         sendInstanceCommand(.controls, id: id)
-        openInstance(id)
     }
 
     func applyControlsProfile(_ profile: HostControlProfile, to id: UUID) {
@@ -2180,11 +2680,30 @@ final class AppModel: ObservableObject {
 
     func start(_ id: UUID) {
         guard role.isManager else {
-            startLocal(id)
+            startInstanceExplicitly(id)
             return
         }
-        openInstance(id)
-        sendInstanceCommand(.start, id: id)
+        // A new explicit Start supersedes a Stop that is still waiting for a
+        // runtime epoch. The old stop remains on disk, but its lifecycle
+        // intent no longer matches the child fence and therefore cannot stop
+        // this replacement.
+        cancelInstanceStopCommandRetry(id)
+        instanceStopCommandAcknowledgements[id] = nil
+        instanceStartIntents[id] = nil
+        instanceObservedLifecycleIntentIDs[id] = nil
+        instanceObservedRuntimeEpochs[id] = nil
+
+        let intent = InstanceStartIntentRecord(id: UUID(), issuedAt: Date())
+        instanceStartIntents[id] = intent
+        // Generate/sign once, publish the Start envelope, then ask
+        // LaunchServices to open the child. If an open is already preparing,
+        // publish into its existing fenced channel instead of making another
+        // bundle.
+        if instanceOpenAttempts[id] == nil, phase(id) != .preparing {
+            openInstance(id, startIntent: intent)
+        } else {
+            _ = publishStartIntent(intent, for: id)
+        }
     }
 
     private func startLocal(_ id: UUID) {
@@ -2465,6 +2984,7 @@ final class AppModel: ObservableObject {
                     self.activeConfigurations[id] = nil
                     self.phases[id] = .stopped
                     self.progress[id] = nil
+                    self.clearInstanceLifecycleIntentAfterTerminalStart()
                 }
                 guard self.isCurrentStartJob(id, token: startJobToken) else { return }
                 await self.flushInstanceStatus(id: id)
@@ -2501,6 +3021,7 @@ final class AppModel: ObservableObject {
                           self.sessions[id] == nil else { return }
                     self.activeConfigurations[id] = nil
                 }
+                self.clearInstanceLifecycleIntentAfterTerminalStart()
                 self.resolvedSDKByDevice[id] = nil
                 self.verifiedManagedBindingByDevice.remove(id)
                 self.managedRootStatuses[id] = nil; self.adbRootStatuses[id] = nil; self.managedRootSuVerified[id] = nil; self.managedRootPackages[id] = nil; self.managedRootMessages[id] = nil
@@ -2525,12 +3046,14 @@ final class AppModel: ObservableObject {
             stopLocal(id)
             return
         }
+        let issuedAt = Date()
         phases[id] = .stopping
         progress[id] = "Shutting down…"
-        sendInstanceCommand(.stop, id: id)
+        beginInstanceStopCommand(id, issuedAt: issuedAt)
     }
 
-    private func stopLocal(_ id: UUID) {
+    private func stopLocal(_ id: UUID, issuedAt: Date? = nil) {
+        beginInstanceManualStop(id: id, issuedAt: issuedAt ?? Date())
         let reconnectTask = invalidateDisplayReconnect(id)
         let watcherEpochAtEntry = displayWatcherEpochs[id]
         let pauseTask = invalidatePauseOperation(id)
@@ -3563,8 +4086,14 @@ final class AppModel: ObservableObject {
         inputCoordinators[id]?.reset()
         inputCoordinators[id] = nil
         if case .instance = role {
+            instanceAutoStartTask?.cancel()
+            instanceAutoStartTask = nil
             instanceAutoStartRequested = false
-            instanceAutoStartSuppressed = false
+            instanceLifecycleFence.finishStop()
+            instanceLifecycleIntentID = nil
+            // A manual Stop remains authoritative after cleanup. Only an
+            // explicit Start clears this fence; resetting it here would let a
+            // late command or scene reappearance launch the guest again.
         }
         phases[id] = .stopped; progress[id] = nil
         publishInstanceStatus(id: id)

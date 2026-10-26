@@ -16,7 +16,6 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
@@ -43,6 +42,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+
+import dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable;
+import dev.meomeoplayer.ui.MeoMeoDensity;
+import dev.meomeoplayer.ui.MeoMeoDesignTokens;
 import java.util.concurrent.Executors;
 
 /** Native Allow/Deny prompt for one waiting app UID. */
@@ -534,9 +537,13 @@ public final class ConsentActivity extends Activity {
 
     private int consentEdgeInset() {
         float widthDp = consentWidthDp();
-        if (widthDp > 0f && widthDp < 280f) return dp(12);
-        if (isCompactConsentLayout()) return dp(16);
-        return dp(24);
+        if (widthDp > 0f && widthDp < 280f) {
+            return dp(MeoMeoDesignTokens.NARROW_DIALOG_INSET_DP);
+        }
+        if (isCompactConsentLayout()) {
+            return dp(MeoMeoDesignTokens.COMPACT_DIALOG_INSET_DP);
+        }
+        return dp(MeoMeoDesignTokens.REGULAR_DIALOG_INSET_DP);
     }
 
     /**
@@ -642,8 +649,8 @@ public final class ConsentActivity extends Activity {
         // wrapping every action label into an unnecessarily tall footer at
         // 200% accessibility text while retaining a readable scaled result.
         button.setTextSize(isCompactConsentLayout() ? 12 : 14);
-        button.setMinHeight(dp(48));
-        button.setMinWidth(dp(48));
+        button.setMinHeight(dp(MeoMeoDesignTokens.MIN_TARGET_DP));
+        button.setMinWidth(dp(MeoMeoDesignTokens.MIN_TARGET_DP));
         int horizontalPadding = isCompactConsentLayout() ? 8 : 12;
         button.setPaddingRelative(dp(horizontalPadding), dp(isCompactConsentLayout() ? 4 : 6),
                 dp(horizontalPadding), dp(isCompactConsentLayout() ? 4 : 6));
@@ -696,12 +703,12 @@ public final class ConsentActivity extends Activity {
     private Drawable outlineButtonBackground(int surface, int pressed, int outline) {
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[] {android.R.attr.state_pressed},
-                rounded(pressed, dp(14), pressed));
+                rounded(pressed, controlRadius(), pressed));
         states.addState(new int[] {android.R.attr.state_focused},
-                rounded(surface, dp(14), pressed));
-        states.addState(new int[] {}, rounded(Color.TRANSPARENT, dp(14), outline));
+                rounded(surface, controlRadius(), pressed));
+        states.addState(new int[] {}, rounded(Color.TRANSPARENT, controlRadius(), outline));
         return new RippleDrawable(ColorStateList.valueOf(ripple(pressed)), states,
-                rounded(Color.TRANSPARENT, dp(14), outline));
+                rounded(Color.TRANSPARENT, controlRadius(), outline));
     }
 
     private Drawable tonalButtonBackground(int normal, int pressed, int focused, int stroke) {
@@ -709,22 +716,23 @@ public final class ConsentActivity extends Activity {
         states.addState(new int[] {-android.R.attr.state_enabled},
                 rounded(systemColor(isDark() ? "system_neutral1_700" : "system_neutral1_100",
                         isDark() ? Color.rgb(57, 56, 63) : Color.rgb(232, 229, 235)),
-                        dp(14), Color.TRANSPARENT));
+                        controlRadius(), Color.TRANSPARENT));
         states.addState(new int[] {android.R.attr.state_pressed},
-                rounded(pressed, dp(14), stroke));
+                rounded(pressed, controlRadius(), stroke));
         states.addState(new int[] {android.R.attr.state_focused},
-                rounded(focused, dp(14), stroke));
-        states.addState(new int[] {}, rounded(normal, dp(14), Color.TRANSPARENT));
+                rounded(focused, controlRadius(), stroke));
+        states.addState(new int[] {}, rounded(normal, controlRadius(), Color.TRANSPARENT));
         return new RippleDrawable(ColorStateList.valueOf(ripple(stroke)), states,
-                rounded(Color.TRANSPARENT, dp(14), stroke));
+                rounded(Color.TRANSPARENT, controlRadius(), stroke));
     }
 
-    private GradientDrawable rounded(int fill, int radius, int stroke) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(fill);
-        drawable.setCornerRadius(radius);
-        if (stroke != Color.TRANSPARENT) drawable.setStroke(dp(1), stroke);
-        return drawable;
+    private int controlRadius() {
+        return dp(MeoMeoDesignTokens.controlRadiusDp(isCompactConsentLayout()));
+    }
+
+    private MeoMeoContinuousCornerDrawable rounded(int fill, int radius, int stroke) {
+        return MeoMeoContinuousCornerDrawable.create(fill, radius, stroke,
+                stroke == Color.TRANSPARENT ? 0f : dp(1));
     }
 
     private int ripple(int source) {
@@ -747,7 +755,7 @@ public final class ConsentActivity extends Activity {
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return MeoMeoDensity.dp(getResources(), value);
     }
 
     private void submitDecision(RootConsentProtocol.Pending pending, String action) {

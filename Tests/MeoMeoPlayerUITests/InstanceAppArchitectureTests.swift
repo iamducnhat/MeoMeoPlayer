@@ -24,8 +24,18 @@ final class InstanceAppArchitectureTests: XCTestCase {
         try channel.write(.start, issuedAt: now.addingTimeInterval(-121))
         XCTAssertTrue(channel.readCommands().isEmpty)
 
-        try channel.write(status: InstanceStatusEnvelope(id: id, phase: .running, processID: 42, runtimeEpoch: UUID(), updatedAt: Date(), message: nil))
+        let lifecycleIntentID = UUID()
+        try channel.write(status: InstanceStatusEnvelope(
+            id: id,
+            phase: .running,
+            processID: 42,
+            runtimeEpoch: UUID(),
+            updatedAt: Date(),
+            message: nil,
+            lifecycleIntentID: lifecycleIntentID
+        ))
         XCTAssertEqual(channel.readStatus()?.phase, .running)
+        XCTAssertEqual(channel.readStatus()?.lifecycleIntentID, lifecycleIntentID)
 
         let foreign = InstanceCommandEnvelope(id: id, command: .stop, nonce: "nonce-b", issuedAt: Date())
         let foreignData = try JSONEncoder.meoMeo.encode(foreign)
@@ -97,6 +107,305 @@ final class InstanceAppArchitectureTests: XCTestCase {
         XCTAssertFalse(InstanceCommand.settings.requiresRuntimeEpoch)
         XCTAssertFalse(InstanceCommand.controls.requiresRuntimeEpoch)
         XCTAssertFalse(InstanceCommand.open.requiresRuntimeEpoch)
+    }
+
+    func testManualStopFenceRejectsLateStartButAllowsNewExplicitStart() {
+        var fence = InstanceLifecycleFence()
+        let stop = Date(timeIntervalSince1970: 10_000)
+
+        XCTAssertTrue(fence.acceptsStartCommand(issuedAt: stop.addingTimeInterval(-1)))
+        fence.markManualStop(at: stop)
+
+        XCTAssertFalse(fence.acceptsStartCommand(issuedAt: stop.addingTimeInterval(-1)))
+        XCTAssertFalse(fence.acceptsStartCommand(issuedAt: stop))
+        XCTAssertTrue(fence.acceptsStartCommand(issuedAt: stop.addingTimeInterval(0.001)))
+
+        let stoppedGeneration = fence.generation
+        fence.beginExplicitStart()
+        XCTAssertGreaterThan(fence.generation, stoppedGeneration)
+    }
+
+    func testManualStopFenceKeepsNewestStopTimestampWhenCommandsArriveOutOfOrder() {
+        var fence = InstanceLifecycleFence()
+        let newerStop = Date(timeIntervalSince1970: 20_000)
+        fence.markManualStop(at: newerStop)
+        fence.markManualStop(at: newerStop.addingTimeInterval(-1))
+
+        XCTAssertEqual(fence.lastManualStopIssuedAt, newerStop)
+        XCTAssertFalse(fence.acceptsStartCommand(issuedAt: newerStop))
+        XCTAssertTrue(fence.acceptsStartCommand(issuedAt: newerStop.addingTimeInterval(1)))
+    }
+
+    func testLifecycleIntentBindsStartupStopAndRejectsReplacement() {
+        var fence = InstanceLifecycleFence()
+        let first = fence.beginExplicitStart(intentID: UUID())
+
+        XCTAssertTrue(fence.acceptsStopCommand(intentID: first))
+        XCTAssertFalse(fence.acceptsStopCommand(intentID: UUID()))
+
+        let replacement = fence.beginExplicitStart(intentID: UUID())
+        XCTAssertFalse(fence.acceptsStopCommand(intentID: first))
+        XCTAssertTrue(fence.acceptsStopCommand(intentID: replacement))
+
+        fence.finishStop()
+        XCTAssertFalse(fence.acceptsStopCommand(intentID: replacement))
+    }
+
+    func testLifecycleIntentCommandRoundTripSupportsStopBeforeRuntimeEpoch() throws {
+        let id = UUID()
+        let lifecycleIntentID = UUID()
+        let envelope = InstanceCommandEnvelope(
+            id: id,
+            command: .stop,
+            nonce: "nonce",
+            issuedAt: Date(),
+            runtimeEpoch: nil,
+            lifecycleIntentID: lifecycleIntentID
+        )
+        let data = try JSONEncoder.meoMeo.encode(envelope)
+        let decoded = try JSONDecoder.meoMeo.decode(InstanceCommandEnvelope.self, from: data)
+
+        XCTAssertEqual(decoded.command, .stop)
+        XCTAssertNil(decoded.runtimeEpoch)
+        XCTAssertEqual(decoded.lifecycleIntentID, lifecycleIntentID)
+    }
+
+    func testAcceptedTerminalStatusClearsOnlyTheOpenAttemptItWasSampledFor() {
+        let stopped = InstanceStatusEnvelope(
+            id: UUID(),
+            phase: .stopped,
+            processID: nil,
+            runtimeEpoch: nil,
+            updatedAt: Date(),
+            message: nil
+        )
+        let active = InstanceStatusEnvelope(
+            id: stopped.id,
+            phase: .running,
+            processID: 42,
+            runtimeEpoch: UUID(),
+            updatedAt: Date(),
+            message: "Ready"
+        )
+        let attemptA = UUID()
+        let attemptB = UUID()
+
+        XCTAssertTrue(
+            InstanceOpenAttemptDecision.shouldClearAcceptedTerminal(
+                status: stopped,
+                statusWasAccepted: true,
+                attemptTokenBeforeApply: attemptA,
+                currentAttemptToken: attemptA
+            )
+        )
+        XCTAssertFalse(
+            InstanceOpenAttemptDecision.shouldClearAcceptedTerminal(
+                status: stopped,
+                statusWasAccepted: false,
+                attemptTokenBeforeApply: attemptA,
+                currentAttemptToken: attemptA
+            ),
+            "A stale heartbeat rejected by the lifecycle fence must not clear a newer open attempt."
+        )
+        XCTAssertFalse(
+            InstanceOpenAttemptDecision.shouldClearAcceptedTerminal(
+                status: stopped,
+                statusWasAccepted: true,
+                attemptTokenBeforeApply: attemptA,
+                currentAttemptToken: attemptB
+            ),
+            "A replacement attempt must survive a status sampled before it was installed."
+        )
+        XCTAssertFalse(
+            InstanceOpenAttemptDecision.shouldClearAcceptedTerminal(
+                status: active,
+                statusWasAccepted: true,
+                attemptTokenBeforeApply: attemptA,
+                currentAttemptToken: attemptA
+            )
+        )
+    }
+
+    func testLifecycleDateCodingPreservesSubsecondStopStartOrderingAndLegacyDates() throws {
+        let id = UUID()
+        let stopDate = Date(timeIntervalSince1970: 10_000.250)
+        let startDate = Date(timeIntervalSince1970: 10_000.750)
+        let stop = InstanceCommandEnvelope(
+            id: id,
+            command: .stop,
+            nonce: "nonce",
+            issuedAt: stopDate
+        )
+        let start = InstanceCommandEnvelope(
+            id: id,
+            command: .start,
+            nonce: "nonce",
+            issuedAt: startDate
+        )
+
+        let encodedStop = try JSONEncoder.meoMeo.encode(stop)
+        let encodedStart = try JSONEncoder.meoMeo.encode(start)
+        let decodedStop = try JSONDecoder.meoMeo.decode(
+            InstanceCommandEnvelope.self,
+            from: encodedStop
+        )
+        let decodedStart = try JSONDecoder.meoMeo.decode(
+            InstanceCommandEnvelope.self,
+            from: encodedStart
+        )
+
+        XCTAssertEqual(
+            decodedStop.issuedAt.timeIntervalSince1970,
+            stopDate.timeIntervalSince1970,
+            accuracy: 0.000001
+        )
+        XCTAssertEqual(
+            decodedStart.issuedAt.timeIntervalSince1970,
+            startDate.timeIntervalSince1970,
+            accuracy: 0.000001
+        )
+        XCTAssertNotEqual(encodedStop, encodedStart)
+
+        var fence = InstanceLifecycleFence()
+        fence.markManualStop(at: decodedStop.issuedAt)
+        XCTAssertTrue(fence.acceptsStartCommand(issuedAt: decodedStart.issuedAt))
+
+        var legacyObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encodedStop) as? [String: Any]
+        )
+        legacyObject["issuedAt"] = "1970-01-01T02:46:40Z"
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+        let legacyDecoded = try JSONDecoder.meoMeo.decode(
+            InstanceCommandEnvelope.self,
+            from: legacyData
+        )
+        XCTAssertEqual(legacyDecoded.issuedAt.timeIntervalSince1970, 10_000, accuracy: 0.000001)
+    }
+
+    func testPendingStartRejectsOlderActiveAndTerminalHeartbeats() {
+        let olderIntent = UUID()
+        let pendingIntent = UUID()
+
+        XCTAssertFalse(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: olderIntent,
+            statusIsTerminal: false,
+            pendingIntentID: pendingIntent,
+            acknowledgedIntentID: nil
+        ))
+        XCTAssertFalse(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: olderIntent,
+            statusIsTerminal: true,
+            pendingIntentID: pendingIntent,
+            acknowledgedIntentID: pendingIntent,
+            acknowledgedRuntimeEpoch: UUID()
+        ))
+        XCTAssertFalse(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: nil,
+            statusIsTerminal: true,
+            pendingIntentID: pendingIntent,
+            acknowledgedIntentID: nil,
+            acknowledgedRuntimeEpoch: UUID()
+        ))
+        XCTAssertTrue(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: pendingIntent,
+            statusIsTerminal: false,
+            pendingIntentID: pendingIntent,
+            acknowledgedIntentID: nil
+        ))
+    }
+
+    func testObservedLifecycleMarkerRejectsAStaleTerminalHeartbeat() {
+        let olderIntent = UUID()
+        let acceptedIntent = UUID()
+        let acceptedEpoch = UUID()
+
+        XCTAssertFalse(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: olderIntent,
+            statusIsTerminal: true,
+            pendingIntentID: nil,
+            acknowledgedIntentID: nil,
+            observedIntentID: acceptedIntent,
+            observedRuntimeEpoch: acceptedEpoch
+        ))
+        XCTAssertTrue(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: nil,
+            statusStopObservationSessionEpoch: acceptedEpoch,
+            statusIsTerminal: true,
+            pendingIntentID: nil,
+            acknowledgedIntentID: nil,
+            observedIntentID: acceptedIntent,
+            observedRuntimeEpoch: acceptedEpoch
+        ))
+    }
+
+    func testTerminalStopAcceptsOnlyTheAcknowledgedRuntimeObservation() {
+        let intent = UUID()
+        let runtimeEpoch = UUID()
+        let foreignEpoch = UUID()
+
+        XCTAssertTrue(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: nil,
+            statusStopObservationSessionEpoch: runtimeEpoch,
+            statusIsTerminal: true,
+            pendingIntentID: intent,
+            acknowledgedIntentID: intent,
+            acknowledgedRuntimeEpoch: runtimeEpoch
+        ))
+        XCTAssertFalse(InstanceLifecycleStatusFence.accepts(
+            statusLifecycleIntentID: nil,
+            statusStopObservationSessionEpoch: foreignEpoch,
+            statusIsTerminal: true,
+            pendingIntentID: intent,
+            acknowledgedIntentID: intent,
+            acknowledgedRuntimeEpoch: runtimeEpoch
+        ))
+    }
+
+    func testStartEnvelopePublishesIntentBeforeRuntimeEpochExists() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("meomeo-start-intent-order-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID()
+        let intent = UUID()
+        let channel = try InstanceControlChannel(storeBase: root, instanceID: id, nonce: "nonce")
+        try channel.write(
+            .start,
+            issuedAt: Date(),
+            runtimeEpoch: nil,
+            lifecycleIntentID: intent
+        )
+
+        let command = try XCTUnwrap(channel.readCommands().first)
+        XCTAssertEqual(command.command, .start)
+        XCTAssertNil(command.runtimeEpoch)
+        XCTAssertEqual(command.lifecycleIntentID, intent)
+    }
+
+    func testManualStopInvalidatesDeferredReadinessLaunchUntilExplicitStart() {
+        var fence = InstanceLifecycleFence()
+        let waitingGeneration = fence.generation
+
+        XCTAssertTrue(fence.acceptsDeferredLaunch(
+            generation: waitingGeneration,
+            suppressed: false,
+            phaseIsActive: false
+        ))
+
+        fence.markManualStop(at: Date(timeIntervalSince1970: 30_000))
+        XCTAssertFalse(fence.acceptsDeferredLaunch(
+            generation: waitingGeneration,
+            suppressed: false,
+            phaseIsActive: false
+        ))
+
+        let newGeneration = fence.generation
+        fence.beginExplicitStart(intentID: UUID())
+        XCTAssertGreaterThan(fence.generation, newGeneration)
+        XCTAssertTrue(fence.acceptsDeferredLaunch(
+            generation: fence.generation,
+            suppressed: false,
+            phaseIsActive: false
+        ))
     }
 
     func testInstanceStatusCarriesRemoteObservationAndReadsLegacyHeartbeat() throws {

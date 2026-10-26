@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Material 3 inspector bottom-sheet panel. The app-local wrapper resolves the
+  active surface color and radius before delegating the top band to the shared
+  0.60 continuous-corner drawable. The lower fill layer intentionally squares
+  the bottom edge, preserving the native bottom-sheet geometry.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:bottom="@dimen/bottom_sheet_dialog_radius">
+        <drawable
+            class="com.android.documentsui.MeoMeoBottomSheetDrawable" />
+    </item>
+    <item android:top="@dimen/bottom_sheet_dialog_radius">
+        <color android:color="?attr/colorSurfaceContainerLow" />
+    </item>
+</layer-list>

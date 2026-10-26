@@ -23,16 +23,16 @@
   "build_application": {
     "make_file": "GuestOS/device/meomeo/meomeo_arm64/meomeo_arm64.mk",
     "profile_variable": "MEOMEO_LIGHTWEIGHT_PROFILE=gaming_4gb",
-    "mechanism": "Select the non-installable Soong module MeoMeoLightweightOptionalAppOverrides only for gaming_4gb; its standard overrides list is applied by AOSP's final product-installed-modules pass after product inheritance.",
-    "why_final_filter": "AOSP product files record inherited PRODUCT_PACKAGES as @inherit nodes and expand them later. A local filter-out in the product file cannot reliably remove inherited core.mk entries. The selected manifest-only module participates in AOSP's module-overrides pass, while MEOMEO_LIGHTWEIGHT_PROFILE=full does not select it.",
+    "mechanism": "Select the non-installable MeoMeoBrowserLegacyOptionalAppOverrides compatibility module whenever MeoMeoBrowser is shipped, and select MeoMeoLightweightOptionalAppOverrides only for gaming_4gb; their standard overrides lists are applied by AOSP's final product-installed-modules pass after product inheritance.",
+    "why_final_filter": "AOSP product files record inherited PRODUCT_PACKAGES as @inherit nodes and expand them later. A local filter-out in the product file cannot reliably remove inherited core.mk entries. The selected manifest-only modules participate in AOSP's module-overrides pass; the broad gaming list is profile-gated, while the browser compatibility module is selected whenever MeoMeoBrowser is shipped.",
     "provider_rule": "Only app modules in safe_disable_user are removed from the product list. Provider, framework, input, Google and root entries in core_keep are not candidates."
   },
   "core_keep": [
     {
       "kind": "product_owned",
-      "build_modules": ["MeoMeoHome", "MeoMeoRoot", "meomeorootd", "MeoMeoSu", "MeoMeoRootShell", "MeoMeoRootCtl"],
-      "package_names": ["dev.meomeoplayer.home", "dev.meomeoplayer.root"],
-      "reason": "Launcher, root consent UI, broker and root protocol are part of the product contract."
+      "build_modules": ["MeoMeoHome", "MeoMeoBrowser", "MeoMeoRoot", "meomeorootd", "MeoMeoSu", "MeoMeoRootShell", "MeoMeoRootCtl"],
+      "package_names": ["dev.meomeoplayer.home", "dev.meomeoplayer.browser", "dev.meomeoplayer.root"],
+      "reason": "Launcher, native browser shell, root consent UI, broker and root protocol are part of the product contract."
     },
     {
       "kind": "google_play_runtime",
@@ -107,7 +107,7 @@
       "package_names": ["com.android.browser"],
       "build_modules": ["Browser2"],
       "protected_dependencies": ["WebView", "PermissionController", "DownloadProvider"],
-      "reason": "The legacy AOSP browser UI is optional because the product keeps WebView and Play Store for user-selected browsers.",
+      "reason": "The legacy AOSP browser UI is optional because MeoMeoBrowser owns the product browser role while WebView, downloads, permissions and Play Store remain protected. Its Browser2 override is isolated in MeoMeoBrowserLegacyOptionalAppOverrides.",
       "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
     }
   ],

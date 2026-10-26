@@ -7,12 +7,13 @@ Android's own mask and safe zone. Legacy package icons receive one neutral
 dynamic-color container owned by the launcher.
 
 Launcher-owned utility glyphs are the deliberate exception: the Home package
-identity, Settings, Files, and MeoMeo Root use the official Phosphor Bold
+identity, Settings, Files, and MeoMeo Root use the official Phosphor Regular
 vectors listed below, while
 Search and Close/Clear use the same family for visual continuity. They remain
 Android-native vector drawables and are tinted at runtime from the resolved
 dynamic palette. Product shortcuts use small stable identity containers
-(Settings blue, Files amber, MeoMeo Root violet) with white glyphs; launcher
+(Settings blue, Files amber, MeoMeo Root violet) with white glyphs and a
+deliberate optical inset; launcher
 actions remain dynamic monochrome controls. The launcher never replaces Play
 Store or a third-party app's package icon with one of these glyphs.
 
@@ -54,18 +55,20 @@ viewBox and path geometry; only the fill is expressed as a tintable Android
 vector color so light/dark dynamic palettes can choose the appropriate
 foreground at runtime.
 
-| Home role | Phosphor Bold asset | Android vector | Source SHA-256 |
+| Home role | Phosphor Regular asset | Android vector | Source SHA-256 |
 | --- | --- | --- | --- |
-| Home launcher icon | [`house-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/house-bold.svg) | `@mipmap/ic_launcher` (`@drawable/ic_home_foreground`) | `25f4b1504212c7c064054bd1d02ddaaf0a4e16ed49c6b08b23c3dc1f74e1d446` |
-| Settings | [`gear-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg) | `@drawable/phosphor_gear_bold` | `b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2` |
-| Files | [`folder-simple-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/folder-simple-bold.svg) | `@drawable/phosphor_folder_simple_bold` | `afaabcb4adf34642f0208c8d6c38aa9e214c7dbc31988d2ee1eab48298f04396` |
-| MeoMeo Root | [`shield-check-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/shield-check-bold.svg) | `@drawable/phosphor_shield_check_bold` | `da3d313e3cec48b0cf45865d791f4838b5841df2ef564467d02b15ff20f507f3` |
-| Search | [`magnifying-glass-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/magnifying-glass-bold.svg) | `@drawable/phosphor_magnifying_glass_bold` | `b73e393b20bff0aaee96b9e325d0276fe1ab5fc81b5080633a95827bd14ebae6` |
-| Close/Clear | [`x-bold.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg) | `@drawable/phosphor_x_bold` | `d540487912a267d83c495954b24ca07981002fda05ee2ea0b492d8fc188d1c3e` |
+| Home launcher icon | [`house.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/house.svg) | `@mipmap/ic_launcher` (`@drawable/ic_home_foreground`) | `180e9259e99e23da197b59b19394d006d6a5d33e384cc2b9c8381cb0214a5716` |
+| Settings | [`gear.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/gear.svg) | `@drawable/phosphor_gear_regular` | `5c0cb3ba307c72babf78d952d9140c682ff30307fedc7fbb87c9a293c1e2fd64` |
+| Files | [`folder-simple.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/folder-simple.svg) | `@drawable/phosphor_folder_simple_regular` | `64d0a5a5a35582fc369e5723b6f4095cfa581402d070108ff328befdd29b06d7` |
+| MeoMeo Root | [`shield-check.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/shield-check.svg) | `@drawable/phosphor_shield_check_regular` | `bb04d552c0baaaabd90f7eb60760cb0c7ddb7e9f47e4b76e9599ddd7dfd8eaa7` |
+| Search | [`magnifying-glass.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/magnifying-glass.svg) | `@drawable/phosphor_magnifying_glass_regular` | `f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde` |
+| Close/Clear | [`x.svg`](https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/x.svg) | `@drawable/phosphor_x_regular` | `7397b15e1fa66eaf6ff9b59fe91d483cb5c3bcf75b2fe052097ab6f0593b513a` |
 
 The path conversion is source-controlled and auditable from the upstream raw
 URLs and hashes above; the APK does not fetch SVGs or depend on a network at
-runtime. The Home renderer applies Android's framework adaptive mask to the
+runtime. The older Bold XML resources remain in the payload for compatibility
+with previously packaged images, but the current Home renderer selects the
+Regular vectors. It applies Android's framework adaptive mask to the
 utility container where available, so the icon corner geometry remains owned
 by the device overlay and matches installed adaptive icons.
 

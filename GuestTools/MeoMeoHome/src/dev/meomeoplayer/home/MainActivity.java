@@ -1,5 +1,11 @@
 package dev.meomeoplayer.home;
 
+import dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable;
+import dev.meomeoplayer.ui.MeoMeoCornerPath;
+import dev.meomeoplayer.ui.MeoMeoDesignTokens;
+import dev.meomeoplayer.ui.MeoMeoDensity;
+import dev.meomeoplayer.ui.MeoMeoMotion;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ActivityOptions;
@@ -29,7 +35,6 @@ import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -58,6 +63,8 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.BaseAdapter;
@@ -114,10 +121,16 @@ public final class MainActivity extends Activity {
     private static final int ICON_ROOT = 3;
     private static final int APP_MENU_OPEN = 1;
     private static final int APP_MENU_INFO = 2;
+    private static final int APP_MENU_UNINSTALL = 3;
     private static final int HOME_GRID_COLUMNS = 5;
     private static final int MINIMUM_TILE_TARGET_DP = 48;
     private static final int LAUNCHER_LABEL_MAX_LINES = 2;
     private static final int ICON_CACHE_LIMIT = 96;
+    private static final long SEARCH_OPEN_DURATION_MS = 220L;
+    private static final long SEARCH_CLOSE_DURATION_MS = 170L;
+    private static final float SEARCH_OPEN_SCALE = 0.985f;
+    private static final Interpolator SEARCH_MOTION =
+            new PathInterpolator(0.20f, 0.80f, 0.20f, 1.0f);
 
     // These packages remain installed. They are hidden only from the default
     // gaming grid so a fresh guest opens on the tools a user needs most often.
@@ -185,6 +198,10 @@ public final class MainActivity extends Activity {
     // the Home focus contract while the drawer owns the interaction surface.
     private View homeFocusBeforeDrawer;
     private boolean drawerAccessibilityModalActive;
+    // Each drawer animation owns a generation. A close completion from an
+    // interrupted animation must never hide a drawer that was reopened by a
+    // subsequent tap or keyboard command.
+    private int searchTransitionGeneration;
     // Keep the Home grid measured while the app drawer owns the interaction
     // surface, but remove its descendants from the rendered/accessibility
     // tree. INVISIBLE preserves the compact ScrollView's measured geometry
@@ -1097,21 +1114,21 @@ public final class MainActivity extends Activity {
             searchPill.setBackground(interactiveBackground(
                     withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
                     withAlpha(accentColor, darkTheme ? 190 : 42),
-                    withAlpha(accentColor, 110), dp(25)));
+                    withAlpha(accentColor, 110), dp(homeSurfaceRadiusDp())));
         }
         if (drawerPanel != null) {
             drawerPanel.setBackground(roundRect(
-                    withAlpha(surfaceColor, 255), dp(28)));
+                    withAlpha(surfaceColor, 255), dp(homeSurfaceRadiusDp())));
         }
         if (drawerSearchRow != null) {
             drawerSearchRow.setBackground(interactiveBackground(
                     withAlpha(surfaceContainerColor, surfaceAlpha(246)),
                     withAlpha(surfaceContainerHighColor, surfaceAlpha(246)),
-                    withAlpha(accentColor, 100), dp(24)));
+                    withAlpha(accentColor, 100), dp(homeSurfaceRadiusDp())));
         }
         if (favoriteDock != null) {
             favoriteDock.setBackground(roundRect(
-                    withAlpha(surfaceContainerColor, surfaceAlpha(168)), dp(28)));
+                    withAlpha(surfaceContainerColor, surfaceAlpha(168)), dp(homeSurfaceRadiusDp())));
         }
         refreshFrostedChrome();
         if (appsAdapter != null) {
@@ -1384,23 +1401,29 @@ public final class MainActivity extends Activity {
                 darkTheme ? Color.rgb(48, 45, 53) : Color.rgb(238, 234, 242),
                 withAlpha(surfaceContainerColor, 72),
                 withAlpha(Color.WHITE, darkTheme ? 76 : 112),
-                dp(28));
+                dp(homeSurfaceRadiusDp()));
 
         searchPill = buildSearchPill();
+        boolean compactSearchIconOnly = compactSearchIconOnly();
         searchPillLayout = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 compactHomeScrollable
-                        ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                        ? (compactSearchIconOnly
+                                ? (Gravity.TOP | Gravity.END)
+                                : (Gravity.TOP | Gravity.CENTER_HORIZONTAL))
                         : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         searchPillLayout.topMargin = compactHomeScrollable
                 ? dp(compactHomeSearchTopMarginDp()) : 0;
+        if (compactSearchIconOnly) {
+            searchPillLayout.setMarginEnd(dp(8));
+        }
         searchPillLayout.bottomMargin = compactHomeScrollable ? 0 : dp(106);
         frostedSearchPill = buildFrostedChrome(
                 wallpaper,
                 darkTheme ? Color.rgb(65, 61, 72) : Color.rgb(226, 220, 231),
                 withAlpha(surfaceContainerHighColor, 68),
                 withAlpha(Color.WHITE, darkTheme ? 76 : 112),
-                dp(25));
+                dp(homeSurfaceRadiusDp()));
         if (!compactHomeScrollable) {
             root.addView(frostedFavoriteDock, frostedPlaceholderLayout());
             root.addView(favoriteDock, favoriteDockLayout);
@@ -1473,6 +1496,15 @@ public final class MainActivity extends Activity {
                         qaDiagnostics.countLayoutMutation("insets", "compact_search_layout");
                         compactSearchSlot.setLayoutParams(searchParams);
                     }
+                }
+                if (compactSearchIconOnly() && searchPillLayout != null && searchPill != null) {
+                    // The compact header is aligned to the trailing safe edge,
+                    // while the scroll viewport already carries the matching
+                    // physical insets. Keep the 48dp target out of a display
+                    // cutout without changing its logical size.
+                    searchPillLayout.setMarginEnd(dp(8) + rightInset);
+                    qaDiagnostics.countLayoutMutation("insets", "compact_search_safe_edge");
+                    searchPill.setLayoutParams(searchPillLayout);
                 }
                 // The dock is fixed to the Home viewport in overflow mode.
                 // Reserve its safe-area position independently from the
@@ -2121,17 +2153,18 @@ public final class MainActivity extends Activity {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER);
+        boolean iconOnly = compactSearchIconOnly();
         // Keep the search affordance compact on a 400dp-wide guest. The
-        // 48dp minimum height remains the touch/accessibility contract; the
-        // width is allowed to wrap to the scaled title instead of reserving a
-        // disproportionate portion of the Home canvas at fontScale 2.
-        pill.setPaddingRelative(dp(12), 0, dp(14), 0);
-        pill.setMinimumWidth(dp(144));
+        // 48dp minimum height remains the touch/accessibility contract; at a
+        // large accessibility scale the compact header uses the icon-only
+        // form so a scaled caption cannot consume the first grid row.
+        pill.setPaddingRelative(dp(iconOnly ? 0 : 12), 0, dp(iconOnly ? 0 : 14), 0);
+        pill.setMinimumWidth(dp(iconOnly ? 48 : 144));
         pill.setMinimumHeight(dp(48));
         pill.setBackground(interactiveBackground(
                 withAlpha(surfaceContainerHighColor, surfaceAlpha(176)),
                 withAlpha(accentColor, darkTheme ? 190 : 42),
-                withAlpha(accentColor, 110), dp(25)));
+                withAlpha(accentColor, 110), dp(homeSurfaceRadiusDp())));
         pill.setElevation(dp(4));
         pill.setFocusable(true);
         // The close path restores Search focus after the IME has dismissed;
@@ -2141,29 +2174,37 @@ public final class MainActivity extends Activity {
         pill.setContentDescription("Search apps");
 
         ImageView icon = new ImageView(this);
-        // Launcher-owned glyphs use the pinned Phosphor Bold vector set. The
+        // Launcher-owned glyphs use the pinned Phosphor Regular vector set. The
         // Android framework supplies the tint; this keeps the same weight and
         // optical bounds in the HOME pill, drawer, and compact dock.
-        Drawable searchIcon = phosphorBoldIcon("magnifying_glass", accentColor);
+        Drawable searchIcon = phosphorRegularIcon("magnifying_glass", accentColor);
         icon.setImageDrawable(searchIcon);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         pill.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
-        TextView title = label("Search", 14, onSurfaceColor);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setIncludeFontPadding(false);
-        title.setSingleLine(true);
-        title.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
-        title.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
-        // Keep the native SP line metrics intact at accessibility font scale
-        // 2. The pill uses WRAP_CONTENT with a 48dp minimum, so the measured
-        // title cannot be clipped by a fixed 50dp placement surface.
-        title.setMinHeight(dp(48));
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleParams.setMarginStart(dp(8));
-        pill.addView(title, titleParams);
+        if (!iconOnly) {
+            TextView title = label("Search", 14, onSurfaceColor);
+            title.setGravity(Gravity.CENTER_VERTICAL);
+            title.setIncludeFontPadding(false);
+            title.setSingleLine(true);
+            title.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+            title.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+            // Keep the native SP line metrics intact at normal accessibility
+            // scale. The pill uses WRAP_CONTENT with a 48dp minimum, so the
+            // measured title cannot be clipped by a fixed placement surface.
+            title.setMinHeight(dp(48));
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            titleParams.setMarginStart(dp(8));
+            pill.addView(title, titleParams);
+        } else {
+            // At a 400 x 225dp logical workspace with a large accessibility
+            // font, the text label becomes the dominant top row. Keep the
+            // native 48dp target and expose the full action through the
+            // content description and tooltip in the compact header.
+            pill.setTooltipText("Search apps");
+        }
         // Take touch-mode focus before View.onTouchEvent runs.  Its native
         // ACTION_UP state machine then sees an already-focused view and keeps
         // the first tap eligible for performClick().  Returning false leaves
@@ -2192,7 +2233,8 @@ public final class MainActivity extends Activity {
         // The drawer itself is a readable result surface. Keep the wallpaper
         // and scrim visible around it, but do not let the Home grid show
         // through the panel behind a filtered result.
-        drawerPanel.setBackground(roundRect(withAlpha(surfaceColor, 255), dp(28)));
+        drawerPanel.setBackground(roundRect(
+                withAlpha(surfaceColor, 255), dp(homeSurfaceRadiusDp())));
         drawerPanel.setElevation(dp(8));
         drawerPanel.setPadding(dp(16), dp(14), dp(16), dp(12));
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
@@ -2229,10 +2271,10 @@ public final class MainActivity extends Activity {
         searchRow.setBackground(interactiveBackground(
                 withAlpha(surfaceContainerColor, surfaceAlpha(246)),
                 withAlpha(surfaceContainerHighColor, surfaceAlpha(246)),
-                withAlpha(accentColor, 100), dp(24)));
+                withAlpha(accentColor, 100), dp(homeSurfaceRadiusDp())));
         drawerSearchRow = searchRow;
         ImageView icon = new ImageView(this);
-        Drawable searchIcon = phosphorBoldIcon("magnifying_glass", onSurfaceVariantColor);
+        Drawable searchIcon = phosphorRegularIcon("magnifying_glass", onSurfaceVariantColor);
         icon.setImageDrawable(searchIcon);
         searchRow.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
@@ -2260,7 +2302,7 @@ public final class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         clearSearchButton = new ImageButton(this);
-        Drawable clearIcon = phosphorBoldIcon("x", onSurfaceVariantColor);
+        Drawable clearIcon = phosphorRegularIcon("x", onSurfaceVariantColor);
         clearSearchButton.setImageDrawable(clearIcon);
         clearSearchButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         clearSearchButton.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -2270,7 +2312,7 @@ public final class MainActivity extends Activity {
         clearSearchButton.setVisibility(View.GONE);
         clearSearchButton.setBackground(interactiveBackground(
                 Color.TRANSPARENT, withAlpha(accentColor, 34),
-                withAlpha(accentColor, 90), dp(18)));
+                withAlpha(accentColor, 90), dp(homeControlRadiusDp())));
         clearSearchButton.setOnClickListener(view -> searchField.setText(""));
         // The clear action is a real keyboard-focus target, not only an icon
         // painted inside the text field. Keep all its dimensions >=48dp.
@@ -2356,7 +2398,7 @@ public final class MainActivity extends Activity {
 
     private ImageButton buildDrawerCloseButton() {
         ImageButton closeButton = new ImageButton(this);
-        Drawable closeIcon = phosphorBoldIcon("x", onSurfaceVariantColor);
+        Drawable closeIcon = phosphorRegularIcon("x", onSurfaceVariantColor);
         closeButton.setImageDrawable(closeIcon);
         closeButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         closeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -2365,7 +2407,7 @@ public final class MainActivity extends Activity {
         closeButton.setClickable(true);
         closeButton.setBackground(interactiveBackground(
                 Color.TRANSPARENT, withAlpha(accentColor, 34),
-                withAlpha(accentColor, 90), dp(20)));
+                withAlpha(accentColor, 90), dp(homeControlRadiusDp())));
         closeButton.setOnClickListener(view -> closeSearchOverlay());
         return closeButton;
     }
@@ -2474,7 +2516,9 @@ public final class MainActivity extends Activity {
         // Leave enough translucency for the bounded RenderNode wallpaper
         // frosting behind the dock. The frosted layer itself owns the opaque
         // fallback used when hardware effects are unavailable.
-        dock.setBackground(roundRect(withAlpha(surfaceContainerColor, surfaceAlpha(168)), dp(28)));
+        dock.setBackground(roundRect(
+                withAlpha(surfaceContainerColor, surfaceAlpha(168)),
+                dp(homeSurfaceRadiusDp())));
         dock.setElevation(dp(5));
         dock.setContentDescription("Favorite apps");
         return dock;
@@ -2554,7 +2598,7 @@ public final class MainActivity extends Activity {
                     dp(compactLauncher() ? 5 : 6), dp(compactLauncher() ? 5 : 6));
             button.setBackground(interactiveBackground(
                     Color.TRANSPARENT, withAlpha(accentColor, darkTheme ? 64 : 34),
-                    withAlpha(accentColor, 96), dp(20)));
+                    withAlpha(accentColor, 96), dp(homeControlRadiusDp())));
             button.setContentDescription("Open " + app.label);
             button.setFocusable(true);
             button.setClickable(true);
@@ -2764,6 +2808,9 @@ public final class MainActivity extends Activity {
         if (searchOverlay == null || searchField == null) {
             return;
         }
+        final int transition = ++searchTransitionGeneration;
+        final boolean wasVisible = searchOverlay.getVisibility() == View.VISIBLE;
+        cancelSearchSurfaceAnimations();
         setDrawerAccessibilityModal(true);
         if (searchPill != null) {
             searchPill.setVisibility(View.GONE);
@@ -2772,6 +2819,20 @@ public final class MainActivity extends Activity {
             frostedSearchPill.setVisibility(View.GONE);
         }
         searchOverlay.setVisibility(View.VISIBLE);
+        if (!wasVisible) {
+            searchOverlay.setAlpha(0f);
+        } else if (searchOverlay.getAlpha() <= 0.01f) {
+            searchOverlay.setAlpha(0f);
+        }
+        if (drawerPanel != null) {
+            if (!wasVisible || drawerPanel.getAlpha() <= 0.01f) {
+                drawerPanel.setAlpha(0f);
+            }
+            if (!wasVisible || drawerPanel.getScaleX() <= SEARCH_OPEN_SCALE + 0.001f) {
+                drawerPanel.setScaleX(SEARCH_OPEN_SCALE);
+                drawerPanel.setScaleY(SEARCH_OPEN_SCALE);
+            }
+        }
         // The Home empty state is a sibling of the drawer in the root frame.
         // Bring the drawer above it even after restoring a no-match query.
         searchOverlay.bringToFront();
@@ -2787,16 +2848,95 @@ public final class MainActivity extends Activity {
         if (manager != null) {
             manager.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT);
         }
+        if (animationsEnabled()) {
+            searchOverlay.animate()
+                    .alpha(1f)
+                    .setDuration(motionDuration(SEARCH_OPEN_DURATION_MS))
+                    .setInterpolator(SEARCH_MOTION)
+                    .start();
+            if (drawerPanel != null) {
+                drawerPanel.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(motionDuration(SEARCH_OPEN_DURATION_MS))
+                        .setInterpolator(SEARCH_MOTION)
+                        .withEndAction(() -> {
+                            if (transition != searchTransitionGeneration
+                                    || searchOverlay.getVisibility() != View.VISIBLE) {
+                                return;
+                            }
+                            drawerPanel.setAlpha(1f);
+                            drawerPanel.setScaleX(1f);
+                            drawerPanel.setScaleY(1f);
+                        })
+                        .start();
+            }
+        } else {
+            searchOverlay.setAlpha(1f);
+            if (drawerPanel != null) {
+                drawerPanel.setAlpha(1f);
+                drawerPanel.setScaleX(1f);
+                drawerPanel.setScaleY(1f);
+            }
+        }
     }
 
     private void closeSearchOverlay() {
         if (searchOverlay == null || searchField == null) {
             return;
         }
+        if (searchOverlay.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        final int transition = ++searchTransitionGeneration;
+        cancelSearchSurfaceAnimations();
         searchField.setText("");
         searchField.clearFocus();
         hideKeyboard(searchField);
+        if (!animationsEnabled()) {
+            finishCloseSearchOverlay(transition);
+            return;
+        }
+        searchOverlay.animate()
+                .alpha(0f)
+                .setDuration(motionDuration(SEARCH_CLOSE_DURATION_MS))
+                .setInterpolator(SEARCH_MOTION)
+                .start();
+        if (drawerPanel == null) {
+            finishCloseSearchOverlay(transition);
+            return;
+        }
+        drawerPanel.animate()
+                .alpha(0f)
+                .scaleX(SEARCH_OPEN_SCALE)
+                .scaleY(SEARCH_OPEN_SCALE)
+                .setDuration(motionDuration(SEARCH_CLOSE_DURATION_MS))
+                .setInterpolator(SEARCH_MOTION)
+                .withEndAction(() -> finishCloseSearchOverlay(transition))
+                .start();
+    }
+
+    private void cancelSearchSurfaceAnimations() {
+        if (searchOverlay != null) {
+            searchOverlay.animate().cancel();
+        }
+        if (drawerPanel != null) {
+            drawerPanel.animate().cancel();
+        }
+    }
+
+    private void finishCloseSearchOverlay(int transition) {
+        if (transition != searchTransitionGeneration || searchOverlay == null) {
+            return;
+        }
         searchOverlay.setVisibility(View.GONE);
+        searchOverlay.setAlpha(1f);
+        if (drawerPanel != null) {
+            drawerPanel.setAlpha(1f);
+            drawerPanel.setScaleX(1f);
+            drawerPanel.setScaleY(1f);
+        }
         if (searchPill != null) {
             searchPill.setVisibility(View.VISIBLE);
         }
@@ -2838,6 +2978,9 @@ public final class MainActivity extends Activity {
         Menu menu = popup.getMenu();
         menu.add(Menu.NONE, APP_MENU_OPEN, Menu.NONE, "Open");
         menu.add(Menu.NONE, APP_MENU_INFO, Menu.NONE, "App info");
+        if (isUninstallable(app)) {
+            menu.add(Menu.NONE, APP_MENU_UNINSTALL, Menu.NONE, "Uninstall");
+        }
         popup.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == APP_MENU_OPEN) {
                 launch(app.launchIntent, launchSource);
@@ -2857,9 +3000,56 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
+            if (item.getItemId() == APP_MENU_UNINSTALL) {
+                requestUninstall(app);
+                return true;
+            }
             return false;
         });
         popup.show();
+    }
+
+    /**
+     * System packages and the launcher-owned tools stay managed by the image;
+     * a user-installed package can use Android's own confirmation surface.
+     * This keeps destructive confirmation, rollback/error text, and package
+     * state changes in PackageInstaller instead of imitating them in Home.
+     */
+    private boolean isUninstallable(AppEntry app) {
+        if (app == null || app.packageName == null
+                || app.packageName.length() == 0
+                || getPackageName().equals(app.packageName)
+                || PLAY_STORE_PACKAGE.equals(app.packageName)
+                || ROOT_MANAGER_PACKAGE.equals(app.packageName)
+                || app.productIconKind != ICON_NONE) {
+            return false;
+        }
+        try {
+            ApplicationInfo info = packageManager.getApplicationInfo(app.packageName, 0);
+            int protectedFlags = ApplicationInfo.FLAG_SYSTEM
+                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+            return (info.flags & protectedFlags) == 0;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return false;
+        }
+    }
+
+    private void requestUninstall(AppEntry app) {
+        if (!isUninstallable(app)) {
+            return;
+        }
+        Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE);
+        uninstall.setData(Uri.parse("package:" + app.packageName));
+        uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+        try {
+            startActivity(uninstall);
+        } catch (ActivityNotFoundException exception) {
+            Toast.makeText(this, "Android's uninstall screen isn't available",
+                    Toast.LENGTH_SHORT).show();
+        } catch (SecurityException exception) {
+            Toast.makeText(this, "Android blocked uninstall for this app",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**
@@ -2930,6 +3120,13 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Done", null)
                 .create();
         homeSettingsDialog = dialog;
+        dialog.setOnShowListener(ignored -> {
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(roundRect(
+                        withAlpha(surfaceColor, 255), dp(homeSurfaceRadiusDp())));
+            }
+        });
         dialog.setOnDismissListener(value -> homeSettingsDialog = null);
         dialog.show();
     }
@@ -3080,10 +3277,8 @@ public final class MainActivity extends Activity {
             return;
         }
         try {
-            if (source != null && animationsEnabled()
-                    && source.getWidth() > 0 && source.getHeight() > 0) {
-                ActivityOptions options = ActivityOptions.makeScaleUpAnimation(
-                        source, 0, 0, source.getWidth(), source.getHeight());
+            ActivityOptions options = launchScaleUpOptions(source);
+            if (options != null) {
                 startActivity(intent, options.toBundle());
             } else {
                 startActivity(intent);
@@ -3093,6 +3288,32 @@ public final class MainActivity extends Activity {
         } catch (SecurityException exception) {
             Toast.makeText(this, "Android blocked this app", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /**
+     * Uses the real, currently visible launcher control as the scale-up
+     * origin. A detached or clipped control falls back to Android's normal
+     * task transition instead of animating from stale recycled-cell bounds.
+     * The framework still owns the incoming activity's final transition; the
+     * Home process cannot provide a cross-task shared-element morph.
+     */
+    private ActivityOptions launchScaleUpOptions(View source) {
+        if (source == null || !animationsEnabled() || source.getWindowToken() == null
+                || !source.isShown() || source.getAlpha() <= 0.01f
+                || source.getWidth() <= 0 || source.getHeight() <= 0) {
+            return null;
+        }
+        Rect visible = new Rect();
+        if (!source.getGlobalVisibleRect(visible)
+                || visible.width() != source.getWidth()
+                || visible.height() != source.getHeight()) {
+            // A recycled GridView child can remain attached while only part
+            // of its icon is visible. Fall back to the framework task
+            // transition instead of animating from stale coordinates.
+            return null;
+        }
+        return ActivityOptions.makeScaleUpAnimation(
+                source, 0, 0, source.getWidth(), source.getHeight());
     }
 
     /**
@@ -3134,6 +3355,10 @@ public final class MainActivity extends Activity {
                 > 0f;
     }
 
+    private long motionDuration(long normalDurationMillis) {
+        return MeoMeoMotion.durationMillis(normalDurationMillis, getContentResolver());
+    }
+
     private float globalAnimationScale(String key) {
         try {
             return Settings.Global.getFloat(getContentResolver(), key, 1f);
@@ -3143,7 +3368,7 @@ public final class MainActivity extends Activity {
     }
 
     private Drawable appIcon(AppEntry app) {
-        // Product-owned utility entries use one official Phosphor Bold glyph
+        // Product-owned utility entries use one official Phosphor Regular glyph
         // set. PackageManager remains the source of truth for Play Store and
         // every third-party/user app, so their branding is never substituted.
         Drawable productIcon = productIcon(app);
@@ -3151,13 +3376,15 @@ public final class MainActivity extends Activity {
             return productIcon;
         }
 
-        // Installed adaptive icons retain their platform mask and safe zone;
-        // legacy artwork receives one neutral launcher container below.
+        // Installed adaptive icons retain their Android artwork, safe zone,
+        // and framework-owned mask. Legacy artwork receives one neutral Home
+        // container below; it must not become a second mask around an adaptive
+        // icon.
         Drawable icon = loadIconForPackage(app.packageName, android.R.drawable.sym_def_app_icon);
         if (icon instanceof AdaptiveIconDrawable) {
             return icon;
         }
-        return new IconTileDrawable(icon, withAlpha(surfaceContainerHighColor, surfaceAlpha(242)), 0.12f);
+        return new IconTileDrawable(icon, withAlpha(surfaceContainerHighColor, surfaceAlpha(242)), 0.16f);
     }
 
     /**
@@ -3187,17 +3414,17 @@ public final class MainActivity extends Activity {
                 return null;
         }
         // Product shortcuts retain a small, stable identity palette while
-        // launcher actions remain dynamic monochrome controls. The white
-        // glyph is kept at a conservative inset so the framework mask and
-        // the icon's own optical safe zone never collide.
-        Drawable glyph = phosphorBoldIcon(iconName, Color.WHITE);
+        // launcher actions remain dynamic monochrome controls. The Regular
+        // glyph is kept inside a generous optical inset so it does not crowd
+        // the adaptive mask at high density or enlarged accessibility scale.
+        Drawable glyph = phosphorRegularIcon(iconName, Color.WHITE);
         if (glyph == null) {
             return null;
         }
         return new IconTileDrawable(
                 glyph,
                 withAlpha(productIconBackground(app.productIconKind), surfaceAlpha(242)),
-                0.18f);
+                0.21f);
     }
 
     private int productIconBackground(int productIconKind) {
@@ -3214,17 +3441,17 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Loads one of the official Phosphor Bold vectors shipped in this APK.
+     * Loads one of the official Phosphor Regular vectors shipped in this APK.
      * The source attribution, pinned upstream revision, and hashes live in
      * ASSET-SOURCES.md; runtime tinting keeps the glyph in the active dynamic
      * palette without baking a product-specific color into the asset.
      */
-    private Drawable phosphorBoldIcon(String name, int tint) {
+    private Drawable phosphorRegularIcon(String name, int tint) {
         if (name == null || name.length() == 0) {
             return null;
         }
         int resourceId = getResources().getIdentifier(
-                "phosphor_" + name + "_bold", "drawable", getPackageName());
+                "phosphor_" + name + "_regular", "drawable", getPackageName());
         if (resourceId == 0) {
             return null;
         }
@@ -3270,23 +3497,30 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private Drawable tileBackground() {
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[] {android.R.attr.state_pressed},
-                roundRect(withAlpha(accentColor, darkTheme ? 62 : 36), dp(18)));
-        states.addState(new int[] {android.R.attr.state_hovered},
-                roundRect(withAlpha(accentColor, darkTheme ? 36 : 24), dp(18)));
-        states.addState(new int[] {android.R.attr.state_focused}, strokeRect(
-                withAlpha(accentColor, darkTheme ? 20 : 14),
-                withAlpha(accentColor, darkTheme ? 190 : 150), dp(18)));
-        states.addState(new int[] {android.R.attr.state_enabled},
-                roundRect(Color.TRANSPARENT, dp(18)));
-        states.addState(new int[0], roundRect(Color.TRANSPARENT, dp(18)));
-        if (Build.VERSION.SDK_INT >= 21) {
-            return new RippleDrawable(
-                    ColorStateList.valueOf(withAlpha(accentColor, 96)), states, null);
+    /**
+     * Provides transient interaction feedback without putting a visible
+     * rounded plate behind every installed app. The launcher background stays
+     * wallpaper-first; Android still gets a bounded ripple and a keyboard
+     * focus cue on the actual 48dp target.
+     */
+    private Drawable tileFeedback() {
+        int radius = dp(MeoMeoDesignTokens.ROW_RADIUS_DP);
+        StateListDrawable content = new StateListDrawable();
+        content.addState(new int[] {android.R.attr.state_focused}, strokeRect(
+                withAlpha(accentColor, darkTheme ? 30 : 22),
+                withAlpha(accentColor, darkTheme ? 210 : 170), radius));
+        content.addState(new int[] {android.R.attr.state_hovered},
+                roundRect(withAlpha(accentColor, darkTheme ? 30 : 18), radius));
+        content.addState(new int[] {android.R.attr.state_enabled},
+                roundRect(Color.TRANSPARENT, radius));
+        content.addState(new int[0], roundRect(Color.TRANSPARENT, radius));
+        if (Build.VERSION.SDK_INT < 21) {
+            return content;
         }
-        return states;
+        return new RippleDrawable(
+                ColorStateList.valueOf(withAlpha(accentColor, darkTheme ? 90 : 64)),
+                content,
+                roundRect(Color.WHITE, radius));
     }
 
     private Drawable interactiveBackground(
@@ -3315,17 +3549,14 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private GradientDrawable roundRect(int color, int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(radius);
-        return drawable;
+    private Drawable roundRect(int color, int radius) {
+        return MeoMeoContinuousCornerDrawable.create(
+                color, radius, Color.TRANSPARENT, 0f);
     }
 
-    private GradientDrawable strokeRect(int color, int strokeColor, int radius) {
-        GradientDrawable drawable = roundRect(color, radius);
-        drawable.setStroke(dp(1), strokeColor);
-        return drawable;
+    private Drawable strokeRect(int color, int strokeColor, int radius) {
+        return MeoMeoContinuousCornerDrawable.create(
+                color, radius, strokeColor, dp(1));
     }
 
     private Drawable getDrawableSafe(int resourceId) {
@@ -3337,7 +3568,15 @@ public final class MainActivity extends Activity {
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return MeoMeoDensity.dp(getResources(), value);
+    }
+
+    private int homeSurfaceRadiusDp() {
+        return MeoMeoDesignTokens.surfaceRadiusDp(compactLauncher());
+    }
+
+    private int homeControlRadiusDp() {
+        return MeoMeoDesignTokens.controlRadiusDp(compactLauncher());
     }
 
     private float displayHeightDp() {
@@ -3402,6 +3641,11 @@ public final class MainActivity extends Activity {
 
     private int compactHomeSearchTopMarginDp() {
         return 4;
+    }
+
+    private boolean compactSearchIconOnly() {
+        float fontScale = getResources().getConfiguration().fontScale;
+        return compactHomeScrollable && fontScale >= 1.5f;
     }
 
     private int compactHomeSearchMinHeightDp() {
@@ -3626,7 +3870,8 @@ public final class MainActivity extends Activity {
                 tile.setPadding(dp(tileHorizontalPadding), dp(tileVerticalPadding),
                         dp(tileHorizontalPadding), dp(tileVerticalPadding));
                 tile.setMinimumHeight(launcherTileMinimumHeightPx());
-                tile.setBackground(tileBackground());
+                tile.setBackgroundColor(Color.TRANSPARENT);
+                tile.setForeground(tileFeedback());
                 tile.setFocusable(true);
                 tile.setClickable(true);
 
@@ -3755,6 +4000,7 @@ public final class MainActivity extends Activity {
         private final RenderNode wallpaperNode;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path clipPath = new Path();
+        private final Path edgePath = new Path();
         private final RectF bounds = new RectF();
         private final RectF edgeBounds = new RectF();
         private final float cornerRadiusPx;
@@ -3964,9 +4210,8 @@ public final class MainActivity extends Activity {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
             qaDiagnostics.countFrostedSizeChanged(qaTarget());
             bounds.set(0, 0, width, height);
-            clipPath.reset();
-            clipPath.addRoundRect(bounds, cornerRadiusPx, cornerRadiusPx,
-                    Path.Direction.CW);
+            MeoMeoCornerPath.addContinuousRoundRect(
+                    clipPath, bounds, cornerRadiusPx);
             markRecordingDirty("size_change");
         }
 
@@ -4080,11 +4325,11 @@ public final class MainActivity extends Activity {
                 canvas.drawRenderNode(wallpaperNode);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(overlayColor);
-                canvas.drawRoundRect(bounds, cornerRadiusPx, cornerRadiusPx, paint);
+                canvas.drawPath(clipPath, paint);
             } else {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(fallbackColor);
-                canvas.drawRoundRect(bounds, cornerRadiusPx, cornerRadiusPx, paint);
+                canvas.drawPath(clipPath, paint);
             }
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
@@ -4092,8 +4337,9 @@ public final class MainActivity extends Activity {
             float inset = paint.getStrokeWidth() / 2f;
             edgeBounds.set(bounds.left + inset, bounds.top + inset,
                     bounds.right - inset, bounds.bottom - inset);
-            canvas.drawRoundRect(edgeBounds, Math.max(0, cornerRadiusPx - inset),
-                    Math.max(0, cornerRadiusPx - inset), paint);
+            MeoMeoCornerPath.addContinuousRoundRect(
+                    edgePath, edgeBounds, Math.max(0, cornerRadiusPx - inset));
+            canvas.drawPath(edgePath, paint);
             paint.setStyle(Paint.Style.FILL);
             canvas.restore();
         }
@@ -4166,22 +4412,16 @@ public final class MainActivity extends Activity {
      */
     private static final class IconTileDrawable extends Drawable {
         private final Drawable source;
-        private final int backgroundColor;
         private final float sourceInsetFraction;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private final Path clip = new Path();
-        private final Drawable maskProvider;
+        private final Path containerPath = new Path();
+        private final MeoMeoContinuousCornerDrawable container;
 
         IconTileDrawable(Drawable source, int backgroundColor, float sourceInsetFraction) {
             this.source = source;
-            this.backgroundColor = backgroundColor;
             this.sourceInsetFraction = sourceInsetFraction;
-            maskProvider = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new AdaptiveIconDrawable(
-                            new ColorDrawable(Color.TRANSPARENT),
-                            new ColorDrawable(Color.TRANSPARENT))
-                    : null;
+            container = MeoMeoContinuousCornerDrawable.create(
+                    backgroundColor, 0f, Color.TRANSPARENT, 0f);
         }
 
         @Override
@@ -4192,41 +4432,15 @@ public final class MainActivity extends Activity {
             float left = getBounds().left + (width - size) / 2f;
             float top = getBounds().top + (height - size) / 2f;
             rect.set(left, top, left + size, top + size);
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(backgroundColor);
-            if (source == null) {
-                canvas.drawRect(rect, paint);
-                return;
-            }
-
+            container.setBounds(Math.round(rect.left), Math.round(rect.top),
+                    Math.round(rect.right), Math.round(rect.bottom));
+            container.setRadiusPx(size * 0.22f);
+            containerPath.set(container.copyPath());
             float inset = size * sourceInsetFraction;
             canvas.save();
-            if (maskProvider != null) {
-                // AdaptiveIconDrawable reads the framework config_icon_mask,
-                // including product overlays. Legacy icons therefore share
-                // the exact mask used by installed adaptive icons instead of
-                // introducing a second hard-coded corner radius.
-                int leftPx = Math.round(left);
-                int topPx = Math.round(top);
-                int rightPx = Math.round(left + size);
-                int bottomPx = Math.round(top + size);
-                AdaptiveIconDrawable adaptiveMask = (AdaptiveIconDrawable) maskProvider;
-                adaptiveMask.setBounds(leftPx, topPx, rightPx, bottomPx);
-                canvas.clipPath(adaptiveMask.getIconMask());
-                canvas.drawRect(rect, paint);
-            } else {
-                float radius = size * 0.22f;
-                clip.reset();
-                clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
-                canvas.clipPath(clip);
-                canvas.drawRect(rect, paint);
-                source.setBounds(
-                        Math.round(left + inset), Math.round(top + inset),
-                        Math.round(left + size - inset), Math.round(top + size - inset));
-                source.draw(canvas);
-            }
-            if (maskProvider != null) {
+            container.draw(canvas);
+            if (source != null) {
+                canvas.clipPath(containerPath);
                 source.setBounds(
                         Math.round(left + inset), Math.round(top + inset),
                         Math.round(left + size - inset), Math.round(top + size - inset));
@@ -4236,14 +4450,14 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void setAlpha(int alpha) {
-            paint.setAlpha(alpha);
+            container.setAlpha(alpha);
             if (source != null) {
                 source.setAlpha(alpha);
             }
         }
 
         @Override public void setColorFilter(ColorFilter filter) {
-            paint.setColorFilter(filter);
+            container.setColorFilter(filter);
             if (source != null) {
                 source.setColorFilter(filter);
             }

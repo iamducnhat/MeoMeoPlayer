@@ -19,6 +19,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd "$script_dir/.." && pwd)"
 source_dir="$repo_dir/GuestTools/MeoMeoHome"
+shared_ui_source="$repo_dir/GuestTools/MeoMeoUI/src"
 
 output_apk=""
 platform_key="${MEOMEO_PLATFORM_KEY:-}"
@@ -100,6 +101,11 @@ if [[ ! -d "$sdk_dir" ]]; then
     exit 2
 fi
 
+if [[ ! -d "$shared_ui_source/dev/meomeoplayer/ui" ]]; then
+    echo "Shared MeoMeoUI foundation is missing: $shared_ui_source" >&2
+    exit 2
+fi
+
 build_tools_dir="$(find "$sdk_dir/build-tools" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort | tail -n 1)"
 platform_jar="$(find "$sdk_dir/platforms" -mindepth 2 -maxdepth 2 -type f -name android.jar -print 2>/dev/null | sort | tail -n 1)"
 if [[ -z "$build_tools_dir" || -z "$platform_jar" ]]; then
@@ -137,6 +143,15 @@ gen_dir="$work_dir/generated"
 resource_args=()
 mkdir -p "$classes_dir" "$dex_dir" "$gen_dir"
 
+shared_ui_sources=()
+while IFS= read -r shared_source; do
+    shared_ui_sources+=("$shared_source")
+done < <(find "$shared_ui_source" -type f -name '*.java' -print | sort)
+if [[ "${#shared_ui_sources[@]}" -eq 0 ]]; then
+    echo "Shared MeoMeoUI foundation has no Java sources: $shared_ui_source" >&2
+    exit 2
+fi
+
 # The checked-in build config is disabled.  The QA flag replaces only this
 # source in the temporary compiler directory; it does not mutate the checkout
 # or add a runtime preference/manifest switch to a normal Home APK.
@@ -168,6 +183,7 @@ javac \
     -Xlint:-options \
     -classpath "$platform_jar" \
     -d "$classes_dir" \
+    "${shared_ui_sources[@]}" \
     "$qa_config_source" \
     "$source_dir/src/dev/meomeoplayer/home/GuestHomeBudget.java" \
     "$source_dir/src/dev/meomeoplayer/home/HomeQaDiagnostics.java" \

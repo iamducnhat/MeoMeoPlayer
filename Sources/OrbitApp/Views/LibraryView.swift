@@ -265,7 +265,6 @@ struct LibraryView: View {
 
     private func start(_ device: DeviceInstance) {
         model.start(device.id)
-        if device.configuration.openPlayerOnStart { model.openInstance(device.id) }
     }
 }
 
@@ -434,7 +433,6 @@ private struct DeviceCard: View {
                 } else {
                     Button {
                         model.start(device.id)
-                        if device.configuration.openPlayerOnStart { model.openInstance(device.id) }
                     } label: {
                         MeoLabel(phase == .failed ? "Try Again" : "Start", icon: phase == .failed ? "arrow-clockwise" : "play-fill")
                     }
@@ -647,7 +645,6 @@ struct DeviceDetailView: View {
 
     private func start(_ device: DeviceInstance) {
         model.start(device.id)
-        if device.configuration.openPlayerOnStart { model.openInstance(device.id) }
     }
 }
 
@@ -944,7 +941,7 @@ struct DeviceMenuItems: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if let device = model.device(id) {
+        if model.device(id) != nil {
             Button {
                 model.openInstance(id)
             } label: {
@@ -978,7 +975,6 @@ struct DeviceMenuItems: View {
             } else {
                 Button {
                     model.start(id)
-                    if device.configuration.openPlayerOnStart { model.openInstance(id) }
                 } label: {
                     MeoLabel("Start Device", icon: "play-fill")
                 }

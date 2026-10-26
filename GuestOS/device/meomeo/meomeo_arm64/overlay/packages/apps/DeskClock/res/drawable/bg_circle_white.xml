@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Existing AOSP alarm snooze/dismiss action background. The app-local wrapper
+  supplies the authored white fill and delegates the bounded action path to
+  the shared 0.60 continuous-corner drawable. The activity root stays
+  rectangular.
+-->
+<drawable xmlns:android="http://schemas.android.com/apk/res/android"
+    class="com.android.deskclock.MeoMeoAlarmActionDrawable" />

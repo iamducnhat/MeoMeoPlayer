@@ -1327,7 +1327,13 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
     app_proof = load_json(Path(provenance["app_resources"]), "APK resource proof")
     home = app_proof.get("apps", {}).get("home", {})
     root = app_proof.get("apps", {}).get("root", {})
-    for name, record in (("home", home), ("root", root)):
+    browser = app_proof.get("apps", {}).get("browser")
+    app_records = [("home", home), ("root", root)]
+    if browser is not None:
+        if not isinstance(browser, dict):
+            fail("Browser APK resource proof record is not an object")
+        app_records.append(("browser", browser))
+    for name, record in app_records:
         apk = regular_file(Path(record.get("apk_path", "")), f"{name} APK")
         if sha256_file(apk) != record.get("apk_sha256"):
             fail(f"{name} APK resource proof does not match the installed APK")
@@ -1339,6 +1345,18 @@ def verify_product_metadata(product: Path, source_root: Path, delta_records: lis
         fail("Home manifest proof does not match the fresh source clone")
     if root_contract.get("manifest_sha256") != sha256_file(root_manifest):
         fail("Root manifest proof does not match the fresh source clone")
+    if browser is not None:
+        browser_contract = app_proof.get("source_contracts", {}).get("browser", {})
+        browser_manifest = source_root / "GuestTools/MeoMeoBrowser/AndroidManifest.xml"
+        regular_file(browser_manifest, "fresh browser manifest")
+        if browser_contract.get("manifest_sha256") != sha256_file(browser_manifest):
+            fail("Browser manifest proof does not match the fresh source clone")
+        browser_relative = Path(browser["apk_path"]).resolve().relative_to(product.resolve()).as_posix()
+        if browser_relative != "product/app/MeoMeoBrowser/MeoMeoBrowser.apk":
+            fail(
+                "Browser APK install path mismatch: "
+                f"expected product/app/MeoMeoBrowser/MeoMeoBrowser.apk, got {browser_relative}"
+            )
     for aosp_path, source_relative in SOURCE_DELTA_MAP.items():
         actual_source = regular_file(source_root / source_relative, f"fresh source target {source_relative}")
         if sha256_file(actual_source) != expected_after.get(aosp_path):

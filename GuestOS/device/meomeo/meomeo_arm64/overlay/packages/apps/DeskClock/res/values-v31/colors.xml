@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="surface">@android:color/system_neutral1_10</color>
+    <color name="surface_container">@android:color/system_neutral1_50</color>
+    <color name="on_surface">@android:color/system_neutral1_900</color>
+    <color name="on_surface_variant">@android:color/system_neutral2_700</color>
+    <color name="clock_accent">@android:color/system_accent1_600</color>
+    <color name="clock_accent_container">@android:color/system_accent1_100</color>
+    <color name="default_background">@color/surface</color>
+    <color name="clock_gray">@android:color/system_neutral2_700</color>
+    <color name="hairline">@android:color/system_neutral1_200</color>
+    <color name="meomeo_clock_icon_background">@color/clock_accent</color>
+    <color name="meomeo_icon_foreground">@android:color/system_neutral1_0</color>
+</resources>

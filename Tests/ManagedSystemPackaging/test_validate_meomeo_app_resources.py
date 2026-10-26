@@ -43,6 +43,9 @@ if 'badging' in sys.argv:
     elif name.startswith('root') or name.startswith('missing-root'):
         print("package: name='dev.meomeoplayer.root' versionCode='2026102503' versionName='0.5.13'")
         print("launchable-activity: name='dev.meomeoplayer.root.MainActivity' label='' icon=''")
+    elif name.startswith('current-home'):
+        print("package: name='dev.meomeoplayer.home' versionCode='2026102508' versionName='0.9.27'")
+        print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
     elif name.startswith('old'):
         print("package: name='dev.meomeoplayer.home' versionCode='2026101711' versionName='0.8.0'")
         print("launchable-activity: name='dev.meomeoplayer.home.MainActivity' label='' icon=''")
@@ -84,6 +87,12 @@ elif 'resources' in sys.argv:
             print('    resource 0x7f020012 drawable/phosphor_magnifying_glass_bold')
             print('    resource 0x7f020013 drawable/phosphor_shield_check_bold')
             print('    resource 0x7f020014 drawable/phosphor_x_bold')
+        if name.startswith('current-home') and not name.startswith('current-home-missing-regular'):
+            print('    resource 0x7f020020 drawable/phosphor_folder_simple_regular')
+            print('    resource 0x7f020021 drawable/phosphor_gear_regular')
+            print('    resource 0x7f020022 drawable/phosphor_magnifying_glass_regular')
+            print('    resource 0x7f020023 drawable/phosphor_shield_check_regular')
+            print('    resource 0x7f020024 drawable/phosphor_x_regular')
         print('  type mipmap id=03 entryCount=1')
         if not name.startswith('missing-home-adaptive-id'):
             print('    resource 0x7f030000 mipmap/ic_launcher')
@@ -145,6 +154,14 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                         "res/drawable/phosphor_x_bold.xml",
                         "res/mipmap-anydpi-v26/ic_launcher.xml",
                     )
+                    if name.startswith("current-home"):
+                        entries += (
+                            "res/drawable/phosphor_folder_simple_regular.xml",
+                            "res/drawable/phosphor_gear_regular.xml",
+                            "res/drawable/phosphor_magnifying_glass_regular.xml",
+                            "res/drawable/phosphor_shield_check_regular.xml",
+                            "res/drawable/phosphor_x_regular.xml",
+                        )
                 if name == "missing-home-phosphor-payload.apk":
                     entries = tuple(
                         entry
@@ -156,6 +173,12 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
                         entry
                         for entry in entries
                         if entry != "res/drawable/ic_home_foreground.xml"
+                    )
+                if name == "current-home-missing-regular-payload.apk":
+                    entries = tuple(
+                        entry
+                        for entry in entries
+                        if entry != "res/drawable/phosphor_shield_check_regular.xml"
                     )
                 if name == "missing-root-adaptive-payload.apk":
                     entries = tuple(
@@ -344,6 +367,45 @@ print('Signer #1 certificate SHA-256 digest: ' + signer)
         )
         with self.assertRaisesRegex(MODULE.ResourceValidationError, "must be version 2026102401/0.6.0"):
             self.validate(self.apk("home.apk"), self.apk("root.apk"), manifest)
+
+    def test_current_home_source_requires_regular_phosphor_vectors(self) -> None:
+        manifest = self.root / "Home927Manifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.home\"
+    android:versionCode=\"2026102508\"
+    android:versionName=\"0.9.27\" />\n""",
+            encoding="utf-8",
+        )
+        result = self.validate(
+            self.apk("current-home.apk"),
+            self.apk("root.apk"),
+            home_manifest=manifest,
+        )
+        self.assertEqual(result["source_contracts"]["home"]["version_name"], "0.9.27")
+        self.assertIn(
+            "drawable/phosphor_shield_check_regular",
+            result["apps"]["home"]["compiled_resources"],
+        )
+
+    def test_current_home_rejects_missing_regular_phosphor_vector(self) -> None:
+        manifest = self.root / "Home927Manifest.xml"
+        manifest.write_text(
+            """<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+    package=\"dev.meomeoplayer.home\"
+    android:versionCode=\"2026102508\"
+    android:versionName=\"0.9.27\" />\n""",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            MODULE.ResourceValidationError,
+            "phosphor_shield_check_regular",
+        ):
+            self.validate(
+                self.apk("current-home-missing-regular.apk"),
+                self.apk("root.apk"),
+                home_manifest=manifest,
+            )
 
     def test_home_source_manifest_version_is_authoritative_for_home_apk(self) -> None:
         manifest = self.root / "HomeManifest.xml"

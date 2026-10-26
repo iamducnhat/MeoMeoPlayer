@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.meomeoplayer.home"
-    android:versionCode="2026102507"
-    android:versionName="0.9.26">
+    android:versionCode="2026102508"
+    android:versionName="0.9.27">
 
     <!-- MeoMeoHome is platform-signed in the managed guest. Android 16
          protects WallpaperManager#getDrawable behind this signature-level
          permission; the app never requests broad storage access. -->
     <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
+    <!-- The launcher only uses this for the platform PackageInstaller
+         confirmation surface after a user explicitly chooses Uninstall from
+         an app's long-press menu. It never removes an app silently. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
         <intent>

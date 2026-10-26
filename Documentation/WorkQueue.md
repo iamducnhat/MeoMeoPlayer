@@ -2,88 +2,353 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
-## Current checkpoint: Host064 fresh-guest boot failure, Host063 UI observation, and Host062 export, 25 October 2026
+## Current checkpoint: Host075 cold image, Host074 package, and Host072 bounded runtime — 25 October 2026
 
-Source commit 3102508 contains Root 0.5.13, Home 0.9.25, the guest legacy
-GL process-metadata correction, and the 39-file export contracts. Host062 raw
-AOSP compilation completed 305/305 targets with exit status 0. The finalization
-receipt is `BUILT_NOT_BOOT_VERIFIED_EXPORT_READY`; the local export contains
-39 files and has status `VERIFIED_LOCAL_EXPORT`.
+The current cold-image QA is Host075 under
+`QA/host075-home0926-new0011-native-20261025/`. Its boot binding records
+source commit `073f4b3d71095e39c92a78374d9916bdb726bf79`, composed manifest
+SHA prefix `fe71c4b…`, Host074 backend SHA prefix `74528460…`, fresh userdata,
+and no native frame override. The managed engine is PID 15986 in session
+`51778F54-B2F6-4111-8D0A-527928F5ACDF`; the cold boot ID is
+`dbef1ee4-d742-4faf-893d-359cc1e03a96`.
 
-Evidence:
+The first bounded 90-second cold-boot observation reached `sys.boot_completed=1` with
+Home 0.9.26 (version code 2026102507), Root 0.5.13 (version code 2026102503),
+and Google Play Store 47.9.30. The existing root shell reported UID 0 and the
+ANR listing was empty at the observation time. This is a cold-boot and package
+presence result, not a full new-release UI, lifecycle, or Store-account
+acceptance.
 
-- `QA/guest-host062-3102508-authoritative-20261025-parent/finalization-receipt.json`
-  SHA-256 `956234dd…`.
-- `QA/guest-host062-3102508-authoritative-20261025-parent/local-export-verification.json`
-  SHA-256 `2aa95a81…`, 39 verified files.
+The first owned cross-UID Root probe (`root-crossuid-run-r1`) remains a
+negative result: it timed out without an answered consent result, recorded
+denial 125, and cleaned up its owned state. The automatic consent popup was
+nevertheless captured in the actual PNG/XML evidence. This failure is
+preserved and is not replaced by the later retry.
 
-Host063 produced an actual-window observation for the native forms and chooser
-flow. Choose Apps was present, selecting a package exposed the Add row, an
-invalid package return kept the chooser with an error, a valid return added the
-target, search focus and the empty state worked, Cancel preserved the outer
-draft, Done updated it, and Save persisted a validated inactive Automatic
-target. The observation also recorded the offline remove flow. Its source was
-`730a153c`; the receipt is
-`QA/host063-ui-native-forms-730a153-20261025/ui-observation.json` with SHA-256
-`c6c6af6c…`. The follow-up copy fix `6ff` changes the visible field label to
-Package ID and fixes the singular app summary. Host064's final UI captures show
-the Package ID prompt and the one-app summary. VoiceOver, full keyboard access,
-and Android package inventory failure states remain untested. This observation
-does not validate guest or GPU runtime behavior.
+The fresh Root R2 retry passed its bounded owned canary on the same Host075
+boot. The actual MeoMeoRoot consent dialog was captured, the parent observed
+and tapped `Allow once`, and the run completed with distinct requester UID
+10153 and target UID 10152/PIDs, `su_uid=0`, `su_exit=0`, matching marker,
+intact target, and clean cleanup. The recorded scope is the owned cross-UID
+canary only; it does not establish arbitrary app, third-party, or game-memory
+access and does not bypass consent policy.
 
-The new0010 Host064 automatic Host-GPU run used the Host063-era guest source
-310, the GPU0042 backend, 2 GB memory, a 1600 x 900 display, and DPI 320. It
-failed before boot completion because `system_server` rejected
-`dev.meomeoplayer.home` for `android.permission.READ_WALLPAPER_INTERNAL`, which
-was missing from the privileged permission allowlist. The engine was stopped by
-the parent fence with `adb emu kill` exit 0; cleanup also exited 0. The failure
-receipt records `software_fallback: false`. Home, Root consent, Store launch,
-SystemUI, GPU0043 identity isolation, native Metal presentation, and the
-900-second lifecycle therefore have no result from this guest.
+The same-boot Store observation rendered the unauthenticated Google Play sign-in
+screen at 1600 × 900 while the boot ID remained
+`dbef1ee4-d742-4faf-893d-359cc1e03a96`. Root `Allow once` and Store launch
+therefore coexist in this bounded cold boot. Account sign-in, downloads, Play
+Integrity, and game compatibility remain unverified.
 
-Evidence:
+The source/build queue behind this image now includes committed changes
+`073f4b3` (digital-pressure handling), `77735ed` (optional-null validator,
+38 tests), `9908c5f` (hardened GPU43 builder/teardown, 3 tests), `37c9bb6`
+(macro empty-list UI/native-list correction), and `f9363d4` (five-role
+packager). The Azure new0011 plus Home 0.9.26 export completed its 263/263
+build, downloaded 40/40 files, and matched all 40 remote/local hash-size
+checks with receipt prefix `b990684…`. The composed Host073 manifest has SHA
+prefix `fe71c4b…` and the Host074 backend has SHA prefix `74528460…`; the
+strict package review covers 321 files.
 
-- `QA/host064-gpu43-new0010-runtime-20261025/Harness/run-new0010-automatic-root513-20261025/fresh-guest-boot-failure.json`
-  SHA-256 `6d7023e9…`.
-- Guest system SHA-256 `f134302b…`; Host GPU backend SHA-256 `df788ea5…`.
+Host074 v3 independently reviewed as PASS with manifest prefix `57857…`,
+backend prefix `74528460…`, and receipt prefix `903e036…`; the review records
+320 entries, all 9 compile checks, all 14 reuse checks, and all postimages
+passing. The `f9363d4` packager repair then passed all 44 packager tests, and
+the composed Host073 321-file package passed typed-parent verification. These
+are completed source/build/package gates. Host073 runtime launch, promotion,
+and full acceptance remain pending.
 
-The source consumer now follows the actual packaged nested metadata contract,
-including renamed producer files, optional regular-file targets, and unrelated
-source inventory rows. A metadata-only copy of the real export is covered by
-both Python and Swift tests. The combined Swift run passed all 42 tests with
-no skips, including the real GPU0043 candidate static review. Separate focused
-runs passed 17 derive, 10 builder, and 8 proof-producer tests. The static
-candidate remains ineligible without new runtime evidence. Its post-link
-receipt does not provide a runtime result, and the boot failure does not
-identify a GPU crash.
+The last verified repository push remains HEAD `8d341f2` on the private remote;
+its receipt is `QA/private-push-8d341f2-20261025/push-receipt.json`. No newer
+push or public-release claim is recorded in this checkpoint.
 
-Home's product-partition privilege fix is committed as `d13fe8c`. The first
-rebuild exported an image but retained a stale source commit in its finalizer
-receipt; that export is preserved as a provenance failure. The corrected r2
-finalizer uses the D13 source identity and is being monitored before transfer
-and another cold boot. No successful boot is claimed for either rebuild.
+Host072 is retained as a separate bounded runtime record for the earlier
+Release GPU path. Its bootstrap exposed duplicate-open behavior and a bad
+`Info.plist` codesign state. A manual stop during boot allowed a second launch
+at PID 3996 without a recorded parent start; the trigger is unknown and three
+lifecycle races remain under repair. The second stop at 13:26:37 UTC was
+graceful with exit status 0. This candidate is not a Host073 promotion.
 
-Source through `87472cbc36fee9ffd798aac6aa5577a3a4e76a44` is pushed to the
-verified private repository. Its exact Git archive audit scanned 874 files,
-found no blocked artifact or high-confidence secret, and confirmed that all
-seven credential-like review lines match the previous reviewed baseline.
-The 1,135 absolute-path warnings remain a public-release limitation. Two exact QA
-payload-retirement receipts preserved logs, results, provenance, manifests, and
-keys while reclaiming the old 6e and Host030 image payloads; Host030 reclaimed
-about 3.65 GiB. No current or protected runtime was touched.
+The Host072 digital-pressure probe passed mouse input and two mapped digital
+contacts: repeated down/up/down/up actions delivered active pressure 1.0 to
+the guest, re-registered the second contact, and did not use release pressure
+as the release gate. The bounded macro probe also passed two digital taps plus
+one wait at approximately `(400,315)` and `(1199,584)`, each with pressure
+1.0. Its empty/invalid state still showed a clipped or missing sheet header;
+the native-list fix from `37c9bb6` is not runtime accepted.
 
-Host059 R4 remains a historical 900-second Home and Settings transport
-baseline for the final792 candidate. It does not validate commit 3102508,
-Root 0.5.13 or Home 0.9.25, GPU0043 runtime behavior, or a 240 FPS game
-workload.
+The Host072 Release GPU60 guest workload completed with 11,810 draw-entry
+callbacks over 60 seconds and zero GL errors. In the active 48.771-second
+post-warm-up interval, host presentation counted 5,312 callbacks
+(108.916/s), 4,023 unique contents (82.487/s), and 4,096 received frames
+(83.984/s); CPU pixel-copy bytes and staging bytes were zero, Metal errors were
+zero, and the window was visible. Transport recorded 23 timeouts, no errors,
+and approximately 12.8 ms p95 request latency. This was one run under ambient
+load with no workload/noise equivalence to the earlier Debug run; it is not a
+causal Release comparison, 240 FPS result, native19 result, or 900-second
+acceptance.
 
-The current acceptance boundary includes the verified Host063 macOS window
-observation and the Host062 39-file export. The Host064 fresh guest failed
-before Android boot. Root 0.5.13 baked cold boot, full body-scroll reachability,
-notification and media surfaces, lower volume scroll reachability, GPU0043
-runtime, Play Integrity, account or download behavior, arbitrary game memory
-access, and physical 240 FPS remain unverified. No candidate has been
-promoted.
+The latest native19 result remains the earlier Host067 bounded transport
+acceptance only. It has not been reproduced for the Host072/Host073 v2 or the
+Host075 cold image. No 900-second lifecycle, physical 240 FPS, Host073
+promotion, or new-release UI/accessibility acceptance is claimed here.
+
+Cleanup Batch 1 is complete. The receipt is
+`QA/qa-app-build-cleanup-20261025/batch-1-deletion-receipt.json`; it records
+530,243,584 nominal bytes deleted and an actual free-space increase of
+337,358,848 bytes within two seconds. Current PIDs 15778, 15927, 15986, and
+62587 were alive throughout, and retained sibling hashes were unchanged.
+Cleanup Batch 2 is also complete. It removed 14 old top-level app bundles
+(excluding `firstAppBuild092052` and `firstAppBuild092052-final`) and 6 old
+scratch entries; its receipt is
+`QA/qa-app-build-cleanup-20261025/batch-2-deletion-receipt.json`. The batch
+records 2,082,336,768 nominal bytes deleted and a 667,049,984-byte observed
+free-space delta, with all four current PIDs alive and retained metadata
+hashes unchanged. Across both batches, 17 app-build targets and 6 scratch
+targets were removed: 2,612,580,352 nominal bytes and 1,004,408,832 bytes of
+measured within-window free-space delta (about 957.9 MiB), subject to the APFS
+ambient-space caveat. No QA userdata was removed; canonical data, source,
+logs, and screenshots were retained. The bounded cleanup is now stopped. Its
+summary records 14,095,200,256 bytes available (13.13 GiB) at 14:19:45 UTC;
+free space can fluctuate with background activity, so that snapshot is not a
+fixed current-capacity claim. The summary is
+`QA/qa-app-build-cleanup-20261025/cleanup-summary.json`.
+
+### Current queue gates
+
+- Launch the completed, typed-parent-verified Host073 package and run its cold
+  boot and runtime acceptance.
+- Complete the lifecycle worker repair and reproduce a clean owned shutdown.
+- Accept the macro empty/invalid state and remaining key-map/control surfaces.
+- Validate the new Home/SystemUI release UI at runtime and high density.
+- Test Store sign-in/download and Play Integrity separately from Store launch.
+- Keep arbitrary third-party/game memory access explicitly unclaimed.
+- Obtain a physical-present measurement before any 240 FPS claim.
+- Run a fresh 900-second lifecycle observer with native Metal evidence.
+
+## Previous checkpoint: Host067 native19, Host068/Host071 memory/GPU/UI follow-up, and active QA — 25 October 2026
+
+The latest bounded native-window run is `native19-a`. The collector passed with
+workload/native exits `0`, stable boot and process generations, a visible native
+window, IOSurface transport, 22,472 presented frames in the captured host
+snapshot, zero CPU pixel-copy bytes, and zero host Metal errors. The full lease
+gate validated 19 distinct IOSurface marker frames. This accepts the bounded
+native transport/visibility diagnostic only; its readback is diagnostic-only
+and it is not an FPS measurement.
+
+The guest workload ran for 120 seconds after a 10-second warm-up, requested 240
+FPS, and observed a 1600 × 900 display mode at 240.00005 Hz. These are guest
+request and display-mode observations, not physical scanout, gameplay FPS, or a
+240 FPS acceptance.
+
+The six-case native DPI stress passed five horizontal cases: 160 DPI/font 1.0,
+240 DPI/font 1.3, 320 DPI/font 1.0, 480 DPI/font 1.5, and 640 DPI/font 2.0.
+Each produced fresh Home/Root captures and a bounded GPU workload with no GL
+errors. The sixth case used `wm size 900x1600` as a logical override and failed
+after 769.964342875 seconds because the native presentation bridge rejected the
+logical geometry and produced no new guest frame after the owned action. The
+classification records physical 1600 × 900, logical 900 × 1600, continuing
+native frames, zero host Metal errors, and successful recovery to physical
+size/density/font with frame reception resumed. This is a geometry rejection,
+not a GPU deadlock or a successful 900-second run; the earlier Host066
+ANGLE/WMS hang remains separate.
+
+A real physical rotation check succeeded: rotation 90 produced a snug
+900 × 1600 portrait window with correct native presentation and no letterbox,
+then restored the rotation policy to `free` and the physical 1600 × 900 / 320
+DPI baseline. At 640 DPI/font 2.0, the Root main `ScrollView` also passed two
+bounded up swipes and two return swipes with semantic changes and restored top;
+this does not accept every Root details dialog or the volume panel.
+
+The Home idle diagnostic remains active. A visually static Home increased its
+frame count by 189 in about three seconds and UIAutomator exited without XML;
+Root foreground made control capture work. This is guest redraw/accessibility
+idle activity, not evidence of a native producer repost alone, and its cause is
+unresolved. It is not attributed to Root permission or classified as a GPU
+deadlock.
+
+A newer five-second foreground comparison held Root at frame count 635 to 635
+while Home advanced from 49,004 to 49,308. This confirms a landscape idle
+redraw loop in the Home comparison; it does not identify the underlying cause
+or attribute the loop to Root.
+
+The native Controls Editor has a bounded interaction result on the same boot.
+Supported-tools and empty-focus states were captured, a center placement was
+added, physical key `K` was recorded, and Done saved the editor state. A fresh
+owned TouchReceiptProbe r2 run received a focused single tap at
+`799.9512,449.97266`, within the expected `800,450` point, with matching
+down/up receipts. Drag/drop, multi-contact, hold, continuous scroll, focus-loss
+cancellation, rotation input, and macro playback remain unaccepted; the first
+probe start reused an existing activity and the fresh r2 run is the accepted
+receipt.
+
+The exact-2-GiB QA hook is in source commit `c90b8fe`. The matched Host068
+candidate build completed with build-receipt prefix `1c416f56…`, and its runtime
+comparison is now partially observed. The DEBUG-only hook adds
+`-lowram` only for the exact authorized instance UUID in
+`MEOMEOPLAYER_QA_EXACT_MEMORY_DEVICE_ID`; it does not change Host GPU behavior
+or add a production setting. No memory reduction claim is accepted from the
+current boot and diagnostic measurements; the host-RAM and performance
+comparison remains unaccepted.
+
+Host068 booted both memory configurations. The exact-memory guest reported
+`MemTotal: 2017768 kB`, heap `512m`, and an empty low-RAM property; the default
+guest reported `MemTotal: 2527692 kB`, heap `576m`, and the same empty low-RAM
+property. The exact-memory GPU60 workload recorded 12,661 measured
+draw-entry callbacks over 60 seconds with zero GL errors; its draw-completion
+count was 12,660. The profile tools were intrusive. These are guest and
+diagnostic observations; they do not establish a host-RAM or performance
+benefit, and no causal benefit claim is made.
+
+On the default boot, the initial GPU60 workload recorded 3,428 measured draws
+over 60 seconds (about 57.1 per second), and the `probe4dd-reapply30` run
+recorded 1,778 over 30 seconds (about 59.3 per second). The actual SystemUI
+startup ANR dialog was above the probe in both observations; the state is
+preserved in `QA/host067-gpu43-native-20261025/captures/host068-default-gpu60.jpeg`.
+After an actual wait removed that dialog, `probe4dd-after-dialog30` recorded
+7,010 draws over 30 seconds (233.667 per second), Android Display API 240 Hz,
+and zero GL errors. These are bounded draw/callback measurements, not physical
+present or FPS results. The earlier 60-Hz runs remain dialog-confounded and
+are not RAM-comparison evidence.
+
+The early-retry probe posted and executed once without exhausting its retry
+budget. This is a bounded callback-fix observation, not evidence of the FPS
+root cause. The successful and failed Host068 runs are both preserved.
+
+Home QA reproduced an actual `globalLayout` plus grid-padding/parameter feedback:
+the reported values were `220/218` in portrait and `786/786` after returning to
+landscape. The blur path recorded only three draws and one inset event in this
+diagnostic, so this does not by itself attribute the loop to blur. The first
+padding-only fix then failed r1: landscape `globalLayout` and padding reached
+`806/806`, while the gfx count rose from `175` to `588`. The actual cause was
+stale global-layout listeners surviving `setContentView`/rebuild and applying
+old root geometry to new field views.
+
+The observer-ownership fix reproduced successfully in hot QA under
+`home-observerfix-diagnostic-r1`: landscape recorded `globalLayout=3` and
+`adapter=22`, while portrait recorded `globalLayout=4` and `adapter=29`.
+Afterward, a 12-second idle run held the frame delta at zero and captured both
+UiAutomator XML and PNG successfully under
+`home-observerfix-idle-r1/idle-result.json`. Home platform release 0.9.26 r2
+has SHA prefix `e3e1826…` and was hot-installed on the current Host068 same
+boot; its 12-second gfx delta remained zero with XML and PNG captured. The
+high-density portrait scroll r2 also passed at 900 × 1600, DPI 640/font 2,
+using 53.5 dp tiles across three columns and a 40 px return swipe. The first
+scroll r1 invalid-geometry result remains preserved as a negative result.
+These are bounded Home/accessibility observations, not full-image acceptance;
+0.9.26 is still not baked into the image.
+
+The SystemUI startup ANR occurred at `19:13:25`, before the DPI run at `19:21`.
+Its trace records the startup main thread awaiting SurfaceFlinger GPU priority
+for 15.5 seconds while SurfaceFlinger shader warmup took 20.3 seconds; the
+bounded classification is a GPU-priority FIFO wait behind a 20-second prime.
+The new `new0011` cache patch passed its native-ARM test 1/1 and the existing
+Android ordinary-UID-2000 checks passed 15/15. Those are patch-level checks,
+not full-image acceptance. The full `8d` image build is active on Azure and
+has not been accepted. The trace and classification are under
+`QA/host067-gpu43-native-20261025/host068-default-memory-r1/home-idle-diagnostic-r2/systemui-anr-diagnostic/`.
+
+An independent review marked the new fence-poll patch `ACCEPT_FOR_BUILD`: it
+removes the capture mutex around `eglZeroWait`, but does not prove an ANGLE
+hang fix. The inherited producer-submit/destructor race remains because stop
+joins the worker but not the producer blit. A union native build completed from
+backend `24ae1ecbf51fe1a2333d192d95ae5ba2e01f67398eeb67c07fbdd87889aad384`
+with receipt prefix `a54e…`; package assembly, runtime, and promotion remain
+pending. The new native3-component-teardown union build is ongoing and is not a
+Host069 promotion. The older Host069 fence-only candidate remains held because
+the concrete owner-stop race is pending a new patch.
+
+The GPU43 three-component v1 strict-derive gate failed: five transitive
+objects used a canonical preimage. The overlay-builder repair v2 recorded
+9/9 compile checks, 14 postimage checks, and 23 total reuse checks. Together
+with Host070 manifest `8fb0d990` and backend `77fac6…`, it passed the package
+gate, but it is not installed or runtime accepted; the parent independent
+review remains pending. Host071 Release8 built with SDK27, Home 0.9.26, and
+Root 0.5.13 and passed build validation, but it has not been launched.
+
+The latest private push is verified at HEAD `8d341f2`, with remote confirmation
+that the repository is private at 13:12 UTC. The receipt is
+`QA/private-push-8d341f2-20261025/push-receipt.json` with SHA prefix
+`ee6140d8…`. Its strict audit covered 885 files with zero blocked artifacts,
+zero high-confidence secret matches, seven benign findings, and 1,186
+absolute-path warnings that remain a public-release blocker. This is a
+repository/audit result, not a runtime or promotion result; the earlier
+`4bce769` checkpoint remains historical.
+
+After the campaign, the Host067 parent normal stop at 12:03:05 UTC recorded
+`exitStatus=0`, `terminationMode=graceful`, `terminationReason=exit`,
+`source=orderlyStop`, and `waitedForExit=true` for engine PID 33679 and session
+epoch `88A837C5-FC12-4D00-9A89-6BA4D162CA35`. The engine was gone afterward while protected user VM PID
+62587 remained alive. This is a bounded clean owned shutdown after the
+campaign, not a native900 acceptance. The captured status receipt is
+`QA/host067-gpu43-native-20261025/native-run-a/pre-host068-stop/final-status.json`;
+the corresponding instance is
+`QA/host067-gpu43-native-20261025/Instances/1b928c17-aae4-4acf-8a89-26603fdf862c/status.json`.
+
+Evidence is under
+`QA/host067-gpu43-native-20261025/native-run-a/`, including
+`native19-a/collector-result.json`,
+`native19-a/iosurface-correctness-verification.json`,
+`native-dpi-stress900-r1/report.json`,
+`native-dpi-stress900-r1/failure-classification.json`,
+`root-scroll-r1/scroll-report.json`,
+`restored-physical-rotation-r1/restore.json`, and
+`home-idle-rotation-diagnostic/`, `idle-foreground-comparison-r1/`, plus
+`controls-acceptance-r1/tap-result.json` and
+`controls-acceptance-r1/mapped-k-r2-receipts.jsonl`, with the clean-stop receipt
+under `pre-host068-stop/final-status.json`. Host068 memory/GPU evidence also
+includes `host068-exact-memory-r1/initial-memory/`,
+`host068-exact-memory-r1/memory-gpu60-r1/`,
+`host068-default-memory-r1/probe4dd-after-dialog30/`,
+`host068-default-memory-r1/probe-early-retry-update/`, and the
+`host068-default-memory-r1/home-idle-diagnostic-r2/systemui-anr-diagnostic/`
+trace. Home follow-up evidence includes
+`host068-default-memory-r1/home-observerfix-diagnostic-r1/`,
+`home-observerfix-idle-r1/idle-result.json`, and
+`home-observerfix-high-scroll-r1/observation.json`. The latest private-push
+receipt is `QA/private-push-8d341f2-20261025/push-receipt.json`.
+
+### Previous checkpoint queue gates
+
+- Complete the non-intrusive exact-2-GiB/default comparison across host memory,
+  graphics, Root, Store, and lifecycle behavior. The guest MemTotal/heap and
+  bounded draw observations are recorded, but no host-RAM or performance
+  benefit has been established.
+- Keep the failed padding-only repair as a negative result, validate the
+  observer-ownership repair across the remaining high-density surfaces, and
+  bake Home 0.9.26 only after the pending release and accessibility checks.
+  The hot-installed r2 12-second idle result and the bounded 640 DPI/font 2
+  portrait scroll result passed; full-image and wider accessibility acceptance
+  remain pending. Preserve the first invalid-geometry scroll result.
+- Repair the SystemUI startup ANR path identified in the preserved trace, then
+  rerun startup, DPI, and Home idle checks. The `new0011` cache patch has
+  native-ARM 1/1 and ordinary-UID-2000 15/15 checks, but the full `8d` image
+  build is active on Azure and not accepted.
+- Use a real physical display configuration for narrow portrait testing; do not
+  relax the native geometry gate or infer a crop/scale fix from the logical
+  `wm size` failure.
+- Complete high-density notification, media, volume, power, keyguard, and
+  remaining SystemUI accessibility and interaction checks.
+- Obtain a fresh fenced 900-second lifecycle run with fresh Metal metrics and a
+  clean owned shutdown. The 14.013524-second observer and Host066 forced stop
+  are non-acceptance results.
+- Add a physical-present measurement that separates guest callbacks, player
+  counters, and Android display-mode metadata before claiming 240 FPS.
+- Finish the native3-component-teardown union build and resolve the concrete
+  owner-stop race before any Host069 promotion. GPU43 v1 strict-derive failed
+  on five transitive canonical-preimage objects; the v2 overlay-builder repair
+  and Host070 package gate passed, but it is not installed or runtime accepted
+  and parent review remains pending. Host071 Release8 is build-validated but
+  not launched. The older fence-only candidate remains held; package receipts
+  are not runtime evidence.
+- Keep account authentication, Store download, Play Integrity, arbitrary
+  third-party/game-memory access, and full host control/key-map/macro and
+  constrained-resize acceptance explicitly unverified; the current Controls
+  Editor evidence covers only bounded single-tap and physical-`K` recording.
+
+Earlier Host062, Host063, Host064, Host066, Host059, and cleanup results remain
+in the timeline below. This checkpoint does not replace those records or claim
+Play Integrity, account authentication, downloads, arbitrary memory access, or
+physical 240 FPS.
 
 ## Host059 final QA baseline, 25 October 2026
 
@@ -182,15 +447,13 @@ package or prove physical presentation.
 
 ## ROOT-001 — Ask when an app requests root
 
-- Status: **Source commit 3102508 contains Root 0.5.13 and Home 0.9.25.
-Host062 raw AOSP compilation passed 305/305 targets, but finalizer immutable
-export, Root 0.5.13 baked cold boot, and runtime acceptance are pending.** The
-d1d image provides a cold-boot Root 0.5.12 result, direct rootctl enable, an
-automatic Allow-once cross-UID canary, and same-boot unauthenticated Store
-sign-in. The Root 0.5.13 data APK upgrade produced two visible panes, three
-48 dp footer buttons, a scrollable details pane, and the same canary; full
-body-scroll reachability and a Root 0.5.13 baked cold boot are pending. The
-older Android-only stopped-package observation remains historical. Account
+- Status: **The current Host066 D13 r2 fresh boot reached a foreground
+`RootConsentService` before parent actions, and its native Allow-once route
+passed the owned cross-UID canary with UID 0, distinct requester and target
+UIDs/PIDs, a matching marker, and clean cleanup.** The same boot launched the
+unauthenticated Play Store sign-in activity. This supersedes the older status
+line that described Host062 compilation and a pending finalizer; those records
+remain historical. High-density Root details body-scroll reachability, account
 authentication, Store download, Play Integrity, arbitrary third-party or game
 memory access, and full-image promotion remain unverified.
 - Requested by the user on **21 October 2026**.

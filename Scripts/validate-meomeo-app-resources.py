@@ -199,6 +199,60 @@ def source_app_contract(
     }
 
 
+def validate_browser_manifest_handlers(manifest: Path, label: str) -> None:
+    """Require the product browser to own the normal web URL role.
+
+    A launcher-only APK can look valid in an installed-app check while links
+    still resolve to an inherited AOSP browser or an unhandled intent. Keep
+    the handler requirement at the source-manifest boundary so the compiled
+    proof cannot silently describe a browser that is not the web entry point.
+    """
+
+    manifest = require_file(manifest, f"{label} source manifest")
+    try:
+        document = ET.parse(manifest)
+    except (ET.ParseError, OSError) as exc:
+        fail(f"{label} source manifest cannot be parsed: {manifest}: {exc}")
+    android_namespace = "{http://schemas.android.com/apk/res/android}"
+    view_schemes: set[str] = set()
+    root = document.getroot()
+    for component in root.iter():
+        if component.tag.rsplit("}", 1)[-1] not in {"activity", "activity-alias"}:
+            continue
+        for intent_filter in component:
+            if intent_filter.tag.rsplit("}", 1)[-1] != "intent-filter":
+                continue
+            actions = {
+                child.attrib.get(f"{android_namespace}name")
+                for child in intent_filter
+                if child.tag.rsplit("}", 1)[-1] == "action"
+            }
+            categories = {
+                child.attrib.get(f"{android_namespace}name")
+                for child in intent_filter
+                if child.tag.rsplit("}", 1)[-1] == "category"
+            }
+            if (
+                "android.intent.action.VIEW" not in actions
+                or not {
+                    "android.intent.category.DEFAULT",
+                    "android.intent.category.BROWSABLE",
+                }.issubset(categories)
+            ):
+                continue
+            for data in intent_filter:
+                if data.tag.rsplit("}", 1)[-1] != "data":
+                    continue
+                scheme = data.attrib.get(f"{android_namespace}scheme")
+                if scheme in {"http", "https"}:
+                    view_schemes.add(scheme)
+    if view_schemes != {"http", "https"}:
+        fail(
+            f"{label} source manifest must handle VIEW/DEFAULT/BROWSABLE http and https intents; "
+            f"got {sorted(view_schemes)!r}"
+        )
+
+
 APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
     "home": {
         "apk_name": "MeoMeoHome.apk",
@@ -266,7 +320,75 @@ APP_CONTRACTS: Mapping[str, Mapping[str, Any]] = {
         ),
         "activity": "dev.meomeoplayer.root.MainActivity",
     },
+    "browser": {
+        "apk_name": "MeoMeoBrowser.apk",
+        "package": "dev.meomeoplayer.browser",
+        "version_code": "2026102501",
+        "version_name": "1.0.0",
+        "activity": "dev.meomeoplayer.browser.MainActivity",
+        "resources": (
+            "drawable/ic_arrow_clockwise",
+            "drawable/ic_arrow_left",
+            "drawable/ic_arrow_right",
+            "drawable/ic_bookmarks_simple",
+            "drawable/ic_dots_three_vertical",
+            "drawable/ic_download_simple",
+            "drawable/ic_globe_regular",
+            "drawable/ic_info",
+            "drawable/ic_magnifying_glass",
+            "drawable/ic_plus",
+            "drawable/ic_share_network",
+            "drawable/ic_star",
+            "drawable/ic_x",
+        ),
+        "payloads": (
+            ("drawable", "ic_arrow_clockwise", ".xml"),
+            ("drawable", "ic_arrow_left", ".xml"),
+            ("drawable", "ic_arrow_right", ".xml"),
+            ("drawable", "ic_bookmarks_simple", ".xml"),
+            ("drawable", "ic_dots_three_vertical", ".xml"),
+            ("drawable", "ic_download_simple", ".xml"),
+            ("drawable", "ic_globe_regular", ".xml"),
+            ("drawable", "ic_info", ".xml"),
+            ("drawable", "ic_magnifying_glass", ".xml"),
+            ("drawable", "ic_plus", ".xml"),
+            ("drawable", "ic_share_network", ".xml"),
+            ("drawable", "ic_star", ".xml"),
+            ("drawable", "ic_x", ".xml"),
+        ),
+    },
 }
+
+# Home 0.9.27 introduced the regular-weight Phosphor vectors used by the
+# accessibility-aware launcher controls.  Keep the original contract as the
+# default for legacy receipts and fixtures; a current Home source manifest
+# opts into this stricter compiled-resource contract below.
+HOME_REGULAR_ICON_MIN_VERSION_CODE = 2026102508
+HOME_REGULAR_ICON_RESOURCES = (
+    "drawable/phosphor_folder_simple_regular",
+    "drawable/phosphor_gear_regular",
+    "drawable/phosphor_magnifying_glass_regular",
+    "drawable/phosphor_shield_check_regular",
+    "drawable/phosphor_x_regular",
+)
+HOME_REGULAR_ICON_PAYLOADS = (
+    ("drawable", "phosphor_folder_simple_regular", ".xml"),
+    ("drawable", "phosphor_gear_regular", ".xml"),
+    ("drawable", "phosphor_magnifying_glass_regular", ".xml"),
+    ("drawable", "phosphor_shield_check_regular", ".xml"),
+    ("drawable", "phosphor_x_regular", ".xml"),
+)
+
+
+def apply_current_home_resource_contract(
+    contract: dict[str, Any], source_version_code: str
+) -> None:
+    """Require Home's regular vectors for the current source contract."""
+
+    if int(source_version_code) < HOME_REGULAR_ICON_MIN_VERSION_CODE:
+        return
+    contract["resources"] = tuple(contract["resources"]) + HOME_REGULAR_ICON_RESOURCES
+    contract["payloads"] = tuple(contract["payloads"]) + HOME_REGULAR_ICON_PAYLOADS
 
 
 def inspect_app(
@@ -361,6 +483,8 @@ def validate(
     expected_platform_cert_sha256: str | None = None,
     root_manifest: Path | None = None,
     home_manifest: Path | None = None,
+    browser_apk: Path | None = None,
+    browser_manifest: Path | None = None,
 ) -> dict[str, Any]:
     aapt2 = require_file(aapt2, "aapt2", executable=True)
     apksigner = require_file(apksigner, "apksigner", executable=True)
@@ -376,10 +500,17 @@ def validate(
     for role, manifest, label in (
         ("home", home_manifest, "Home"),
         ("root", root_manifest, "RootManager"),
+        ("browser", browser_manifest, "Browser"),
     ):
         if manifest is None:
             continue
+        if role == "browser":
+            validate_browser_manifest_handlers(manifest, label)
         source_contract = source_app_contract(manifest, contracts[role], label)
+        if role == "home":
+            apply_current_home_resource_contract(
+                contracts[role], source_contract["version_code"]
+            )
         contracts[role].update(
             version_code=source_contract["version_code"],
             version_name=source_contract["version_name"],
@@ -389,9 +520,15 @@ def validate(
         "home": inspect_app("home", home_apk, aapt2, apksigner, contracts["home"]),
         "root": inspect_app("root", root_apk, aapt2, apksigner, contracts["root"]),
     }
+    if (browser_apk is None) != (browser_manifest is None):
+        fail("browser APK and browser source manifest must be supplied together")
+    if browser_apk is not None:
+        apps["browser"] = inspect_app(
+            "browser", browser_apk, aapt2, apksigner, contracts["browser"]
+        )
     signers = {apps[role]["signer_cert_sha256"] for role in apps}
     if len(signers) != 1:
-        fail("Home and Root APKs are signed by different certificates")
+        fail("product app APKs are signed by different certificates")
     platform_cert = next(iter(signers))
     if expected_platform_cert_sha256 is not None and platform_cert != expected_platform_cert_sha256:
         fail(
@@ -411,6 +548,8 @@ def validate(
         },
         "tools": {"aapt2": str(aapt2), "apksigner": str(apksigner)},
     }
+    if "browser" in apps:
+        result["contract"]["browser_version_code"] = int(contracts["browser"]["version_code"])
     if source_contracts:
         result["source_contracts"] = {
             role: {
@@ -467,6 +606,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         type=Path,
         help="Read the Home package/version contract from this source manifest",
     )
+    parser.add_argument(
+        "--browser-apk",
+        type=Path,
+        help="Validate the product browser APK and require its source manifest",
+    )
+    parser.add_argument(
+        "--browser-manifest",
+        type=Path,
+        help="Read the product browser package/version and URL-handler contract",
+    )
     parser.add_argument("--output", required=True, type=Path)
     return parser.parse_args(argv)
 
@@ -482,6 +631,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.expected_platform_cert_sha256,
             args.root_manifest,
             args.home_manifest,
+            args.browser_apk,
+            args.browser_manifest,
         )
         write_json(args.output, result)
         print(json.dumps(result, sort_keys=True))

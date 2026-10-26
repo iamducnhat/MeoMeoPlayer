@@ -3,15 +3,38 @@ package {
 }
 
 // Scripts/build-android-guest.sh stages GuestTools native sources beside this
-// overlay. The fixed product owns the package registration and RootManager UI;
-// the split is explicit so there is one staged copy of every source file.
+// overlay, including the shared MeoMeoUI Java foundation. Each APK compiles
+// that foundation into its own package; there is no runtime UI service or
+// hidden source fallback. The fixed product owns package registration and the
+// RootManager UI; the split is explicit so there is one staged copy of every
+// source file.
 android_app {
     name: "MeoMeoHome",
     manifest: "MeoMeoHome/AndroidManifest.xml",
-    srcs: ["MeoMeoHome/src/**/*.java"],
+    srcs: [
+        "MeoMeoHome/src/**/*.java",
+        "MeoMeoUI/src/**/*.java",
+    ],
     resource_dirs: ["MeoMeoHome/res"],
     certificate: "platform",
     privileged: true,
+    product_specific: true,
+    sdk_version: "current",
+    min_sdk_version: "31",
+}
+
+// The product browser is a small native WebView shell.  It owns the browser
+// role in the image while WebView remains a protected framework dependency;
+// the build script stages this source tree from GuestTools/MeoMeoBrowser.
+android_app {
+    name: "MeoMeoBrowser",
+    manifest: "MeoMeoBrowser/AndroidManifest.xml",
+    srcs: [
+        "MeoMeoBrowser/src/**/*.java",
+        "MeoMeoUI/src/**/*.java",
+    ],
+    resource_dirs: ["MeoMeoBrowser/res"],
+    certificate: "platform",
     product_specific: true,
     sdk_version: "current",
     min_sdk_version: "31",
@@ -33,8 +56,20 @@ android_app {
         "Gallery2",
         "Email",
         "Music",
-        "Browser2",
     ],
+    installable: false,
+    product_specific: true,
+    sdk_version: "current",
+    min_sdk_version: "31",
+}
+
+// Browser2 is an inherited AOSP optional app.  Keep its removal in a
+// separate compatibility group so shipping MeoMeoBrowser cannot silently
+// change the meaning of the general lightweight app list.
+android_app {
+    name: "MeoMeoBrowserLegacyOptionalAppOverrides",
+    manifest: "lightweight-overrides/AndroidManifest.xml",
+    overrides: ["Browser2"],
     installable: false,
     product_specific: true,
     sdk_version: "current",
@@ -109,7 +144,10 @@ cc_binary {
 android_app {
     name: "MeoMeoRoot",
     manifest: "MeoMeoRoot/RootManager/AndroidManifest.xml",
-    srcs: ["MeoMeoRoot/RootManager/src/**/*.java"],
+    srcs: [
+        "MeoMeoRoot/RootManager/src/**/*.java",
+        "MeoMeoUI/src/**/*.java",
+    ],
     resource_dirs: ["MeoMeoRoot/RootManager/res"],
     certificate: "platform",
     privileged: true,

@@ -5063,6 +5063,14 @@ public final class AndroidRuntime: ObservableObject {
             for: instance.id,
             environment: ProcessInfo.processInfo.environment
         )
+        // The pointer/touch mixed-input A/B is deliberately appended last:
+        // `-qemu` switches the remaining arguments to the QEMU parser. It is
+        // disabled for normal launches until the engine's native mixed-input
+        // path is verified, and is restricted to the managed distribution.
+        arguments += AndroidRuntimeInputDevicePolicy.launchArguments(
+            isManagedDistribution: prepared.distributionIdentity != nil,
+            environment: ProcessInfo.processInfo.environment
+        )
         return arguments
     }
 

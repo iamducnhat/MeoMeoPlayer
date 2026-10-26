@@ -36,13 +36,14 @@ PRODUCT_BRAND := MeoMeoPlayer
 PRODUCT_MANUFACTURER := MeoMeoPlayer
 PRODUCT_MODEL := MeoMeoPlayer ARM64 Developer Device
 
-# MeoMeoHome and the native root broker/client sources are staged by the build
-# script from separately owned GuestTools directories. The RootManager manifest
-# and Java UI stay in this product overlay with their SELinux app label. Root
-# control is explicit and visible; it is not an Integrity or Play Store
-# implementation.
+# MeoMeoHome, the native browser shell and the native root broker/client
+# sources are staged by the build script from separately owned GuestTools
+# directories. The RootManager manifest and Java UI stay in this product
+# overlay with their SELinux app label. Root control is explicit and visible;
+# it is not an Integrity or Play Store implementation.
 PRODUCT_PACKAGES += \
     MeoMeoHome \
+    MeoMeoBrowser \
     MeoMeoRoot \
     meomeorootd \
     MeoMeoSu \
@@ -129,11 +130,15 @@ PRODUCT_COPY_FILES += \
 # AOSP product inheritance is resolved through @inherit nodes after this
 # makefile has been read. A direct filter-out here would therefore only filter
 # this file's local words; it cannot reliably remove Calendar/Camera2/etc.
-# inherited from core.mk. The selected, non-installable Soong override module
-# below participates in AOSP's final module-overrides pass instead. Its
-# `overrides` list is enabled only for gaming_4gb, so the full profile remains
-# a deterministic build-time restoration path.
+# inherited from core.mk. The selected, non-installable Soong override modules
+# below participate in AOSP's final module-overrides pass instead. The broad
+# lightweight list is gaming-only; the browser compatibility list is selected
+# in every profile because the product browser owns the web role.
 MEOMEO_LIGHTWEIGHT_PROFILE ?= gaming_4gb
+# MeoMeoBrowser owns the web role in every product profile.  Remove the
+# inherited Browser2 module whenever that product app is shipped; this small
+# compatibility group is independent of the broader gaming-only reduction.
+PRODUCT_PACKAGES += MeoMeoBrowserLegacyOptionalAppOverrides
 ifeq ($(MEOMEO_LIGHTWEIGHT_PROFILE),gaming_4gb)
 PRODUCT_PACKAGES += MeoMeoLightweightOptionalAppOverrides
 endif

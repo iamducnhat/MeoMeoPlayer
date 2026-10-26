@@ -1,0 +1,22 @@
+diff --git a/android-qemu2-glue/main.cpp b/android-qemu2-glue/main.cpp
+index 0d771bf..11849f3 100644
+--- a/android-qemu2-glue/main.cpp
++++ b/android-qemu2-glue/main.cpp
+@@ -854,6 +854,17 @@ static void initialize_virtio_input_devs(android::ParameterList& args,
+             if (fc::isEnabled(fc::VirtioDualModeMouse)) {
+                 args.add("-device");
+                 args.add("virtio-dual-mode-mouse-pci");
++                // Dual-mode mouse and screen multitouch are independent guest
++                // input paths. Keep all eleven display-mapped touch devices
++                // when both features are enabled; the mouse device alone does
++                // not provide touch contacts to Android.
++                if (androidHwConfig_isScreenMultiTouch(hw)) {
++                    for (int id = 1; id <= VIRTIO_INPUT_MAX_NUM; id++) {
++                        args.add("-device");
++                        args.add(StringFormat("virtio_input_multi_touch_pci_%d", id)
++                                         .c_str());
++                    }
++                }
+             } else {
+                 args.add("-device");
+                 args.add("virtio-mouse-pci");

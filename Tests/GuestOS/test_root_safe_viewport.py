@@ -33,7 +33,7 @@ class RootSafeViewportTests(unittest.TestCase):
     def test_scroll_container_clips_and_owns_system_insets(self) -> None:
         source = build_content_source()
         listener_start = source.index("        scroll.setOnApplyWindowInsetsListener")
-        listener_end = source.index("        root.addView(buildTopBar()", listener_start)
+        listener_end = source.index("        // At a short viewport with large text", listener_start)
         listener = source[listener_start:listener_end]
 
         self.assertIn("scroll.setClipToPadding(true);", source)
@@ -47,11 +47,26 @@ class RootSafeViewportTests(unittest.TestCase):
         listener_start = source.index("        scroll.setOnApplyWindowInsetsListener")
         child_setup = source[:listener_start]
 
-        self.assertIn("root.setPaddingRelative(dp(compactLayout ? 16 : 20)", child_setup)
+        self.assertIn("root.setPaddingRelative(dp(MeoMeoDesignTokens.pageInsetDp(compactLayout))", child_setup)
         self.assertIn("dp(compactLayout ? 10 : 16)", child_setup)
         self.assertIn("dp(compactLayout ? 16 : 24)", child_setup)
         self.assertIn("insets.getInsets(WindowInsets.Type.statusBars())", source)
         self.assertIn("insets.getInsets(WindowInsets.Type.ime())", source)
+
+    def test_compact_large_text_keeps_one_scroll_surface_and_promotes_permissions(self) -> None:
+        source = build_content_source()
+        self.assertEqual(source.count("new ScrollView(this)"), 1)
+        self.assertIn("if (!denseLargeText) root.addView(buildTopBar());", source)
+        self.assertIn("compactSearchRow.addView(appSearch, searchParams);", source)
+        self.assertIn("compactSearchRow.addView(appMenu, compactMenuParams);", source)
+        search = source.index("root.addView(compactSearchRow, sectionParams(8));")
+        heading = source.index("root.addView(appHeader, sectionParams(8));", search)
+        rows = source.index("root.addView(appsContainer, sectionParams(compactLayout ? 8 : 10));", heading)
+        self.assertLess(search, heading)
+        self.assertLess(heading, rows)
+        self.assertNotIn("root.addView(statusCard, sectionParams(8));", source)
+        self.assertIn("root.addView(statusDetailsCard, sectionParams(8));", source)
+        self.assertIn("scroll.setAccessibilityPaneTitle", source)
 
 
 if __name__ == "__main__":
