@@ -1,0 +1,359 @@
+--- a/hardware/google/gfxstream/host/frame_buffer.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer.cpp
+@@ -101,6 +101,47 @@
+ using gfxstream::host::gl::PostWorkerGl;
+ using gfxstream::host::gl::RecursiveScopedContextBind;
+ using gfxstream::host::gl::TextureDraw;
++
++// Context-structure writers must run before FrameBuffer::Impl::m_lock.
++// RenderThread holds the read side while dispatching GLES commands, some of which
++// acquire m_lock. Acquiring m_lock first lets a context create/destroy operation
++// wait on the reader while the reader waits on m_lock.
++//
++// The operation gate closes the pointer-to-lock window during teardown. A scope
++// enters the gate before reading m_emulationGl and keeps the context object alive
++// through context-lock acquisition; the destructor marks shutdown under the same
++// gate and does not reset m_emulationGl until existing scopes have drained.
++class ContextStructureWriteScope {
++   public:
++    ContextStructureWriteScope(
++            gfxstream::base::Lock& operationLock,
++            const std::atomic_bool& shuttingDown,
++            const std::function<EmulationGl*()>& emulationGlProvider)
++        : m_emulationGl(nullptr) {
++        operationLock.lock();
++        if (!shuttingDown.load(std::memory_order_acquire)) {
++            m_emulationGl = emulationGlProvider();
++            if (m_emulationGl) {
++                m_emulationGl->lockContextStructureWrite();
++            }
++        }
++        operationLock.unlock();
++    }
++
++    ContextStructureWriteScope(const ContextStructureWriteScope&) = delete;
++    ContextStructureWriteScope& operator=(const ContextStructureWriteScope&) = delete;
++
++    ~ContextStructureWriteScope() {
++        if (m_emulationGl) {
++            m_emulationGl->unlockContextStructureWrite();
++        }
++    }
++
++    bool hasEmulationGl() const { return m_emulationGl != nullptr; }
++
++   private:
++    EmulationGl* m_emulationGl;
++};
+ #endif
+ using gfxstream::host::vk::AstcEmulationMode;
+ using gfxstream::host::vk::VkEmulation;
+@@ -242,6 +283,21 @@
+     FrameBufferCallbackLease() {
+         std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
+         if (sFrameBufferCallbackFinalizing || !sFrameBuffer) {
++            return;
++        }
++        m_framebuffer = sFrameBuffer;
++        m_generation = sFrameBufferGeneration;
++        ++sFrameBufferCallbackLeases;
++        ++sFrameBufferCallbackLeaseDepth;
++    }
++
++    // Context lifecycle entry points operate on an Impl belonging to one
++    // FrameBuffer. Require that exact singleton to still be live; this rejects
++    // the call during global finalization before touching GL state.
++    explicit FrameBufferCallbackLease(FrameBuffer* expected) {
++        std::lock_guard<std::mutex> lock(sFrameBufferCallbackLifetimeMutex);
++        if (sFrameBufferCallbackFinalizing || !sFrameBuffer ||
++            (expected && sFrameBuffer != expected)) {
+             return;
+         }
+         m_framebuffer = sFrameBuffer;
+@@ -713,9 +769,14 @@
+     }
+ 
+     void lockContextStructureRead() {
++        m_emulationGlOperationLock.lock();
++        // Keep lock/unlock pairing intact for readers that race shutdown. The
++        // teardown fence acquires the same gate before resetting the pointer,
++        // then waits for these readers to release the context read lock.
+         if (m_emulationGl) {
+             m_emulationGl->lockContextStructureRead();
+         }
++        m_emulationGlOperationLock.unlock();
+     }
+     void unlockContextStructureRead() {
+         if (m_emulationGl) {
+@@ -1124,6 +1185,9 @@
+     int m_statsNumFrames = 0;
+     long long m_statsStartTime = 0;
+ 
++    // Serializes the pointer-to-context-lock handoff with FrameBuffer teardown.
++    // Lifecycle scopes release this gate only after they own the EmulationGl lock.
++    gfxstream::base::Lock m_emulationGlOperationLock;
+     gfxstream::base::Lock m_lock;
+     gfxstream::base::Lock m_colorBufferMapLock ACQUIRED_AFTER(m_lock);
+     uint64_t mFrameNumber = 0;
+@@ -1854,8 +1918,14 @@
+ }
+ 
+ FrameBuffer::Impl::~Impl() {
++    // Close new context operations before taking m_lock. Existing scopes that
++    // entered the gate before shutdown are allowed to drain at the reset fence
++    // below, so a raw EmulationGl pointer cannot outlive its owner.
++    m_emulationGlOperationLock.lock();
++    m_shuttingDown.store(true, std::memory_order_release);
++    m_emulationGlOperationLock.unlock();
++
+     AutoLock fbLock(m_lock);
+-    m_shuttingDown.store(true, std::memory_order_release);
+ 
+     m_postThread.enqueue({PostCmd::Exit});
+     m_postThread.join();
+@@ -1920,9 +1990,26 @@
+     }
+     m_colorBufferDelayedCloseList.clear();
+ 
++    // The gate prevents new context readers/writers while the context write
++    // lock drains pre-shutdown scopes. Release m_lock first so a scope that
++    // already owns the context lock can finish its body.
++    fbLock.unlock();
++    m_emulationGlOperationLock.lock();
++    EmulationGl* emulationGl = m_emulationGl.get();
++    if (emulationGl) {
++        emulationGl->lockContextStructureWrite();
++    }
++    fbLock.lock();
++    if (emulationGl) {
++        // Keep m_lock held while releasing the context lock and resetting the
++        // owner. The shutdown gate remains held, so no new scope can observe
++        // the pointer between these operations.
++        emulationGl->unlockContextStructureWrite();
++    }
+     if (m_emulationGl) {
+         m_emulationGl.reset();
+     }
++    m_emulationGlOperationLock.unlock();
+     if (m_emulationVk) {
+         vk::VkDecoderGlobalState::reset();
+         m_emulationVk.reset();
+@@ -4975,9 +5062,19 @@
+ 
+ void FrameBuffer::Impl::createTrivialContext(HandleType shared, HandleType* contextOut,
+                                              HandleType* surfOut) NO_THREAD_SAFETY_ANALYSIS {
++    FrameBufferCallbackLease callbackLease(m_framebuffer);
++    if (!callbackLease.get()) {
++        return;
++    }
++    ContextStructureWriteScope contextStructureWrite(
++            m_emulationGlOperationLock, m_shuttingDown,
++            [this]() { return m_emulationGl.get(); });
++    if (!contextStructureWrite.hasEmulationGl()) {
++        return;
++    }
+     AutoLock mutex(m_lock);
+     if (m_emulationGl) {
+-        m_emulationGl->createTrivialContext(shared, contextOut, surfOut);
++        m_emulationGl->createTrivialContextLocked(shared, contextOut, surfOut);
+     }
+ }
+ 
+@@ -5049,20 +5146,38 @@
+ 
+ HandleType FrameBuffer::Impl::createEmulatedEglContext(int config, HandleType shareContextHandle,
+                                                        GLESApi version) NO_THREAD_SAFETY_ANALYSIS {
+-    ENSURE_GL_EMULATION_VALUE(0);
++    FrameBufferCallbackLease callbackLease(m_framebuffer);
++    if (!callbackLease.get()) {
++        return 0;
++    }
++    ContextStructureWriteScope contextStructureWrite(
++            m_emulationGlOperationLock, m_shuttingDown,
++            [this]() { return m_emulationGl.get(); });
++    if (!contextStructureWrite.hasEmulationGl()) {
++        return 0;
++    }
+     AutoLock mutex(m_lock);
+     AutoLock colorBufferMapLock(m_colorBufferMapLock);
+ 
+-    return m_emulationGl->createEmulatedEglContext(config, shareContextHandle, version);
++    return m_emulationGl->createEmulatedEglContextLocked(config, shareContextHandle, version);
+ }
+ 
+ void FrameBuffer::Impl::destroyEmulatedEglContext(HandleType contextHandle)
+     NO_THREAD_SAFETY_ANALYSIS {
+-    ENSURE_GL_EMULATION_VOID();
++    FrameBufferCallbackLease callbackLease(m_framebuffer);
++    if (!callbackLease.get()) {
++        return;
++    }
++    ContextStructureWriteScope contextStructureWrite(
++            m_emulationGlOperationLock, m_shuttingDown,
++            [this]() { return m_emulationGl.get(); });
++    if (!contextStructureWrite.hasEmulationGl()) {
++        return;
++    }
+     AutoLock mutex(m_lock);
+     sweepColorBuffersLocked();
+ 
+-    m_emulationGl->destroyEmulatedEglContext(contextHandle);
++    m_emulationGl->destroyEmulatedEglContextLocked(contextHandle);
+ }
+ 
+ HandleType FrameBuffer::Impl::createEmulatedEglWindowSurface(
+@@ -5143,9 +5258,19 @@
+         return;
+     }
+ 
++    FrameBufferCallbackLease callbackLease(m_framebuffer);
++    if (!callbackLease.get()) {
++        return;
++    }
++    ContextStructureWriteScope contextStructureWrite(
++            m_emulationGlOperationLock, m_shuttingDown,
++            [this]() { return m_emulationGl.get(); });
++    if (!contextStructureWrite.hasEmulationGl()) {
++        return;
++    }
+     AutoLock mutex(m_lock);
+     if (m_emulationGl) {
+-        m_emulationGl->drainRenderThreadContexts();
++        m_emulationGl->drainRenderThreadContextsLocked();
+     }
+ }
+ 
+@@ -5754,6 +5879,10 @@
+ 
+ void FrameBuffer::createTrivialContext(HandleType shared, HandleType* contextOut,
+                                        HandleType* surfOut) {
++    FrameBufferCallbackLease callbackLease(this);
++    if (!callbackLease.get()) {
++        return;
++    }
+     mImpl->createTrivialContext(shared, contextOut, surfOut);
+ }
+ 
+@@ -6021,10 +6150,18 @@
+ 
+ HandleType FrameBuffer::createEmulatedEglContext(int p_config, HandleType p_share,
+                                                  GLESApi version) {
++    FrameBufferCallbackLease callbackLease(this);
++    if (!callbackLease.get()) {
++        return 0;
++    }
+     return mImpl->createEmulatedEglContext(p_config, p_share, version);
+ }
+ 
+ void FrameBuffer::destroyEmulatedEglContext(HandleType p_context) {
++    FrameBufferCallbackLease callbackLease(this);
++    if (!callbackLease.get()) {
++        return;
++    }
+     mImpl->destroyEmulatedEglContext(p_context);
+ }
+ 
+@@ -6047,7 +6184,13 @@
+ 
+ void FrameBuffer::drainGlRenderThreadResources() { mImpl->drainGlRenderThreadResources(); }
+ 
+-void FrameBuffer::drainGlRenderThreadContexts() { mImpl->drainGlRenderThreadContexts(); }
++void FrameBuffer::drainGlRenderThreadContexts() {
++    FrameBufferCallbackLease callbackLease(this);
++    if (!callbackLease.get()) {
++        return;
++    }
++    mImpl->drainGlRenderThreadContexts();
++}
+ 
+ void FrameBuffer::drainGlRenderThreadSurfaces() { mImpl->drainGlRenderThreadSurfaces(); }
+ 
+--- a/hardware/google/gfxstream/host/gl/emulation_gl.cpp
++++ b/hardware/google/gfxstream/host/gl/emulation_gl.cpp
+@@ -974,6 +974,11 @@
+ HandleType EmulationGl::createEmulatedEglContext(uint32_t emulatedConfigIndex,
+                                                  HandleType shareContextHandle, GLESApi api) {
+     gfxstream::base::AutoWriteLock contextLock(mContextStructureLock);
++    return createEmulatedEglContextLocked(emulatedConfigIndex, shareContextHandle, api);
++}
++
++HandleType EmulationGl::createEmulatedEglContextLocked(uint32_t emulatedConfigIndex,
++                                                       HandleType shareContextHandle, GLESApi api) {
+     HandleType handle = mGlobalState->genHandleLocked();
+ 
+     EmulatedEglContextPtr shareContext = nullptr;
+@@ -1008,6 +1013,10 @@
+ 
+ void EmulationGl::destroyEmulatedEglContext(HandleType contextHandle) {
+     gfxstream::base::AutoWriteLock contextLock(mContextStructureLock);
++    destroyEmulatedEglContextLocked(contextHandle);
++}
++
++void EmulationGl::destroyEmulatedEglContextLocked(HandleType contextHandle) {
+     auto it = mContexts.find(contextHandle);
+     if (it == mContexts.end()) {
+         GFXSTREAM_ERROR("Failed to find EmulatedEglContext:%d", contextHandle);
+@@ -1409,6 +1418,10 @@
+ 
+ void EmulationGl::drainRenderThreadContexts() {
+     gfxstream::base::AutoWriteLock contextLock(mContextStructureLock);
++    drainRenderThreadContextsLocked();
++}
++
++void EmulationGl::drainRenderThreadContextsLocked() {
+     RenderThreadInfoGl* const tinfo = RenderThreadInfoGl::get();
+     if (!tinfo) {
+         GFXSTREAM_FATAL("RenderThreadGL not available.");
+@@ -1454,6 +1467,15 @@
+     assert(surfOut);
+ 
+     *contextOut = createEmulatedEglContext(0, shared, GLESApi_2);
++    *surfOut = createEmulatedEglWindowSurface(0, 1, 1);
++}
++
++void EmulationGl::createTrivialContextLocked(HandleType shared, HandleType* contextOut,
++                                              HandleType* surfOut) {
++    assert(contextOut);
++    assert(surfOut);
++
++    *contextOut = createEmulatedEglContextLocked(0, shared, GLESApi_2);
+     *surfOut = createEmulatedEglWindowSurface(0, 1, 1);
+ }
+ 
+--- a/hardware/google/gfxstream/host/gl/emulation_gl.h
++++ b/hardware/google/gfxstream/host/gl/emulation_gl.h
+@@ -138,7 +138,14 @@
+     HandleType createEmulatedEglContext(uint32_t emulatedConfigIndex, HandleType shareContextHandle,
+                                         GLESApi api);
+ 
++    // The Locked variants require the context-structure write lock to be held by the caller.
++    // FrameBuffer uses them after acquiring the context lock and before its own state locks so
++    // render-thread readers cannot form an inverse lock-order cycle.
++    HandleType createEmulatedEglContextLocked(uint32_t emulatedConfigIndex,
++                                              HandleType shareContextHandle, GLESApi api);
++
+     void destroyEmulatedEglContext(HandleType contextHandle);
++    void destroyEmulatedEglContextLocked(HandleType contextHandle);
+ 
+     HandleType createEmulatedEglWindowSurface(uint32_t emulatedConfigIndex, uint32_t width,
+                                               uint32_t height);
+@@ -190,6 +197,7 @@
+     bool hasProcOwnedResources() const;
+     std::vector<uint64_t> getGLPUIDs() const;
+     void drainRenderThreadContexts();
++    void drainRenderThreadContextsLocked();
+     void drainRenderThreadSurfaces();
+     void drainRenderThreadResources();
+     bool flushEmulatedEglWindowSurfaceColorBuffer(HandleType surfaceHandle);
+@@ -200,8 +208,11 @@
+ 
+     void lockContextStructureRead() { mContextStructureLock.lockRead(); }
+     void unlockContextStructureRead() { mContextStructureLock.unlockRead(); }
++    void lockContextStructureWrite() { mContextStructureLock.lockWrite(); }
++    void unlockContextStructureWrite() { mContextStructureLock.unlockWrite(); }
+ 
+     void createTrivialContext(HandleType shared, HandleType* contextOut, HandleType* surfOut);
++    void createTrivialContextLocked(HandleType shared, HandleType* contextOut, HandleType* surfOut);
+     void createSharedTrivialContext(EGLContext* contextOut, EGLSurface* surfOut);
+     void destroySharedTrivialContext(EGLContext context, EGLSurface surface);
+     bool setEmulatedEglWindowSurfaceColorBuffer(HandleType surfaceHandle,

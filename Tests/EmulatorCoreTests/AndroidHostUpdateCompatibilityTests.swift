@@ -450,6 +450,81 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         )
     }
 
+    func testStagedGPU0045HostOnlyPackageReviewsAgainstGPU0043WhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0043_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0045_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set MEOMEO_HOST_UPDATE_GPU0043_BASE_PACKAGE and MEOMEO_HOST_UPDATE_GPU0045_CANDIDATE_PACKAGE for a GPU0045 staged-package review.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let candidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: candidateURL.path) else {
+            throw XCTSkip("The requested GPU0043/GPU0045 staged package paths are not available.")
+        }
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let candidate = try ManagedAndroidSystem.load(from: candidateURL)
+        let review = try AndroidHostUpdateCompatibility.review(
+            existing: base.runtimeDistributionIdentity,
+            base: base,
+            candidate: candidate
+        )
+
+        XCTAssertTrue(review.guestInventoryPreserved)
+        XCTAssertEqual(review.snapshotPolicy, .archiveBeforeMigration)
+        XCTAssertEqual(
+            Set(review.changedPaths),
+            [
+                "emulator/lib64/libgfxstream_backend.dylib",
+                "emulator/lib64/meomeo-gpu-model.json",
+                "emulator/lib64/meomeo-gpu-model-scope.json",
+                "provenance/host/managed-host-provenance.json",
+                "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json",
+                "provenance/host/new0045-cached-gfxstream-backend-candidate-receipt.json",
+            ]
+        )
+
+        let deltaURL = candidate.root.appendingPathComponent(
+            "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json",
+            isDirectory: false
+        )
+        let delta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: deltaURL), options: []) as? [String: Any]
+        )
+        XCTAssertEqual(
+            Set(try XCTUnwrap(delta["changed_paths"] as? [String])),
+            [
+                "emulator/lib64/libgfxstream_backend.dylib",
+                "emulator/lib64/meomeo-gpu-model.json",
+                "emulator/lib64/meomeo-gpu-model-scope.json",
+                "provenance/host/managed-host-provenance.json",
+                "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json",
+                "provenance/host/new0045-cached-gfxstream-backend-candidate-receipt.json",
+                "system.json",
+            ]
+        )
+
+        let expectedBackendSHA256 = "037d96314aeb7726b9f807443e812509e7ce9bf76f79f1ca1be6ca6c3617535f"
+        let candidateBackendSHA256 = try XCTUnwrap(candidate.manifest.files.first {
+            $0.path == "emulator/lib64/libgfxstream_backend.dylib"
+        }?.sha256)
+        XCTAssertEqual(candidateBackendSHA256, expectedBackendSHA256)
+
+        for markerPath in [
+            "emulator/lib64/meomeo-gpu-model.json",
+            "emulator/lib64/meomeo-gpu-model-scope.json",
+        ] {
+            let markerURL = candidate.root.appendingPathComponent(markerPath, isDirectory: false)
+            let marker = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: markerURL), options: []) as? [String: Any]
+            )
+            let library = try XCTUnwrap(marker["library"] as? [String: Any])
+            XCTAssertEqual(library["sha256"] as? String, expectedBackendSHA256)
+            XCTAssertEqual(library["path"] as? String, "lib64/libgfxstream_backend.dylib")
+        }
+    }
+
     func testStagedGPU0042RejectsMarkerOmittedFromDeltaChangedPathsWhenProvided() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0041_BASE_PACKAGE"],
@@ -741,6 +816,54 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
                 return XCTFail("Expected GPU0043 dispatch rejection, got \(error)")
             }
             XCTAssertTrue(reason.contains("gpu0043.base.release_id"), reason)
+        }
+    }
+
+    func testGPU0045MarkerDispatchesBeforeGPU0043Policy() throws {
+        let fixture = try HostUpdateFixture()
+        defer { fixture.remove() }
+
+        // This fixture intentionally has no GPU0043 parent lineage. Adding a
+        // GPU0045 delta marker must therefore enter the new GPU0045 branch
+        // and fail at its parent-lineage gate, rather than falling through to
+        // the older GPU0043 prefix check.
+        let deltaURL = fixture.candidateRoot.appendingPathComponent(
+            "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json"
+        )
+        try FileManager.default.createDirectory(
+            at: deltaURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(#"{"schema":"meomeoplayer.android-engine.gpu0045-candidate-system-delta.v1"}"#.utf8)
+            .write(to: deltaURL, options: .atomic)
+        let hostURL = fixture.candidateRoot.appendingPathComponent(
+            "provenance/host/managed-host-provenance.json"
+        )
+        var host = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: hostURL), options: []) as? [String: Any]
+        )
+        host.removeValue(forKey: "derived_host_layer")
+        host["derived_gpu_model_0045_layer"] = [:]
+        let hostData = try JSONSerialization.data(withJSONObject: host, options: [.sortedKeys])
+        try hostData.write(to: hostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(
+            at: fixture.candidateRoot,
+            path: "provenance/host/managed-host-provenance.json",
+            data: hostData
+        )
+        try fixture.refreshCandidate(releaseID: "gpu0045-partial")
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: fixture.existing,
+                base: fixture.base,
+                candidate: fixture.candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidMarker(let reason) = error else {
+                return XCTFail("Expected GPU0045 parent-lineage rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("gpu0045.base_gpu0043_marker"), reason)
         }
     }
 
