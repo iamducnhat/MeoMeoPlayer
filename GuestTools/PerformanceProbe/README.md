@@ -30,7 +30,7 @@ anything from the network.
 The exported launcher Activity accepts these `am start` extras. `mode` is
 `scroll` or `gpu`; the default is `scroll`. `run_id` becomes part of all result
 file names after safe-character filtering. `warmup_ms` defaults to 5000 and
-`duration_ms` defaults to 30000. The effective run is bounded to 180 seconds.
+`duration_ms` defaults to 30000. The effective run is bounded to 120 seconds.
 GPU mode defaults to `finish_each_frame=true`, which records the wall interval
 through `glFinish`. Set `finish_each_frame=false` for the asynchronous draw
 submission workload; that path does not call `glFinish` on the timed frame and
