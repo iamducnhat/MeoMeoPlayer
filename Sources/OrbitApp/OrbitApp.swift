@@ -132,6 +132,7 @@ struct OrbitCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @FocusedValue(\.orbitDeviceID) private var focusedDeviceID
+    @FocusedValue(\.orbitRotateDevice) private var focusedRotateDevice: (() -> Void)?
     @FocusedObject private var focusedControlsWorkspace: ControlsEditorWorkspace?
     private var commandDevice: DeviceInstance? { (focusedDeviceID ?? model.selectedID).flatMap { model.device($0) } }
 
@@ -166,6 +167,11 @@ struct OrbitCommands: Commands {
                 }
                 .disabled(![.running, .paused].contains(model.phase(device.id)))
                 Button("Open Player") { model.openInstance(device.id) }.keyboardShortcut("2")
+                if focusedRotateDevice != nil {
+                    Button("Rotate Display") { focusedRotateDevice?() }
+                        .keyboardShortcut("r", modifiers: [.command, .option])
+                        .disabled(model.phase(device.id) != .running)
+                }
                 Button("Reconnect Display") { model.reconnectDisplay(device.id) }
                     .disabled(model.sessions[device.id] == nil || model.phase(device.id) != .running)
                 Divider()
@@ -202,9 +208,18 @@ struct OrbitCommands: Commands {
 
 private struct OrbitDeviceFocusKey: FocusedValueKey { typealias Value = UUID }
 
+private struct OrbitRotateDeviceFocusKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var orbitDeviceID: UUID? {
         get { self[OrbitDeviceFocusKey.self] }
         set { self[OrbitDeviceFocusKey.self] = newValue }
+    }
+
+    var orbitRotateDevice: (() -> Void)? {
+        get { self[OrbitRotateDeviceFocusKey.self] }
+        set { self[OrbitRotateDeviceFocusKey.self] = newValue }
     }
 }

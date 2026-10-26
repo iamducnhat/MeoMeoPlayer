@@ -90,10 +90,25 @@ public enum ManagedAndroidSystem {
     /// Native transport is exposed only when the explicit receipt path is
     /// fully revalidated by the normal managed-system loader.
     public static func loadInstalled(from root: URL) throws -> VerifiedManagedAndroidSystem {
+        let verified: VerifiedManagedAndroidSystem
         if let receipt = try promotionReceiptIfPresent(for: root) {
-            return try load(from: root, acceptedPromotionReceipt: receipt)
+            verified = try load(from: root, acceptedPromotionReceipt: receipt)
+        } else {
+            verified = try load(from: root)
         }
-        return try load(from: root)
+        guard let inputReceipt = try ManagedInputTopologyPromotion.receiptIfPresent(for: root) else {
+            return verified
+        }
+        guard let review = try ManagedInputTopologyPromotion.loadAcceptedReview(
+            at: inputReceipt,
+            for: verified
+        ) else {
+            // Unknown future schemas are deliberately ignored. The package
+            // remains usable with stock input until this host understands the
+            // new contract; recognized malformed receipts fail closed above.
+            return verified
+        }
+        return verified.applyingInputDeviceContract(review.contract)
     }
 
     /// Load a managed package with an explicit external promotion receipt.
@@ -250,6 +265,9 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
     /// IOSurface transport for production and its delta/backend are bound to
     /// the verified package inventory. Older packages decode as false.
     public let nativeIOSurfaceTransportVerified: Bool
+    /// Host input topology accepted by an external, hash-bound promotion
+    /// receipt. Missing receipts and all legacy packages remain `.stock`.
+    public let inputDeviceContract: AndroidRuntimeInputDeviceContract
 
     public init(
         releaseID: String,
@@ -259,7 +277,8 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
         engineSHA256: String,
         manifestSHA256: String,
         manifest: ManagedAndroidSystemManifest,
-        nativeIOSurfaceTransportVerified: Bool = false
+        nativeIOSurfaceTransportVerified: Bool = false,
+        inputDeviceContract: AndroidRuntimeInputDeviceContract = .stock
     ) {
         self.releaseID = releaseID
         self.sdk = sdk
@@ -269,6 +288,7 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
         self.manifestSHA256 = manifestSHA256
         self.manifest = manifest
         self.nativeIOSurfaceTransportVerified = nativeIOSurfaceTransportVerified
+        self.inputDeviceContract = inputDeviceContract
     }
 
     public var packageRoot: URL { root }

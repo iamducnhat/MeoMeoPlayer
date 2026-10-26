@@ -493,7 +493,10 @@ final class AppModel: ObservableObject {
                     runtimePython: bridgeResources.python,
                     surfaceServiceName: session.surfaceServiceName,
                     surfaceServerPID: session.processID,
-                    requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                    requireGuestDisplayOrientation: self.requiresGuestDisplayOrientation(
+                        id: id,
+                        session: session
+                    )
                 )
                 try await startDisplayWatcher(
                     id: id,
@@ -2188,6 +2191,23 @@ final class AppModel: ObservableObject {
         clearDisplayWatcherRecoveryIfReady(id, bridge: bridge)
     }
 
+    /// Managed MMAP/gRPC captures use the same guest orientation contract as
+    /// native IOSurface captures.  The distribution identity check is paired
+    /// with the per-device verified-binding fence so a stale persisted identity
+    /// from a degraded recovery cannot opt an unmanaged legacy process into the
+    /// transform/input path.  A caller with no native surface and no verified
+    /// managed binding remains on the legacy identity path.
+    private func requiresGuestDisplayOrientation(
+        id: UUID,
+        session: RuntimeSession
+    ) -> Bool {
+        GuestDisplayOrientationTransportPolicy.requiresWatcher(
+            hasNativeSurface: session.surfaceServiceName != nil && session.processID > 0,
+            hasVerifiedManagedDistribution: verifiedManagedBindingByDevice.contains(id)
+                && runtime.distributionIdentity(for: session) != nil
+        )
+    }
+
     /// Start or reattach the one watcher owned by a runtime session. The
     /// watcher waits for its initial state before returning; callbacks are
     /// fenced again at the bridge boundary so a late line cannot reach a new
@@ -2218,9 +2238,10 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // The helper is required only for the native IOSurface path. Legacy
-        // pipe/MMAP bridges keep their identity-compatible input behavior and
-        // must not be blocked on an orientation helper they do not consume.
+        // The helper is required for native IOSurface and verified managed
+        // MMAP/gRPC paths. Unmanaged legacy pipe/MMAP bridges keep their
+        // identity-compatible input behavior and must not be blocked on an
+        // orientation helper they do not consume.
         guard bridgeAtEntry.requiresGuestDisplayOrientation else {
             removeDisplayWatcherPresentationObserver(id)
             if displayWatcherEpochs[id] == session.epoch {
@@ -2833,7 +2854,10 @@ final class AppModel: ObservableObject {
                         runtimePython: bridgeResources.python,
                         surfaceServiceName: session.surfaceServiceName,
                         surfaceServerPID: session.processID,
-                        requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                        requireGuestDisplayOrientation: self.requiresGuestDisplayOrientation(
+                            id: id,
+                            session: session
+                        )
                     )
                 }
                 catch { self.log(id, "Display connection: \(error.localizedDescription)", level: "warning") }
@@ -3304,8 +3328,8 @@ final class AppModel: ObservableObject {
         return task
     }
 
-    /// Re-establish the authenticated ADB fence and native display watcher
-    /// after the emulator's guest CPU has resumed.  The watcher is deliberately
+    /// Re-establish the authenticated ADB fence and managed display watcher
+    /// after the emulator's guest CPU has resumed. The watcher is deliberately
     /// restarted only after Android reports boot completion again; starting it
     /// against a paused guest would turn an intentional pause into a helper
     /// timeout and leave the bridge in an ambiguous state.
@@ -3807,7 +3831,10 @@ final class AppModel: ObservableObject {
                         runtimePython: bridgeResources.python,
                         surfaceServiceName: session.surfaceServiceName,
                         surfaceServerPID: session.processID,
-                        requireGuestDisplayOrientation: session.surfaceServiceName != nil && session.processID > 0
+                        requireGuestDisplayOrientation: self.requiresGuestDisplayOrientation(
+                            id: id,
+                            session: session
+                        )
                     )
                 }
                 guard self.isCurrentDisplayReconnect(id, session: session, bridge: bridge, token: token) else {

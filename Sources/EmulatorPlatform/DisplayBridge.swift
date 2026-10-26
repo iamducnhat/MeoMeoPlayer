@@ -2867,6 +2867,15 @@ public final class DisplayBridge: ObservableObject {
         let effectiveLogicalSize: CGSize
         if transform != nil {
             effectiveLogicalSize = logicalSize
+        } else if !requiresGuestDisplayOrientation,
+                  logicalSize.width > 0,
+                  logicalSize.height > 0 {
+            // Legacy pipe/MMAP sessions intentionally do not have an
+            // orientation watcher or presentation transform. Their raw
+            // frame dimensions are already the logical input/layout space;
+            // keeping this path explicit prevents the transform fence from
+            // leaving frameSize at zero after the first valid MMAP frame.
+            effectiveLogicalSize = logicalSize
         } else if lastValidLogicalFrameSize != .zero {
             effectiveLogicalSize = lastValidLogicalFrameSize
         } else {

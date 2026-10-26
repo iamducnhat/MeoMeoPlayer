@@ -24,6 +24,17 @@ public enum ManagedAndroidSystemInstaller {
             .appendingPathComponent("\(name).promotion.json", isDirectory: false)
     }
 
+    /// External mixed-input capability receipt. It is kept separate from the
+    /// graphics promotion receipt so a package can carry independent host
+    /// capabilities without overloading one schema or changing the package
+    /// inventory.
+    public static func inputTopologyPromotionReceiptURL(for systemPackageURL: URL) -> URL {
+        let package = systemPackageURL.standardizedFileURL
+        let name = package.deletingPathExtension().lastPathComponent
+        return package.deletingLastPathComponent()
+            .appendingPathComponent("\(name).input-topology.json", isDirectory: false)
+    }
+
     /// Install one complete managed package, optionally publishing an external
     /// host-promotion receipt beside the destination package.
     ///
@@ -107,6 +118,7 @@ public enum ManagedAndroidSystemInstaller {
         let staging = parent.appendingPathComponent(".meomeo-install-\(token)", isDirectory: true)
         let previous = parent.appendingPathComponent("MeoMeoAndroid.previous-\(token).meomeosystem", isDirectory: true)
         let destinationReceipt = promotionReceiptURL(for: destination)
+        let destinationInputReceipt = inputTopologyPromotionReceiptURL(for: destination)
         let stagingReceipt = parent.appendingPathComponent(".meomeo-install-\(token).promotion.json", isDirectory: false)
         let previousReceipt = siblingReceiptURL(
             for: destinationReceipt,
@@ -117,6 +129,12 @@ public enum ManagedAndroidSystemInstaller {
             for: destinationReceipt,
             role: "failed",
             token: token
+        )
+        let previousInputReceipt = siblingReceiptURL(
+            for: destinationInputReceipt,
+            role: "previous",
+            token: token,
+            suffix: ".input-topology.json"
         )
 
         // A sidecar is part of the installation transaction.  Refuse a
@@ -133,11 +151,22 @@ public enum ManagedAndroidSystemInstaller {
                 throw OrbitError.message("The system promotion receipt must not be redirected by a symbolic link.")
             }
         }
+        switch pathState(destinationInputReceipt) {
+        case .absent:
+            break
+        case .inaccessible:
+            throw OrbitError.message("The system input-topology receipt location is not accessible.")
+        case .present:
+            if isSymlink(destinationInputReceipt) {
+                throw OrbitError.message("The system input-topology receipt must not be redirected by a symbolic link.")
+            }
+        }
 
         var ownsStaging = false
         var ownsStagingReceipt = false
         var movedPrevious = false
         var movedPreviousReceipt = false
+        var movedPreviousInputReceipt = false
         var installed = false
         var publishedReceipt = false
         do {
@@ -180,6 +209,15 @@ public enum ManagedAndroidSystemInstaller {
                 try manager.moveItem(at: destinationReceipt, to: previousReceipt)
                 movedPreviousReceipt = true
             }
+            switch pathState(destinationInputReceipt) {
+            case .absent:
+                break
+            case .inaccessible:
+                throw OrbitError.message("The system input-topology receipt location is not accessible.")
+            case .present:
+                try manager.moveItem(at: destinationInputReceipt, to: previousInputReceipt)
+                movedPreviousInputReceipt = true
+            }
             do {
                 try manager.moveItem(at: staging, to: destination)
                 ownsStaging = false
@@ -201,6 +239,10 @@ public enum ManagedAndroidSystemInstaller {
                 if movedPreviousReceipt {
                     try? manager.moveItem(at: previousReceipt, to: destinationReceipt)
                     movedPreviousReceipt = false
+                }
+                if movedPreviousInputReceipt {
+                    try? manager.moveItem(at: previousInputReceipt, to: destinationInputReceipt)
+                    movedPreviousInputReceipt = false
                 }
                 if movedPrevious {
                     try? manager.moveItem(at: previous, to: destination)
@@ -241,12 +283,20 @@ public enum ManagedAndroidSystemInstaller {
                 try? manager.moveItem(at: previousReceipt, to: destinationReceipt)
                 movedPreviousReceipt = false
             }
+            if movedPreviousInputReceipt {
+                try? manager.moveItem(at: previousInputReceipt, to: destinationInputReceipt)
+                movedPreviousInputReceipt = false
+            }
             throw error
         }
     }
 
-    private static func siblingReceiptURL(for receipt: URL, role: String, token: String) -> URL {
-        let suffix = ".promotion.json"
+    private static func siblingReceiptURL(
+        for receipt: URL,
+        role: String,
+        token: String,
+        suffix: String = ".promotion.json"
+    ) -> URL {
         let filename = receipt.lastPathComponent
         let stem = filename.hasSuffix(suffix)
             ? String(filename.dropLast(suffix.count))

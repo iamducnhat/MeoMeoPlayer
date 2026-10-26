@@ -1246,7 +1246,7 @@ public final class AndroidRuntime: ObservableObject {
             if let requested = distribution,
                let applied,
                let existing = applied.distributionIdentity,
-               existing != requested {
+               !Self.distributionBindingMatchesForUserdata(existing, requested) {
                 hostMigration = try await makeHostOnlyMigrationPlan(
                     applied: applied,
                     appliedURL: appliedConfigURL,
@@ -2280,11 +2280,16 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("The prepared Android runtime binding does not match the requested SDK or system image")
         }
         try validateDataPartitionRequest(instance: instance, image: image)
-        if let requested = distribution,
-           prepared.distributionIdentity != requested {
-            throw OrbitError.message("The prepared Android distribution does not match the requested release")
-        }
-        if distribution == nil, prepared.distributionIdentity != nil {
+        if let requested = distribution {
+            guard let preparedDistribution = prepared.distributionIdentity,
+                  Self.distributionBindingMatchesForUserdata(preparedDistribution, requested) else {
+                throw OrbitError.message("The prepared Android distribution does not match the requested release")
+            }
+            // Input topology is a launch-only host capability. Keep the
+            // prepared binding in sync so the launch hook selects the
+            // requested contract without a userdata migration.
+            prepared.distributionIdentity = requested
+        } else if prepared.distributionIdentity != nil {
             throw OrbitError.message("The prepared managed Android distribution must be supplied to start")
         }
         try validateAvailableDataPartitionSpace(instance: instance, prepared: prepared)
@@ -3647,7 +3652,7 @@ public final class AndroidRuntime: ObservableObject {
             }
             return
         }
-        guard let requested, existing == requested else {
+        guard let requested, Self.distributionBindingMatchesForUserdata(existing, requested) else {
             throw OrbitError.message("The managed Android distribution changed for this userdata; reset the device before preparing it again.")
         }
     }
@@ -3761,7 +3766,8 @@ public final class AndroidRuntime: ObservableObject {
                     adbSHA256: previousIdentity.adbSHA256,
                     imageSHA256: previousIdentity.imageSHA256,
                     packageRoot: base.root,
-                    nativeIOSurfaceTransportVerified: previousIdentity.nativeIOSurfaceTransportVerified
+                    nativeIOSurfaceTransportVerified: previousIdentity.nativeIOSurfaceTransportVerified,
+                    inputDeviceContract: previousIdentity.inputDeviceContract
                 )
                 let review = try AndroidHostUpdateCompatibility.review(
                     existing: relocatedExisting,
@@ -3823,6 +3829,20 @@ public final class AndroidRuntime: ObservableObject {
         lhs.engineSHA256 == rhs.engineSHA256 &&
         lhs.adbSHA256 == rhs.adbSHA256 &&
         lhs.imageSHA256 == rhs.imageSHA256
+    }
+
+    /// The input-device contract only changes host launch arguments. It does
+    /// not alter the guest userdata ABI, so a stock-to-explicit promotion must
+    /// not enter the managed package migration path. Keep package content,
+    /// package root, and native transport bound so actual distribution changes
+    /// still fail closed.
+    nonisolated private static func distributionBindingMatchesForUserdata(
+        _ lhs: AndroidRuntimeDistributionIdentity,
+        _ rhs: AndroidRuntimeDistributionIdentity
+    ) -> Bool {
+        distributionPayloadMatches(lhs, rhs) &&
+        lhs.packageRoot == rhs.packageRoot &&
+        lhs.nativeIOSurfaceTransportVerified == rhs.nativeIOSurfaceTransportVerified
     }
 
     private func beginHostOnlyMigration(
@@ -4914,7 +4934,8 @@ public final class AndroidRuntime: ObservableObject {
             adbSHA256: binding.adbSHA256,
             imageSHA256: binding.imageSHA256,
             packageRoot: destinationRoot,
-            nativeIOSurfaceTransportVerified: binding.nativeIOSurfaceTransportVerified
+            nativeIOSurfaceTransportVerified: binding.nativeIOSurfaceTransportVerified,
+            inputDeviceContract: binding.inputDeviceContract
         )
         return (plannedSDK, plannedImage, plannedDistribution)
     }
@@ -5063,11 +5084,12 @@ public final class AndroidRuntime: ObservableObject {
             for: instance.id,
             environment: ProcessInfo.processInfo.environment
         )
-        // The pointer/touch mixed-input A/B is deliberately appended last:
-        // `-qemu` switches the remaining arguments to the QEMU parser. It is
-        // disabled for normal launches until the engine's native mixed-input
-        // path is verified, and is restricted to the managed distribution.
+        // The pointer/touch mixed-input contract is deliberately appended
+        // last: `-qemu` switches the remaining arguments to the QEMU parser.
+        // A normal launch receives only a loader-verified contract; legacy
+        // packages remain stock unless the explicit QA selector is present.
         arguments += AndroidRuntimeInputDevicePolicy.launchArguments(
+            contract: prepared.distributionIdentity?.inputDeviceContract ?? .stock,
             isManagedDistribution: prepared.distributionIdentity != nil,
             environment: ProcessInfo.processInfo.environment
         )

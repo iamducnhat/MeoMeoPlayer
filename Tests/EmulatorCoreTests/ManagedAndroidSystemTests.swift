@@ -378,6 +378,37 @@ final class ManagedAndroidSystemTests: XCTestCase {
         )
     }
 
+    func testInstallerInvalidatesAnOldInputTopologySidecarWhenInstallingWithoutReceipt() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let oldReceipt = ManagedAndroidSystemInstaller.inputTopologyPromotionReceiptURL(for: destination)
+        try Data("stale input receipt from the previous release".utf8).write(to: oldReceipt, options: .atomic)
+
+        _ = try ManagedAndroidSystemInstaller.install(from: fixture.root, to: destination)
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: oldReceipt.path),
+            "An input contract for the replaced package must not stay active for a new package."
+        )
+        let backup = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(
+                at: fixture.parent,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ).first(where: {
+                $0.lastPathComponent.hasPrefix("InstalledMeoMeo.previous-") &&
+                $0.lastPathComponent.hasSuffix(".input-topology.json")
+            })
+        )
+        XCTAssertEqual(
+            try String(contentsOf: backup, encoding: .utf8),
+            "stale input receipt from the previous release"
+        )
+    }
+
     func testInstallerRejectsMissingExternalPromotionReceiptBeforeMovingExistingSystem() throws {
         let fixture = try ManagedSystemFixture()
         defer { fixture.remove() }
@@ -458,6 +489,33 @@ final class ManagedAndroidSystemTests: XCTestCase {
         XCTAssertFalse(
             remainingEntries.contains(where: { $0.lastPathComponent.hasPrefix("MeoMeoAndroid.previous-") })
         )
+    }
+
+    func testInstallerRollsBackAnOldInputTopologySidecarAfterPublicationFailure() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+
+        let destination = fixture.parent.appendingPathComponent("InstalledMeoMeo", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let marker = destination.appendingPathComponent("current-release.txt")
+        try Data("old-release".utf8).write(to: marker, options: .atomic)
+        let sidecar = ManagedAndroidSystemInstaller.inputTopologyPromotionReceiptURL(for: destination)
+        try Data("old accepted input receipt".utf8).write(to: sidecar, options: .atomic)
+
+        XCTAssertThrowsError(
+            try ManagedAndroidSystemInstaller.installForTesting(
+                from: fixture.root,
+                to: destination,
+                failurePoint: .afterPackageMove
+            )
+        ) { error in
+            let reason = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            XCTAssertTrue(reason.contains("publication failure"), "Unexpected injected failure: \(reason)")
+        }
+
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "old-release")
+        XCTAssertEqual(try String(contentsOf: sidecar, encoding: .utf8), "old accepted input receipt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
     }
 
     func testInstallerRejectsWrongManifestReceiptBeforeMovingExistingSystem() throws {

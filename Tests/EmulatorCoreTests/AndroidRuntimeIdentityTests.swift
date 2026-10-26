@@ -129,6 +129,25 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
 
         let identity = try JSONDecoder().decode(AndroidRuntimeDistributionIdentity.self, from: json)
         XCTAssertFalse(identity.nativeIOSurfaceTransportVerified)
+        XCTAssertEqual(identity.inputDeviceContract, .stock)
+    }
+
+    @MainActor
+    func testExplicitInputContractSurvivesSessionIdentityEncoding() throws {
+        let identity = AndroidRuntimeDistributionIdentity(
+            releaseID: "mixed-input",
+            manifestSHA256: String(repeating: "a", count: 64),
+            engineSHA256: String(repeating: "b", count: 64),
+            adbSHA256: String(repeating: "c", count: 64),
+            imageSHA256: String(repeating: "d", count: 64),
+            inputDeviceContract: .explicitMixedInputV1
+        )
+
+        let roundTripped = try JSONDecoder().decode(
+            AndroidRuntimeDistributionIdentity.self,
+            from: JSONEncoder().encode(identity)
+        )
+        XCTAssertEqual(roundTripped, identity)
     }
 
     @MainActor
@@ -679,6 +698,50 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("distribution"))
         }
         XCTAssertEqual(try Data(contentsOf: configURL), before)
+    }
+
+    @MainActor
+    func testInputContractPromotionKeepsIdenticalManagedUserdata() async throws {
+        let fixture = try ManagedPrepareFixture()
+        defer { fixture.remove() }
+
+        let stock = fixture.identity()
+        try await fixture.runtime.prepare(
+            instance: fixture.instance,
+            sdk: fixture.sdk,
+            image: fixture.image,
+            distribution: stock
+        )
+
+        let avdName = "orbit_" + fixture.instance.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let avdDirectory = fixture.runtime.dataDirectory(for: fixture.instance)
+            .appendingPathComponent("avd-home/\(avdName).avd")
+        let userDataURL = avdDirectory.appendingPathComponent("userdata-qemu.img")
+        let userData = Data([0x75, 0x73, 0x65, 0x72])
+        try userData.write(to: userDataURL)
+
+        let explicit = AndroidRuntimeDistributionIdentity(
+            releaseID: stock.releaseID,
+            manifestSHA256: stock.manifestSHA256,
+            engineSHA256: stock.engineSHA256,
+            adbSHA256: stock.adbSHA256,
+            imageSHA256: stock.imageSHA256,
+            packageRoot: stock.packageRoot,
+            nativeIOSurfaceTransportVerified: stock.nativeIOSurfaceTransportVerified,
+            inputDeviceContract: .explicitMixedInputV1
+        )
+        try await fixture.runtime.prepare(
+            instance: fixture.instance,
+            sdk: fixture.sdk,
+            image: fixture.image,
+            distribution: explicit
+        )
+
+        XCTAssertEqual(
+            try Data(contentsOf: userDataURL),
+            userData,
+            "Changing only the launch input contract must not migrate or replace userdata."
+        )
     }
 
     @MainActor

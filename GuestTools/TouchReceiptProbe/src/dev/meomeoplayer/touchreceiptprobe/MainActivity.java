@@ -1,10 +1,13 @@
 package dev.meomeoplayer.touchreceiptprobe;
 
 import android.app.Activity;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Display;
@@ -35,6 +38,7 @@ import java.util.regex.Pattern;
  */
 public final class MainActivity extends Activity {
     private static final String SCHEMA = "meomeoplayer.touch-receipt.v1";
+    private static final int MAX_SCROLL_RECEIPTS = 256;
     private static final String RUN_ID_EXTRA = "run_id";
     private static final Pattern RUN_ID_PATTERN =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}");
@@ -45,6 +49,9 @@ public final class MainActivity extends Activity {
     private WindowInsets lastInsets;
     private String runId;
     private final String activityInstance = UUID.randomUUID().toString();
+    private int scrollReceiptCount;
+    private int verticalScrollCount;
+    private int horizontalScrollCount;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -157,6 +164,27 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void recordScroll(MotionEvent event) {
+        if (receipt == null || event.getActionMasked() != MotionEvent.ACTION_SCROLL) {
+            return;
+        }
+
+        final float vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        final float horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
+        final boolean hasVertical = Float.isFinite(vertical) && vertical != 0.0f;
+        final boolean hasHorizontal = Float.isFinite(horizontal) && horizontal != 0.0f;
+        if (scrollReceiptCount < MAX_SCROLL_RECEIPTS) {
+            scrollReceiptCount++;
+            if (hasVertical) verticalScrollCount++;
+            if (hasHorizontal) horizontalScrollCount++;
+            receipt.scroll(event, vertical, horizontal, scrollReceiptCount,
+                    stateSnapshot());
+        }
+        if (touchView != null) {
+            touchView.invalidate();
+        }
+    }
+
     private StateSnapshot stateSnapshot() {
         return stateSnapshot(null);
     }
@@ -219,11 +247,43 @@ public final class MainActivity extends Activity {
     }
 
     private final class ReceiptView extends View {
+        private final Paint scrollOverlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint scrollOverlayTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         ReceiptView(Activity context) {
             super(context);
             setFocusable(true);
             setClickable(true);
             setBackgroundColor(Color.TRANSPARENT);
+            setWillNotDraw(false);
+            scrollOverlayPaint.setColor(Color.argb(190, 0, 0, 0));
+            scrollOverlayTextPaint.setColor(Color.WHITE);
+            scrollOverlayTextPaint.setTypeface(Typeface.create("sans", Typeface.NORMAL));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (scrollReceiptCount == 0) return;
+
+            final float density = getResources().getDisplayMetrics().density;
+            final float padding = 12.0f * density;
+            final float textSize = 14.0f * density;
+            scrollOverlayTextPaint.setTextSize(textSize);
+            final String summary = "Scroll " + scrollReceiptCount
+                    + "  • V " + verticalScrollCount
+                    + "  • H " + horizontalScrollCount
+                    + "  • r" + (getDisplay() == null ? "?" : getDisplay().getRotation());
+            final float textWidth = scrollOverlayTextPaint.measureText(summary);
+            final float left = padding;
+            final float top = padding;
+            final float right = left + textWidth + (padding * 2.0f);
+            final float bottom = top + textSize + (padding * 1.5f);
+            canvas.drawRoundRect(left, top, right, bottom, 10.0f * density,
+                    10.0f * density, scrollOverlayPaint);
+            final Paint.FontMetrics metrics = scrollOverlayTextPaint.getFontMetrics();
+            final float baseline = top + (bottom - top - metrics.bottom - metrics.top) / 2.0f;
+            canvas.drawText(summary, left + padding, baseline, scrollOverlayTextPaint);
         }
 
         @Override
@@ -233,6 +293,15 @@ public final class MainActivity extends Activity {
                 performClick();
             }
             return true;
+        }
+
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+                recordScroll(event);
+                return true;
+            }
+            return super.onGenericMotionEvent(event);
         }
 
         @Override
@@ -303,6 +372,49 @@ public final class MainActivity extends Activity {
             writeEvent("touch", actionName, event, actionIndex, pointerIndex,
                     pointerId, event.getX(pointerIndex), event.getY(pointerIndex),
                     event.getPressure(pointerIndex), event.getSize(pointerIndex), state);
+        }
+
+        synchronized void scroll(MotionEvent event, float vertical, float horizontal,
+                int scrollIndex, StateSnapshot state) {
+            StringBuilder json = new StringBuilder(1_800);
+            json.append('{');
+            field(json, "schema", SCHEMA).append(',');
+            field(json, "run_id", runId).append(',');
+            field(json, "kind", "scroll").append(',');
+            field(json, "event", "scroll").append(',');
+            field(json, "sequence", ++sequence).append(',');
+            field(json, "activity_instance", activityInstance).append(',');
+            field(json, "receipt_elapsed_realtime_nanos",
+                    SystemClock.elapsedRealtimeNanos()).append(',');
+            field(json, "wall_time_millis", System.currentTimeMillis()).append(',');
+            field(json, "action_code", event.getActionMasked()).append(',');
+            field(json, "action_index", -1).append(',');
+            field(json, "pointer_index", -1).append(',');
+            field(json, "pointer_id", -1).append(',');
+            field(json, "event_time_nanos", event.getEventTimeNanos()).append(',');
+            field(json, "axis_vscroll", vertical).append(',');
+            field(json, "axis_hscroll", horizontal).append(',');
+            field(json, "source", event.getSource()).append(',');
+            field(json, "device_id", event.getDeviceId()).append(',');
+            field(json, "scroll_receipt_index", scrollIndex).append(',');
+            field(json, "local_x", (String) null).append(',');
+            field(json, "local_y", (String) null).append(',');
+            field(json, "screen_x", (String) null).append(',');
+            field(json, "screen_y", (String) null).append(',');
+            field(json, "raw_x", (String) null).append(',');
+            field(json, "raw_y", (String) null).append(',');
+            field(json, "pressure", (String) null).append(',');
+            field(json, "size", (String) null).append(',');
+            json.append("\"state\":");
+            appendState(json, state);
+            json.append('}');
+            try {
+                output.write(json.toString());
+                output.newLine();
+                output.flush();
+            } catch (IOException ignored) {
+                // Preserve guest input if diagnostic storage is unavailable.
+            }
         }
 
         private void writeEvent(String kind, String eventName, MotionEvent motion,

@@ -3,6 +3,37 @@ import XCTest
 @testable import EmulatorPlatform
 
 final class GuestDisplayOrientationTests: XCTestCase {
+    func testOrientationWatcherPolicyCoversNativeSurfaceAndVerifiedManagedDistribution() {
+        XCTAssertTrue(
+            GuestDisplayOrientationTransportPolicy.requiresWatcher(
+                hasNativeSurface: true,
+                hasVerifiedManagedDistribution: false
+            )
+        )
+        XCTAssertTrue(
+            GuestDisplayOrientationTransportPolicy.requiresWatcher(
+                hasNativeSurface: false,
+                hasVerifiedManagedDistribution: true
+            )
+        )
+    }
+
+    func testOrientationWatcherPolicyLeavesUnmanagedLegacyTransportOnIdentityPath() {
+        XCTAssertFalse(
+            GuestDisplayOrientationTransportPolicy.requiresWatcher(
+                hasNativeSurface: false,
+                hasVerifiedManagedDistribution: false
+            )
+        )
+    }
+
+    func testClockwiseRotationCyclesThroughAllQuarterTurns() {
+        XCTAssertEqual(GuestDisplayRotation.r0.nextClockwise, .r90)
+        XCTAssertEqual(GuestDisplayRotation.r90.nextClockwise, .r180)
+        XCTAssertEqual(GuestDisplayRotation.r180.nextClockwise, .r270)
+        XCTAssertEqual(GuestDisplayRotation.r270.nextClockwise, .r0)
+    }
+
     func testLogicalSizePreservesLandscapeAndSwapsPortraitForQuarterTurns() throws {
         XCTAssertEqual(
             try GuestDisplayOrientationGeometry.logicalSize(
@@ -209,6 +240,27 @@ final class GuestDisplayOrientationTests: XCTestCase {
         XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
         XCTAssertEqual(publicationCount, firstFramePublicationCount)
         withExtendedLifetime(cancellable) {}
+    }
+
+    @MainActor
+    func testLegacyBridgePublishesRawFrameGeometryWithoutOrientationWatcher() {
+        let bridge = DisplayBridge()
+
+        bridge.updateNativeFrameGeometry(width: 1_600, height: 900)
+        XCTAssertEqual(bridge.rawFrameSize, CGSize(width: 1_600, height: 900))
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
+        XCTAssertFalse(bridge.guestDisplayOrientationAvailable)
+        XCTAssertNil(bridge.presentationTransform)
+
+        // A session boundary must retain the legacy identity geometry while
+        // the next frame is pending, rather than reopening the zero-size
+        // orientation fence used by managed native sessions.
+        bridge.invalidateGuestDisplayOrientation()
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 1_600, height: 900))
+
+        bridge.updateNativeFrameGeometry(width: 900, height: 1_600)
+        XCTAssertEqual(bridge.rawFrameSize, CGSize(width: 900, height: 1_600))
+        XCTAssertEqual(bridge.frameSize, CGSize(width: 900, height: 1_600))
     }
 
     @MainActor

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.meomeoplayer.touchreceiptprobe"
-    android:versionCode="2026102402"
-    android:versionName="1.0.1-qa">
+    android:versionCode="2026102601"
+    android:versionName="1.0.2-qa">
 
     <!-- QA-only diagnostic. It requests no runtime or special permission. -->
     <application

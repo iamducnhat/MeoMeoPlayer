@@ -58,6 +58,50 @@ final class AndroidRuntimeInputDevicePolicyTests: XCTestCase {
         )
     }
 
+    func testVerifiedExplicitContractEnablesMixedInputWithoutQASelector() {
+        let arguments = AndroidRuntimeInputDevicePolicy.launchArguments(
+            contract: .explicitMixedInputV1,
+            isManagedDistribution: true,
+            environment: [:]
+        )
+
+        XCTAssertEqual(arguments.first, "-feature")
+        XCTAssertEqual(arguments.dropFirst().first, AndroidRuntimeInputDevicePolicy.featureOverride)
+        XCTAssertEqual(arguments.dropFirst(2).first, "-qemu")
+        XCTAssertEqual(
+            arguments.dropFirst(3).filter { $0 == "-device" }.count,
+            11
+        )
+        XCTAssertEqual(
+            arguments.dropFirst(3).filter { $0.hasPrefix("virtio_input_multi_touch_pci_") }.count,
+            11
+        )
+    }
+
+    func testVerifiedNativeContractLeavesTouchDeviceOwnershipToEngine() {
+        let arguments = AndroidRuntimeInputDevicePolicy.launchArguments(
+            contract: .nativeMixedInputV1,
+            isManagedDistribution: true,
+            environment: [:]
+        )
+
+        XCTAssertEqual(
+            arguments,
+            ["-feature", AndroidRuntimeInputDevicePolicy.featureOverride, "-qemu"]
+        )
+    }
+
+    func testVerifiedContractCannotEnableUnmanagedDistribution() {
+        XCTAssertEqual(
+            AndroidRuntimeInputDevicePolicy.launchArguments(
+                contract: .explicitMixedInputV1,
+                isManagedDistribution: false,
+                environment: [:]
+            ),
+            []
+        )
+    }
+
     func testNearMissSelectorDoesNotEnablePolicy() {
         for value in ["", "0", "true", "1 "] {
             XCTAssertEqual(

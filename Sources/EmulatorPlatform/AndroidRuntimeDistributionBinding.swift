@@ -21,6 +21,9 @@ public struct AndroidRuntimeDistributionIdentity: Codable, Equatable, Sendable {
     /// Loader-derived capability. This is false for legacy session metadata
     /// and for managed packages that have not passed production rollout.
     public let nativeIOSurfaceTransportVerified: Bool
+    /// Loader-derived host input contract. Old session records decode to the
+    /// stock topology and cannot opt into mixed input by themselves.
+    public let inputDeviceContract: AndroidRuntimeInputDeviceContract
     /// The package root is persisted as a path binding, not used as a claim
     /// about the distribution.  It is optional for old/future records whose
     /// loader supplied the five content hashes only.
@@ -33,7 +36,8 @@ public struct AndroidRuntimeDistributionIdentity: Codable, Equatable, Sendable {
         adbSHA256: String,
         imageSHA256: String,
         packageRoot: URL? = nil,
-        nativeIOSurfaceTransportVerified: Bool = false
+        nativeIOSurfaceTransportVerified: Bool = false,
+        inputDeviceContract: AndroidRuntimeInputDeviceContract = .stock
     ) {
         self.releaseID = releaseID
         self.manifestSHA256 = manifestSHA256.lowercased()
@@ -42,6 +46,7 @@ public struct AndroidRuntimeDistributionIdentity: Codable, Equatable, Sendable {
         self.imageSHA256 = imageSHA256.lowercased()
         self.packageRoot = packageRoot?.standardizedFileURL
         self.nativeIOSurfaceTransportVerified = nativeIOSurfaceTransportVerified
+        self.inputDeviceContract = inputDeviceContract
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -52,6 +57,7 @@ public struct AndroidRuntimeDistributionIdentity: Codable, Equatable, Sendable {
         case imageSHA256 = "image_sha256"
         case packageRoot = "package_root"
         case nativeIOSurfaceTransportVerified = "native_iosurface_transport_verified"
+        case inputDeviceContract = "input_device_contract"
     }
 
     /// Session metadata predates the native transport capability field. A
@@ -68,7 +74,11 @@ public struct AndroidRuntimeDistributionIdentity: Codable, Equatable, Sendable {
             nativeIOSurfaceTransportVerified: try container.decodeIfPresent(
                 Bool.self,
                 forKey: .nativeIOSurfaceTransportVerified
-            ) ?? false
+            ) ?? false,
+            inputDeviceContract: try container.decodeIfPresent(
+                AndroidRuntimeInputDeviceContract.self,
+                forKey: .inputDeviceContract
+            ) ?? .stock
         )
     }
 }
@@ -97,7 +107,8 @@ public extension VerifiedManagedAndroidSystem {
                 root: root
             ),
             packageRoot: packageRoot,
-            nativeIOSurfaceTransportVerified: nativeIOSurfaceTransportVerified
+            nativeIOSurfaceTransportVerified: nativeIOSurfaceTransportVerified,
+            inputDeviceContract: inputDeviceContract
         )
     }
 

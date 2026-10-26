@@ -1,6 +1,7 @@
 import AppKit
 import EmulatorCore
 import EmulatorPlatform
+import os
 import SwiftUI
 
 /// A SwiftUI player surface backed by the real emulator gRPC frame stream.
@@ -135,6 +136,30 @@ internal enum AndroidDisplayFocusPolicy {
     ) -> Bool {
         keyboardCapture && previousRequest != currentRequest
     }
+}
+
+/// Decides whether a coordinate input path has enough geometry to reach the
+/// guest. Legacy gRPC/MMAP sessions use the frame's raw logical dimensions
+/// and deliberately do not publish an orientation transform; managed native
+/// IOSurface sessions opt into the stricter transform fence. An explicit old
+/// transform is also valid while draining contacts during a presentation
+/// change.
+internal enum AndroidCoordinateInputPolicy {
+    static func allows(
+        requiresGuestDisplayOrientation: Bool,
+        hasCurrentTransform: Bool,
+        hasOverrideTransform: Bool
+    ) -> Bool {
+        hasOverrideTransform || hasCurrentTransform || !requiresGuestDisplayOrientation
+    }
+}
+
+/// Input diagnostics are intentionally bounded.  They make it possible to
+/// distinguish an AppKit event-receipt problem from a guest-display delivery
+/// problem without turning normal pointer input into a logging stream.
+internal enum AndroidInputInteractionPolicy {
+    static let acceptsFirstMouse = true
+    static let mouseDownDiagnosticBudget = 8
 }
 
 private struct AndroidInputSurface: NSViewRepresentable {
@@ -676,6 +701,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     private var lastPlanFailureAt: TimeInterval = 0
     private var plannerDeadlineTask: Task<Void, Never>?
     private var plannerDeadline: TimeInterval?
+    private var mouseDownDiagnosticsRemaining = AndroidInputInteractionPolicy.mouseDownDiagnosticBudget
+    private let inputDiagnosticsLogger = Logger(
+        subsystem: "dev.meomeoplayer.input",
+        category: "diagnostics"
+    )
 
     /// A planner event is first evaluated speculatively.  If its merged
     /// touch frame cannot fit alongside host-owned contacts, `execute` uses
@@ -745,6 +775,35 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// Activating the player window must not discard the click that activated
+    /// it.  This is the guest display's direct-manipulation surface; ordinary
+    /// host controls keep AppKit's standard first-click behavior.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        AndroidInputInteractionPolicy.acceptsFirstMouse
+    }
+
+    private func recordMouseDownDiagnostic(
+        pointAvailable: Bool,
+        deliveryResult: Bool?,
+        reason: String
+    ) {
+        guard mouseDownDiagnosticsRemaining > 0 else { return }
+        mouseDownDiagnosticsRemaining -= 1
+        let delivery = deliveryResult.map { $0 ? "true" : "false" } ?? "not-attempted"
+        logInputDiagnostic(
+            "MeoMeoPlayer mouseDown received=true reason=\(reason) "
+                + "bounds=\(bounds.width)x\(bounds.height) "
+                + "frame=\(bridge.frameSize.width)x\(bridge.frameSize.height) "
+                + "requiresOrientation=\(bridge.requiresGuestDisplayOrientation) "
+                + "hasTransform=\(presentationTransform != nil) "
+                + "pointAvailable=\(pointAvailable) delivery=\(delivery)"
+        )
+    }
+
+    private func logInputDiagnostic(_ message: String) {
+        inputDiagnosticsLogger.notice("\(message, privacy: .public)")
+    }
 
     func update(
         bridge: DisplayBridge,
@@ -876,22 +935,51 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
 
     override func mouseDown(with event: NSEvent) {
         if keyboardCapture { window?.makeFirstResponder(self) }
-        guard !consumePendingKeyRecovery() else { return }
-        guard let point = guestPoint(for: event.locationInWindow) else { return }
+        guard !consumePendingKeyRecovery() else {
+            recordMouseDownDiagnostic(
+                pointAvailable: false,
+                deliveryResult: nil,
+                reason: "pending-key-recovery"
+            )
+            return
+        }
+        guard let point = guestPoint(for: event.locationInWindow) else {
+            recordMouseDownDiagnostic(
+                pointAvailable: false,
+                deliveryResult: false,
+                reason: "guest-point-unavailable"
+            )
+            return
+        }
         if let point = normalizedGuestPoint(for: event.locationInWindow) {
             lastGuestPoints[.left] = point
         }
         if let normalized = normalizedGuestPoint(for: event.locationInWindow),
            let planned = stepPlanner(.pointerDown(button: .left, at: normalized)),
            planned.plan.consumed || planned.plan.failure != nil || !planned.plan.commands.isEmpty {
-            execute(
+            let delivered = execute(
                 planned.plan,
                 restoringPlanner: planned.previousPlanner,
                 restoringDeadline: planned.previousDeadline
             )
+            recordMouseDownDiagnostic(
+                pointAvailable: true,
+                deliveryResult: delivered,
+                reason: "planner"
+            )
             return
         }
-        sendTouch(id: 0, x: point.x, y: point.y, pressure: TouchPoint.digitalActivePressure)
+        let delivered = sendTouch(
+            id: 0,
+            x: point.x,
+            y: point.y,
+            pressure: TouchPoint.digitalActivePressure
+        )
+        recordMouseDownDiagnostic(
+            pointAvailable: true,
+            deliveryResult: delivered,
+            reason: "direct"
+        )
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -1660,7 +1748,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
             case .keyDown, .keyUp, .systemKey: return false
             }
         }
-        guard !needsCoordinateInput || inputTransform != nil || presentationTransform != nil else {
+        guard !needsCoordinateInput || AndroidCoordinateInputPolicy.allows(
+            requiresGuestDisplayOrientation: bridge.requiresGuestDisplayOrientation,
+            hasCurrentTransform: presentationTransform != nil,
+            hasOverrideTransform: inputTransform != nil
+        ) else {
             if let restoringPlanner {
                 self.planner = restoringPlanner
                 schedulePlannerDeadline(restoringDeadline)
@@ -2040,7 +2132,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         pressure: Int,
         using transformOverride: GuestDisplayPresentationTransform? = nil
     ) -> Bool {
-        guard transformOverride != nil || presentationTransform != nil else { return false }
+        guard AndroidCoordinateInputPolicy.allows(
+            requiresGuestDisplayOrientation: bridge.requiresGuestDisplayOrientation,
+            hasCurrentTransform: presentationTransform != nil,
+            hasOverrideTransform: transformOverride != nil
+        ) else { return false }
         let point = TouchPoint(identifier: id, x: x, y: y, pressure: pressure)
         let isManualContact = (ControlContactID.manualPrimary...ControlContactID.pinchSecond).contains(id)
         let previousPoint = activeTouches[id]
@@ -2078,7 +2174,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         ending: Bool,
         using transformOverride: GuestDisplayPresentationTransform? = nil
     ) -> Bool {
-        guard transformOverride != nil || presentationTransform != nil else { return false }
+        guard AndroidCoordinateInputPolicy.allows(
+            requiresGuestDisplayOrientation: bridge.requiresGuestDisplayOrientation,
+            hasCurrentTransform: presentationTransform != nil,
+            hasOverrideTransform: transformOverride != nil
+        ) else { return false }
         var candidate = activeTouches
         let released: [TouchPoint]
         if ending {
@@ -2106,7 +2206,11 @@ private final class AndroidInputView: NSView, @preconcurrency NSTextInputClient 
         released: [TouchPoint],
         using transformOverride: GuestDisplayPresentationTransform? = nil
     ) -> Bool {
-        guard transformOverride != nil || presentationTransform != nil else { return false }
+        guard AndroidCoordinateInputPolicy.allows(
+            requiresGuestDisplayOrientation: bridge.requiresGuestDisplayOrientation,
+            hasCurrentTransform: presentationTransform != nil,
+            hasOverrideTransform: transformOverride != nil
+        ) else { return false }
         let plannerPoints = plannerContacts.values.map {
             touchPoint(for: $0, using: transformOverride)
         }

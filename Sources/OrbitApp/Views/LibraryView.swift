@@ -1053,20 +1053,16 @@ struct NewDeviceView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Device profile")
                             .font(.headline)
-                        LabeledContent("Name") {
+                        Form {
                             TextField("Name", text: $name)
                                 .textFieldStyle(.roundedBorder)
-                                .frame(width: 300)
-                        }
-                        LabeledContent("Model") {
                             Picker("Model", selection: $presetID) {
                                 ForEach(DevicePreset.all) { preset in
                                     Text("\(preset.brand) \(preset.name)").tag(preset.id)
                                 }
                             }
-                            .labelsHidden()
-                            .frame(width: 300)
                         }
+                        .formStyle(.columns)
                     }
 
                     HStack(alignment: .top, spacing: 10) {

@@ -23,7 +23,7 @@ window's focus state. Focus transitions are recorded from the Activity's real
 `onWindowFocusChanged` callback. The callback state is preserved as its own
 receipt before a later posted line records any settled layout geometry.
 
-This source revision is QA version `2026102402` (`1.0.1-qa`).
+This source revision is QA version `2026102601` (`1.0.2-qa`).
 
 ## Build
 
@@ -70,7 +70,7 @@ adb shell run-as dev.meomeoplayer.touchreceiptprobe \
 The file is JSON Lines. Every object has the schema
 `meomeoplayer.touch-receipt.v1`, the exact `run_id`, an activity instance UUID,
 monotonic and wall-clock receipt timestamps, and a `state` object. `kind` is
-one of `activity`, `window_state`, or `touch`.
+one of `activity`, `window_state`, `touch`, or `scroll`.
 
 Touch lines record `down`, `pointer_down`, `up`, `pointer_up`, and `cancel`.
 Move events are intentionally omitted to keep the diagnostic bounded. Each
@@ -80,6 +80,15 @@ screen coordinates, the raw display coordinates returned by
 `MotionEvent.getRawX(pointerIndex)` / `getRawY(pointerIndex)`, pressure, and
 event size. `cancel` records every pointer still present in the cancel event.
 Lifecycle and window lines keep `raw_x` and `raw_y` as `null`.
+
+Scroll lines are emitted from the real `View.onGenericMotionEvent` callback for
+`ACTION_SCROLL`. They contain the Android `source`, `device_id`,
+`axis_vscroll`, and `axis_hscroll` values together with the action and event
+timestamp and the complete `state` snapshot. The probe accepts at most 256
+scroll events per run so a noisy wheel or trackpad cannot grow the private
+receipt without bound. The view also shows a small on-screen counter after the
+first received scroll (`Scroll N • V ... • H ... • r...`) so a host screenshot
+can distinguish an actual guest callback from a host-side injection attempt.
 
 `state` contains:
 

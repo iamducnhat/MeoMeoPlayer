@@ -1,17 +1,10 @@
 import Foundation
 
-/// QA-only input-device override for the managed Android image.
+/// Input-device launch policy for a managed Android image.
 ///
-/// The selected image currently advertises VirtioInput but does not advertise
-/// the guest-side VirtioMouse flags.  The emulator therefore creates no
-/// pointer device and Android cannot receive wheel axes.  Enabling the mouse
-/// flags alone would also suppress the emulator's automatic multitouch
-/// devices, so this opt-in adds those QEMU devices back explicitly.
-///
-/// This remains disabled by default until the engine's native mixed-input
-/// implementation is verified.  It is intentionally scoped to the verified
-/// managed distribution and an explicit process environment selector so a
-/// normal launch cannot silently change its input topology.
+/// A package without a verified input-topology promotion remains stock. The
+/// environment selector is retained only as an explicit managed QA A/B path;
+/// it is not a production capability claim.
 internal enum AndroidRuntimeInputDevicePolicy {
     internal static let environmentKey = "MEOMEOPLAYER_POINTER_TOUCH_QA"
     internal static let enabledValue = "1"
@@ -20,20 +13,46 @@ internal enum AndroidRuntimeInputDevicePolicy {
         "virtio_input_multi_touch_pci_\($0)"
     }
 
-    /// Return launch arguments only for an explicit, managed QA run.
-    ///
-    /// `-qemu` must be the last emulator-level option.  Every argument after
-    /// it is forwarded to QEMU, so this method is called after all ordinary
-    /// Android emulator arguments have been assembled.
+    /// Return arguments for a verified contract or an explicit managed QA A/B.
+    /// `-qemu` must be the last emulator-level option because every argument
+    /// after it is forwarded to QEMU.
+    internal static func launchArguments(
+        contract: AndroidRuntimeInputDeviceContract,
+        isManagedDistribution: Bool,
+        environment: [String: String]
+    ) -> [String] {
+        guard isManagedDistribution else { return [] }
+
+        switch contract {
+        case .stock:
+            guard environment[environmentKey] == enabledValue else {
+                return []
+            }
+            return explicitMixedInputArguments()
+        case .explicitMixedInputV1:
+            return explicitMixedInputArguments()
+        case .nativeMixedInputV1:
+            // The native engine owns the touch devices. Adding explicit
+            // -device entries here would create duplicate contacts.
+            return ["-feature", featureOverride, "-qemu"]
+        }
+    }
+
+    /// Compatibility overload for existing QA callers. Legacy callers have
+    /// no verified contract and therefore remain on the stock path unless
+    /// they explicitly opt into the managed QA selector.
     internal static func launchArguments(
         isManagedDistribution: Bool,
         environment: [String: String]
     ) -> [String] {
-        guard isManagedDistribution,
-              environment[environmentKey] == enabledValue else {
-            return []
-        }
+        launchArguments(
+            contract: .stock,
+            isManagedDistribution: isManagedDistribution,
+            environment: environment
+        )
+    }
 
+    private static func explicitMixedInputArguments() -> [String] {
         var arguments = ["-feature", featureOverride, "-qemu"]
         for deviceName in multiTouchDeviceNames {
             arguments += ["-device", deviceName]

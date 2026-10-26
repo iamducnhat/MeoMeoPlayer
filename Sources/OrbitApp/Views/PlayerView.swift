@@ -24,6 +24,7 @@ struct PlayerView: View {
     @State private var controlHintsOpacity = 0.84
     @State private var measuredPlayerChrome = PlayerWindowChromeMeasurement()
     @State private var displayFocusRequest = 0
+    @State private var rotationInFlight = false
 
     init(id: UUID, workspace: ControlsEditorWorkspace) {
         self.id = id
@@ -309,11 +310,18 @@ struct PlayerView: View {
                     screenshot: { model.screenshot(id) },
                     reportError: { model.error = $0 }
                 )
+                Button { rotate() } label: {
+                    MeoLabel("Rotate Display", icon: "arrow-clockwise")
+                }
+                .disabled(model.phase(id) != .running || rotationInFlight)
+                .help("Rotate Android display clockwise")
+                .accessibilityLabel("Rotate Android display clockwise")
                 Button { model.installAPK(id) } label: { MeoLabel("Install APK", icon: "square.and.arrow.down") }
                     .help("Install APK")
                     .disabled(model.phase(id) != .running || model.isAPKInstallInProgress(id))
                 Menu {
                     Button("Rotate Display") { rotate() }
+                        .disabled(rotationInFlight)
                     Button("Volume Up") { sendAndroidKeyAndRestoreDisplayFocus(24) }
                     Button("Volume Down") { sendAndroidKeyAndRestoreDisplayFocus(25) }
                     Button("Power Button") { sendAndroidKeyAndRestoreDisplayFocus(26) }
@@ -430,6 +438,7 @@ struct PlayerView: View {
             .accessibilityHidden(true)
         }
         .focusedSceneValue(\.orbitDeviceID, id)
+        .focusedSceneValue(\.orbitRotateDevice) { rotate() }
         .focusedSceneObject(workspace.isEditing ? workspace : nil)
     }
 
@@ -497,15 +506,107 @@ struct PlayerView: View {
     }
 
     private func rotate() {
-        guard let client = model.client(id) else { return }
-        Task {
+        guard model.phase(id) == .running,
+              !rotationInFlight,
+              let client = model.client(id),
+              let expectedSessionEpoch = model.sessions[id]?.epoch,
+              let expectedBridge = model.bridges[id] else { return }
+        rotationInFlight = true
+        Task { @MainActor in
+            defer { rotationInFlight = false }
             do {
-                let current = try await client.shell(["settings", "get", "system", "user_rotation"]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let rotation = Int(current).flatMap { (0...3).contains($0) ? $0 : nil } ?? 0
+                guard model.phase(id) == .running,
+                      model.sessions[id]?.epoch == expectedSessionEpoch,
+                      model.bridges[id] === expectedBridge else {
+                    return
+                }
+                // The watcher/bridge is authoritative when a fresh frame has
+                // validated the WMS rotation. The settings value can lag the
+                // actual display state after a guest rotation or reconnect, so
+                // use it only before the first validated presentation frame.
+                let rotation: GuestDisplayRotation
+                if expectedBridge.guestDisplayOrientationAvailable,
+                   let presentedRotation = expectedBridge.presentationTransform?.rotation {
+                    rotation = presentedRotation
+                } else {
+                    let current = try await client.shell(["settings", "get", "system", "user_rotation"])
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    rotation = Int(current)
+                        .flatMap(GuestDisplayRotation.init(rawValue:))
+                        ?? .r0
+                }
+                let nextRotation = rotation.nextClockwise
+                guard model.phase(id) == .running,
+                      model.sessions[id]?.epoch == expectedSessionEpoch else {
+                    return
+                }
                 _ = try await client.shell(["settings", "put", "system", "accelerometer_rotation", "0"])
-                _ = try await client.shell(["settings", "put", "system", "user_rotation", String((rotation + 1) % 4)])
+                guard model.phase(id) == .running,
+                      model.sessions[id]?.epoch == expectedSessionEpoch else {
+                    return
+                }
+                _ = try await client.shell(["settings", "put", "system", "user_rotation", String(nextRotation.rawValue)])
+                // The settings command only changes WMS state. The watcher
+                // and native frame path publish the corresponding
+                // presentation transform asynchronously. Keep the action
+                // fenced until that transform is visible so a fast second
+                // click cannot read the old rotation and submit the same
+                // value again. Legacy bridges have no authenticated watcher
+                // transform, so they retain the immediate command semantics.
+                guard await waitForPresentedRotation(
+                    nextRotation,
+                    bridge: expectedBridge,
+                    sessionEpoch: expectedSessionEpoch
+                ) else {
+                    return
+                }
             } catch { model.report(error, id: id) }
         }
+    }
+
+    /// Wait for the managed display pipeline to publish the rotation that WMS
+    /// accepted. The bridge is MainActor-owned, so this async poll yields to
+    /// watcher callbacks and frame publication between checks. A timeout is
+    /// deliberately non-destructive: an Android app may hold a fixed
+    /// orientation, in which case the next action must re-read the actual
+    /// presentation state instead of forcing another settings write.
+    @MainActor
+    private func waitForPresentedRotation(
+        _ expectedRotation: GuestDisplayRotation,
+        bridge: DisplayBridge,
+        sessionEpoch: UUID
+    ) async -> Bool {
+        guard bridge.requiresGuestDisplayOrientation else {
+            return true
+        }
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while ContinuousClock.now < deadline {
+            guard !Task.isCancelled,
+                  model.phase(id) == .running,
+                  model.sessions[id]?.epoch == sessionEpoch,
+                  model.bridges[id] === bridge else {
+                return false
+            }
+            if bridge.guestDisplayOrientationAvailable,
+               bridge.presentationTransform?.rotation == expectedRotation {
+                return true
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(25))
+            } catch {
+                return false
+            }
+        }
+
+        guard !Task.isCancelled,
+              model.phase(id) == .running,
+              model.sessions[id]?.epoch == sessionEpoch,
+              model.bridges[id] === bridge else {
+            return false
+        }
+        return bridge.guestDisplayOrientationAvailable
+            && bridge.presentationTransform?.rotation == expectedRotation
     }
     private func setBattery(_ level: Int) {
         guard let client = model.client(id) else { return }

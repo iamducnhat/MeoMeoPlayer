@@ -9,6 +9,33 @@ public enum GuestDisplayRotation: Int, Codable, CaseIterable, Sendable {
     case r90 = 1
     case r180 = 2
     case r270 = 3
+
+    /// The next clockwise quarter-turn used by the player toolbar's rotate
+    /// action. Keeping this transition on the typed orientation value avoids
+    /// scattering integer modulo arithmetic across host UI code.
+    public var nextClockwise: Self {
+        switch self {
+        case .r0: return .r90
+        case .r90: return .r180
+        case .r180: return .r270
+        case .r270: return .r0
+        }
+    }
+}
+
+/// Selects the display transports that have an authenticated guest orientation
+/// contract.  Native IOSurface sessions advertise their surface explicitly;
+/// the managed distribution also ships the verified orientation metadata and
+/// watcher needed by its legacy-compatible MMAP/gRPC capture path.  An
+/// unmanaged legacy session must remain on the identity path because its
+/// producer and display bridge have no trusted orientation contract.
+public enum GuestDisplayOrientationTransportPolicy {
+    public static func requiresWatcher(
+        hasNativeSurface: Bool,
+        hasVerifiedManagedDistribution: Bool
+    ) -> Bool {
+        hasNativeSurface || hasVerifiedManagedDistribution
+    }
 }
 
 /// The kind of state transition carried by a display-watcher event.
