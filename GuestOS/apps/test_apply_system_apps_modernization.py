@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -60,6 +61,104 @@ class ModernizationHelperTest(unittest.TestCase):
         self.assertEqual([], failures, "\\n".join(failures))
         for path in module.overlay_files(module.OVERLAY_ROOT):
             self.assertIn("/res/", path.as_posix())
+
+    def test_documentsui_rro_qualifies_private_target_resources(self):
+        """Keep the DocumentsUI overlay linkable in its generated RRO namespace.
+
+        A generated RRO does not inherit the target app's package namespace for
+        unqualified references.  The overlay therefore has to use AAPT2's
+        private framework/target namespaces while retaining the upstream M3
+        resources and styles.
+        """
+        root = module.OVERLAY_ROOT / "DocumentsUI/res"
+        for relative in ("values/themes.xml", "values-night/themes.xml"):
+            tree = ET.parse(root / relative)
+            items = {
+                item.attrib["name"]: (item.text or "").strip()
+                for item in tree.findall("./style[@name='DocumentsTheme']/item")
+            }
+            self.assertEqual(
+                "@*android:color/ripple_material_light",
+                items["android:colorControlHighlight"],
+            )
+            self.assertEqual(
+                "@*com.android.documentsui:drawable/list_divider",
+                items["android:listDivider"],
+            )
+
+        styles_path = (
+            root
+            / "flag(com.android.documentsui.flags.use_material3)"
+            / "values/styles_m3.xml"
+        )
+        tree = ET.parse(styles_path)
+        resources = tree.getroot()
+        self.assertIn(
+            'xmlns:documentsuiprv="http://schemas.android.com/apk/prv/res/com.android.documentsui"',
+            styles_path.read_text(),
+        )
+        styles = {style.attrib["name"]: style for style in resources.findall("style")}
+        target_parents = {
+            "SearchChipItemStyle": "@*com.android.documentsui:style/Widget.Material3.Chip.Filter",
+            "ThumbnailCardViewStyle": "@*com.android.documentsui:style/Widget.Material3.CardView.Outlined",
+            "MaterialButtonM3": "@*com.android.documentsui:style/Widget.Material3.Button.UnelevatedButton",
+            "MaterialTonalButton": "@*com.android.documentsui:style/Widget.Material3.Button.TonalButton",
+            "MaterialOutlinedButtonM3": "@*com.android.documentsui:style/Widget.Material3.Button.OutlinedButton",
+        }
+        for name, parent in target_parents.items():
+            self.assertEqual(parent, styles[name].attrib["parent"])
+
+        for style_name in (
+            "MeoMeoChipShape",
+            "MeoMeoCardShape",
+            "MeoMeoControlShape",
+        ):
+            for item in styles[style_name].findall("item"):
+                self.assertTrue(
+                    item.attrib["name"].startswith("documentsuiprv:"),
+                    (style_name, item.attrib["name"]),
+                )
+
+        for style_name in (
+            "SearchChipItemStyle",
+            "ThumbnailCardViewStyle",
+            "ListThumbnailCardViewStyle",
+            "MaterialButtonM3",
+            "MaterialTonalButton",
+            "MaterialOutlinedButtonM3",
+        ):
+            for item in styles[style_name].findall("item"):
+                name = item.attrib["name"]
+                if not name.startswith("android:"):
+                    self.assertTrue(name.startswith("documentsuiprv:"), (style_name, name))
+
+        for style_name in (
+            "MaterialButtonM3",
+            "MaterialTonalButton",
+            "MaterialOutlinedButtonM3",
+        ):
+            text_appearance = next(
+                item.text.strip()
+                for item in styles[style_name].findall("item")
+                if item.attrib["name"] == "android:textAppearance"
+            )
+            self.assertEqual(
+                "@*com.android.documentsui:style/MaterialButtonTextAppearanceM3",
+                text_appearance,
+            )
+
+        search_text_appearance = next(
+            item.text.strip()
+            for item in styles["SearchChipItemStyle"].findall("item")
+            if item.attrib["name"] == "android:textAppearance"
+        )
+        self.assertEqual(
+            "@*com.android.documentsui:style/SearchChipTextM3",
+            search_text_appearance,
+        )
+        overlay_text = styles_path.read_text()
+        self.assertNotIn('android:textAppearance">@style/MaterialButtonTextAppearanceM3', overlay_text)
+        self.assertNotIn('android:textAppearance">@style/SearchChipTextM3', overlay_text)
 
     def test_expected_provenance_is_pinned(self):
         provenance = json.loads(

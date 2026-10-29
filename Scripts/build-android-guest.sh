@@ -507,8 +507,8 @@ SYSTEMUI_CONTINUOUS_CORNERS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android
 SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE="${REPO_ROOT}/GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json"
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_NAME="meomeoplayer-systemui-continuous-corners-patch.json"
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPECTED_SHA256="58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
-SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256="09dc8e964bfc17b5326f0ae491d0987873e2bd866dbce8c5557d803962a2e512"
-SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256="8b9467f553189ed6c7ce21d6ed06c2abe2a45534710b9eeb4b6a83999fbc1a80"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256="2754a4c6f54466e102f9ed7ca555efc622076136883fa1a6efd3f7df37512517"
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256="bb77fe7d56b7758975ea6ec00434d03c2e9c71a8be7eedaa492b45842dfecb63"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -780,6 +780,26 @@ SAFETY_CENTER_PATCH_REPORT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_REPORT" | a
 [[ "$SAFETY_CENTER_PATCH_REPORT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch receipt"
 SAFETY_CENTER_PATCH_SCRIPT_SHA256="$(sha256sum "$SAFETY_CENTER_PATCH_SCRIPT" | awk '{print $1}')"
 [[ "$SAFETY_CENTER_PATCH_SCRIPT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the Safety Center patch helper"
+
+# A previous build may have reached the final continuous-corner composition.
+# Restore only its exact verified preimages before replaying earlier patches.
+# The helper rejects unknown or mixed states before changing source files.
+SYSTEMUI_CONTINUOUS_CORNERS_RESTORE_REPORT="${AOSP_ROOT}/.meomeoplayer-systemui-continuous-corners-restore.json"
+log "restoring the verified SystemUI composition preimages for a repeatable build"
+python3 "$SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT" \
+    --aosp-root "$AOSP_ROOT" \
+    --restore-composed-preimage \
+    --report "$SYSTEMUI_CONTINUOUS_CORNERS_RESTORE_REPORT" \
+    >/dev/null
+python3 - "$SYSTEMUI_CONTINUOUS_CORNERS_RESTORE_REPORT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_text())
+if report.get("status") not in {"restored", "already_preimage", "not_applied"}:
+    raise SystemExit("continuous-corners restore did not verify a supported source state")
+PY
 
 # Apply the bounded high-font-scale Volume Panel accessibility patch before
 # any Ninja target.  The helper accepts only pinned Android 16 r4 bytes and

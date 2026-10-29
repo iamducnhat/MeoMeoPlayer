@@ -481,10 +481,10 @@ SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256 = (
     "58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256 = (
-    "09dc8e964bfc17b5326f0ae491d0987873e2bd866dbce8c5557d803962a2e512"
+    "2754a4c6f54466e102f9ed7ca555efc622076136883fa1a6efd3f7df37512517"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256 = (
-    "8b9467f553189ed6c7ce21d6ed06c2abe2a45534710b9eeb4b6a83999fbc1a80"
+    "bb77fe7d56b7758975ea6ec00434d03c2e9c71a8be7eedaa492b45842dfecb63"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT = "frameworks/base"
 SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION = (
@@ -5316,6 +5316,8 @@ def require_aosp_only_distribution_audit(
     raw_guest_provenance: Path,
     source_hashes: Path,
     artifact_hashes: Path,
+    image_inputs_by_role: dict[str, tuple[Path, str, str]],
+    boot_inputs_by_role: dict[str, tuple[Path, str, str, int | None]],
 ) -> tuple[Path, str]:
     """Validate the clean-source, no-Google release proof.
 
@@ -5408,7 +5410,119 @@ def require_aosp_only_distribution_audit(
             "AOSP-only distribution audit guest_image_files is missing: "
             + ", ".join(missing_image_names)
         )
+
+    # The audit is produced from the Linux export, but this packager can
+    # select a different source tree later (for example a canonical emulator
+    # root versus the direct PRODUCT_OUT composite images).  Bind the audit
+    # once more to the exact files selected for this invocation, including the
+    # complete factory-data subtree.  This closes the gap where an old audit
+    # could remain valid while a refreshed image inventory caused a different
+    # image to be packaged.
+    selected_image_records = _selected_guest_image_records(
+        image_inputs_by_role,
+        boot_inputs_by_role,
+    )
+    audited_image_records = {
+        required_string(record.get("path"), "AOSP-only distribution audit guest_image_files.path"):
+        required_hash(
+            record.get("sha256"),
+            "AOSP-only distribution audit guest_image_files.sha256",
+        )
+        for record in image_records
+    }
+    selected_paths = set(selected_image_records)
+    audited_paths = set(audited_image_records)
+    if selected_paths != audited_paths:
+        missing = sorted(selected_paths - audited_paths)
+        unexpected = sorted(audited_paths - selected_paths)
+        details: list[str] = []
+        if missing:
+            details.append("missing selected files: " + ", ".join(missing[:4]))
+        if unexpected:
+            details.append("unexpected audited files: " + ", ".join(unexpected[:4]))
+        fail(
+            "AOSP-only distribution audit guest_image_files does not match "
+            "the selected package image inputs (" + "; ".join(details) + ")"
+        )
+    for image_path, selected_hash in selected_image_records.items():
+        if audited_image_records[image_path] != selected_hash:
+            fail(
+                "AOSP-only distribution audit guest_image_files hash does not "
+                f"match the selected package input for {image_path}"
+            )
     return path, sha256_file(path)
+
+
+def _selected_guest_image_records(
+    image_inputs_by_role: dict[str, tuple[Path, str, str]],
+    boot_inputs_by_role: dict[str, tuple[Path, str, str, int | None]],
+) -> dict[str, str]:
+    """Return hashes for the exact guest image tree this invocation copies."""
+
+    image_root = "system-images/android-36/meomeo/arm64-v8a/"
+    records: dict[str, str] = {}
+
+    for role, filename in (
+        ("kernel", "kernel-ranchu"),
+        ("ramdisk", "ramdisk.img"),
+        ("system", "system.img"),
+        ("vendor", "vendor.img"),
+        ("userdata", "userdata.img"),
+    ):
+        selected = image_inputs_by_role.get(role)
+        if selected is None:
+            fail(f"AOSP-only selected image inputs are missing the {role} role")
+        source, recorded_hash, _source_kind = selected
+        regular_file(source, f"selected guest image {role}")
+        actual_hash = sha256_file(source)
+        if actual_hash != recorded_hash:
+            fail(
+                f"selected guest image {role} changed after input validation: "
+                f"expected {recorded_hash}, got {actual_hash}"
+            )
+        records[image_root + filename] = actual_hash
+
+    for role, _relative, destination in HARD_BOOT_FILE_SPECS:
+        selected = boot_inputs_by_role.get(role)
+        if selected is None:
+            fail(f"AOSP-only selected boot inputs are missing the {role} role")
+        source, recorded_hash, _source_kind, _entry_count = selected
+        regular_file(source, f"selected guest hard boot input {role}")
+        actual_hash = sha256_file(source)
+        if actual_hash != recorded_hash:
+            fail(
+                f"selected guest hard boot input {role} changed after input validation: "
+                f"expected {recorded_hash}, got {actual_hash}"
+            )
+        records[image_root + destination] = actual_hash
+
+    data_selected = boot_inputs_by_role.get("data")
+    if data_selected is None:
+        fail("AOSP-only selected boot inputs are missing the data role")
+    data_source, recorded_hash, _source_kind, _entry_count = data_selected
+    directory(data_source, "selected guest hard boot data directory")
+    data_digest, _data_entries, _ = external_input_digest(data_source)
+    if data_digest != recorded_hash:
+        fail(
+            "selected guest hard boot data changed after input validation: "
+            f"expected {recorded_hash}, got {data_digest}"
+        )
+    for current, directories, files in os.walk(data_source, topdown=True, followlinks=False):
+        current_path = Path(current)
+        directories[:] = sorted(directories)
+        files[:] = sorted(files)
+        for directory_name in directories:
+            directory_path = current_path / directory_name
+            if directory_path.is_symlink():
+                fail(f"selected guest hard boot data contains a symlinked directory: {directory_path}")
+        for file_name in files:
+            file_path = current_path / file_name
+            if file_path.is_symlink():
+                fail(f"selected guest hard boot data contains a symlinked file: {file_path}")
+            regular_file(file_path, "selected guest hard boot data member")
+            relative = file_path.relative_to(data_source).as_posix()
+            records[image_root + "data/" + relative] = sha256_file(file_path)
+    return records
 
 
 def require_guest_supporting_provenance(
@@ -6656,15 +6770,6 @@ def package(args: argparse.Namespace) -> Path:
         )
         aosp_only_audit_path: Path | None = None
         aosp_only_audit_sha256: str | None = None
-        if args.aosp_only:
-            aosp_only_audit_path, aosp_only_audit_sha256 = require_aosp_only_distribution_audit(
-                guest_product,
-                args.guest_distribution_audit,
-                guest_fields,
-                guest_path,
-                source_hash_path,
-                artifact_hash_path,
-            )
         _app_resources_path, _app_resources_sha256, _app_resources = validate_app_resource_proof(
             app_resources_path,
             guest_fields.get("app_resources_sha256"),
@@ -7199,6 +7304,17 @@ def package(args: argparse.Namespace) -> Path:
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)
+        if args.aosp_only:
+            aosp_only_audit_path, aosp_only_audit_sha256 = require_aosp_only_distribution_audit(
+                guest_product,
+                args.guest_distribution_audit,
+                guest_fields,
+                guest_path,
+                source_hash_path,
+                artifact_hash_path,
+                images,
+                boot_inputs,
+            )
 
         staging = output.parent / f".{output.name}.{uuid.uuid4().hex}.staging"
         staging.mkdir(mode=0o700, parents=False, exist_ok=False)

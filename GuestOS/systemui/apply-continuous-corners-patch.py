@@ -6,6 +6,11 @@ media-output consumers listed in the accompanying provenance file.  It stages
 the frozen MeoMeoUI geometry into SystemUI and rejects an unknown or mixed
 source tree before patching.  It does not round an activity root, alter input
 targets, or claim that an image or booted surface has been validated.
+
+For a repeat build, ``--restore-composed-preimage`` reverses only the exact
+continuous-corners postimage before the reviewed upstream helpers run again.
+It uses the same pinned patch and zero-fuzz contract; an unknown or mixed tree
+is still rejected.
 """
 
 from __future__ import annotations
@@ -78,6 +83,22 @@ SOURCE_FILES = {
     },
 }
 
+# The continuous-corner stage is applied after the reviewed volume-panel and
+# compact-notification stages.  A repeat build may therefore encounter the
+# exact continuous postimage before those earlier helpers run again.  These
+# two upstream r4 hashes are accepted only by the restore preflight; the
+# normal apply path remains bound to SOURCE_FILES' composed preimages.
+UPSTREAM_BASE_SOURCE_SHA256 = {
+    Path(
+        "packages/SystemUI/compose/features/src/com/android/systemui/volume/"
+        "panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"
+    ): "ada1a9f3d09cecaf9334e39f70075fcba3cec184e9beccba058e03260e05cc8d",
+    Path(
+        "packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/"
+        "NotificationStackScrollLayout.java"
+    ): "a214a9c99ddcaf19d89933b145225cc57f843eeed4139455563eee6f25268970",
+}
+
 
 class PatchError(RuntimeError):
     """Raised when the pinned SystemUI source contract is not met."""
@@ -112,17 +133,23 @@ def run_git(project: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def apply_patch_command(root: Path, patch: Path, *, dry_run: bool) -> None:
+def apply_patch_command(
+    root: Path,
+    patch: Path,
+    *,
+    dry_run: bool,
+    reverse: bool = False,
+) -> None:
     command = [
         "patch",
         "--batch",
-        "--forward",
         "--fuzz=0",
         "--no-backup-if-mismatch",
         "-p1",
         "-d",
         str(root),
     ]
+    command.append("--reverse" if reverse else "--forward")
     if dry_run:
         command.append("--dry-run")
     result = subprocess.run(
@@ -135,6 +162,8 @@ def apply_patch_command(root: Path, patch: Path, *, dry_run: bool) -> None:
     if result.returncode:
         output = result.stdout.decode("utf-8", "replace").strip()
         phase = "dry-run" if dry_run else "application"
+        if reverse:
+            phase = f"reverse {phase}"
         raise PatchError(f"continuous-corners patch {phase} failed: {output[-4000:]}")
 
 
@@ -158,6 +187,135 @@ def state_for(path: Path, expected: dict[str, str | None]) -> str:
     if actual == after:
         return "patched"
     raise PatchError(f"SystemUI source has an unknown hash: {path} ({actual})")
+
+
+def matches_exact_source_state(
+    root: Path,
+    expected_hashes: dict[Path, str | None],
+) -> bool:
+    """Return whether every guarded source is exactly at one named state."""
+    for relative, expected in expected_hashes.items():
+        path = root / SYSTEMUI_PROJECT / relative
+        if expected is None:
+            if path.is_symlink() or path.exists():
+                return False
+            continue
+        if path.is_symlink() or not path.is_file():
+            return False
+        if sha256_bytes(path.read_bytes()) != expected:
+            return False
+    return True
+
+
+def restore_composed_preimage(
+    aosp_root: Path,
+    *,
+    report: Path | None,
+    dry_run: bool,
+    supplied_patch_path: Path | None = None,
+) -> dict[str, object]:
+    """Reverse only an exact continuous-corners postimage.
+
+    The build pipeline runs volume and compact-notification helpers before the
+    continuous-corners helper.  A previous build can leave the latter's
+    postimage in the checkout, so those earlier helpers would otherwise see an
+    unknown source hash on restart.  This operation restores exactly the
+    reviewed composed preimage with a zero-fuzz reverse patch.  It accepts the
+    clean r4 baseline as a known no-op so the build can call it before the
+    upstream helpers on both fresh and repeated checkouts.
+    """
+    root = aosp_root.expanduser()
+    if not root.is_absolute() or root == Path("/"):
+        raise PatchError("--aosp-root must be a non-root absolute path")
+    require_directory(root, "AOSP root")
+    project = root / SYSTEMUI_PROJECT
+    require_directory(project, "frameworks/base project")
+    top_level = Path(run_git(project, "rev-parse", "--show-toplevel")).resolve()
+    if top_level != project.resolve():
+        raise PatchError(f"frameworks/base git root escaped selected checkout: {top_level}")
+    revision = run_git(project, "rev-parse", "HEAD")
+    if revision != SYSTEMUI_PROJECT_REVISION:
+        raise PatchError(
+            f"frameworks/base revision mismatch: got {revision}, expected {SYSTEMUI_PROJECT_REVISION}"
+        )
+
+    patch = (
+        supplied_patch_path.expanduser().resolve()
+        if supplied_patch_path is not None
+        else Path(__file__).resolve().parent
+        / PATCH_RELATIVE.relative_to("GuestOS/systemui")
+    )
+    require_regular(patch, "continuous-corners patch")
+    actual_patch_sha = sha256_bytes(patch.read_bytes())
+    if actual_patch_sha != PATCH_SHA256:
+        raise PatchError(f"continuous-corners patch hash mismatch: {actual_patch_sha}")
+
+    upstream_hashes = {
+        relative: UPSTREAM_BASE_SOURCE_SHA256.get(relative, expected["before"])
+        for relative, expected in SOURCE_FILES.items()
+    }
+    states: dict[Path, str] = {}
+    unknown_state: PatchError | None = None
+    for relative, expected in SOURCE_FILES.items():
+        try:
+            states[relative] = state_for(root / SYSTEMUI_PROJECT / relative, expected)
+        except PatchError as error:
+            unknown_state = error
+            break
+
+    if unknown_state is not None:
+        if not matches_exact_source_state(root, upstream_hashes):
+            raise unknown_state
+        state = "upstream_base"
+    else:
+        distinct_states = set(states.values())
+        if len(distinct_states) != 1:
+            raise PatchError(f"continuous-corners restore found a mixed state: {states}")
+        state = next(iter(distinct_states))
+
+    composed_preimages = {
+        relative: expected["before"] for relative, expected in SOURCE_FILES.items()
+    }
+    if state == "patched":
+        apply_patch_command(root, patch, dry_run=dry_run, reverse=True)
+        status = "would_restore" if dry_run else "restored"
+        if not dry_run and not matches_exact_source_state(root, composed_preimages):
+            raise PatchError(
+                "continuous-corners reverse application did not restore the composed preimage"
+            )
+    elif state == "base":
+        status = "already_preimage"
+    elif state == "upstream_base":
+        status = "not_applied"
+    else:
+        raise PatchError(f"unsupported continuous-corners restore state: {state}")
+
+    payload = {
+        "schema": REPORT_SCHEMA,
+        "operation": "restore_composed_preimage",
+        "status": status,
+        "aosp_tag": AOSP_TAG,
+        "source_project": str(SYSTEMUI_PROJECT),
+        "source_project_revision": revision,
+        "patch": {"path": str(PATCH_RELATIVE), "sha256": actual_patch_sha},
+        "restore": {
+            "reverse": state == "patched",
+            "fuzz": 0,
+            "source_state": state,
+            "runtime_verified": False,
+        },
+        "source_files": [
+            {
+                "path": str(SYSTEMUI_PROJECT / relative),
+                "sha256": expected["before"],
+            }
+            for relative, expected in SOURCE_FILES.items()
+        ],
+        "runtime_verified": False,
+    }
+    if report is not None:
+        write_report(report, payload)
+    return payload
 
 
 def write_report(path: Path, payload: dict[str, object]) -> None:
@@ -280,9 +438,21 @@ def main() -> int:
     parser.add_argument("--aosp-root", type=Path, required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--restore-composed-preimage",
+        action="store_true",
+        help="reverse an exact continuous-corners postimage before upstream helpers run",
+    )
     args = parser.parse_args()
     try:
-        result = patch_tree(args.aosp_root, report=args.report, dry_run=args.dry_run)
+        if args.restore_composed_preimage:
+            result = restore_composed_preimage(
+                args.aosp_root,
+                report=args.report,
+                dry_run=args.dry_run,
+            )
+        else:
+            result = patch_tree(args.aosp_root, report=args.report, dry_run=args.dry_run)
     except (PatchError, OSError, subprocess.SubprocessError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True))

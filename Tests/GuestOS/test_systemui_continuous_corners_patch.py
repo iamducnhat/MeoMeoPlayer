@@ -118,6 +118,9 @@ class ContinuousCornersPatchTests(unittest.TestCase):
             "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/"
             "volume/panel/ui/composable/VolumePanelRoot.kt",
         )
+        self.assertEqual(composition["restore_api"]["command"], "--restore-composed-preimage")
+        self.assertEqual(composition["restore_api"]["reverse_fuzz"], 0)
+        self.assertEqual(composition["restore_api"]["unknown_or_mixed_state"], "reject")
         self.assertTrue(composition["unknown_preimages_rejected"])
 
     def test_real_patch_is_scoped_to_declared_systemui_surfaces(self) -> None:
@@ -193,21 +196,17 @@ class ContinuousCornersPatchTests(unittest.TestCase):
                     dry_run=False,
                     supplied_patch_path=patch,
                 )
-                reverse = subprocess.run(
-                    [
-                        "patch",
-                        "--batch",
-                        "--reverse",
-                        "--fuzz=0",
-                        "--no-backup-if-mismatch",
-                        "-p1",
-                        "-d",
-                        str(root),
-                    ],
-                    input=patch.read_bytes(),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    check=False,
+                restore = helper.restore_composed_preimage(
+                    root,
+                    report=root / "restore-receipt.json",
+                    dry_run=False,
+                    supplied_patch_path=patch,
+                )
+                already_preimage = helper.restore_composed_preimage(
+                    root,
+                    report=root / "restore-receipt.json",
+                    dry_run=False,
+                    supplied_patch_path=patch,
                 )
                 second = helper.patch_tree(
                     root,
@@ -243,7 +242,8 @@ class ContinuousCornersPatchTests(unittest.TestCase):
                 helper.PATCH_SHA256 = original_patch_hash
                 helper.SOURCE_FILES = original_files
             self.assertEqual(first["status"], "applied")
-            self.assertEqual(reverse.returncode, 0, reverse.stdout.decode("utf-8", "replace"))
+            self.assertEqual(restore["status"], "restored")
+            self.assertEqual(already_preimage["status"], "already_preimage")
             self.assertEqual(second["status"], "applied")
             self.assertEqual(third["status"], "already_applied")
             self.assertEqual(
@@ -282,6 +282,13 @@ class ContinuousCornersPatchTests(unittest.TestCase):
                     helper.patch_tree(
                         root,
                         report=root / "receipt.json",
+                        dry_run=False,
+                        supplied_patch_path=patch,
+                    )
+                with self.assertRaises(helper.PatchError):
+                    helper.restore_composed_preimage(
+                        root,
+                        report=root / "restore-receipt.json",
                         dry_run=False,
                         supplied_patch_path=patch,
                     )

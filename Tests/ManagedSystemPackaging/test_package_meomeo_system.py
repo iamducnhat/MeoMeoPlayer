@@ -1481,6 +1481,137 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertIsNone(wrapper["google_bundle_sha256"])
         self.assertTrue(wrapper["development_without_google"])
 
+    def test_aosp_only_audit_binds_to_selected_image_inputs(self) -> None:
+        """An old audit cannot bless a refreshed canonical image selection."""
+        module = self.load_packager_module()
+        emulator_root = self.root / "aosp-emulator-export"
+        emulator_root.mkdir()
+        emulator_files = {
+            "kernel-ranchu": b"canonical kernel",
+            "ramdisk.img": b"canonical ramdisk",
+            "system.img": b"canonical system",
+            "vendor.img": b"canonical vendor",
+            "VerifiedBootParams.textproto": b"canonical verified boot",
+            "advancedFeatures.ini": b"[features]\n",
+            "encryptionkey.img": b"canonical encryption key",
+            "kernel_cmdline.txt": b"console=ttyS0",
+            "build.prop": b"ro.product.name=meomeo\nro.build.version.sdk=36\n",
+            "NOTICE.txt": b"canonical notice",
+        }
+        for filename, contents in emulator_files.items():
+            (emulator_root / filename).write_bytes(contents)
+        (emulator_root / "source.properties").write_text(
+            "Pkg.Desc=MeoMeoPlayer Android 16 ARM64\n"
+            "Pkg.Path=system-images;android-36;meomeo;arm64-v8a\n"
+            "SystemImage.Abi=arm64-v8a\n"
+            "SystemImage.TagId=meomeo\n"
+            "AndroidVersion.ApiLevel=36\n",
+            encoding="utf-8",
+        )
+        data_root = emulator_root / "data"
+        data_root.mkdir()
+        (data_root / "seed.bin").write_bytes(b"canonical userdata seed")
+        emulator_hashes = {
+            filename: digest(emulator_root / filename)
+            for filename in emulator_files
+        }
+        emulator_hashes["data/seed.bin"] = digest(data_root / "seed.bin")
+        artifact_hashes = module.parse_hash_inventory(
+            self.guest_artifacts, "guest artifact hashes"
+        )
+        images = module.image_inputs(
+            self.product,
+            artifact_hashes,
+            None,
+            digest(self.guest_provenance),
+            emulator_root,
+            emulator_hashes,
+        )
+        boot_inputs = module.hard_boot_inputs(
+            self.product,
+            artifact_hashes,
+            None,
+            emulator_root,
+            emulator_hashes,
+        )
+        selected = module._selected_guest_image_records(images, boot_inputs)
+        audit_path = self.root / module.AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME
+        audit_path.write_text(
+            json.dumps(
+                {
+                    "schema": module.AOSP_ONLY_DISTRIBUTION_AUDIT_SCHEMA,
+                    "status": "PASSED",
+                    "distribution_mode": "AOSP_ONLY",
+                    "google_bundle_status": "EXCLUDED_FROM_BUILD",
+                    "google_bundle_sha256": None,
+                    "clean_source_checkout": True,
+                    "no_google_apks": True,
+                    "no_google_userdata": True,
+                    "no_userdata_accounts": True,
+                    "google_apk_count": 0,
+                    "userdata_account_count": 0,
+                    "google_package_names": [],
+                    "source_revision": "android-16.0.0_r4",
+                    "source_tree_sha256": "1" * 64,
+                    "raw_build_provenance_sha256": digest(self.guest_provenance),
+                    "source_hashes_sha256": digest(self.guest_source),
+                    "artifact_hashes_sha256": digest(self.guest_artifacts),
+                    "guest_image_files": [
+                        {"path": path, "sha256": selected[path]}
+                        for path in sorted(selected)
+                    ],
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        module.require_aosp_only_distribution_audit(
+            self.product,
+            audit_path,
+            {},
+            self.guest_provenance,
+            self.guest_source,
+            self.guest_artifacts,
+            images,
+            boot_inputs,
+        )
+
+        # A refreshed emulator inventory can make image_inputs accept a new
+        # file.  The old audit must still reject that selected file before the
+        # package staging tree is created.
+        (emulator_root / "system.img").write_bytes(b"refreshed canonical system")
+        emulator_hashes["system.img"] = digest(emulator_root / "system.img")
+        refreshed_images = module.image_inputs(
+            self.product,
+            artifact_hashes,
+            None,
+            digest(self.guest_provenance),
+            emulator_root,
+            emulator_hashes,
+        )
+        refreshed_boot_inputs = module.hard_boot_inputs(
+            self.product,
+            artifact_hashes,
+            None,
+            emulator_root,
+            emulator_hashes,
+        )
+        with self.assertRaisesRegex(
+            module.PackagingError,
+            "does not match the selected package input",
+        ):
+            module.require_aosp_only_distribution_audit(
+                self.product,
+                audit_path,
+                {},
+                self.guest_provenance,
+                self.guest_source,
+                self.guest_artifacts,
+                refreshed_images,
+                refreshed_boot_inputs,
+            )
+
     def test_accepts_only_explicitly_prevalidated_emulator_format_root(self) -> None:
         (self.product / "ramdisk-qemu.img").unlink()
         (self.product / "system-qemu.img").unlink()

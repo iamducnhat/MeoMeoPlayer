@@ -48,6 +48,18 @@
         "font clamping remains disabled"
       ]
     },
+    "restore_api": {
+      "command": "--restore-composed-preimage",
+      "purpose": "restore the continuous-corners postimage before rerunning upstream helpers",
+      "reverse_fuzz": 0,
+      "accepted_statuses": [
+        "restored",
+        "already_preimage",
+        "not_applied",
+        "would_restore"
+      ],
+      "unknown_or_mixed_state": "reject"
+    },
     "unknown_preimages_rejected": true
   },
   "geometry": {
