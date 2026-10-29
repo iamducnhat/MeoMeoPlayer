@@ -96,11 +96,16 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             after sequence: UInt64,
             expectedSize: (width: Int, height: Int)? = nil
         ) async throws -> UInt64 {
-            _ = try await waitForFreshFrame(after: sequence, expectedSize: expectedSize)
-            // Wait for the frame to remain current after the semantic action;
-            // this avoids saving the transition frame while SystemUI/WebView
-            // is still committing its next layout.
-            try await Task.sleep(for: .milliseconds(180))
+            // The ordinary CGImage preview is throttled independently of the
+            // raw-frame sequence. Request full-rate images only for this
+            // bounded capture so a new raw frame cannot certify an old image.
+            let imageDemand = bridge.frameStore.retainFullRateImageDemand()
+            defer { imageDemand.release() }
+            let captureBaseline = max(sequence, bridge.frameSequence)
+            _ = try await waitForFreshFrame(after: captureBaseline, expectedSize: expectedSize)
+            // Let the observed activity/SystemUI transition finish before
+            // saving its rendered state or sending the next navigation key.
+            try await Task.sleep(for: .milliseconds(500))
             guard let image = bridge.image, bridge.usesSharedMemory else {
                 throw SmokeFailure("The shared-memory display was lost before the \(name) screenshot.")
             }
@@ -667,6 +672,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             lastFrameSequence = try await capture("browser-reopened", after: reopenBaseline)
             let recentsBaseline = bridge.frameSequence
             guard bridge.systemKey("AppSwitch") else { throw SmokeFailure("RuntimeBridge rejected the Recents control event.") }
+            report["recents_surface"] = try await waitForRecentsSurface(client: client)
             lastFrameSequence = try await capture("recents", after: recentsBaseline)
             report["navigation_control_bridge"] = ["home": true, "browser_back": true, "app_switch": true]
             guard bridge.systemKey("GoBack") else { throw SmokeFailure("RuntimeBridge rejected the Recents dismissal event.") }
