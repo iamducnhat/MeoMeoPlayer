@@ -2,6 +2,21 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
+## GPU0046 Vinhomes Resident stall — 30 October 2026
+
+Fixed the reproduced GLES translator empty-vector hardening trap in
+`glInvalidateFramebuffer` and the related helper/sub-framebuffer path. The
+corrected Host GPU / ANGLE Metal backend is installed with the existing guest
+image and userdata preserved. A 1,200.44-second run, 41 health samples and four
+planned cold-launch/context cycles passed. The normal manager-launched session
+then reached Resident's login form, retained root UID 0 and Store rendering,
+and passed pointer/wheel plus four-orientation smoke checks.
+
+The exact source/build/package identities, rejected first build, API probe,
+staged provenance mutation tests and remaining startup/authentication limits
+are recorded in [GPU0046-Vinhomes-Resident-QA.md](GPU0046-Vinhomes-Resident-QA.md).
+This repair does not close the transport, 240 FPS or broader UX items below.
+
 ## Source synchronization — 29 October 2026
 
 The source checkpoint now includes the subsequent browser/adaptive guest UI,

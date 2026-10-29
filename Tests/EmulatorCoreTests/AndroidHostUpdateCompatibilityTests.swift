@@ -790,6 +790,139 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         )
     }
 
+    func testStagedGPU0046HostOnlyPackageReviewsAgainstGPU0045WhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE and MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE for a GPU0046 staged-package review.")
+        }
+        let baseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let candidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: baseURL.path),
+              FileManager.default.fileExists(atPath: candidateURL.path) else {
+            throw XCTSkip("The requested GPU0045/GPU0046 staged package paths are not available.")
+        }
+
+        let base = try ManagedAndroidSystem.load(from: baseURL)
+        let candidate = try ManagedAndroidSystem.load(from: candidateURL)
+        let review = try AndroidHostUpdateCompatibility.review(
+            existing: base.runtimeDistributionIdentity,
+            base: base,
+            candidate: candidate
+        )
+
+        XCTAssertTrue(review.guestInventoryPreserved)
+        XCTAssertEqual(review.snapshotPolicy, .archiveBeforeMigration)
+        XCTAssertEqual(
+            Set(review.changedPaths),
+            [
+                "emulator/lib64/libgfxstream_backend.dylib",
+                "emulator/lib64/meomeo-gpu-model.json",
+                "emulator/lib64/meomeo-gpu-model-scope.json",
+                "provenance/host/managed-host-provenance.json",
+                "provenance/host/new0046-empty-invalidation-candidate-delta.json",
+                "provenance/host/new0046-empty-invalidation-candidate-receipt.json",
+            ]
+        )
+
+        // The donor GPU0045 receipt and delta are intentionally outside the
+        // changed-path set. Their bytes and inventory entries must survive
+        // the host-only successor unchanged.
+        for path in [
+            "provenance/host/new0045-cached-gfxstream-backend-candidate-receipt.json",
+            "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json",
+        ] {
+            let baseData = try Data(contentsOf: base.root.appendingPathComponent(path, isDirectory: false))
+            let candidateData = try Data(contentsOf: candidate.root.appendingPathComponent(path, isDirectory: false))
+            XCTAssertEqual(candidateData, baseData, path)
+        }
+    }
+
+    func testStagedGPU0046RejectsForgedGPU0045DeltaAfterInventoryRefreshWhenProvided() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE and MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE for the GPU0045 parent mutation test.")
+        }
+        let sourceBaseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: sourceBaseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0045/GPU0046 staged package paths are not available.")
+        }
+
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0045-parent-delta-tamper-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+        let baseURL = temporaryRoot.appendingPathComponent("base", isDirectory: true)
+        let candidateURL = temporaryRoot.appendingPathComponent("candidate", isDirectory: true)
+        try FileManager.default.createDirectory(at: temporaryRoot, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: sourceBaseURL, to: baseURL)
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: candidateURL)
+
+        // Refresh the donor inventory after changing the old GPU0045 delta.
+        // ManagedAndroidSystem.load must still accept this package; the
+        // successor review is responsible for validating the typed parent
+        // receipt/delta contract.
+        let oldDeltaPath = "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json"
+        let oldDeltaURL = baseURL.appendingPathComponent(oldDeltaPath, isDirectory: false)
+        var oldDelta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: oldDeltaURL), options: []) as? [String: Any]
+        )
+        oldDelta["status"] = "production_rollout_accepted"
+        let oldDeltaData = try JSONSerialization.data(withJSONObject: oldDelta, options: [.sortedKeys])
+        try oldDeltaData.write(to: oldDeltaURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: baseURL, path: oldDeltaPath, data: oldDeltaData)
+        let tamperedBase = try ManagedAndroidSystem.load(from: baseURL)
+
+        // Rebind the candidate's explicit GPU0046 base-manifest claims to the
+        // refreshed donor so the review reaches the historical GPU0045 delta
+        // rather than stopping at the generic package identity fence.
+        let hostPath = "provenance/host/managed-host-provenance.json"
+        let candidateHostURL = candidateURL.appendingPathComponent(hostPath, isDirectory: false)
+        var candidateHost = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: candidateHostURL), options: []) as? [String: Any]
+        )
+        var candidateLayer = try XCTUnwrap(candidateHost["derived_gpu_model_0046_layer"] as? [String: Any])
+        candidateLayer["base_manifest_sha256"] = tamperedBase.manifestSHA256
+        candidateHost["derived_gpu_model_0046_layer"] = candidateLayer
+        let candidateHostData = try JSONSerialization.data(withJSONObject: candidateHost, options: [.sortedKeys])
+        try candidateHostData.write(to: candidateHostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: candidateURL, path: hostPath, data: candidateHostData)
+
+        let candidateDeltaPath = "provenance/host/new0046-empty-invalidation-candidate-delta.json"
+        let candidateDeltaURL = candidateURL.appendingPathComponent(candidateDeltaPath, isDirectory: false)
+        var candidateDelta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: candidateDeltaURL), options: []) as? [String: Any]
+        )
+        var candidateBaseSystem = try XCTUnwrap(candidateDelta["base_system"] as? [String: Any])
+        candidateBaseSystem["manifest_sha256"] = tamperedBase.manifestSHA256
+        candidateDelta["base_system"] = candidateBaseSystem
+        var candidateClone = try XCTUnwrap(candidateDelta["clone"] as? [String: Any])
+        candidateClone["base_manifest_sha256"] = tamperedBase.manifestSHA256
+        candidateDelta["clone"] = candidateClone
+        var candidateHostProvenance = try XCTUnwrap(candidateDelta["candidate_host_provenance"] as? [String: Any])
+        candidateHostProvenance["candidate_sha256"] = digest(candidateHostData)
+        candidateDelta["candidate_host_provenance"] = candidateHostProvenance
+        let candidateDeltaData = try JSONSerialization.data(withJSONObject: candidateDelta, options: [.sortedKeys])
+        try candidateDeltaData.write(to: candidateDeltaURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: candidateURL, path: candidateDeltaPath, data: candidateDeltaData)
+
+        let candidate = try ManagedAndroidSystem.load(from: candidateURL)
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: tamperedBase.runtimeDistributionIdentity,
+                base: tamperedBase,
+                candidate: candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidDelta(let reason) = error else {
+                return XCTFail("Expected forged GPU0045 delta rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("gpu0045_delta.status"), reason)
+        }
+    }
+
     func testGPU0043PartialScopeMarkerCannotFallThroughToLegacyPolicy() throws {
         let fixture = try HostUpdateFixture()
         defer { fixture.remove() }
@@ -867,6 +1000,139 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
         }
     }
 
+    func testGPU0046MarkerDispatchesBeforeGPU0045Policy() throws {
+        let fixture = try HostUpdateFixture()
+        defer { fixture.remove() }
+
+        // This fixture intentionally has no GPU0045 parent lineage. Adding a
+        // GPU0046 delta marker must enter the GPU0046 branch and fail at its
+        // parent-lineage gate, rather than falling through to GPU0045/43.
+        let deltaURL = fixture.candidateRoot.appendingPathComponent(
+            "provenance/host/new0046-empty-invalidation-candidate-delta.json"
+        )
+        try FileManager.default.createDirectory(
+            at: deltaURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(#"{"schema":"meomeoplayer.android-engine.gpu0046-candidate-system-delta.v1"}"#.utf8)
+            .write(to: deltaURL, options: .atomic)
+        let hostURL = fixture.candidateRoot.appendingPathComponent(
+            "provenance/host/managed-host-provenance.json"
+        )
+        var host = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: hostURL), options: []) as? [String: Any]
+        )
+        host.removeValue(forKey: "derived_host_layer")
+        host["derived_gpu_model_0046_layer"] = [:]
+        let hostData = try JSONSerialization.data(withJSONObject: host, options: [.sortedKeys])
+        try hostData.write(to: hostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(
+            at: fixture.candidateRoot,
+            path: "provenance/host/managed-host-provenance.json",
+            data: hostData
+        )
+        try fixture.refreshCandidate(releaseID: "gpu0046-partial")
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: fixture.existing,
+                base: fixture.base,
+                candidate: fixture.candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidMarker(let reason) = error else {
+                return XCTFail("Expected GPU0046 parent-lineage rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("gpu0046"), reason)
+        }
+    }
+
+    func testStagedGPU0046RejectsForgedGPU0045GuestBindingAfterInventoryRefreshWhenProvided() throws {
+        let fixture = try makeGPU0046MutationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let oldDeltaPath = "provenance/host/new0045-cached-gfxstream-backend-candidate-delta.json"
+        let oldDeltaURL = fixture.baseURL.appendingPathComponent(oldDeltaPath, isDirectory: false)
+        var oldDelta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: oldDeltaURL), options: []) as? [String: Any]
+        )
+        var baseSystem = try XCTUnwrap(oldDelta["base_system"] as? [String: Any])
+        baseSystem["guest_provenance_sha256"] = String(repeating: "0", count: 64)
+        oldDelta["base_system"] = baseSystem
+        let oldDeltaData = try JSONSerialization.data(withJSONObject: oldDelta, options: [.sortedKeys])
+        try oldDeltaData.write(to: oldDeltaURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: fixture.baseURL, path: oldDeltaPath, data: oldDeltaData)
+
+        let tamperedBase = try ManagedAndroidSystem.load(from: fixture.baseURL)
+        try rebindGPU0046Candidate(at: fixture.candidateURL, to: tamperedBase)
+        let candidate = try ManagedAndroidSystem.load(from: fixture.candidateURL)
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: tamperedBase.runtimeDistributionIdentity,
+                base: tamperedBase,
+                candidate: candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidProvenance(let reason) = error else {
+                return XCTFail("Expected forged GPU0045 guest binding rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("guest_provenance_sha256"), reason)
+        }
+    }
+
+    func testStagedGPU0046RejectsUnboundGPU0045FingerprintAfterInventoryRefreshWhenProvided() throws {
+        let fixture = try makeGPU0046MutationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let hostPath = "provenance/host/managed-host-provenance.json"
+        let hostURL = fixture.baseURL.appendingPathComponent(hostPath, isDirectory: false)
+        var host = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: hostURL), options: []) as? [String: Any]
+        )
+        var parentLayer = try XCTUnwrap(host["derived_gpu_model_0045_layer"] as? [String: Any])
+        parentLayer["input_fingerprint_sha256"] = String(repeating: "0", count: 64)
+        host["derived_gpu_model_0045_layer"] = parentLayer
+        let hostData = try JSONSerialization.data(withJSONObject: host, options: [.sortedKeys])
+        try hostData.write(to: hostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: fixture.baseURL, path: hostPath, data: hostData)
+
+        // The candidate must preserve the donor's host fields before the
+        // GPU0046 layer is reviewed. Mirror the forged historical GPU0045
+        // layer into the candidate so the test reaches the new fingerprint
+        // cross-binding fence instead of the legitimate host-preservation
+        // check.
+        let candidateHostURL = fixture.candidateURL.appendingPathComponent(hostPath, isDirectory: false)
+        var candidateHost = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: candidateHostURL), options: []) as? [String: Any]
+        )
+        var candidateParentLayer = try XCTUnwrap(candidateHost["derived_gpu_model_0045_layer"] as? [String: Any])
+        candidateParentLayer["input_fingerprint_sha256"] = String(repeating: "0", count: 64)
+        candidateHost["derived_gpu_model_0045_layer"] = candidateParentLayer
+        let candidateHostData = try JSONSerialization.data(withJSONObject: candidateHost, options: [.sortedKeys])
+        try candidateHostData.write(to: candidateHostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: fixture.candidateURL, path: hostPath, data: candidateHostData)
+
+        let tamperedBase = try ManagedAndroidSystem.load(from: fixture.baseURL)
+        try rebindGPU0046Candidate(at: fixture.candidateURL, to: tamperedBase) { layer in
+            layer["base_host_provenance_sha256"] = tamperedBase.manifest.hostSourceProvenance.sha256
+        }
+        let candidate = try ManagedAndroidSystem.load(from: fixture.candidateURL)
+
+        XCTAssertThrowsError(
+            try AndroidHostUpdateCompatibility.review(
+                existing: tamperedBase.runtimeDistributionIdentity,
+                base: tamperedBase,
+                candidate: candidate
+            )
+        ) { error in
+            guard case AndroidHostUpdateCompatibility.Error.invalidProvenance(let reason) = error else {
+                return XCTFail("Expected unbound GPU0045 fingerprint rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("input_fingerprint_sha256"), reason)
+        }
+    }
+
     func testStagedIOSurfaceTransportRejectsTamperedHostGPUPolicyWhenProvided() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let basePath = environment["MEOMEO_HOST_UPDATE_IOSURFACE_BASE_PACKAGE"],
@@ -920,6 +1186,68 @@ final class AndroidHostUpdateCompatibilityTests: XCTestCase {
 
     private func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func makeGPU0046MutationFixture() throws -> (root: URL, baseURL: URL, candidateURL: URL) {
+        let environment = ProcessInfo.processInfo.environment
+        guard let basePath = environment["MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE"],
+              let candidatePath = environment["MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE"] else {
+            throw XCTSkip("Set MEOMEO_HOST_UPDATE_GPU0045_BASE_PACKAGE and MEOMEO_HOST_UPDATE_GPU0046_CANDIDATE_PACKAGE for the GPU0045 parent mutation test.")
+        }
+        let sourceBaseURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        let sourceCandidateURL = URL(fileURLWithPath: candidatePath, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: sourceBaseURL.path),
+              FileManager.default.fileExists(atPath: sourceCandidateURL.path) else {
+            throw XCTSkip("The requested GPU0045/GPU0046 staged package paths are not available.")
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meomeoplayer-gpu0045-lineage-mutation-\(UUID().uuidString)", isDirectory: true)
+        let baseURL = root.appendingPathComponent("base", isDirectory: true)
+        let candidateURL = root.appendingPathComponent("candidate", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: sourceBaseURL, to: baseURL)
+        try FileManager.default.copyItem(at: sourceCandidateURL, to: candidateURL)
+        return (root, baseURL, candidateURL)
+    }
+
+    private func rebindGPU0046Candidate(
+        at candidateURL: URL,
+        to base: VerifiedManagedAndroidSystem,
+        updateLayer: ((inout [String: Any]) throws -> Void)? = nil
+    ) throws {
+        let hostPath = "provenance/host/managed-host-provenance.json"
+        let candidateHostURL = candidateURL.appendingPathComponent(hostPath, isDirectory: false)
+        var candidateHost = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: candidateHostURL), options: []) as? [String: Any]
+        )
+        var candidateLayer = try XCTUnwrap(candidateHost["derived_gpu_model_0046_layer"] as? [String: Any])
+        candidateLayer["base_manifest_sha256"] = base.manifestSHA256
+        try updateLayer?(&candidateLayer)
+        candidateHost["derived_gpu_model_0046_layer"] = candidateLayer
+        let candidateHostData = try JSONSerialization.data(withJSONObject: candidateHost, options: [.sortedKeys])
+        try candidateHostData.write(to: candidateHostURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: candidateURL, path: hostPath, data: candidateHostData)
+
+        let candidateDeltaPath = "provenance/host/new0046-empty-invalidation-candidate-delta.json"
+        let candidateDeltaURL = candidateURL.appendingPathComponent(candidateDeltaPath, isDirectory: false)
+        var candidateDelta = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: candidateDeltaURL), options: []) as? [String: Any]
+        )
+        var candidateBaseSystem = try XCTUnwrap(candidateDelta["base_system"] as? [String: Any])
+        candidateBaseSystem["manifest_sha256"] = base.manifestSHA256
+        candidateBaseSystem["host_provenance_sha256"] = base.manifest.hostSourceProvenance.sha256
+        candidateDelta["base_system"] = candidateBaseSystem
+        var candidateClone = try XCTUnwrap(candidateDelta["clone"] as? [String: Any])
+        candidateClone["base_manifest_sha256"] = base.manifestSHA256
+        candidateDelta["clone"] = candidateClone
+        var candidateHostProvenance = try XCTUnwrap(candidateDelta["candidate_host_provenance"] as? [String: Any])
+        candidateHostProvenance["base_sha256"] = base.manifest.hostSourceProvenance.sha256
+        candidateHostProvenance["candidate_sha256"] = digest(candidateHostData)
+        candidateDelta["candidate_host_provenance"] = candidateHostProvenance
+        let candidateDeltaData = try JSONSerialization.data(withJSONObject: candidateDelta, options: [.sortedKeys])
+        try candidateDeltaData.write(to: candidateDeltaURL, options: .atomic)
+        try rewriteManagedInventoryEntry(at: candidateURL, path: candidateDeltaPath, data: candidateDeltaData)
     }
 
     private func rewriteManagedInventoryEntry(at package: URL, path: String, data: Data) throws {

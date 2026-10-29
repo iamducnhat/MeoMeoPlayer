@@ -14,7 +14,15 @@ có thể được giữ trong repository private nhưng phải được loại 
 trước bất kỳ public staging nào. Hướng dẫn build portable nằm trong
 [`Documentation/Build.md`](Documentation/Build.md).
 
-**Đồng bộ source ngày 29/10/2026; mốc kiểm tra runtime ngày 26/10/2026:**
+**Bản sửa Vinhomes Resident ngày 30/10/2026:** GPU0046 xử lý lỗi truy cập
+vector rỗng ở lớp dịch GLES làm pipeline đồ họa đứng lại. Bản sửa đã được cài
+với Host GPU / ANGLE Metal, giữ nguyên APK và dữ liệu Android. Lượt theo dõi
+20 phút cùng bốn chu kỳ mở lại không tái hiện lỗi; phiên chạy bình thường đã
+hiện màn đăng nhập Resident, root UID 0 và Play Store trong cùng boot. MMAP
+vẫn là transport bình thường. Xem [báo cáo GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md)
+để biết danh tính gói, cách kiểm tra và giới hạn còn lại.
+
+**Mốc đồng bộ source 29/10/2026 và kiểm tra GPU0045 ngày 26/10/2026:**
 checkout này đã có browser Android, Home và các app hệ thống thích ứng theo
 viewport/font scale, sửa lifecycle của app từng instance, input chuột/touch,
 và nút Rotate trên toolbar cùng phím tắt `⌘⌥R`.
