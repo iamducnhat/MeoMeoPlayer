@@ -48,6 +48,10 @@ final class AOSPDistributionSmokeTests: XCTestCase {
         }
         let runtime = AndroidRuntime(baseDirectory: runtimeBase)
         let bridge = DisplayBridge()
+        // Keep each UI-action frame paired with its CGImage during visual QA.
+        // The token is released before the sustained GPU/health measurement.
+        let imageDemand = bridge.frameStore.retainFullRateImageDemand()
+        defer { imageDemand.release() }
         var ownedSession: RuntimeSession?
         var failure: Error?
         var clientForCleanup: ADBClient?
@@ -96,16 +100,14 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             after sequence: UInt64,
             expectedSize: (width: Int, height: Int)? = nil
         ) async throws -> UInt64 {
-            // The ordinary CGImage preview is throttled independently of the
-            // raw-frame sequence. Request full-rate images only for this
-            // bounded capture so a new raw frame cannot certify an old image.
-            let imageDemand = bridge.frameStore.retainFullRateImageDemand()
-            defer { imageDemand.release() }
-            let captureBaseline = max(sequence, bridge.frameSequence)
-            _ = try await waitForFreshFrame(after: captureBaseline, expectedSize: expectedSize)
+            // UI-phase full-rate demand pairs raw sequences with images.
+            // Static scenes need not emit another frame after this function
+            // begins, so fence against the pre-action sequence supplied by
+            // the caller rather than demanding an unrelated later repaint.
+            _ = try await waitForFreshFrame(after: sequence, expectedSize: expectedSize)
             // Let the observed activity/SystemUI transition finish before
             // saving its rendered state or sending the next navigation key.
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: .seconds(3))
             guard let image = bridge.image, bridge.usesSharedMemory else {
                 throw SmokeFailure("The shared-memory display was lost before the \(name) screenshot.")
             }
@@ -499,10 +501,14 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                     return markers.contains(where: lower.contains)
                         && !hiddenMarkers.contains(where: lower.contains)
                 }
-                if let markerLine {
+                // A hidden Recents window remains in dumpsys after dismissal.
+                // Its name alone does not establish a foreground overview.
+                if let markerLine,
+                   let resumed = resumedActivity(lastActivities),
+                   resumed.lowercased().contains("recentsactivity") {
                     return [
                         "marker": markerLine,
-                        "resumed_activity": resumedActivity(lastActivities) as Any,
+                        "resumed_activity": resumed,
                     ]
                 }
                 try await Task.sleep(for: .milliseconds(200))
@@ -531,6 +537,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
 
             let quickBaseline = bridge.frameSequence
             _ = try await client.shell(["cmd", "statusbar", "expand-settings"])
+            try await Task.sleep(for: .seconds(2))
             let quickState = try await waitForSystemSurface("quick-settings", client: client)
             lastFrame = try await capture("\(label)-quick-settings", after: quickBaseline)
 
@@ -539,7 +546,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             let browserPackage = "dev.meomeoplayer.browser"
             let browserBaseline = bridge.frameSequence
             _ = try await client.shell([
-                "am", "start", "-W", "-n", "\(browserPackage)/.MainActivity",
+                "am", "start", "-W", "-a", "android.intent.action.VIEW", "-n", "\(browserPackage)/.MainActivity",
                 "-d", "https://example.com",
             ])
             _ = try await waitForResumedPackage(browserPackage, client: client)
@@ -550,10 +557,10 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             }
             let recentsState = try await waitForRecentsSurface(client: client)
             lastFrame = try await capture("\(label)-recents", after: recentsBaseline)
-            guard bridge.systemKey("GoBack") else {
-                throw SmokeFailure("RuntimeBridge rejected the Recents dismissal event for \(label).")
+            guard bridge.systemKey("GoHome") else {
+                throw SmokeFailure("RuntimeBridge rejected the Recents Home dismissal event for \(label).")
             }
-            _ = try await waitForResumedPackage(browserPackage, client: client)
+            _ = try await waitForResumedPackage("dev.meomeoplayer.home", client: client)
 
             return (
                 lastFrame: lastFrame,
@@ -633,6 +640,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             lastFrameSequence = try await capture("home", after: lastFrameSequence)
             let quickBaseline = bridge.frameSequence
             _ = try await client.shell(["cmd", "statusbar", "expand-settings"])
+            try await Task.sleep(for: .seconds(2))
             let quickState = try await waitForSystemSurface("quick-settings", client: client)
             report["quick_settings_surface"] = quickState
             lastFrameSequence = try await capture("quick-settings", after: quickBaseline)
@@ -650,7 +658,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             let browserPackage = "dev.meomeoplayer.browser"
             let browserBaseline = bridge.frameSequence
             _ = try await client.shell([
-                "am", "start", "-W", "-n", "\(browserPackage)/.MainActivity",
+                "am", "start", "-W", "-a", "android.intent.action.VIEW", "-n", "\(browserPackage)/.MainActivity",
                 "-d", "https://example.com",
             ])
             let browserResumed = try await waitForResumedPackage(browserPackage, client: client)
@@ -665,7 +673,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             // screenshot proves that the app survives a real activity switch.
             let reopenBaseline = bridge.frameSequence
             _ = try await client.shell([
-                "am", "start", "-W", "-n", "\(browserPackage)/.MainActivity",
+                "am", "start", "-W", "-a", "android.intent.action.VIEW", "-n", "\(browserPackage)/.MainActivity",
                 "-d", "https://example.com",
             ])
             _ = try await waitForResumedPackage(browserPackage, client: client)
@@ -705,9 +713,15 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                 "changed_display_rotation": rotated.display,
                 "changed_display_rotation_source": rotated.displaySource,
             ]
-            let changedFrameSize: (width: Int, height: Int) = abs(rotatedTo - originalDisplay.value).isMultiple(of: 2)
-                ? originalFrameSize
-                : (width: originalFrameSize.height, height: originalFrameSize.width)
+            // Managed MMAP carries the physical, natural-orientation buffer.
+            // The player applies its separately validated WMS presentation
+            // transform; rotating Android does not swap this raw buffer's
+            // dimensions. Require the actual WMS quarter-turn and a fresh
+            // physical buffer, without mislabelling it a host-window capture.
+            let changedFrameSize = originalFrameSize
+            rotationReport["capture_space"] = "physical-natural-orientation-mmap"
+            rotationReport["raw_width"] = originalFrameSize.width
+            rotationReport["raw_height"] = originalFrameSize.height
             let changedFrameSequence = try await capture(
                 "rotate-\(rotatedTo)",
                 after: rotated.baseline,
@@ -985,6 +999,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             originalDensity = nil
             originalFontScale = nil
 
+            imageDemand.release()
             report["phase"] = "health"
             report["health_seconds_requested"] = healthSeconds
             try writeReport()
