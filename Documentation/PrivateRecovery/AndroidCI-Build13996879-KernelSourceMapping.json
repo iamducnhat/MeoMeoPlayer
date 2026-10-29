@@ -1,0 +1,130 @@
+{
+  "schema": "meomeoplayer.public-android-ci-kernel-source-mapping.v1",
+  "purpose": "Public, unauthenticated Android CI evidence mapping build 13996879 kernel_virt_aarch64 and its sibling arm64 targets to the exact kernel source revisions used by CI.",
+  "captured_utc": "2026-10-29T19:31:10Z",
+  "public_only": true,
+  "remote_mutation": false,
+  "build_launched": false,
+  "build": {
+    "id": "13996879",
+    "type": "submitted",
+    "branch": "aosp_kernel-common-android16-6.12-2025-09",
+    "repo_init_branch": "common-android16-6.12-2025-09",
+    "repo_manifest": "kernel/manifest",
+    "repo_manifest_file": "default.xml",
+    "git_server": "https://android.googlesource.com"
+  },
+  "targets": [
+    {
+      "name": "kernel_virt_aarch64",
+      "target_status": 1,
+      "build_info_url": "https://ci.android.com/builds/submitted/13996879/kernel_virt_aarch64/latest/raw/BUILD_INFO",
+      "build_info_sha256": "5c20dfbb640a77b611e150f8da0ab14a23b65838232d44083eadfa73061fd598",
+      "build_info_bytes": 41322,
+      "manifest_url": "https://ci.android.com/builds/submitted/13996879/kernel_virt_aarch64/latest/raw/manifest_13996879.xml",
+      "manifest_sha256": "49dfb7f4ae5684236488b1ac808e478a846a2698dec226ceeaf9a16e6c9bf897",
+      "manifest_bytes": 8574,
+      "dist_rule": "tools/bazel run ... --repo_manifest=$PWD:%dist_dir%/manifest_%bid%.xml ... //common-modules/virtual-device:virtual_device_aarch64_dist",
+      "relevant_outputs": [
+        "goldfish_address_space.ko",
+        "goldfish_pipe.ko",
+        "goldfish_sync.ko",
+        "manifest_13996879.xml",
+        "repo.prop",
+        "gki-info.txt"
+      ]
+    },
+    {
+      "name": "kernel_aarch64",
+      "target_status": 1,
+      "build_info_url": "https://ci.android.com/builds/submitted/13996879/kernel_aarch64/latest/raw/BUILD_INFO",
+      "build_info_sha256": "49458be3a9dee308d04b9429b28f35288a1cb3d8848b7965d9b4a466a0284340",
+      "build_info_bytes": 44717,
+      "manifest_url": "https://ci.android.com/builds/submitted/13996879/kernel_aarch64/latest/raw/manifest_13996879.xml",
+      "manifest_sha256": "49dfb7f4ae5684236488b1ac808e478a846a2698dec226ceeaf9a16e6c9bf897",
+      "manifest_bytes": 8574
+    },
+    {
+      "name": "kernel_aarch64_16k",
+      "target_status": 1,
+      "build_info_url": "https://ci.android.com/builds/submitted/13996879/kernel_aarch64_16k/latest/raw/BUILD_INFO",
+      "build_info_sha256": "734d7ccbbf7ff4a1b3b6ffced420dc10dc3ddae78af2b4b7ac4e0900f6c2e8fa",
+      "build_info_bytes": 43901,
+      "manifest_url": "https://ci.android.com/builds/submitted/13996879/kernel_aarch64_16k/latest/raw/manifest_13996879.xml",
+      "manifest_sha256": "49dfb7f4ae5684236488b1ac808e478a846a2698dec226ceeaf9a16e6c9bf897",
+      "manifest_bytes": 8574
+    }
+  ],
+  "source_mapping": [
+    {
+      "project": "kernel/common",
+      "path": "common",
+      "revision": "bb9513914902b52a9751ea1126ad40518a38c89f",
+      "short_revision": "bb9513914902",
+      "gitiles_url": "https://android.googlesource.com/kernel/common/+/bb9513914902b52a9751ea1126ad40518a38c89f"
+    },
+    {
+      "project": "kernel/common-modules/virtual-device",
+      "path": "common-modules/virtual-device",
+      "revision": "36eddd03b5a22ede787579e0d628a9bbf8ce17be",
+      "gitiles_url": "https://android.googlesource.com/kernel/common-modules/virtual-device/+/36eddd03b5a22ede787579e0d628a9bbf8ce17be",
+      "commit_message_subject": "goldfish_address_space: add 16K support"
+    },
+    {
+      "project": "kernel/build",
+      "path": "build/kernel",
+      "revision": "51fd755950e947dc296d1391dff7307b96ed0f82",
+      "gitiles_url": "https://android.googlesource.com/kernel/build/+/51fd755950e947dc296d1391dff7307b96ed0f82"
+    },
+    {
+      "project": "kernel/tests",
+      "path": "kernel/tests",
+      "revision": "39c938bfbb2d95b9bfddeacf875be7bdc453537d",
+      "gitiles_url": "https://android.googlesource.com/kernel/tests/+/39c938bfbb2d95b9bfddeacf875be7bdc453537d"
+    },
+    {
+      "project": "kernel/common-modules/trusty",
+      "path": "common-modules/trusty",
+      "revision": "4a45b53905e1e477397ea4ac07786dc30a43760d",
+      "gitiles_url": "https://android.googlesource.com/kernel/common-modules/trusty/+/4a45b53905e1e477397ea4ac07786dc30a43760d"
+    },
+    {
+      "project": "platform/external/virtio-media",
+      "path": "common-modules/virtio-media",
+      "revision": "d6aedf9409f0607b49f95aba33cee971ab330370",
+      "gitiles_url": "https://android.googlesource.com/platform/external/virtio-media/+/d6aedf9409f0607b49f95aba33cee971ab330370"
+    },
+    {
+      "project": "kernel/manifest",
+      "path": "manifest",
+      "revision": "8d96a333b5d9cafbd497a339b119b6ae598ccecd",
+      "gitiles_url": "https://android.googlesource.com/kernel/manifest/+/8d96a333b5d9cafbd497a339b119b6ae598ccecd"
+    }
+  ],
+  "kernel_identity": {
+    "kernel_release": "6.12.38-android16-5-gbb9513914902-ab13996879-4k",
+    "gki_info_url": "https://ci.android.com/builds/submitted/13996879/kernel_virt_aarch64/latest/raw/gki-info.txt",
+    "gki_info_sha256": "be4da631f62f77f65d58eb79e7ca17619d2f5baa66726a236f6c96d04b80df8f",
+    "gki_info_bytes": 193
+  },
+  "additional_evidence": {
+    "repo_prop_url": "https://ci.android.com/builds/submitted/13996879/kernel_virt_aarch64/latest/raw/repo.prop",
+    "repo_prop_sha256": "c2e756bb6d584dafa23df4936624835dca92fc7349c9133fae77d418654fa0d5",
+    "repo_prop_bytes": 3888,
+    "manifest_is_byte_identical_across_targets": true,
+    "manifest_revision_rows": {
+      "kernel/common": "bb9513914902b52a9751ea1126ad40518a38c89f",
+      "kernel/common-modules/virtual-device": "36eddd03b5a22ede787579e0d628a9bbf8ce17be",
+      "kernel/build": "51fd755950e947dc296d1391dff7307b96ed0f82",
+      "kernel/tests": "39c938bfbb2d95b9bfddeacf875be7bdc453537d",
+      "kernel/common-modules/trusty": "4a45b53905e1e477397ea4ac07786dc30a43760d",
+      "platform/external/virtio-media": "d6aedf9409f0607b49f95aba33cee971ab330370",
+      "kernel/manifest": "8d96a333b5d9cafbd497a339b119b6ae598ccecd"
+    }
+  },
+  "limitations": [
+    "The public CI manifest and repo.prop prove the revisions selected by build 13996879; they do not prove that a local checkout has been materialized or that a rebuild has completed.",
+    "target_status=1 is the CI metadata result for the named target; it is not a claim that this workspace has downloaded or verified the private qemu-kernelprebuilt artifact.",
+    "No authentication bypass, private API, SSH mutation, cloud launch, or build execution was used."
+  ]
+}

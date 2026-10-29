@@ -1,21 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.DeskClock" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:colorBackgroundFloating" tools:targetApi="23">?attr/colorBackgroundFloating</item>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    xmlns:deskclockprv="http://schemas.android.com/apk/prv/res/com.android.deskclock">
+    <style name="Theme.DeskClock" parent="@*com.android.deskclock:style/Theme.AppCompat.NoActionBar">
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">?deskclockprv:attr/colorBackgroundFloating</item>
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:statusBarColor">@color/surface</item>
-        <item name="android:popupTheme">?attr/popupTheme</item>
-        <item name="android:timePickerStyle">@style/Widget.TimePicker</item>
+        <item name="android:popupTheme">?deskclockprv:attr/popupTheme</item>
+        <item name="android:timePickerStyle">@*com.android.deskclock:style/Widget.TimePicker</item>
         <item name="android:windowBackground">@color/default_background</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="colorAccent">@color/clock_accent</item>
-        <item name="colorBackgroundFloating">@color/surface_container</item>
-        <item name="colorControlActivated">@color/clock_accent</item>
-        <item name="colorControlNormal">@color/on_surface_variant</item>
-        <item name="colorPrimary">@color/clock_accent</item>
-        <item name="colorPrimaryDark">@color/surface</item>
-        <item name="imageButtonStyle">@style/Widget.ImageButton</item>
-        <item name="popupTheme">@style/ThemeOverlay.Popup</item>
+        <item name="deskclockprv:colorAccent">@color/clock_accent</item>
+        <item name="deskclockprv:colorBackgroundFloating">@color/surface_container</item>
+        <item name="deskclockprv:colorControlActivated">@color/clock_accent</item>
+        <item name="deskclockprv:colorControlNormal">@color/on_surface_variant</item>
+        <item name="deskclockprv:colorPrimary">@color/clock_accent</item>
+        <item name="deskclockprv:colorPrimaryDark">@color/surface</item>
+        <item name="deskclockprv:imageButtonStyle">@*com.android.deskclock:style/Widget.ImageButton</item>
+        <item name="deskclockprv:popupTheme">@*com.android.deskclock:style/ThemeOverlay.Popup</item>
     </style>
 </resources>

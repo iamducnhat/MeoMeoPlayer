@@ -5,12 +5,13 @@
   0.60 continuous-corner drawable. The lower fill layer intentionally squares
   the bottom edge, preserving the native bottom-sheet geometry.
 -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:bottom="@dimen/bottom_sheet_dialog_radius">
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:documentsuiprv="http://schemas.android.com/apk/prv/res/com.android.documentsui">
+    <item android:bottom="@*com.android.documentsui:dimen/bottom_sheet_dialog_radius">
         <drawable
             class="com.android.documentsui.MeoMeoBottomSheetDrawable" />
     </item>
-    <item android:top="@dimen/bottom_sheet_dialog_radius">
-        <color android:color="?attr/colorSurfaceContainerLow" />
+    <item android:top="@*com.android.documentsui:dimen/bottom_sheet_dialog_radius">
+        <color android:color="?documentsuiprv:attr/colorSurfaceContainerLow" />
     </item>
 </layer-list>

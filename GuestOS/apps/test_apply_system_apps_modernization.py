@@ -108,6 +108,19 @@ class ModernizationHelperTest(unittest.TestCase):
         for name, parent in target_parents.items():
             self.assertEqual(parent, styles[name].attrib["parent"])
 
+        chip_items = {
+            item.attrib["name"]: (item.text or "").strip()
+            for item in styles["SearchChipItemStyle"].findall("item")
+        }
+        self.assertEqual(
+            "@*com.android.documentsui:color/search_chip_background_color_m3",
+            chip_items["documentsuiprv:chipBackgroundColor"],
+        )
+        self.assertEqual(
+            "@*com.android.documentsui:color/search_chip_stroke_color_m3",
+            chip_items["documentsuiprv:chipStrokeColor"],
+        )
+
         for style_name in (
             "MeoMeoChipShape",
             "MeoMeoCardShape",
@@ -159,6 +172,89 @@ class ModernizationHelperTest(unittest.TestCase):
         overlay_text = styles_path.read_text()
         self.assertNotIn('android:textAppearance">@style/MaterialButtonTextAppearanceM3', overlay_text)
         self.assertNotIn('android:textAppearance">@style/SearchChipTextM3', overlay_text)
+
+        bottom_sheet_path = (
+            root
+            / "flag(com.android.documentsui.flags.use_material3)"
+            / "drawable/bottom_sheet_dialog_background_m3.xml"
+        )
+        bottom_sheet_text = bottom_sheet_path.read_text()
+        self.assertIn(
+            'xmlns:documentsuiprv="http://schemas.android.com/apk/prv/res/com.android.documentsui"',
+            bottom_sheet_text,
+        )
+        bottom_sheet = ET.parse(bottom_sheet_path).getroot()
+        android_namespace = "{http://schemas.android.com/apk/res/android}"
+        items = bottom_sheet.findall("item")
+        self.assertEqual(2, len(items))
+        self.assertEqual(
+            "@*com.android.documentsui:dimen/bottom_sheet_dialog_radius",
+            items[0].attrib[android_namespace + "bottom"],
+        )
+        self.assertEqual(
+            "@*com.android.documentsui:dimen/bottom_sheet_dialog_radius",
+            items[1].attrib[android_namespace + "top"],
+        )
+        color = items[1].find("color")
+        self.assertIsNotNone(color)
+        self.assertEqual(
+            "?documentsuiprv:attr/colorSurfaceContainerLow",
+            color.attrib[android_namespace + "color"],
+        )
+
+    def test_deskclock_rro_qualifies_private_target_resources(self):
+        """Keep the DeskClock overlay linkable in its generated RRO namespace."""
+        root = module.OVERLAY_ROOT / "DeskClock/res"
+        private_namespace = (
+            'xmlns:deskclockprv="http://schemas.android.com/apk/prv/res/com.android.deskclock"'
+        )
+        expected_theme_items = {
+            "android:colorBackgroundFloating": "?deskclockprv:attr/colorBackgroundFloating",
+            "android:popupTheme": "?deskclockprv:attr/popupTheme",
+            "android:timePickerStyle": "@*com.android.deskclock:style/Widget.TimePicker",
+            "deskclockprv:imageButtonStyle": "@*com.android.deskclock:style/Widget.ImageButton",
+            "deskclockprv:popupTheme": "@*com.android.deskclock:style/ThemeOverlay.Popup",
+        }
+        target_attribute_items = {
+            "deskclockprv:colorAccent",
+            "deskclockprv:colorBackgroundFloating",
+            "deskclockprv:colorControlActivated",
+            "deskclockprv:colorControlNormal",
+            "deskclockprv:colorPrimary",
+            "deskclockprv:colorPrimaryDark",
+        }
+        for relative in ("values/themes.xml", "values-night/themes.xml"):
+            path = root / relative
+            text = path.read_text()
+            self.assertIn(private_namespace, text)
+            tree = ET.parse(path)
+            theme = tree.find("./style[@name='Theme.DeskClock']")
+            self.assertIsNotNone(theme)
+            self.assertEqual(
+                "@*com.android.deskclock:style/Theme.AppCompat.NoActionBar",
+                theme.attrib["parent"],
+            )
+            items = {
+                item.attrib["name"]: (item.text or "").strip()
+                for item in theme.findall("item")
+            }
+            for name, value in expected_theme_items.items():
+                self.assertEqual(value, items[name], (relative, name))
+            self.assertTrue(target_attribute_items.issubset(items), relative)
+            self.assertTrue(
+                all(name.startswith("android:") or name.startswith("deskclockprv:")
+                    for name in items),
+                relative,
+            )
+
+        styles_path = root / "values/styles.xml"
+        styles = ET.parse(styles_path).getroot()
+        tab = styles.find("./style[@name='TextAppearance.Tab']")
+        self.assertIsNotNone(tab)
+        self.assertEqual(
+            "@*com.android.deskclock:style/TextAppearance.Design.Tab",
+            tab.attrib["parent"],
+        )
 
     def test_expected_provenance_is_pinned(self):
         provenance = json.loads(

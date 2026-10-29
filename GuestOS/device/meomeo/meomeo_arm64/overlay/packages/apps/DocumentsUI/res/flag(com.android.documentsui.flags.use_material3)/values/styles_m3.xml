@@ -14,8 +14,8 @@
     </style>
     <style name="SearchChipItemStyle" parent="@*com.android.documentsui:style/Widget.Material3.Chip.Filter">
         <item name="android:textAppearance">@*com.android.documentsui:style/SearchChipTextM3</item>
-        <item name="documentsuiprv:chipBackgroundColor">@color/search_chip_background_color_m3</item>
-        <item name="documentsuiprv:chipStrokeColor">@color/search_chip_stroke_color_m3</item>
+        <item name="documentsuiprv:chipBackgroundColor">@*com.android.documentsui:color/search_chip_background_color_m3</item>
+        <item name="documentsuiprv:chipStrokeColor">@*com.android.documentsui:color/search_chip_stroke_color_m3</item>
         <item name="documentsuiprv:shapeAppearance">@style/MeoMeoChipShape</item>
     </style>
     <style name="ThumbnailCardViewStyle" parent="@*com.android.documentsui:style/Widget.Material3.CardView.Outlined">

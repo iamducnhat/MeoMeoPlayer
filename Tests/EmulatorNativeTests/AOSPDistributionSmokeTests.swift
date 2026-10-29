@@ -19,6 +19,10 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             throw SmokeFailure("Package and report paths must be absolute.")
         }
         let reportURL = URL(fileURLWithPath: reportPath)
+        guard let healthSeconds = Int(environment["MEOMEO_AOSP_SMOKE_HEALTH_SECONDS"] ?? "60"),
+              (60...900).contains(healthSeconds), healthSeconds.isMultiple(of: 5) else {
+            throw SmokeFailure("Health duration must be 60–900 seconds in five-second intervals.")
+        }
         guard !FileManager.default.fileExists(atPath: reportPath) else {
             throw SmokeFailure("Refusing to overwrite an existing acceptance report.")
         }
@@ -63,7 +67,11 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: reportURL, options: .atomic)
         }
 
-        func waitForFreshFrame(after sequence: UInt64, timeout: TimeInterval = 30) async throws -> UInt64 {
+        func waitForFreshFrame(
+            after sequence: UInt64,
+            timeout: TimeInterval = 30,
+            expectedSize: (width: Int, height: Int)? = nil
+        ) async throws -> UInt64 {
             let deadline = ProcessInfo.processInfo.systemUptime + timeout
             while ProcessInfo.processInfo.systemUptime < deadline {
                 guard let runningSession = ownedSession,
@@ -72,7 +80,8 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                       bridge.frameSequence > sequence,
                       let image = bridge.image,
                       image.width > 0,
-                      image.height > 0 else {
+                      image.height > 0,
+                      expectedSize.map({ image.width == $0.width && image.height == $0.height }) ?? true else {
                     try await Task.sleep(for: .milliseconds(100))
                     continue
                 }
@@ -81,8 +90,12 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             throw SmokeFailure("No fresh shared-memory guest frame arrived after sequence \(sequence).")
         }
 
-        func capture(_ name: String, after sequence: UInt64) async throws -> UInt64 {
-            let freshSequence = try await waitForFreshFrame(after: sequence)
+        func capture(
+            _ name: String,
+            after sequence: UInt64,
+            expectedSize: (width: Int, height: Int)? = nil
+        ) async throws -> UInt64 {
+            _ = try await waitForFreshFrame(after: sequence, expectedSize: expectedSize)
             // Wait for the frame to remain current after the semantic action;
             // this avoids saving the transition frame while SystemUI/WebView
             // is still committing its next layout.
@@ -90,12 +103,25 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             guard let image = bridge.image, bridge.usesSharedMemory else {
                 throw SmokeFailure("The shared-memory display was lost before the \(name) screenshot.")
             }
-            let expectedSizes = [
-                (configuration.displayWidth, configuration.displayHeight),
-                (configuration.displayHeight, configuration.displayWidth),
-            ]
-            guard expectedSizes.contains(where: { image.width == $0.0 && image.height == $0.1 }) else {
-                throw SmokeFailure("Unexpected guest frame geometry for \(name): \(image.width)x\(image.height).")
+            if let expectedSize {
+                guard image.width == expectedSize.width, image.height == expectedSize.height else {
+                    throw SmokeFailure(
+                        "Unexpected guest frame geometry for \(name): \(image.width)x\(image.height); "
+                        + "expected \(expectedSize.width)x\(expectedSize.height)."
+                    )
+                }
+            } else {
+                let expectedSizes = [
+                    (configuration.displayWidth, configuration.displayHeight),
+                    (configuration.displayHeight, configuration.displayWidth),
+                ]
+                guard expectedSizes.contains(where: { image.width == $0.0 && image.height == $0.1 }) else {
+                    throw SmokeFailure("Unexpected guest frame geometry for \(name): \(image.width)x\(image.height).")
+                }
+            }
+            let capturedSequence = bridge.frameSequence
+            guard capturedSequence > sequence else {
+                throw SmokeFailure("The \(name) screenshot became stale before it was saved.")
             }
             let url = reportURL.deletingLastPathComponent().appendingPathComponent("aosp-\(name).png")
             guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
@@ -108,13 +134,13 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             captures.append([
                 "name": name,
                 "path": url.path,
-                "frame_sequence": Int(freshSequence),
+                "frame_sequence": Int(capturedSequence),
                 "width": image.width,
                 "height": image.height,
             ])
             report["captures"] = captures
             try writeReport()
-            return freshSequence
+            return capturedSequence
         }
 
         func setting(_ key: String, client: ADBClient) async throws -> String {
@@ -238,31 +264,143 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             throw SmokeFailure("SystemUI did not expose the \(kind) surface. Last status: \(String(lastStatus.prefix(512))); windows: \(String(lastWindows.prefix(512)))")
         }
 
-        func displayRotation(_ output: String) -> Int? {
-            let lower = output.lowercased()
-            for token in ["mcurrentrotation=", "mrotation=", "rotation="] {
-                guard let range = lower.range(of: token) else { continue }
-                let suffix = lower[range.upperBound...]
-                if let value = Int(suffix.prefix(while: { $0.isNumber })) { return value }
+        func regexCapture(_ pattern: String, in text: String) -> String? {
+            guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                return nil
+            }
+            let range = NSRange(location: 0, length: text.utf16.count)
+            guard let match = expression.firstMatch(in: text, options: [], range: range),
+                  match.numberOfRanges > 1,
+                  let captureRange = Range(match.range(at: 1), in: text) else {
+                return nil
+            }
+            return String(text[captureRange])
+        }
+
+        func normalizedRotation(_ token: String) -> Int? {
+            guard let value = Int(token) else { return nil }
+            switch value {
+            case 0, 1, 2, 3: return value
+            case 90: return 1
+            case 180: return 2
+            case 270: return 3
+            default: return nil
+            }
+        }
+
+        /// Parse the rotation reported by Android's display/WMS dumps. The
+        /// exact spelling differs between AOSP releases: current builds use
+        /// both `mRotation=ROTATION_90` and `DisplayInfo ... rotation 1`.
+        /// Settings `user_rotation` is deliberately not accepted here; it is
+        /// only a requested value and is not evidence that WMS applied it.
+        func displayRotation(_ output: String) -> (value: Int, source: String)? {
+            let explicitPatterns: [(pattern: String, source: String)] = [
+                (#"\bmRotation\s*=\s*ROTATION_(0|90|180|270)\b"#, "mRotation"),
+                (#"\bmCurrentRotation\s*=\s*ROTATION_(0|90|180|270)\b"#, "mCurrentRotation"),
+                (#"\brotation\s*=\s*ROTATION_(0|90|180|270)\b"#, "rotation-symbol"),
+                (#"\bmRotation\s*=\s*(0|1|2|3)\b"#, "mRotation"),
+                (#"\bmCurrentRotation\s*=\s*(0|1|2|3)\b"#, "mCurrentRotation"),
+                (#"\brotation\s*=\s*(0|1|2|3)\b"#, "rotation"),
+            ]
+            for entry in explicitPatterns {
+                if let token = regexCapture(entry.pattern, in: output),
+                   let value = normalizedRotation(token) {
+                    return (value, entry.source)
+                }
+            }
+
+            // DisplayInfo is the stable AOSP representation when the service
+            // prints the enum as `rotation 1` without an equals sign. Keep
+            // this fallback line-scoped so unrelated text cannot masquerade
+            // as the active display orientation.
+            for line in output.split(separator: "\n") {
+                let lower = line.lowercased()
+                guard lower.contains("displayinfo") || lower.contains("display content") else { continue }
+                if let token = regexCapture(#"\brotation\s+([0-3])\b"#, in: String(line)),
+                   let value = normalizedRotation(token) {
+                    return (value, "DisplayInfo.rotation")
+                }
             }
             return nil
         }
 
-        func applyRotation(_ rotation: Int, client: ADBClient) async throws -> (frameSequence: UInt64, settings: Int, display: Int?) {
-            guard (0...3).contains(rotation) else { throw SmokeFailure("Invalid test rotation \(rotation).") }
-            _ = try await client.shell(["settings", "--user", "0", "put", "system", "accelerometer_rotation", "0"])
-            _ = try await client.shell(["settings", "--user", "0", "put", "system", "user_rotation", String(rotation)])
-            let deadline = ProcessInfo.processInfo.systemUptime + 20
-            var observed: Int?
+        func readDisplayRotation(client: ADBClient) async throws -> (value: Int, source: String)? {
+            if let windowOutput = try? await client.shell(["dumpsys", "window", "displays"], maxOutputBytes: 1_048_576),
+               let observed = displayRotation(windowOutput) {
+                return (observed.value, "window.\(observed.source)")
+            }
+            let displayOutput = try await client.shell(["dumpsys", "display"], maxOutputBytes: 1_048_576)
+            guard let observed = displayRotation(displayOutput) else { return nil }
+            return (observed.value, "display.\(observed.source)")
+        }
+
+        func waitForInitialDisplayRotation(client: ADBClient, timeout: TimeInterval = 20) async throws -> (value: Int, source: String) {
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
             while ProcessInfo.processInfo.systemUptime < deadline {
-                observed = Int(try await setting("user_rotation", client: client))
-                if observed == rotation { break }
+                if let observed = try await readDisplayRotation(client: client) {
+                    return observed
+                }
                 try await Task.sleep(for: .milliseconds(200))
             }
-            guard observed == rotation else { throw SmokeFailure("Android did not read back user_rotation=\(rotation).") }
-            let fresh = try await waitForFreshFrame(after: bridge.frameSequence)
-            let display = displayRotation(try await client.shell(["dumpsys", "display"], maxOutputBytes: 1_048_576))
-            return (fresh, rotation, display)
+            throw SmokeFailure("Android did not expose an actual WMS/display rotation.")
+        }
+
+        func waitForDisplayRotation(
+            _ expected: Int,
+            client: ADBClient,
+            timeout: TimeInterval = 20
+        ) async throws -> (value: Int, source: String) {
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
+            var lastObserved: (value: Int, source: String)?
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if let observed = try await readDisplayRotation(client: client) {
+                    lastObserved = observed
+                    if observed.value == expected { return observed }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            let last = lastObserved.map { "\($0.value) via \($0.source)" } ?? "unavailable"
+            throw SmokeFailure("WMS/display rotation did not become \(expected); last observation: \(last).")
+        }
+
+        func applyRotation(
+            _ rotation: Int,
+            client: ADBClient
+        ) async throws -> (baseline: UInt64, settings: Int, display: Int, displaySource: String) {
+            guard (0...3).contains(rotation) else { throw SmokeFailure("Invalid test rotation \(rotation).") }
+
+            // Establish the freshness fence before either setting is mutated.
+            // The caller consumes this fence exactly once with capture(...).
+            let baseline = bridge.frameSequence
+            var observedSetting: Int?
+            var observedDisplay: (value: Int, source: String)?
+            let deadline = ProcessInfo.processInfo.systemUptime + 20
+            var attempt = 0
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                // Re-issue the bounded request if WMS has not committed it
+                // after a few polls; a settings readback alone is not enough.
+                if attempt == 0 || attempt.isMultiple(of: 10) {
+                    _ = try await client.shell(["settings", "--user", "0", "put", "system", "accelerometer_rotation", "0"])
+                    _ = try await client.shell(["settings", "--user", "0", "put", "system", "user_rotation", String(rotation)])
+                }
+                observedSetting = Int(try await setting("user_rotation", client: client))
+                observedDisplay = try await readDisplayRotation(client: client)
+                if observedSetting == rotation, observedDisplay?.value == rotation {
+                    return (
+                        baseline: baseline,
+                        settings: rotation,
+                        display: rotation,
+                        displaySource: observedDisplay?.source ?? "unknown"
+                    )
+                }
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            let display = observedDisplay.map { "\($0.value) via \($0.source)" } ?? "unavailable"
+            throw SmokeFailure(
+                "Android did not apply rotation \(rotation): user_rotation=\(observedSetting.map(String.init) ?? "unavailable"), "
+                + "actual WMS/display=\(display)."
+            )
         }
 
         try writeReport()
@@ -272,8 +410,11 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             let session = try await runtime.start(instance: instance, sdk: system.sdk, image: system.image, engineIdentity: engine, distribution: system.runtimeDistributionIdentity)
             ownedSession = session
             report["session"] = ["epoch": session.epoch.uuidString, "pid": session.processID, "adb_server_port": session.adbServerPort, "serial": session.adbSerial]
+            report["session_metadata"] = runtimeBase
+                .appendingPathComponent("instances/\(instance.id.uuidString)/runtime/session.json").path
             try writeReport()
             let client = ADBClient(adb: system.adbURL, serial: session.adbSerial, serverPort: session.adbServerPort)
+            clientForCleanup = client
             try await bridge.start(grpcPort: session.grpcPort, tokenFile: nil, discoveryDirectory: runtime.discoveryDirectory(session: session), preferMMap: true)
             let deadline = ProcessInfo.processInfo.systemUptime + 600
             while (try? await client.isBooted()) != true {
@@ -372,19 +513,39 @@ final class AOSPDistributionSmokeTests: XCTestCase {
 
             // Rotate the guest and restore the exact settings that were
             // present at boot. The screenshot gate waits for a post-command
-            // frame rather than trusting the settings write alone.
+            // frame rather than trusting the settings write alone. The
+            // display/WMS dump is the semantic rotation oracle; a settings
+            // readback by itself is only a request acknowledgement.
             let originalAccelerometer = Int(try await setting("accelerometer_rotation", client: client)) ?? 1
             let originalUserRotation = Int(try await setting("user_rotation", client: client)) ?? 0
+            let originalDisplay = try await waitForInitialDisplayRotation(client: client)
+            guard let originalImage = bridge.image,
+                  originalImage.width > 0,
+                  originalImage.height > 0 else {
+                throw SmokeFailure("No current guest frame was available before the rotation probe.")
+            }
+            let originalFrameSize = (width: originalImage.width, height: originalImage.height)
             originalRotation = (originalAccelerometer, originalUserRotation)
-            let rotatedTo = originalUserRotation == 0 ? 1 : 0
+            let rotatedTo = (originalDisplay.value + 1) % 4
             let rotated = try await applyRotation(rotatedTo, client: client)
             var rotationReport: [String: Any] = [
+                "original_display_rotation": originalDisplay.value,
+                "original_display_rotation_source": originalDisplay.source,
                 "original_user_rotation": originalUserRotation,
                 "changed_user_rotation": rotated.settings,
-                "changed_frame_sequence": Int(rotated.frameSequence),
+                "changed_display_rotation": rotated.display,
+                "changed_display_rotation_source": rotated.displaySource,
             ]
-            if let display = rotated.display { rotationReport["changed_display_rotation"] = display }
-            lastFrameSequence = try await capture("rotate-\(rotatedTo)", after: rotated.frameSequence)
+            let changedFrameSize: (width: Int, height: Int) = abs(rotatedTo - originalDisplay.value).isMultiple(of: 2)
+                ? originalFrameSize
+                : (width: originalFrameSize.height, height: originalFrameSize.width)
+            let changedFrameSequence = try await capture(
+                "rotate-\(rotatedTo)",
+                after: rotated.baseline,
+                expectedSize: changedFrameSize
+            )
+            rotationReport["changed_frame_sequence"] = Int(changedFrameSequence)
+
             let restored = try await applyRotation(originalUserRotation, client: client)
             _ = try await client.shell(["settings", "--user", "0", "put", "system", "accelerometer_rotation", String(originalAccelerometer)])
             let restoredSetting = Int(try await setting("user_rotation", client: client)) ?? -1
@@ -393,12 +554,20 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                   restoredAccelerometer == originalAccelerometer else {
                 throw SmokeFailure("Guest rotation did not restore the original WMS rotation settings.")
             }
+            let restoredDisplay = try await waitForDisplayRotation(originalDisplay.value, client: client)
             rotationReport["restored_user_rotation"] = restoredSetting
             rotationReport["restored_accelerometer_rotation"] = restoredAccelerometer
-            rotationReport["restored_frame_sequence"] = Int(restored.frameSequence)
-            if let display = restored.display { rotationReport["restored_display_rotation"] = display }
+            rotationReport["restored_display_rotation"] = restoredDisplay.value
+            rotationReport["restored_display_rotation_source"] = restoredDisplay.source
             report["rotation"] = rotationReport
-            lastFrameSequence = try await capture("rotation-restored", after: restored.frameSequence)
+            let restoredFrameSequence = try await capture(
+                "rotation-restored",
+                after: restored.baseline,
+                expectedSize: originalFrameSize
+            )
+            rotationReport["restored_frame_sequence"] = Int(restoredFrameSequence)
+            report["rotation"] = rotationReport
+            lastFrameSequence = restoredFrameSequence
             originalRotation = nil
 
             // Exercise a modest density change and a user-facing font-scale
@@ -420,8 +589,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(200))
             }
             guard changedDensity?.effective == targetDensity else { throw SmokeFailure("Guest density did not read back the requested modest value.") }
-            let changedDensityFrame = try await waitForFreshFrame(after: densityBaseline)
-            lastFrameSequence = try await capture("density-\(targetDensity)", after: changedDensityFrame)
+            lastFrameSequence = try await capture("density-\(targetDensity)", after: densityBaseline)
             let densityRestoreBaseline = bridge.frameSequence
             if density.override != nil {
                 _ = try await client.shell(["wm", "density", String(density.effective)])
@@ -436,8 +604,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                 restoredDensity = densityState(try await client.shell(["wm", "density"], maxOutputBytes: 64 * 1024))
             }
             guard restoredDensity?.effective == density.effective else { throw SmokeFailure("Guest density did not restore.") }
-            let restoredDensityFrame = try await waitForFreshFrame(after: densityRestoreBaseline)
-            lastFrameSequence = try await capture("density-restored", after: restoredDensityFrame)
+            lastFrameSequence = try await capture("density-restored", after: densityRestoreBaseline)
             let changedDensityValue = changedDensity?.effective ?? -1
             let restoredDensityValue = restoredDensity?.effective ?? -1
             var densityReport: [String: Any] = [
@@ -457,11 +624,10 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             let fontBaseline = bridge.frameSequence
             let appliedFontScale = try await client.applySystemFontScale(targetFontScale)
             lastFrameSequence = try await capture("font-scale-\(DeviceConfiguration.fontScaleLabel(appliedFontScale))", after: fontBaseline)
+            let fontRestoreBaseline = bridge.frameSequence
             let restoredFontScale = try await client.applySystemFontScale(fontScale)
             guard abs(restoredFontScale - fontScale) <= 0.001 else { throw SmokeFailure("Guest font scale did not restore.") }
-            let fontRestoreBaseline = bridge.frameSequence
-            let fontRestoreFrame = try await waitForFreshFrame(after: fontRestoreBaseline)
-            lastFrameSequence = try await capture("font-scale-restored", after: fontRestoreFrame)
+            lastFrameSequence = try await capture("font-scale-restored", after: fontRestoreBaseline)
             report["font_scale"] = [
                 "original": fontScale,
                 "changed": appliedFontScale,
@@ -469,8 +635,11 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             ]
             originalFontScale = nil
 
+            report["phase"] = "health"
+            report["health_seconds_requested"] = healthSeconds
+            try writeReport()
             var samples = 0
-            for _ in 0..<12 {
+            for _ in 0..<(healthSeconds / 5) {
                 try await assertSession()
                 _ = try await client.shell(["dumpsys", "SurfaceFlinger", "--latency"], maxOutputBytes: 16384)
                 samples += 1
@@ -480,6 +649,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             report["health_samples"] = samples
             report["boot_id"] = bootID
             report["status"] = "passed"
+            report["phase"] = "complete"
         } catch {
             failure = error
             report["status"] = "failed"

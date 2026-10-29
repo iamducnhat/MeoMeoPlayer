@@ -93,9 +93,9 @@ class SystemAppUiPatchTests(unittest.TestCase):
         items = panel.findall("item")
         self.assertEqual(len(items), 2)
         self.assertEqual(items[0].attrib[ns + "bottom"],
-                         "@dimen/bottom_sheet_dialog_radius")
+                         "@*com.android.documentsui:dimen/bottom_sheet_dialog_radius")
         self.assertEqual(items[1].attrib[ns + "top"],
-                         "@dimen/bottom_sheet_dialog_radius")
+                         "@*com.android.documentsui:dimen/bottom_sheet_dialog_radius")
         drawable = items[0].find("drawable")
         self.assertIsNotNone(drawable)
         self.assertEqual(drawable.attrib["class"],
@@ -104,7 +104,7 @@ class SystemAppUiPatchTests(unittest.TestCase):
         color = items[1].find("color")
         self.assertIsNotNone(color)
         self.assertEqual(color.attrib[ns + "color"],
-                         "?attr/colorSurfaceContainerLow")
+                         "?documentsuiprv:attr/colorSurfaceContainerLow")
 
         for app, icon in (("DeskClock", "ic_launcher_alarmclock.xml"),
                           ("DocumentsUI", "ic_app_icon.xml")):
