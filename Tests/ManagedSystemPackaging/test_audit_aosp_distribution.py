@@ -48,6 +48,28 @@ class AOSPDistributionAuditTests(unittest.TestCase):
 
         for partition in ("system", "product", "system_ext", "vendor"):
             (self.product / partition / "app" / "AospApp").mkdir(parents=True)
+        # Android's PRODUCT_OUT uses absolute aliases below system for the
+        # separately mounted product, system_ext, and vendor partitions. The
+        # audit must bind those canonical roots once without treating the
+        # harmless mount aliases as payload symlinks.
+        for alias in ("product", "system_ext", "vendor"):
+            (self.product / "system" / alias).symlink_to(f"/{alias}")
+        (self.product / "system" / "lib64").mkdir(parents=True, exist_ok=True)
+        (self.product / "system" / "lib64" / "libaosp.so").write_bytes(b"shared library")
+        module_lib = (
+            self.product
+            / "system"
+            / "app"
+            / "AospApp"
+            / "lib"
+            / "arm64"
+            / "libaosp.so"
+        )
+        module_lib.parent.mkdir(parents=True)
+        module_lib.symlink_to("/system/lib64/libaosp.so")
+        runtime_alias = self.product / "vendor" / "etc" / "displayconfig"
+        runtime_alias.parent.mkdir(parents=True, exist_ok=True)
+        runtime_alias.symlink_to("/data/system/displayconfig")
         (self.product / "system" / "app" / "AospApp" / "AospApp.apk").write_bytes(
             b"aosp system apk"
         )
@@ -137,7 +159,25 @@ printf "package: name='%s' versionCode='1'\\n" "$package"
         self.debugfs = self._tool(
             "debugfs",
             """#!/bin/sh
-printf '/\\n'
+set -eu
+case "$2" in
+  *"/system_ce/0")
+    printf '/17/100644/0/0/accounts_ce.db/1/\\n'
+    ;;
+  *"/system_ce")
+    printf '/16/040755/0/0/.//\\n'
+    printf '/2/040755/0/0/..//\\n'
+    printf '/17/040755/0/0/0//\\n'
+    ;;
+  *)
+    printf '/2/040755/0/0/.//\\n'
+    printf '/2/040755/0/0/..//\\n'
+    printf '/12/100644/0/0/empty_data_disk/0/\\n'
+    # debugfs exposes ext4 preallocated empty directory slots as this exact
+    # inode-zero record; other malformed records remain fatal.
+    printf '/0/000000/0/0//0/\\n'
+    ;;
+esac
 """,
         )
         self.simg2img = self._tool(
@@ -196,6 +236,8 @@ cp "$1" "$2"
         self.assertTrue(payload["no_google_userdata"])
         self.assertTrue(payload["no_userdata_accounts"])
         self.assertEqual(payload["userdata"]["simg2img_used"], False)
+        self.assertEqual(payload["userdata"]["debugfs_directory_count"], 1)
+        self.assertEqual(payload["userdata"]["debugfs_entry_count"], 1)
         self.assertTrue(
             any(
                 item["path"].endswith("/data/empty_data_disk")
@@ -216,6 +258,18 @@ cp "$1" "$2"
         self.assertEqual(payload["emulator_inputs_sha256"], digest(self.emulator_inventory))
         self.assertEqual(payload["source_inventory"]["record_count"], 3)
         self.assertEqual(len(payload["apk_inventory"]), 4)
+
+    def test_rejects_unrecognized_zero_inode_debugfs_record(self) -> None:
+        self.debugfs.write_text(
+            "#!/bin/sh\n"
+            "printf '/2/040755/0/0/.//\\n'\n"
+            "printf '/2/040755/0/0/..//\\n'\n"
+            "printf '/0/000000/0/0//1/\\n'\n",
+            encoding="utf-8",
+        )
+        self.debugfs.chmod(self.debugfs.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaisesRegex(MODULE.AuditError, "invalid/uninspectable entry"):
+            self.audit()
 
     def test_rejects_google_core_package_from_aapt2_metadata(self) -> None:
         google_apk = (
@@ -244,11 +298,51 @@ cp "$1" "$2"
     def test_rejects_account_content_reported_by_debugfs(self) -> None:
         self.debugfs.write_text(
             "#!/bin/sh\n"
-            "printf '/data/system_ce/0/accounts_ce.db\\n'\n",
+            "set -eu\n"
+            "case \"$2\" in\n"
+            "  *\"/system_ce/0\")\n"
+            "    printf '/17/040755/0/0/.//\\n'\n"
+            "    printf '/16/040755/0/0/..//\\n'\n"
+            "    printf '/18/100644/0/0/accounts_ce.db/1/\\n'\n"
+            "    ;;\n"
+            "  *\"/system_ce\")\n"
+            "    printf '/16/040755/0/0/.//\\n'\n"
+            "    printf '/2/040755/0/0/..//\\n'\n"
+            "    printf '/17/040755/0/0/0//\\n'\n"
+            "    ;;\n"
+            "  *)\n"
+            "    printf '/2/040755/0/0/.//\\n'\n"
+            "    printf '/2/040755/0/0/..//\\n'\n"
+            "    printf '/16/040755/0/0/system_ce//\\n'\n"
+            "    ;;\n"
+            "esac\n",
             encoding="utf-8",
         )
         self.debugfs.chmod(self.debugfs.stat().st_mode | stat.S_IXUSR)
         with self.assertRaisesRegex(MODULE.AuditError, "account/Google content"):
+            self.audit()
+
+    def test_owned_source_symlink_fails_closed(self) -> None:
+        link = self.source / "source-link"
+        link.symlink_to("/data/system/displayconfig")
+        with self.assertRaisesRegex(MODULE.AuditError, "owned AOSP source staging root contains a symlink"):
+            self.audit()
+
+    def test_rejects_unlisted_product_partition_alias(self) -> None:
+        alias = self.product / "system" / "odm"
+        alias.symlink_to("/odm")
+        with self.assertRaisesRegex(MODULE.AuditError, "product system partition contains a symlinked"):
+            self.audit()
+
+    def test_accepts_exact_vendor_displayconfig_runtime_alias(self) -> None:
+        payload = json.loads(self.audit().read_text(encoding="utf-8"))
+        self.assertEqual(payload["status"], "PASSED")
+
+    def test_rejects_unlisted_vendor_runtime_data_alias(self) -> None:
+        alias = self.product / "vendor" / "etc" / "permissions" / "unlisted.xml"
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to("/data/system/unlisted.xml")
+        with self.assertRaisesRegex(MODULE.AuditError, "product vendor partition contains a symlinked"):
             self.audit()
 
     def test_rejects_account_database_in_product_data_subtree(self) -> None:
@@ -261,6 +355,19 @@ cp "$1" "$2"
             encoding="utf-8",
         )
         with self.assertRaisesRegex(MODULE.AuditError, "account/Google content"):
+            self.audit()
+
+    def test_rejects_debugfs_diagnostic_even_with_zero_exit(self) -> None:
+        self.debugfs.write_text(
+            "#!/bin/sh\n"
+            "printf '/2/040755/0/0/.//\\n'\n"
+            "printf '/2/040755/0/0/..//\\n'\n"
+            "printf '/12/100644/0/0/empty_data_disk/0/\\n'\n"
+            "printf 'warning: encrypted directory\\n' >&2\n",
+            encoding="utf-8",
+        )
+        self.debugfs.chmod(self.debugfs.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaisesRegex(MODULE.AuditError, "debugfs userdata inspection reported a diagnostic"):
             self.audit()
 
     def test_sparse_userdata_uses_simg2img_before_debugfs(self) -> None:

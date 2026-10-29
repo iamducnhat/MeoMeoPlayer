@@ -52,6 +52,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
         var failure: Error?
         var clientForCleanup: ADBClient?
         var originalRotation: (accelerometer: Int, user: Int)?
+        var originalDisplayRotation: (value: Int, source: String)?
         var originalDensity: (effective: Int, override: Int?)?
         var originalFontScale: Double?
         var captures = [[String: Any]]()
@@ -403,6 +404,162 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             )
         }
 
+        func applyDensity(
+            _ requested: Int?,
+            expected: (effective: Int, override: Int?),
+            label: String,
+            client: ADBClient
+        ) async throws -> (
+            baseline: UInt64,
+            observed: (effective: Int, override: Int?),
+            changed: Bool
+        ) {
+            let baseline = bridge.frameSequence
+            let before = densityState(
+                try await client.shell(["wm", "density"], maxOutputBytes: 64 * 1024)
+            )
+            guard let before else {
+                throw SmokeFailure("Could not read guest density before the \(label) density change.")
+            }
+            if before.effective == expected.effective, before.override == expected.override {
+                return (baseline: baseline, observed: before, changed: false)
+            }
+
+            if let requested {
+                guard requested == expected.effective, expected.override == requested else {
+                    throw SmokeFailure("The \(label) density expectation is inconsistent with its requested override.")
+                }
+                _ = try await client.shell(["wm", "density", String(requested)])
+            } else if expected.override != nil {
+                _ = try await client.shell(["wm", "density", String(expected.effective)])
+            } else {
+                _ = try await client.shell(["wm", "density", "reset"])
+            }
+
+            let deadline = ProcessInfo.processInfo.systemUptime + 20
+            var observed: (effective: Int, override: Int?)?
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                observed = densityState(
+                    try await client.shell(["wm", "density"], maxOutputBytes: 64 * 1024)
+                )
+                if let observed,
+                   observed.effective == expected.effective,
+                   observed.override == expected.override {
+                    return (baseline: baseline, observed: observed, changed: true)
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            let observedText = observed.map { "\($0.effective)/\($0.override.map(String.init) ?? "none")" } ?? "unavailable"
+            let expectedText = "\(expected.effective)/\(expected.override.map(String.init) ?? "none")"
+            throw SmokeFailure(
+                "Guest density did not read back \(label) as \(expectedText); observed \(observedText)."
+            )
+        }
+
+        func applyFontScaleAndWait(
+            _ requested: Double,
+            label: String,
+            client: ADBClient
+        ) async throws -> (baseline: UInt64, observed: Double, changed: Bool) {
+            let baseline = bridge.frameSequence
+            let beforeText = try await setting("font_scale", client: client)
+            guard let before = Double(beforeText), before.isFinite else {
+                throw SmokeFailure("Could not read guest font scale before the \(label) font change.")
+            }
+            if abs(before - requested) <= 0.001 {
+                return (baseline: baseline, observed: before, changed: false)
+            }
+            let observed = try await client.applySystemFontScale(requested)
+            _ = try await waitForFreshFrame(after: baseline)
+            guard abs(observed - requested) <= 0.001 else {
+                throw SmokeFailure("Guest font scale readback differed for \(label).")
+            }
+            return (baseline: baseline, observed: observed, changed: true)
+        }
+
+        func waitForRecentsSurface(
+            client: ADBClient,
+            timeout: TimeInterval = 15
+        ) async throws -> [String: Any] {
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
+            var lastActivities = ""
+            var lastWindows = ""
+            let markers = ["recentsactivity", "recentsview", "recentsanimation", "overviewpanel", "quickstep"]
+            let hiddenMarkers = ["mviewvisibility=8", "visibility=gone", "shown=false", "hidden=true"]
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                lastActivities = try await client.shell(["dumpsys", "activity", "activities"], maxOutputBytes: 262_144)
+                lastWindows = try await client.shell(["dumpsys", "window", "windows"], maxOutputBytes: 262_144)
+                let markerLine = lastWindows.split(separator: "\n").map(String.init).first { line in
+                    let lower = line.lowercased()
+                    return markers.contains(where: lower.contains)
+                        && !hiddenMarkers.contains(where: lower.contains)
+                }
+                if let markerLine {
+                    return [
+                        "marker": markerLine,
+                        "resumed_activity": resumedActivity(lastActivities) as Any,
+                    ]
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            throw SmokeFailure(
+                "Android did not expose a visible Recents/Overview surface. Last activity: \(String(lastActivities.prefix(512))); "
+                + "windows: \(String(lastWindows.prefix(512)))"
+            )
+        }
+
+        func captureAdaptiveSurfaceSet(
+            _ label: String,
+            client: ADBClient
+        ) async throws -> (lastFrame: UInt64, observation: [String: Any]) {
+            // Establish a real activity transition before sending Home. This
+            // keeps Home a RuntimeBridge input acceptance check rather than a
+            // screenshot of an already-static launcher.
+            _ = try await client.shell(["am", "start", "-W", "-a", "android.settings.SETTINGS"])
+            _ = try await waitForResumedPackage("com.android.settings", client: client)
+            let homeBaseline = bridge.frameSequence
+            guard bridge.systemKey("GoHome") else {
+                throw SmokeFailure("RuntimeBridge rejected the Home control event for \(label).")
+            }
+            let homeResumed = try await waitForResumedPackage("dev.meomeoplayer.home", client: client)
+            var lastFrame = try await capture("\(label)-home", after: homeBaseline)
+
+            let quickBaseline = bridge.frameSequence
+            _ = try await client.shell(["cmd", "statusbar", "expand-settings"])
+            let quickState = try await waitForSystemSurface("quick-settings", client: client)
+            lastFrame = try await capture("\(label)-quick-settings", after: quickBaseline)
+
+            _ = try await client.shell(["cmd", "statusbar", "collapse"])
+            try await Task.sleep(for: .milliseconds(300))
+            let browserPackage = "dev.meomeoplayer.browser"
+            let browserBaseline = bridge.frameSequence
+            _ = try await client.shell([
+                "am", "start", "-W", "-n", "\(browserPackage)/.MainActivity",
+                "-d", "https://example.com",
+            ])
+            _ = try await waitForResumedPackage(browserPackage, client: client)
+            _ = try await waitForFreshFrame(after: browserBaseline)
+            let recentsBaseline = bridge.frameSequence
+            guard bridge.systemKey("AppSwitch") else {
+                throw SmokeFailure("RuntimeBridge rejected the Recents control event for \(label).")
+            }
+            let recentsState = try await waitForRecentsSurface(client: client)
+            lastFrame = try await capture("\(label)-recents", after: recentsBaseline)
+            guard bridge.systemKey("GoBack") else {
+                throw SmokeFailure("RuntimeBridge rejected the Recents dismissal event for \(label).")
+            }
+            _ = try await waitForResumedPackage(browserPackage, client: client)
+
+            return (
+                lastFrame: lastFrame,
+                observation: [
+                    "home_resumed_activity": homeResumed,
+                    "quick_settings": quickState,
+                    "recents": recentsState,
+                ]
+            )
+        }
+
         try writeReport()
         do {
             let engine = AndroidRuntimeEngineIdentity(enginePath: system.engineURL, engineSHA256: system.engineSHA256)
@@ -456,6 +613,10 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                 guard runtime.isRunning(session: session), ProcessInfo.processInfo.systemUptime < frameDeadline else { throw SmokeFailure("No live MMAP guest frame.") }
                 try await Task.sleep(for: .milliseconds(200))
             }
+            // Start from a different real activity. Sending Home while the
+            // launcher is already static need not produce a new frame.
+            _ = try await client.shell(["am", "start", "-W", "-a", "android.settings.SETTINGS"])
+            _ = try await waitForResumedPackage("com.android.settings", client: client)
             var lastFrameSequence = bridge.frameSequence
 
             // Exercise Home and system surfaces through the same authenticated
@@ -463,6 +624,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             // the observation/fencing channel; it is not used as a shortcut
             // for the navigation input acceptance gate.
             guard bridge.systemKey("GoHome") else { throw SmokeFailure("RuntimeBridge rejected the Home control event.") }
+            report["home_resumed_activity"] = try await waitForResumedPackage("dev.meomeoplayer.home", client: client)
             lastFrameSequence = try await capture("home", after: lastFrameSequence)
             let quickBaseline = bridge.frameSequence
             _ = try await client.shell(["cmd", "statusbar", "expand-settings"])
@@ -519,6 +681,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             let originalAccelerometer = Int(try await setting("accelerometer_rotation", client: client)) ?? 1
             let originalUserRotation = Int(try await setting("user_rotation", client: client)) ?? 0
             let originalDisplay = try await waitForInitialDisplayRotation(client: client)
+            originalDisplayRotation = originalDisplay
             guard let originalImage = bridge.image,
                   originalImage.width > 0,
                   originalImage.height > 0 else {
@@ -569,6 +732,7 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             report["rotation"] = rotationReport
             lastFrameSequence = restoredFrameSequence
             originalRotation = nil
+            originalDisplayRotation = nil
 
             // Exercise a modest density change and a user-facing font-scale
             // change, each followed by a fresh frame and an exact restoration.
@@ -635,6 +799,186 @@ final class AOSPDistributionSmokeTests: XCTestCase {
             ]
             originalFontScale = nil
 
+            // Exercise the accessibility boundary that exposed the original
+            // high-DPI layout failures. Each case changes only the requested
+            // density/font value, waits for readback and a fresh shared-memory
+            // frame, then exercises Home, Quick Settings, and Recents through
+            // the real control path before restoring the exact boot state.
+            // This is intentionally a bounded matrix, not a claim about every
+            // device size or every possible Android scale combination.
+            let adaptiveDensityOutput = try await client.shell(["wm", "density"], maxOutputBytes: 64 * 1024)
+            guard let adaptiveDensity = densityState(adaptiveDensityOutput) else {
+                throw SmokeFailure("Could not read the guest density before adaptive accessibility QA.")
+            }
+            originalDensity = adaptiveDensity
+            let adaptiveFontText = try await setting("font_scale", client: client)
+            guard let adaptiveFont = Double(adaptiveFontText),
+                  adaptiveFont.isFinite,
+                  DeviceConfiguration.fontScaleRange.contains(adaptiveFont) else {
+                throw SmokeFailure("Could not read a supported guest font scale before adaptive accessibility QA.")
+            }
+            originalFontScale = adaptiveFont
+
+            func runAccessibilityCase(
+                _ label: String,
+                densityTarget: Int?,
+                fontTarget: Double?
+            ) async throws -> [String: Any] {
+                var densityMutationStarted = false
+                var fontMutationStarted = false
+                var appliedDensity: (effective: Int, override: Int?)?
+                var appliedFont: Double?
+                var restoredDensity: (effective: Int, override: Int?)?
+                var restoredFont: Double?
+                var surfaceObservation: [String: Any]?
+                var primaryError: Error?
+                if densityTarget == nil {
+                    restoredDensity = adaptiveDensity
+                }
+                if fontTarget == nil {
+                    restoredFont = adaptiveFont
+                }
+
+                do {
+                    if let densityTarget {
+                        densityMutationStarted = true
+                        let applied = try await applyDensity(
+                            densityTarget,
+                            expected: (effective: densityTarget, override: densityTarget),
+                            label: label,
+                            client: client
+                        )
+                        appliedDensity = applied.observed
+                        if applied.changed {
+                            _ = try await waitForFreshFrame(after: applied.baseline)
+                        }
+                    }
+                    if let fontTarget {
+                        fontMutationStarted = true
+                        let applied = try await applyFontScaleAndWait(
+                            fontTarget,
+                            label: label,
+                            client: client
+                        )
+                        appliedFont = applied.observed
+                    }
+                    let surfaces = try await captureAdaptiveSurfaceSet(label, client: client)
+                    lastFrameSequence = surfaces.lastFrame
+                    surfaceObservation = surfaces.observation
+                } catch {
+                    primaryError = error
+                }
+
+                var restorationErrors = [String]()
+                if fontMutationStarted {
+                    do {
+                        guard let adaptiveFont = originalFontScale else {
+                            throw SmokeFailure("Missing original font scale while restoring \(label).")
+                        }
+                        let restored = try await applyFontScaleAndWait(
+                            adaptiveFont,
+                            label: "\(label)-font-restore",
+                            client: client
+                        )
+                        restoredFont = restored.observed
+                    } catch {
+                        restorationErrors.append("font: \(error.localizedDescription)")
+                    }
+                }
+                if densityMutationStarted {
+                    do {
+                        guard let adaptiveDensity = originalDensity else {
+                            throw SmokeFailure("Missing original density while restoring \(label).")
+                        }
+                        let restored = try await applyDensity(
+                            nil,
+                            expected: adaptiveDensity,
+                            label: "\(label)-density-restore",
+                            client: client
+                        )
+                        restoredDensity = restored.observed
+                        if restored.changed {
+                            _ = try await waitForFreshFrame(after: restored.baseline)
+                        }
+                    } catch {
+                        restorationErrors.append("density: \(error.localizedDescription)")
+                    }
+                }
+
+                if let primaryError {
+                    let restoreDescription = restorationErrors.isEmpty
+                        ? ""
+                        : " Restoration also failed: \(restorationErrors.joined(separator: "; "))"
+                    throw SmokeFailure(
+                        "Adaptive accessibility case \(label) failed: \(primaryError.localizedDescription).\(restoreDescription)"
+                    )
+                }
+                guard restorationErrors.isEmpty else {
+                    throw SmokeFailure(
+                        "Adaptive accessibility case \(label) did not restore exactly: \(restorationErrors.joined(separator: "; "))"
+                    )
+                }
+                guard let surfaceObservation else {
+                    throw SmokeFailure("Adaptive accessibility case \(label) produced no surface observation.")
+                }
+                guard let restoredDensity,
+                      restoredDensity.effective == adaptiveDensity.effective,
+                      restoredDensity.override == adaptiveDensity.override,
+                      let restoredFont,
+                      abs(restoredFont - adaptiveFont) <= 0.001 else {
+                    throw SmokeFailure("Adaptive accessibility case \(label) did not record an exact density/font restoration.")
+                }
+                var record: [String: Any] = [
+                    "label": label,
+                    "target_density": densityTarget.map { $0 as Any } ?? NSNull(),
+                    "target_font_scale": fontTarget.map { $0 as Any } ?? NSNull(),
+                    "original_density": adaptiveDensity.effective,
+                    "original_font_scale": adaptiveFont,
+                    "restored_density": [
+                        "effective": restoredDensity.effective,
+                        "override": restoredDensity.override.map { $0 as Any } ?? NSNull(),
+                    ],
+                    "restored_font_scale": restoredFont,
+                    "surface_observation": surfaceObservation,
+                ]
+                if let appliedDensity {
+                    record["applied_density"] = [
+                        "effective": appliedDensity.effective,
+                        "override": appliedDensity.override.map { $0 as Any } ?? NSNull(),
+                    ]
+                }
+                if let appliedFont {
+                    record["applied_font_scale"] = appliedFont
+                }
+                return record
+            }
+
+            let adaptiveCases: [(label: String, density: Int?, font: Double?)] = [
+                ("dpi-120", 120, nil),
+                ("dpi-640", 640, nil),
+                ("font-200-base-density", nil, 2.0),
+                ("dpi-640-font-200", 640, 2.0),
+            ]
+            var adaptiveRecords = [[String: Any]]()
+            for testCase in adaptiveCases {
+                let record = try await runAccessibilityCase(
+                    testCase.label,
+                    densityTarget: testCase.density,
+                    fontTarget: testCase.font
+                )
+                adaptiveRecords.append(record)
+                report["adaptive_accessibility"] = adaptiveRecords
+                try writeReport()
+            }
+            report["adaptive_accessibility"] = adaptiveRecords
+            report["adaptive_accessibility_original_density"] = [
+                "effective": adaptiveDensity.effective,
+                "override": adaptiveDensity.override.map { $0 as Any } ?? NSNull(),
+            ]
+            report["adaptive_accessibility_original_font_scale"] = adaptiveFont
+            originalDensity = nil
+            originalFontScale = nil
+
             report["phase"] = "health"
             report["health_seconds_requested"] = healthSeconds
             try writeReport()
@@ -661,16 +1005,31 @@ final class AOSPDistributionSmokeTests: XCTestCase {
                 if let rotation = originalRotation {
                     _ = try? await client.shell(["settings", "--user", "0", "put", "system", "user_rotation", String(rotation.user)])
                     _ = try? await client.shell(["settings", "--user", "0", "put", "system", "accelerometer_rotation", String(rotation.accelerometer)])
-                }
-                if let density = originalDensity {
-                    if density.override != nil {
-                        _ = try? await client.shell(["wm", "density", String(density.effective)])
-                    } else {
-                        _ = try? await client.shell(["wm", "density", "reset"])
+                    if let originalDisplayRotation {
+                        _ = try? await waitForDisplayRotation(originalDisplayRotation.value, client: client)
                     }
                 }
+                // Restore font before density: Android may relayout both
+                // values through the same configuration transaction. The
+                // helpers verify provider/readback state and wait for a fresh
+                // shared-memory frame instead of treating a successful shell
+                // exit as sufficient cleanup evidence.
                 if let fontScale = originalFontScale {
-                    _ = try? await client.applySystemFontScale(fontScale)
+                    _ = try? await applyFontScaleAndWait(
+                        fontScale,
+                        label: "failure-font-restore",
+                        client: client
+                    )
+                }
+                if let density = originalDensity {
+                    if let restored = try? await applyDensity(
+                        nil,
+                        expected: density,
+                        label: "failure-density-restore",
+                        client: client
+                    ), restored.changed {
+                        _ = try? await waitForFreshFrame(after: restored.baseline)
+                    }
                 }
             }
         }

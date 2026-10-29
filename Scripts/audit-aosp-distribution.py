@@ -34,9 +34,11 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any, Iterable, NamedTuple, NoReturn, Sequence
 
 
@@ -87,6 +89,22 @@ _MAX_COMMAND_OUTPUT = 16 * 1024 * 1024
 _MAX_JSON_BYTES = 4 * 1024 * 1024
 _MAX_TREE_FILES = 250_000
 _MAX_INVENTORY_RECORDS = 100_000
+_MAX_USERDATA_DEPTH = 32
+_MAX_USERDATA_ENTRIES = 100_000
+_MAX_USERDATA_DIRECTORIES = 4_096
+_MAX_USERDATA_WALL_SECONDS = 180.0
+_MAX_USERDATA_LISTING_BYTES = 4 * 1024 * 1024
+# ext4 preallocates empty directory slots (most visibly in ``lost+found``).
+# debugfs exposes those unallocated slots in ``ls -p`` as this exact record,
+# even without ``-d``.  They are not filesystem entries and carry no path
+# that can be inspected; recognize only this fixed shape and keep every other
+# malformed or uninspectable record fatal.
+_DEBUGFS_FREE_SLOT_RE = re.compile(r"^/0/000000/0/0//0/$")
+_DEBUGFS_RECORD_RE = re.compile(
+    r"^/(?P<inode>[0-9]+)/(?P<mode>[0-7]{6,7})/(?P<uid>[0-9]+)/"
+    r"(?P<gid>[0-9]+)/(?P<name>[^/\r\n]+)/(?P<size>[0-9]*)/$"
+)
+_DEBUGFS_BANNER_RE = re.compile(r"^debugfs [0-9]+\.[0-9]+(?:\.[0-9]+)? \([^\r\n]+\)$")
 
 
 class AuditError(RuntimeError):
@@ -349,10 +367,91 @@ def _forbidden_stage_path(relative: str) -> bool:
     return False
 
 
-def _walk_regular_files(root: Path, label: str) -> list[tuple[str, Path]]:
-    """Walk a source/output tree without following symlinks."""
+def _safe_symlink_target(
+    link: Path,
+    target_root: Path,
+    *,
+    allow_missing_target: bool = False,
+) -> Path | None:
+    """Map a product-output symlink without touching host root paths.
+
+    A documented runtime alias may point at a path created only after the
+    guest mounts ``/data``.  ``allow_missing_target`` permits that dangling
+    target while still checking every existing prefix for a symlink and
+    keeping the complete lexical target inside ``target_root``.
+    """
+
+    if target_root.is_symlink() or not target_root.is_dir():
+        return None
+    try:
+        target_text = os.fspath(link.readlink())
+    except OSError:
+        return None
+    if "\x00" in target_text or "\\" in target_text:
+        return None
+    target = PurePosixPath(target_text)
+    if target.is_absolute():
+        candidate = target_root.joinpath(*target.parts[1:])
+    else:
+        candidate = link.parent.joinpath(*target.parts)
+    # Normalize lexically so an image link such as ../boot-foo stays bound to
+    # PRODUCT_OUT while never resolving through an arbitrary host symlink.
+    candidate = Path(os.path.normpath(os.fspath(candidate)))
+    try:
+        relative_parts = list(candidate.relative_to(target_root).parts)
+    except ValueError:
+        return None
+    # PRODUCT_OUT/system contains the same mount aliases that the guest sees
+    # at /system/product, /system/system_ext, and /system/vendor.  Canonicalize
+    # those aliases before requiring the target itself to be non-symlinked.
+    if len(relative_parts) >= 2 and relative_parts[0] == "system" and relative_parts[1] in {
+        "product",
+        "system_ext",
+        "vendor",
+    }:
+        relative_parts = relative_parts[1:]
+    candidate = target_root.joinpath(*relative_parts)
+    relative = PurePosixPath(*relative_parts).as_posix()
+    if _forbidden_stage_path(relative):
+        return None
+    ancestor = target_root
+    for index, part in enumerate(relative_parts):
+        ancestor /= part
+        if ancestor.is_symlink():
+            return None
+        if not ancestor.exists():
+            if not allow_missing_target:
+                return None
+            # ``normpath`` has already removed ``..`` components, so after
+            # the first absent component there cannot be an existing ancestor
+            # to validate without following a host-side path.
+            break
+        if index < len(relative_parts) - 1 and not ancestor.is_dir():
+            return None
+    if not allow_missing_target and not candidate.exists():
+        return None
+    return candidate
+
+
+def _walk_regular_files(
+    root: Path,
+    label: str,
+    *,
+    allowed_symlink_aliases: dict[str, str] | None = None,
+    allowed_symlink_target_root: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """Walk a source/output tree without following symlinks.
+
+    A standard Android product output exposes the other mounted partitions
+    beneath ``system`` as absolute symlink aliases (``system/product``,
+    ``system/system_ext``, and ``system/vendor``).  Those aliases are not
+    input files and are covered by the separately audited canonical
+    partition roots.  Callers must name each accepted alias and its exact
+    target; every other symlink remains a hard failure.
+    """
 
     _directory(root, label)
+    aliases = allowed_symlink_aliases or {}
     result: list[tuple[str, Path]] = []
     for current, directories, files in os.walk(root, topdown=True, followlinks=False):
         current_path = Path(current)
@@ -361,6 +460,22 @@ def _walk_regular_files(root: Path, label: str) -> list[tuple[str, Path]]:
         for directory_name in directories:
             directory_path = current_path / directory_name
             if directory_path.is_symlink():
+                relative_directory = directory_path.relative_to(root).as_posix()
+                expected_target = aliases.get(relative_directory)
+                if expected_target is not None and os.fspath(directory_path.readlink()) == expected_target:
+                    # Even a documented mount alias must resolve entirely
+                    # inside PRODUCT_OUT.  This verifies every normalized
+                    # ancestor rather than trusting the spelling alone.
+                    if allowed_symlink_target_root is not None and _safe_symlink_target(
+                        directory_path,
+                        allowed_symlink_target_root,
+                        allow_missing_target=True,
+                    ) is not None:
+                        continue
+                if allowed_symlink_target_root is not None and _safe_symlink_target(
+                    directory_path, allowed_symlink_target_root
+                ) is not None:
+                    continue
                 fail(f"{label} contains a symlinked directory: {directory_path}")
             relative_directory = directory_path.relative_to(root).as_posix()
             if _forbidden_stage_path(relative_directory):
@@ -371,6 +486,21 @@ def _walk_regular_files(root: Path, label: str) -> list[tuple[str, Path]]:
         for file_name in files:
             file_path = current_path / file_name
             if file_path.is_symlink():
+                relative_file = file_path.relative_to(root).as_posix()
+                expected_target = aliases.get(relative_file)
+                if expected_target is not None and os.fspath(file_path.readlink()) == expected_target:
+                    # Keep the exact alias allowlist coupled to the same
+                    # PRODUCT_OUT ancestor checks used for other links.
+                    if allowed_symlink_target_root is not None and _safe_symlink_target(
+                        file_path,
+                        allowed_symlink_target_root,
+                        allow_missing_target=True,
+                    ) is not None:
+                        continue
+                if allowed_symlink_target_root is not None and _safe_symlink_target(
+                    file_path, allowed_symlink_target_root
+                ) is not None:
+                    continue
                 fail(f"{label} contains a symlinked file: {file_path}")
             _regular_file(file_path, label)
             relative = file_path.relative_to(root).as_posix()
@@ -468,7 +598,19 @@ def inspect_apks(product_out: Path, aapt2: Path) -> tuple[list[dict[str, Any]], 
         apk_paths = sorted(
             path
             for _relative, path in _walk_regular_files(
-                partition_root, f"product {partition} partition"
+                partition_root,
+                f"product {partition} partition",
+                allowed_symlink_aliases=(
+                    {"product": "/product", "system_ext": "/system_ext", "vendor": "/vendor"}
+                    if partition == "system"
+                    else {
+                        "etc/displayconfig": "/data/system/displayconfig",
+                        "etc/permissions/extra_feature.xml": "/data/system/extra_feature.xml",
+                    }
+                    if partition == "vendor"
+                    else None
+                ),
+                allowed_symlink_target_root=product_out,
             )
             if path.suffix.casefold() == ".apk"
         )
@@ -542,6 +684,197 @@ def _userdata_path_matches(listing: str) -> tuple[list[str], list[str]]:
     return sorted(set(account_matches)), sorted(set(google_matches))
 
 
+def _parse_debugfs_entry(line: str, directory: str) -> dict[str, Any] | None:
+    """Parse one ``debugfs ls -p -r`` record without guessing its state."""
+
+    if _DEBUGFS_FREE_SLOT_RE.fullmatch(line):
+        return None
+    match = _DEBUGFS_RECORD_RE.fullmatch(line)
+    if match is None:
+        fail(f"debugfs userdata listing contains an invalid/uninspectable entry in {directory}: {line!r}")
+    name = match.group("name")
+    if (
+        not name
+        or name.strip() != name
+        or "\\" in name
+        or "\ufffd" in name
+        or "?" in name
+        or "encrypted" in name.casefold()
+        or any(ord(character) < 0x20 for character in name)
+    ):
+        fail(f"debugfs userdata listing contains an encrypted/uninspectable name in {directory}: {name!r}")
+    try:
+        inode = int(match.group("inode"), 10)
+        mode = int(match.group("mode"), 8)
+        uid = int(match.group("uid"), 10)
+        gid = int(match.group("gid"), 10)
+    except ValueError:
+        fail(f"debugfs userdata listing contains invalid inode state in {directory}: {line!r}")
+    if inode <= 0 or uid < 0 or gid < 0:
+        fail(f"debugfs userdata listing contains invalid inode state in {directory}: {line!r}")
+    file_type = stat.S_IFMT(mode)
+    size_text = match.group("size")
+    if file_type == stat.S_IFDIR:
+        if size_text:
+            fail(f"debugfs userdata listing contains invalid directory state in {directory}: {line!r}")
+        kind = "directory"
+    elif file_type == stat.S_IFREG:
+        if not size_text:
+            fail(f"debugfs userdata listing contains invalid file state in {directory}: {line!r}")
+        kind = "file"
+    elif file_type == stat.S_IFLNK:
+        fail(f"debugfs userdata listing contains a symlink in {directory}: {name!r}")
+    else:
+        fail(f"debugfs userdata listing contains an unsupported inode type in {directory}: {line!r}")
+    return {
+        "inode": inode,
+        "mode": mode,
+        "uid": uid,
+        "gid": gid,
+        "name": name,
+        "kind": kind,
+        "size": int(size_text, 10) if size_text else None,
+    }
+
+
+def _debugfs_directory_spec(directory: str) -> str:
+    """Return a directory path safe for the debugfs command parser."""
+
+    if directory == "/":
+        return directory
+    if not directory.startswith("/") or "\x00" in directory:
+        fail(f"debugfs userdata path is not absolute: {directory!r}")
+    unsafe_characters = ("\\", "\r", "\n", "\t", " ", "'", '"', ";", "|", "&", "<", ">", "$", "`", "[", "]", "*", "?")
+    if any(character in directory for character in unsafe_characters):
+        fail(f"debugfs userdata path is uninspectable: {directory!r}")
+    return directory
+
+
+def _validate_debugfs_stderr(stderr: bytes, directory: str) -> None:
+    """Treat any debugfs diagnostic beyond its version banner as a failure."""
+
+    for raw_line in _decode(stderr).splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _DEBUGFS_BANNER_RE.fullmatch(line):
+            continue
+        fail(f"debugfs userdata inspection reported a diagnostic for {directory}: {line[:500]}")
+
+
+def _walk_userdata_debugfs(
+    raw_image: Path,
+    debugfs: Path,
+) -> dict[str, Any]:
+    """Traverse every reachable userdata directory with bounded debugfs calls."""
+
+    started = time.monotonic()
+    deadline = started + _MAX_USERDATA_WALL_SECONDS
+    pending: list[tuple[str, int | None, int | None, int]] = [("/", None, None, 0)]
+    seen_directories: dict[int, str] = {}
+    account_matches: set[str] = set()
+    google_matches: set[str] = set()
+    listing_chunks: list[bytes] = []
+    entry_count = 0
+    directory_count = 0
+    command_count = 0
+    max_depth = 0
+
+    while pending:
+        if time.monotonic() >= deadline:
+            fail(f"debugfs userdata traversal exceeded {_MAX_USERDATA_WALL_SECONDS:.0f}s")
+        directory, expected_inode, expected_parent, depth = pending.pop(0)
+        if depth > _MAX_USERDATA_DEPTH:
+            fail(f"debugfs userdata traversal exceeded maximum depth {_MAX_USERDATA_DEPTH}: {directory}")
+        if command_count >= _MAX_USERDATA_DIRECTORIES:
+            fail(f"debugfs userdata traversal exceeded {_MAX_USERDATA_DIRECTORIES} directory commands")
+        command_count += 1
+        remaining = max(1.0, min(30.0, deadline - time.monotonic()))
+        result = run_command(
+            [os.fspath(debugfs), "-R", f"ls -p -r {_debugfs_directory_spec(directory)}", os.fspath(raw_image)],
+            label=f"debugfs userdata directory inspection {directory}",
+            timeout=remaining,
+        )
+        if result.returncode != 0:
+            _command_failure(f"debugfs userdata directory inspection {directory}", result)
+        _validate_debugfs_stderr(result.stderr, directory)
+        if len(result.stdout) > _MAX_USERDATA_LISTING_BYTES:
+            fail(
+                f"debugfs userdata listing for {directory} exceeded "
+                f"{_MAX_USERDATA_LISTING_BYTES} bytes"
+            )
+        listing_chunks.append(directory.encode("utf-8") + b"\0" + result.stdout + b"\0" + result.stderr)
+        lines = [line for line in _decode(result.stdout).splitlines() if line]
+        if not lines:
+            fail(f"debugfs userdata directory listing is empty: {directory}")
+
+        parsed_records = [_parse_debugfs_entry(line, directory) for line in lines]
+        records = [record for record in parsed_records if record is not None]
+        if not records:
+            fail(f"debugfs userdata directory listing contains no inspectable entries: {directory}")
+        by_name: dict[str, dict[str, Any]] = {}
+        for record in records:
+            name = str(record["name"])
+            if name in by_name:
+                fail(f"debugfs userdata directory listing repeats entry {directory}/{name}")
+            by_name[name] = record
+        if "." not in by_name or ".." not in by_name:
+            fail(f"debugfs userdata directory listing lacks exact . and .. entries: {directory}")
+        dot = by_name["."]
+        dotdot = by_name[".."]
+        if dot["kind"] != "directory" or dotdot["kind"] != "directory":
+            fail(f"debugfs userdata directory listing has invalid . or .. state: {directory}")
+        if expected_inode is not None and dot["inode"] != expected_inode:
+            fail(
+                f"debugfs userdata directory inode changed for {directory}: "
+                f"expected {expected_inode}, got {dot['inode']}"
+            )
+        if expected_parent is not None and dotdot["inode"] != expected_parent:
+            fail(
+                f"debugfs userdata parent inode mismatch for {directory}: "
+                f"expected {expected_parent}, got {dotdot['inode']}"
+            )
+        if directory == "/" and dotdot["inode"] != dot["inode"]:
+            fail("debugfs userdata root parent inode does not point to root")
+        if dot["inode"] in seen_directories and seen_directories[dot["inode"]] != directory:
+            fail(
+                f"debugfs userdata directory inode is reachable at multiple paths: "
+                f"{seen_directories[dot['inode']]} and {directory}"
+            )
+        seen_directories[dot["inode"]] = directory
+        directory_count += 1
+        max_depth = max(max_depth, depth)
+
+        for record in records:
+            name = str(record["name"])
+            if name in {".", ".."}:
+                continue
+            child = "/" + name if directory == "/" else directory.rstrip("/") + "/" + name
+            if _ACCOUNT_PATH_RE.search(child):
+                account_matches.add(child)
+            if _GOOGLE_USERDATA_RE.search(child):
+                google_matches.add(child)
+            entry_count += 1
+            if entry_count > _MAX_USERDATA_ENTRIES:
+                fail(f"debugfs userdata traversal exceeded {_MAX_USERDATA_ENTRIES} entries")
+            if record["kind"] == "directory":
+                if depth + 1 > _MAX_USERDATA_DEPTH:
+                    fail(f"debugfs userdata traversal exceeded maximum depth {_MAX_USERDATA_DEPTH}: {child}")
+                pending.append((child, int(record["inode"]), int(dot["inode"]), depth + 1))
+
+    listing_digest = sha256_bytes(b"".join(listing_chunks))
+    return {
+        "account_path_matches": sorted(account_matches),
+        "google_path_matches": sorted(google_matches),
+        "debugfs_listing_sha256": listing_digest,
+        "debugfs_entry_count": entry_count,
+        "debugfs_directory_count": directory_count,
+        "debugfs_listing_command_count": command_count,
+        "debugfs_max_depth": max_depth,
+        "debugfs_traversal_bounded": True,
+    }
+
+
 def inspect_userdata(
     userdata_image: Path,
     data_root: Path,
@@ -593,11 +926,15 @@ def inspect_userdata(
             # path.  A missing converter is a hard failure in that case.
             raw_image = userdata_image
 
-        result = run_command(
-            [os.fspath(debugfs), "-R", "ls -p -R /", os.fspath(raw_image)],
-            label="debugfs userdata inspection",
-        )
-        if result.returncode != 0 and image_format == "unknown" and simg2img is not None:
+        traversal: dict[str, Any] | None = None
+        try:
+            traversal = _walk_userdata_debugfs(raw_image, debugfs)
+        except AuditError:
+            if image_format != "unknown" or simg2img is None:
+                raise
+            # An unknown wrapper may need conversion before debugfs can read
+            # it. Retry the complete bounded directory traversal on the
+            # converted image, never a single unbounded root listing.
             simg2img_path = _require_executable(simg2img, "simg2img")
             temporary_raw_file = tempfile.NamedTemporaryFile(
                 prefix="meomeo-aosp-userdata-", suffix=".raw.img", delete=False
@@ -618,21 +955,16 @@ def inspect_userdata(
             _regular_file(temporary_raw, "simg2img raw userdata output")
             raw_image = temporary_raw
             simg2img_used = True
-            result = run_command(
-                [os.fspath(debugfs), "-R", "ls -p -R /", os.fspath(raw_image)],
-                label="debugfs userdata inspection",
-            )
-        if result.returncode != 0:
-            _command_failure("debugfs userdata inspection", result)
-        listing = _decode(result.stdout)
-        account_matches, google_matches = _userdata_path_matches(listing)
+            traversal = _walk_userdata_debugfs(raw_image, debugfs)
+        if traversal is None:
+            fail("debugfs userdata traversal produced no result")
+        account_matches = traversal["account_path_matches"]
+        google_matches = traversal["google_path_matches"]
         if account_matches or google_matches:
             fail(
                 "userdata image contains account/Google content: "
                 + ", ".join(sorted(set(account_matches + google_matches))[:8])
             )
-        if not listing.strip():
-            fail("debugfs userdata inspection returned an empty listing")
         inspected_raw_digest = sha256_file(raw_image)
         return {
             "image_path": userdata_image.name,
@@ -643,14 +975,18 @@ def inspect_userdata(
             "debugfs": Path(debugfs).name,
             "simg2img": Path(simg2img).name if simg2img is not None else None,
             "simg2img_used": simg2img_used,
-            "debugfs_listing_sha256": sha256_bytes(result.stdout),
-            "debugfs_entry_count": len([line for line in listing.splitlines() if line.strip()]),
+            "debugfs_listing_sha256": traversal["debugfs_listing_sha256"],
+            "debugfs_entry_count": traversal["debugfs_entry_count"],
+            "debugfs_directory_count": traversal["debugfs_directory_count"],
+            "debugfs_listing_command_count": traversal["debugfs_listing_command_count"],
+            "debugfs_max_depth": traversal["debugfs_max_depth"],
+            "debugfs_traversal_bounded": traversal["debugfs_traversal_bounded"],
             "data_subtree_file_count": len(data_records),
             "data_subtree_sha256": _canonical_tree_digest(data_digests),
             "data_account_matches": sorted(set(data_account_matches)),
             "data_google_matches": sorted(set(data_google_matches)),
-            "account_path_matches": [],
-            "google_path_matches": [],
+            "account_path_matches": account_matches,
+            "google_path_matches": google_matches,
         }
     finally:
         if temporary_raw is not None:
