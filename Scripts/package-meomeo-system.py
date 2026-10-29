@@ -108,6 +108,16 @@ SYSTEM_APPS_MODERNIZATION_REPORT_RELATIVE = ".meomeoplayer-system-apps-moderniza
 SYSTEM_APPS_MODERNIZATION_SCRIPT_SHA256 = "ee9540055df126e133271e49d709f245f24aba662c30fbcad54a57b46785c3b5"
 SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256 = "fe12cdd521c4163265b71a86d93c66d2f7653861a04f705471c0bc95fe42c925"
 SYSTEM_APPS_MODERNIZATION_RECEIPT_SCHEMA = "meomeo.system-apps-modernization-check.v1"
+# The first builds used the helper's short ``preimages.json`` record name.
+# Current builds record the repository-pinned manifest name. Keep both exact
+# names accepted at the provenance boundary; path and SHA-256 checks remain
+# mandatory and the recorded Linux path is never followed on the host.
+SYSTEM_APPS_MODERNIZATION_PREIMAGE_MANIFEST_BASENAMES = frozenset(
+    {
+        "preimages.json",
+        Path("GuestOS/apps/pinned-resource-preimages.json").name,
+    }
+)
 SYSTEM_APPS_UI_PATCH_REPORT_FILENAME = "meomeoplayer-system-apps-ui-patches.json"
 SYSTEM_APPS_UI_PATCH_SCRIPT_RELATIVE = "GuestOS/apps/apply-system-apps-ui-patches.py"
 SYSTEM_APPS_UI_PATCH_PROVENANCE_RELATIVE = "GuestOS/apps/system-apps-ui-patches.provenance.json"
@@ -132,6 +142,14 @@ SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256 = {
     "MeoMeoDesignTokens.java": "8b97b0b39e53701e76a32e6f8539c259002703540c74a82f16e966e38eafd3d5",
     "MeoMeoIconMetrics.java": "7f5ad165aabb4c4437f830f2634952f9d38a6a5c0e27d3ff9a7a03fd4fe42c5c",
     "MeoMeoMotion.java": "68017508a6c260f4f7e0edd71607ad5102419f47a2046960f9ad7ef3595256ff",
+}
+# The UI-patch helper records the app-local wrappers separately from the
+# shared MeoMeoUI Java foundation. Keep those hashes independently pinned so
+# accepting the helper's additional receipt field does not drop wrapper
+# provenance validation.
+SYSTEM_APPS_UI_PATCH_APP_WRAPPER_SHA256 = {
+    "DeskClock": "384033d43482d3ba54f826308c4a440cb9166af0641d540e471345b5922a39f2",
+    "DocumentsUI": "b250a4aa259c5cc692b9432c6885d1e432ff60a0c4951c4ae937ce03c16faeab",
 }
 SYSTEM_APPS_UI_PATCH_ASSET_SHA256 = {
     "clock-regular.svg": "b8c6c2899d2b9af48a55ba02ba6d7faf89b757915772dd24f5397f7b0d02aa5c",
@@ -972,6 +990,47 @@ def recorded_guest_path(value: Any, field: str, expected_basename: str) -> str:
             f"got {candidate.name!r}"
         )
     return raw
+
+
+def validate_system_apps_modernization_preimage_manifest(
+    path_value: Any, hash_value: Any
+) -> tuple[str, str]:
+    """Validate the recorded system-app preimage path and its SHA-256.
+
+    The path is evidence from the Linux guest build and is intentionally not
+    opened after the build has been relocated to the Mac. Accept only the
+    legacy and current manifest basenames, while retaining the same absolute,
+    traversal-free path contract and strict SHA-256 syntax check.
+    """
+    raw = required_string(
+        path_value,
+        "guest provenance system_apps_modernization_preimage_manifest",
+    )
+    if "\x00" in raw or "\\" in raw:
+        fail(
+            "guest provenance system_apps_modernization_preimage_manifest "
+            f"contains an unsafe path spelling: {raw!r}"
+        )
+    candidate = PurePosixPath(raw)
+    if (
+        not candidate.is_absolute()
+        or ".." in candidate.parts
+        or candidate.name not in SYSTEM_APPS_MODERNIZATION_PREIMAGE_MANIFEST_BASENAMES
+    ):
+        allowed = ", ".join(
+            repr(name)
+            for name in sorted(SYSTEM_APPS_MODERNIZATION_PREIMAGE_MANIFEST_BASENAMES)
+        )
+        fail(
+            "guest provenance system_apps_modernization_preimage_manifest "
+            f"must be an absolute path without parent traversal ending in one "
+            f"of {allowed}; got {raw!r}"
+        )
+    digest = required_hash(
+        hash_value,
+        "guest provenance system_apps_modernization_preimage_manifest_sha256",
+    )
+    return raw, digest
 
 
 def _android_component_name(package: str, raw_name: Any, label: str) -> str:
@@ -2534,6 +2593,7 @@ def validate_system_apps_ui_patch_receipt(
         "aosp_root",
         "shared_ui_root",
         "shared_ui_sha256",
+        "app_wrapper_sha256",
         "phosphor_assets",
         "projects",
         "source_only",
@@ -2560,6 +2620,8 @@ def validate_system_apps_ui_patch_receipt(
             fail(f"stock app UI patch receipt {field} path is invalid")
     if value.get("shared_ui_sha256") != SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256:
         fail("stock app UI patch receipt shared MeoMeoUI hashes are not pinned")
+    if value.get("app_wrapper_sha256") != SYSTEM_APPS_UI_PATCH_APP_WRAPPER_SHA256:
+        fail("stock app UI patch receipt app-wrapper hashes are not pinned")
     if value.get("phosphor_assets") != SYSTEM_APPS_UI_PATCH_ASSET_SHA256:
         fail("stock app UI patch receipt Phosphor asset hashes are not pinned")
     projects = value.get("projects")
@@ -2568,6 +2630,10 @@ def validate_system_apps_ui_patch_receipt(
     expected_source_hashes = {
         f"src/dev/meomeoplayer/ui/{name}": digest
         for name, digest in SYSTEM_APPS_UI_PATCH_SHARED_UI_SHA256.items()
+    }
+    expected_wrapper_paths = {
+        "DeskClock": "src/com/android/deskclock/MeoMeoAlarmActionDrawable.java",
+        "DocumentsUI": "src/com/android/documentsui/MeoMeoBottomSheetDrawable.java",
     }
     expected_patch_hashes = {
         "DeskClock": SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256,
@@ -2597,7 +2663,11 @@ def validate_system_apps_ui_patch_receipt(
         expected_bp_state = "patched" if app == "DeskClock" else "base"
         if record.get("android_bp_state") != expected_bp_state:
             fail(f"stock app UI patch receipt {app} Android.bp state is unexpected")
-        if record.get("source_hashes") != expected_source_hashes:
+        expected_app_source_hashes = {
+            **expected_source_hashes,
+            expected_wrapper_paths[app]: SYSTEM_APPS_UI_PATCH_APP_WRAPPER_SHA256[app],
+        }
+        if record.get("source_hashes") != expected_app_source_hashes:
             fail(f"stock app UI patch receipt {app} shared source hashes are not pinned")
     return value
 
@@ -3117,10 +3187,16 @@ def validate_quickstep_modern_recents_patch_receipt(
             "Quickstep modern Recents patch receipt scope does not match the "
             "reviewed contract"
         )
+    # The top-level status describes the operation performed by the helper:
+    # repeat runs report ``already_applied``.  Each source row describes the
+    # resulting file state, which remains ``patched`` after either an initial
+    # apply or a repeat.  Do not copy the operation status into these rows;
+    # doing so rejects a truthful repeat receipt and obscures mixed/unknown
+    # row states behind a misleading top-level value.
     expected_source_files = [
         {
             "path": item["path"],
-            "status": status,
+            "status": "patched",
             "blob_sha1": item["blob_sha1"],
             "before_sha256": item["before_sha256"],
             "after_sha256": item["after_sha256"],
@@ -5155,20 +5231,9 @@ def require_guest_provenance(
             "guest provenance system_apps_modernization_provenance_sha256",
         ) != SYSTEM_APPS_MODERNIZATION_PROVENANCE_SHA256:
             fail("guest provenance stock app modernization provenance hash does not match the reviewed record")
-        preimage = required_string(
+        validate_system_apps_modernization_preimage_manifest(
             fields.get("system_apps_modernization_preimage_manifest"),
-            "guest provenance system_apps_modernization_preimage_manifest",
-        )
-        preimage_path = PurePosixPath(preimage)
-        if (
-            not preimage_path.is_absolute()
-            or ".." in preimage_path.parts
-            or preimage_path.name != "preimages.json"
-        ):
-            fail("guest provenance stock app preimage manifest path is invalid")
-        required_hash(
             fields.get("system_apps_modernization_preimage_manifest_sha256"),
-            "guest provenance system_apps_modernization_preimage_manifest_sha256",
         )
         if fields.get("system_apps_modernization_status") != "PASSED":
             fail("guest provenance system_apps_modernization_status must be PASSED")
@@ -7301,6 +7366,10 @@ def package(args: argparse.Namespace) -> Path:
             guest_input_paths[
                 "system_apps_modernization_report_export"
             ] = system_apps_receipt_path
+        if system_apps_ui_receipt_path is not None:
+            guest_input_paths[
+                "system_apps_ui_patches_report_export"
+            ] = system_apps_ui_receipt_path
         input_bindings = validate_guest_product(guest_product, guest_fields, guest_input_paths)
         images = image_inputs(guest_product, artifact_hashes, format_root, guest_sha, emulator_root, emulator_hashes)
         boot_inputs = hard_boot_inputs(guest_product, artifact_hashes, format_root, emulator_root, emulator_hashes)

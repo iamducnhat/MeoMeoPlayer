@@ -66,6 +66,94 @@ class QuickstepProvenanceContractTests(unittest.TestCase):
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("nine source files", rejected.stderr)
 
+    def _valid_modern_recents_payload(self) -> dict[str, object]:
+        return {
+            "schema": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_SCHEMA,
+            "status": "already_applied",
+            "aosp_tag": self.module.AOSP_TAG,
+            "source_project": self.module.QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT,
+            "source_project_revision": self.module.QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION,
+            "source_project_tag_object": self.module.QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_TAG_OBJECT,
+            "patch": {
+                "path": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_RELATIVE,
+                "sha256": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SHA256,
+            },
+            "shared_ui_sources": list(self.module.QUICKSTEP_MODERN_RECENTS_SHARED_UI_SOURCES),
+            "scope": dict(self.module.QUICKSTEP_MODERN_RECENTS_SCOPE),
+            "source_files": [
+                {
+                    "path": item["path"],
+                    "status": "patched",
+                    "blob_sha1": item["blob_sha1"],
+                    "before_sha256": item["before_sha256"],
+                    "after_sha256": item["after_sha256"],
+                }
+                for item in self.module.QUICKSTEP_MODERN_RECENTS_SOURCE_FILES
+            ],
+            "runtime_verified": False,
+        }
+
+    def _modern_recents_validation_inputs(
+        self, payload: dict[str, object]
+    ) -> tuple[Path, dict[str, str], dict[str, str], dict[str, str]]:
+        receipt = self.root / self.module.QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME
+        receipt.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_sha = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        report_sha = "e" * 64
+        records = {
+            "quickstep-modern-recents-patch-script": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256,
+            "quickstep-modern-recents-patch": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SHA256,
+            "quickstep-modern-recents-patch-report": report_sha,
+            "quickstep-modern-recents-patch-report-export": receipt_sha,
+        }
+        artifacts = {
+            self.module.QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME: receipt_sha
+        }
+        guest_fields = {
+            "quickstep_modern_recents_patch_script_sha256": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256,
+            "quickstep_modern_recents_patch_sha256": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SHA256,
+            "quickstep_modern_recents_patch_status": "already_applied",
+            "quickstep_modern_recents_source_revision": self.module.QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION,
+            "quickstep_modern_recents_patch_report_sha256": report_sha,
+            "quickstep_modern_recents_patch_report_export_sha256": receipt_sha,
+            "quickstep_modern_recents_runtime_verified": "false",
+        }
+        return receipt, records, artifacts, guest_fields
+
+    def test_packager_accepts_repeat_receipt_with_patched_source_rows(self) -> None:
+        receipt, records, artifacts, guest_fields = self._modern_recents_validation_inputs(
+            self._valid_modern_recents_payload()
+        )
+        validated = self.module.validate_quickstep_modern_recents_patch_receipt(
+            receipt,
+            records,
+            artifacts,
+            guest_fields,
+        )
+        self.assertEqual(validated["status"], "already_applied")
+        self.assertTrue(all(row["status"] == "patched" for row in validated["source_files"]))
+
+    def test_packager_rejects_mixed_unknown_or_changed_modern_recents_rows(self) -> None:
+        cases = (
+            ("mixed", {"status": "base"}, "source_files"),
+            ("unknown", {"status": "unrecognized"}, "source_files"),
+            ("hash", {"after_sha256": "f" * 64}, "source_files"),
+        )
+        for name, mutation, message in cases:
+            with self.subTest(name=name):
+                payload = self._valid_modern_recents_payload()
+                rows = payload["source_files"]
+                assert isinstance(rows, list)
+                rows[0] = {**rows[0], **mutation}
+                receipt, records, artifacts, guest_fields = self._modern_recents_validation_inputs(payload)
+                with self.assertRaisesRegex(self.module.PackagingError, message):
+                    self.module.validate_quickstep_modern_recents_patch_receipt(
+                        receipt,
+                        records,
+                        artifacts,
+                        guest_fields,
+                    )
+
     def setUp(self) -> None:
         self.module = load_packager()
         self.temp = tempfile.TemporaryDirectory(prefix="meomeo-quickstep-contract-")

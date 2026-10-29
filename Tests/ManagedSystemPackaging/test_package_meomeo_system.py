@@ -477,6 +477,50 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_system_apps_preimage_manifest_accepts_current_and_legacy_names(self) -> None:
+        module = self.load_packager_module()
+        manifest = REPO / "GuestOS/apps/pinned-resource-preimages.json"
+        manifest_sha256 = digest(manifest)
+        self.assertEqual(
+            manifest_sha256,
+            "4930407942a0dbfdf60a1dc26a7ef177484829aa6d5acadee76f1746273e978b",
+        )
+
+        for basename in (
+            "pinned-resource-preimages.json",
+            "preimages.json",
+        ):
+            recorded_path, recorded_sha256 = (
+                module.validate_system_apps_modernization_preimage_manifest(
+                    f"/srv/meomeoplayer/source/GuestOS/apps/{basename}",
+                    manifest_sha256,
+                )
+            )
+            self.assertEqual(Path(recorded_path).name, basename)
+            self.assertEqual(recorded_sha256, manifest_sha256)
+
+    def test_system_apps_preimage_manifest_rejects_bad_basename(self) -> None:
+        module = self.load_packager_module()
+        with self.assertRaisesRegex(
+            module.PackagingError,
+            "system_apps_modernization_preimage_manifest must be an absolute path",
+        ):
+            module.validate_system_apps_modernization_preimage_manifest(
+                "/srv/meomeoplayer/source/GuestOS/apps/other.json",
+                "4930407942a0dbfdf60a1dc26a7ef177484829aa6d5acadee76f1746273e978b",
+            )
+
+    def test_system_apps_preimage_manifest_rejects_bad_digest(self) -> None:
+        module = self.load_packager_module()
+        with self.assertRaisesRegex(
+            module.PackagingError,
+            "system_apps_modernization_preimage_manifest_sha256 must be a SHA-256 digest",
+        ):
+            module.validate_system_apps_modernization_preimage_manifest(
+                "/srv/meomeoplayer/source/GuestOS/apps/pinned-resource-preimages.json",
+                "not-a-digest",
+            )
+
     def add_renderengine_context_priority_group(self):
         """Add a complete synthetic new0011 group to the fixture."""
         module = self.load_packager_module()
