@@ -5104,11 +5104,7 @@ public final class AndroidRuntime: ObservableObject {
             "ANDROID_HOME": sdk.root.path,
             "ANDROID_SDK_ROOT": sdk.root.path
         ]
-        if prepared.adbServerPort > 0 {
-            values["ANDROID_ADB_SERVER_PORT"] = String(prepared.adbServerPort)
-            values["ANDROID_ADB_SERVER_ADDRESS"] = "127.0.0.1"
-            values["ADB_SERVER_SOCKET"] = "tcp:127.0.0.1:\(prepared.adbServerPort)"
-        }
+        values.merge(Self.privateADBEnvironment(port: prepared.adbServerPort)) { _, selected in selected }
         return values
     }
 
@@ -5156,7 +5152,12 @@ public final class AndroidRuntime: ObservableObject {
         return [
             "ANDROID_ADB_SERVER_PORT": String(port),
             "ANDROID_ADB_SERVER_ADDRESS": "127.0.0.1",
-            "ADB_SERVER_SOCKET": "tcp:127.0.0.1:\(port)"
+            "ADB_SERVER_SOCKET": "tcp:127.0.0.1:\(port)",
+            // Use ADB's native macOS USB backend for this child server. The
+            // emulator transport still uses the private loopback endpoint.
+            // Cold Mach-O loading is handled separately by the executable
+            // preflight; selecting a USB backend is not a loader fix.
+            "ADB_LIBUSB": "0"
         ]
     }
 
@@ -5183,11 +5184,9 @@ public final class AndroidRuntime: ObservableObject {
             "ANDROID_USER_HOME": record.userHome.path,
             "ANDROID_EMULATOR_HOME": record.userHome.path,
             "ANDROID_HOME": sdk.root.path,
-            "ANDROID_SDK_ROOT": sdk.root.path,
-            "ANDROID_ADB_SERVER_PORT": String(record.adbServerPort),
-            "ANDROID_ADB_SERVER_ADDRESS": "127.0.0.1",
-            "ADB_SERVER_SOCKET": "tcp:127.0.0.1:\(record.adbServerPort)"
+            "ANDROID_SDK_ROOT": sdk.root.path
         ]
+        values.merge(Self.privateADBEnvironment(port: record.adbServerPort)) { _, selected in selected }
         // Legacy session metadata predates the netsim namespace field.  Do
         // not invent a global TMPDIR for those sessions; a newly launched
         // session always carries the validated per-launch directory above.
@@ -5205,6 +5204,10 @@ public final class AndroidRuntime: ObservableObject {
     }
 
     private func startADBServer(sdk: SDKInstallation, port: Int, environment: [String: String]) async throws {
+        // A fresh source-built package can spend several seconds mapping its
+        // Mach-O dependency closure before reaching ADB main. Validate and
+        // load this exact executable separately from the server ACK deadline.
+        try await ADBStartupPolicy.validateExecutable(adb: sdk.adb, environment: environment)
         let result = try await ProcessRunner.run(
             executable: sdk.adb,
             // A host-qualified socket is treated as a remote server by ADB,

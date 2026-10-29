@@ -91,24 +91,20 @@ class DeriveAngle0020CandidateTests(unittest.TestCase):
         self.staged = self.root / "staged-libGLESv2.dylib"
         self.staged.write_bytes(b"ANGLE 0020 rebuilt GLESv2 dylib")
         self.patch = ROOT / "NativeRuntime/AndroidEngine/patches" / self.helper.PATCH_NAME
-        receipt_source = Path(
-            "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/"
-            "new0020-metal-render-target-move-format-20261022/build/new0020-angle-candidate-receipt.json"
-        )
-        source = json.loads(receipt_source.read_text(encoding="utf-8"))["source"]
         self.source_before = self.root / "RenderTargetMtl.before.mm"
         self.source_after = self.root / "RenderTargetMtl.after.mm"
         self.source_mirror = self.root / "RenderTargetMtl.mirror.mm"
         self.canonical_source = self.root / "RenderTargetMtl.canonical.mm"
         self.source_framebuffer = self.root / "FrameBufferMtl.mm"
-        for destination, source_path in [
-            (self.source_before, Path(source["base_source_path"])),
-            (self.source_after, Path(source["candidate_source_path"])),
-            (self.source_mirror, Path(source["candidate_source_mirror_path"])),
-            (self.canonical_source, Path(source["canonical_source_path"])),
-            (self.source_framebuffer, Path(source["base_source_path"]).with_name("FrameBufferMtl.mm")),
-        ]:
-            destination.write_bytes(source_path.read_bytes())
+        # Keep this unit fixture self-contained. The production helper still
+        # validates the reviewed ANGLE/0019 patch and every receipt hash; the
+        # test uses deterministic source bytes that satisfy that public
+        # contract instead of a retired external build workspace.
+        self.source_before.write_bytes(b"synthetic ANGLE 0019 RenderTargetMtl preimage\n")
+        self.source_after.write_bytes(b"synthetic ANGLE 0020 RenderTargetMtl candidate\n")
+        self.source_mirror.write_bytes(self.source_after.read_bytes())
+        self.canonical_source.write_bytes(self.source_before.read_bytes())
+        self.source_framebuffer.write_bytes(b"synthetic ANGLE 0019 FrameBufferMtl candidate\n")
         self.codesign = self.root / "codesign-stub"
         self.codesign.write_text(
             """#!/usr/bin/env python3

@@ -249,6 +249,7 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         )
         let selectedPort = try XCTUnwrap(selected["ANDROID_ADB_SERVER_PORT"])
         XCTAssertNotEqual(selectedPort, "5037")
+        XCTAssertEqual(selected["ADB_LIBUSB"], "0")
         XCTAssertEqual(selected["ANDROID_ADB_SERVER_ADDRESS"], "127.0.0.1")
         XCTAssertEqual(
             selected["ADB_SERVER_SOCKET"],
@@ -267,6 +268,7 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         inherited["ADB_SERVER_SOCKET"] = "tcp:127.0.0.1:5037"
         inherited["ANDROID_ADB_SERVER_PORT"] = "5037"
         inherited["ANDROID_ADB_SERVER_ADDRESS"] = "10.0.0.7"
+        inherited["ADB_LIBUSB"] = "1"
         let resolved = inherited.merging(selected) { _, managed in managed }
 
         let result = try await ProcessRunner.run(
@@ -289,6 +291,7 @@ final class AndroidRuntimeIdentityTests: XCTestCase {
         XCTAssertEqual(childEnvironment["ANDROID_ADB_SERVER_PORT"], selectedPort)
         XCTAssertEqual(childEnvironment["ANDROID_ADB_SERVER_ADDRESS"], "127.0.0.1")
         XCTAssertEqual(childEnvironment["ADB_SERVER_SOCKET"], "tcp:127.0.0.1:\(selectedPort)")
+        XCTAssertEqual(childEnvironment["ADB_LIBUSB"], "0")
     }
 
     @MainActor

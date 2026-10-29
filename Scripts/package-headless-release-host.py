@@ -94,6 +94,48 @@ def canonical_json_digest(path: Path) -> str:
     return sha256_bytes((json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode())
 
 
+def validate_vulkan_loader(loader_path: Path, receipt_path: Path) -> dict[str, Any]:
+    """Validate a separately source-built Host Vulkan loader before binding it.
+
+    The loader is intentionally an explicit input. This keeps the curation
+    recipe from silently carrying an SDK prebuilt and lets the output receipt
+    bind the exact source-build receipt used for the replacement.
+    """
+    if not loader_path.is_file():
+        die(f"Vulkan loader input is missing: {loader_path}")
+    if not receipt_path.is_file():
+        die(f"Vulkan loader build receipt is missing: {receipt_path}")
+    try:
+        loader_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read Vulkan loader build receipt: {exc}")
+    expected_sha = loader_receipt.get("output", {}).get("sha256")
+    actual_sha = sha256_file(loader_path)
+    if not expected_sha or expected_sha != actual_sha:
+        die(f"Vulkan loader hash does not match its build receipt: {actual_sha}")
+    file_kind = subprocess.run(["/usr/bin/file", "-b", str(loader_path)], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout.strip()
+    if "Mach-O" not in file_kind or "arm64" not in file_kind:
+        die(f"Vulkan loader is not a Darwin arm64 Mach-O: {file_kind}")
+    dependencies = otool_dependencies(loader_path)
+    if "@rpath/libvulkan.1.dylib" not in dependencies:
+        die("Vulkan loader install name must be @rpath/libvulkan.1.dylib")
+    forbidden = [dep for dep in dependencies if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/")]
+    if forbidden:
+        die(f"Vulkan loader has a non-system runtime dependency: {forbidden}")
+    return {
+        "input_path": str(loader_path),
+        "input_sha256": actual_sha,
+        "build_receipt_path": str(receipt_path),
+        "build_receipt_sha256": sha256_file(receipt_path),
+        "source": loader_receipt.get("source"),
+        "build": loader_receipt.get("build"),
+        "output": loader_receipt.get("output"),
+        "otool_dependencies": dependencies,
+        "runtime_path": "emulator/lib64/vulkan/libvulkan.dylib",
+        "status": "source_built_loader_bound",
+    }
+
+
 def copy_filtered(source: Path, destination: Path, *, omit_qt: bool, omit_gui_qemu: bool) -> list[str]:
     """Copy source package root while preserving modes and recording exclusions."""
     excluded: list[str] = []
@@ -314,6 +356,19 @@ def build(args: argparse.Namespace) -> Path:
         die("canonical ANGLE/Metal marker is not the expected Host GPU declaration")
     host_build.mkdir(mode=0o700, parents=True)
     excluded = copy_filtered(source_package, host_root, omit_qt=True, omit_gui_qemu=True)
+    vulkan_loader_binding: dict[str, Any] | None = None
+    if args.vulkan_loader is not None:
+        if args.vulkan_loader_receipt is None:
+            die("--vulkan-loader-receipt is required with --vulkan-loader")
+        vulkan_loader_binding = validate_vulkan_loader(args.vulkan_loader.resolve(), args.vulkan_loader_receipt.resolve())
+        destination_loader = host_root / "emulator/lib64/vulkan/libvulkan.dylib"
+        if not destination_loader.is_file():
+            die(f"curated host lacks the Vulkan loader destination: {destination_loader}")
+        shutil.copy2(args.vulkan_loader.resolve(), destination_loader)
+        os.chmod(destination_loader, destination_loader.stat().st_mode & 0o7777)
+        vulkan_loader_binding["bound_sha256"] = sha256_file(destination_loader)
+        if vulkan_loader_binding["bound_sha256"] != vulkan_loader_binding["input_sha256"]:
+            die("Vulkan loader changed while binding it into the curated host")
     if (host_root / "emulator/lib64/qt").exists() or (host_root / "emulator/qemu/darwin-aarch64/qemu-system-aarch64").exists():
         die("curated host still contains an excluded Qt or GUI QEMU path")
     audit = static_dependency_audit(host_root, provenance / "static-dependency-audit.json")
@@ -368,12 +423,14 @@ def build(args: argparse.Namespace) -> Path:
         },
         "curation": {
             "excluded": excluded,
+            "host_vulkan_loader": vulkan_loader_binding,
             "headless_qemu_required": True,
             "qt_runtime_included": False,
             "gui_qemu_included": False,
             "static_dependency_audit": "provenance/static-dependency-audit.json",
             "runtime_qt_qa": "pending_external_host_qa",
         },
+        "host_vulkan_loader": vulkan_loader_binding,
         "host_gpu": {
             "backend": "gfxstream",
             "angle": "angle-metal",
@@ -416,6 +473,7 @@ def build(args: argparse.Namespace) -> Path:
         "pinned_manifest": {"path": str(pinned_manifest), "sha256": sha256_file(pinned_manifest)},
         "static_dependency_audit": {"path": str(provenance / "static-dependency-audit.json"), "sha256": sha256_file(provenance / "static-dependency-audit.json")},
         "host_engine_inventory": {"path": str(provenance / "host-engine-inventory.json"), "sha256": sha256_file(provenance / "host-engine-inventory.json")},
+        "host_vulkan_loader": vulkan_loader_binding,
         "notes": [
             "Compiled engine/backend hashes are unchanged from canonical GPU0046 input.",
             "This is an incremental artifact curation, not a clean host rebuild.",
@@ -449,6 +507,7 @@ def build(args: argparse.Namespace) -> Path:
         "play_store": False,
         "play_integrity": False,
         "claims": {"customGuestBuilt": False, "game": False, "integrity": False, "store": False},
+        "host_vulkan_loader": vulkan_loader_binding,
     }
     write_json(provenance / "engine-receipt.json", receipt)
     wrapper = {
@@ -474,6 +533,7 @@ def build(args: argparse.Namespace) -> Path:
         "native_iosurface_transport_verified": False,
         "host_gpu_required": True,
         "software_rendering_fallback": False,
+        "host_vulkan_loader": vulkan_loader_binding,
     }
     write_json(provenance / "managed-host-provenance.json", wrapper)
     shutil.copy2(pinned_manifest, provenance / "engine-pinned-manifest.xml")
@@ -512,6 +572,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--source-checkout", required=True, type=Path, help="clean Android emulator source checkout")
     parser.add_argument("--output", required=True, type=Path, help="new host-build directory")
     parser.add_argument("--release-id", default="20261030", help="short release identifier used in archive filename")
+    parser.add_argument("--vulkan-loader", type=Path, help="optional source-built Darwin/arm64 libvulkan.dylib to bind into the new curation")
+    parser.add_argument("--vulkan-loader-receipt", type=Path, help="build receipt for --vulkan-loader; its output.sha256 must match")
     return parser.parse_args(argv)
 
 
