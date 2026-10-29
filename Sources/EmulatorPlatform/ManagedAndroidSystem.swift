@@ -31,6 +31,14 @@ public enum ManagedAndroidSystem {
     // the recorded source hashes into a signature or prove external source
     // authenticity.
     public static let guestProvenanceSchema = "meomeoplayer.managed-android-guest-provenance.v1"
+    /// Explicit distribution contract for a package built without any Google
+    /// input.  This is intentionally separate from the historical
+    /// `NOT_PROVIDED` engineering marker: an AOSP-only package is installable
+    /// only when the Linux builder supplied a hash-bound audit proof.
+    public static let aospOnlyDistributionAuditSchema = "meomeoplayer.aosp-only-distribution-audit.v1"
+    public static let aospOnlyDistributionMode = "AOSP_ONLY"
+    public static let aospOnlyGoogleBundleStatus = "EXCLUDED_FROM_BUILD"
+    public static let aospOnlyAuditRelativePath = "provenance/guest/aosp-only-distribution-audit.json"
     public static let hostProvenanceSchema = "meomeoplayer.managed-android-host-provenance.v1"
     public static let hostSourceSchema = "meomeoplayer.android-engine-source-provenance.v1"
 
@@ -261,6 +269,10 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
     /// per-launch/session metadata; it is not a signature.
     public let manifestSHA256: String
     public let manifest: ManagedAndroidSystemManifest
+    /// The guest distribution contract selected by the verified provenance.
+    /// Google-prebaked packages retain the historical default; AOSP-only
+    /// packages are admitted only with an explicit distribution audit proof.
+    public let distributionMode: ManagedAndroidDistributionMode
     /// True only when host provenance explicitly accepts the native
     /// IOSurface transport for production and its delta/backend are bound to
     /// the verified package inventory. Older packages decode as false.
@@ -277,6 +289,7 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
         engineSHA256: String,
         manifestSHA256: String,
         manifest: ManagedAndroidSystemManifest,
+        distributionMode: ManagedAndroidDistributionMode = .googlePrebaked,
         nativeIOSurfaceTransportVerified: Bool = false,
         inputDeviceContract: AndroidRuntimeInputDeviceContract = .stock
     ) {
@@ -287,6 +300,7 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
         self.engineSHA256 = engineSHA256
         self.manifestSHA256 = manifestSHA256
         self.manifest = manifest
+        self.distributionMode = distributionMode
         self.nativeIOSurfaceTransportVerified = nativeIOSurfaceTransportVerified
         self.inputDeviceContract = inputDeviceContract
     }
@@ -294,6 +308,11 @@ public struct VerifiedManagedAndroidSystem: Equatable, Sendable {
     public var packageRoot: URL { root }
     public var engineURL: URL { sdk.emulator }
     public var adbURL: URL { sdk.adb }
+}
+
+public enum ManagedAndroidDistributionMode: String, Codable, Equatable, Sendable {
+    case googlePrebaked = "GOOGLE_PREBAKED"
+    case aospOnly = "AOSP_ONLY"
 }
 
 public enum ManagedAndroidSystemError: Error, LocalizedError, Equatable, Sendable {
@@ -456,7 +475,11 @@ private enum ManagedAndroidSystemLoader {
             inventory: inventory,
             root: root
         )
-        try validateGuestProvenance(at: root.appendingPathComponent(guestProvenance.path), root: root)
+        let distributionMode = try validateGuestProvenance(
+            at: root.appendingPathComponent(guestProvenance.path),
+            root: root,
+            inventory: inventory
+        )
 
         let engineRelativePath = "emulator/emulator"
         let adbRelativePath = "platform-tools/adb"
@@ -530,6 +553,7 @@ private enum ManagedAndroidSystemLoader {
             engineSHA256: engineEntry.sha256.lowercased(),
             manifestSHA256: manifestSHA256,
             manifest: manifest,
+            distributionMode: distributionMode,
             nativeIOSurfaceTransportVerified: nativeIOSurfaceTransportVerified
         )
 
@@ -559,6 +583,7 @@ private enum ManagedAndroidSystemLoader {
                 engineSHA256: unpromoted.engineSHA256,
                 manifestSHA256: unpromoted.manifestSHA256,
                 manifest: unpromoted.manifest,
+                distributionMode: unpromoted.distributionMode,
                 nativeIOSurfaceTransportVerified: true
             )
         }
@@ -583,6 +608,7 @@ private enum ManagedAndroidSystemLoader {
                 engineSHA256: unpromoted.engineSHA256,
                 manifestSHA256: unpromoted.manifestSHA256,
                 manifest: unpromoted.manifest,
+                distributionMode: unpromoted.distributionMode,
                 nativeIOSurfaceTransportVerified: true
             )
         }
@@ -608,6 +634,7 @@ private enum ManagedAndroidSystemLoader {
                 engineSHA256: unpromoted.engineSHA256,
                 manifestSHA256: unpromoted.manifestSHA256,
                 manifest: unpromoted.manifest,
+                distributionMode: unpromoted.distributionMode,
                 nativeIOSurfaceTransportVerified: true
             )
         }
@@ -638,6 +665,7 @@ private enum ManagedAndroidSystemLoader {
             engineSHA256: unpromoted.engineSHA256,
             manifestSHA256: unpromoted.manifestSHA256,
             manifest: unpromoted.manifest,
+            distributionMode: unpromoted.distributionMode,
             nativeIOSurfaceTransportVerified: true
         )
     }
@@ -866,26 +894,279 @@ private enum ManagedAndroidSystemLoader {
     /// package self-describing for the installer; they are deliberately
     /// structural checks and do not claim that an external source server or
     /// build service has authenticated the values.
-    private static func validateGuestProvenance(at url: URL, root: URL) throws {
+    private static func validateGuestProvenance(
+        at url: URL,
+        root: URL,
+        inventory: [String: ManagedAndroidSystemFile]
+    ) throws -> ManagedAndroidDistributionMode {
         let object = try readProvenanceObject(at: url, root: root)
         try requireProvenanceString(object, key: "schema", equals: ManagedAndroidSystem.guestProvenanceSchema, path: url)
         try requireProvenanceString(object, key: "product", equals: ManagedAndroidSystem.product, path: url)
         try requireProvenanceString(object, key: "product_id", equals: ManagedAndroidSystem.productID, path: url)
         try requireProvenanceString(object, key: "variant", equals: ManagedAndroidSystem.variant, path: url)
         try requireProvenanceString(object, key: "abi", equals: ManagedAndroidSystem.abi, path: url)
-        try requireProvenanceString(object, key: "google_bundle_status", equals: "PREBAKED_IN_GUEST", path: url)
         try requireProvenanceString(object, key: "root_service", equals: "meomeorootd", path: url)
         try requireProvenanceString(object, key: "root_client", equals: "su", path: url)
-        guard let googleBundleSHA256 = object["google_bundle_sha256"] as? String,
-              validSHA256(googleBundleSHA256) else {
-            throw ManagedAndroidSystemError.invalidProvenance(
-                path: url.path,
-                reason: "google_bundle_sha256 must be a SHA-256 digest"
-            )
-        }
         guard let sourceTag = object["source_tag"] as? String, !sourceTag.isEmpty,
               sourceTag.utf8.count <= 256 else {
             throw ManagedAndroidSystemError.invalidProvenance(path: url.path, reason: "source_tag must be a non-empty string")
+        }
+
+        guard let status = object["google_bundle_status"] as? String else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: url.path,
+                reason: "google_bundle_status must be PREBAKED_IN_GUEST or EXCLUDED_FROM_BUILD"
+            )
+        }
+        switch status {
+        case "PREBAKED_IN_GUEST":
+            guard let googleBundleSHA256 = object["google_bundle_sha256"] as? String,
+                  validSHA256(googleBundleSHA256) else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: url.path,
+                    reason: "google_bundle_sha256 must be a SHA-256 digest for a prebaked Google package"
+                )
+            }
+            // The old Google-containing package contract is intentionally
+            // unchanged.  Additional AOSP-only fields are not required and
+            // are ignored for this legacy mode.
+            return .googlePrebaked
+
+        case ManagedAndroidSystem.aospOnlyGoogleBundleStatus:
+            try requireProvenanceString(
+                object,
+                key: "distribution_mode",
+                equals: ManagedAndroidSystem.aospOnlyDistributionMode,
+                path: url
+            )
+            guard object["google_bundle_sha256"] is NSNull else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: url.path,
+                    reason: "AOSP-only guest provenance must set google_bundle_sha256 to null"
+                )
+            }
+            try validateAOSPOnlyDistributionAudit(
+                guest: object,
+                wrapperURL: url,
+                root: root,
+                inventory: inventory
+            )
+            return .aospOnly
+
+        default:
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: url.path,
+                reason: "unsupported google_bundle_status \(status); expected PREBAKED_IN_GUEST or EXCLUDED_FROM_BUILD; NOT_PROVIDED is engineering-only and cannot be loaded"
+            )
+        }
+    }
+
+    /// Validate the explicit no-Google distribution proof.  This proof is
+    /// generated by the clean Linux AOSP export and copied into the managed
+    /// package; the host verifies its path/hash binding and only the narrow
+    /// structural assertions below.  It is evidence of the export contract,
+    /// not a software-license grant or an external signature.
+    private static func validateAOSPOnlyDistributionAudit(
+        guest: [String: Any],
+        wrapperURL: URL,
+        root: URL,
+        inventory: [String: ManagedAndroidSystemFile]
+    ) throws {
+        guard let auditPath = guest["distribution_audit_path"] as? String,
+              auditPath == ManagedAndroidSystem.aospOnlyAuditRelativePath else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: wrapperURL.path,
+                reason: "AOSP-only guest provenance must bind distribution_audit_path to \(ManagedAndroidSystem.aospOnlyAuditRelativePath)"
+            )
+        }
+        guard let auditSHA256 = guest["distribution_audit_sha256"] as? String,
+              validSHA256(auditSHA256) else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: wrapperURL.path,
+                reason: "distribution_audit_sha256 must be a SHA-256 digest"
+            )
+        }
+        guard let entry = inventory[auditPath], entry.kind == .regular else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: wrapperURL.path,
+                reason: "AOSP-only distribution audit is missing from the package inventory"
+            )
+        }
+        guard entry.sha256.caseInsensitiveCompare(auditSHA256) == .orderedSame else {
+            throw ManagedAndroidSystemError.hashMismatch(
+                path: auditPath,
+                expected: auditSHA256.lowercased(),
+                actual: entry.sha256.lowercased()
+            )
+        }
+        let auditURL = root.appendingPathComponent(auditPath, isDirectory: false)
+        let audit = try readProvenanceObject(at: auditURL, root: root)
+        try requireProvenanceString(
+            audit,
+            key: "schema",
+            equals: ManagedAndroidSystem.aospOnlyDistributionAuditSchema,
+            path: auditURL
+        )
+        try requireProvenanceString(audit, key: "status", equals: "PASSED", path: auditURL)
+        try requireProvenanceString(
+            audit,
+            key: "distribution_mode",
+            equals: ManagedAndroidSystem.aospOnlyDistributionMode,
+            path: auditURL
+        )
+        try requireProvenanceString(
+            audit,
+            key: "google_bundle_status",
+            equals: ManagedAndroidSystem.aospOnlyGoogleBundleStatus,
+            path: auditURL
+        )
+        guard audit["google_bundle_sha256"] is NSNull else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit must set google_bundle_sha256 to null"
+            )
+        }
+        try requireProvenanceBool(audit, key: "clean_source_checkout", equals: true, path: auditURL.path)
+        try requireProvenanceBool(audit, key: "no_google_apks", equals: true, path: auditURL.path)
+        try requireProvenanceBool(audit, key: "no_google_userdata", equals: true, path: auditURL.path)
+        try requireProvenanceBool(audit, key: "no_userdata_accounts", equals: true, path: auditURL.path)
+        guard let googleAPKCount = audit["google_apk_count"] as? Int,
+              googleAPKCount == 0 else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit google_apk_count must be zero"
+            )
+        }
+        guard let userdataAccountCount = audit["userdata_account_count"] as? Int,
+              userdataAccountCount == 0 else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit userdata_account_count must be zero"
+            )
+        }
+        guard let googlePackageNames = audit["google_package_names"] as? [Any],
+              googlePackageNames.isEmpty else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit google_package_names must be an empty list"
+            )
+        }
+        guard let sourceTreeSHA256 = audit["source_tree_sha256"] as? String,
+              validSHA256(sourceTreeSHA256) else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit source_tree_sha256 must be a SHA-256 digest"
+            )
+        }
+        guard let sourceRevision = audit["source_revision"] as? String,
+              !sourceRevision.isEmpty,
+              sourceRevision.utf8.count <= 256 else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit source_revision must be a non-empty string"
+            )
+        }
+
+        // Bind the payload that the managed image actually boots.  The
+        // source/artifact inventories above identify the build inputs, but a
+        // copied audit and wrapper must not be reusable with a different
+        // system/vendor/userdata export whose manifest was freshly rebuilt.
+        // `source.properties` is deliberately excluded because the packager
+        // may normalize that metadata while retaining the independently
+        // validated API and package identity.
+        let imageRoot = "system-images/android-36/meomeo/arm64-v8a/"
+        let sourceProperties = imageRoot + "source.properties"
+        guard let rawImageFiles = audit["guest_image_files"] as? [[String: Any]],
+              !rawImageFiles.isEmpty else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit guest_image_files must be a non-empty list"
+            )
+        }
+        var auditedImagePaths = Set<String>()
+        for item in rawImageFiles {
+            guard let imagePath = item["path"] as? String,
+                  imagePath.hasPrefix(imageRoot),
+                  imagePath != sourceProperties else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit guest_image_files contains an invalid image path"
+                )
+            }
+            try validateRelativePath(imagePath)
+            guard let imageSHA256 = item["sha256"] as? String,
+                  validSHA256(imageSHA256),
+                  auditedImagePaths.insert(imagePath).inserted else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit guest_image_files contains an invalid or duplicate hash"
+                )
+            }
+            guard let inventoryEntry = inventory[imagePath], inventoryEntry.kind == .regular else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit guest_image_files references a missing image file \(imagePath)"
+                )
+            }
+            guard inventoryEntry.sha256.caseInsensitiveCompare(imageSHA256) == .orderedSame else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit guest_image_files hash is not bound to the package inventory for \(imagePath)"
+                )
+            }
+        }
+        let packageImagePaths: Set<String> = Set(
+            inventory.compactMap { path, entry in
+                guard path.hasPrefix(imageRoot), path != sourceProperties, entry.kind == .regular else {
+                    return nil
+                }
+                return path
+            }
+        )
+        guard auditedImagePaths == packageImagePaths else {
+            throw ManagedAndroidSystemError.invalidProvenance(
+                path: auditURL.path,
+                reason: "AOSP-only distribution audit guest_image_files must cover every packaged image payload"
+            )
+        }
+        for requiredName in [
+            "kernel-ranchu",
+            "kernel_cmdline.txt",
+            "ramdisk.img",
+            "vendor.img",
+            "system.img",
+            "userdata.img",
+            "VerifiedBootParams.textproto",
+            "advancedFeatures.ini",
+            "encryptionkey.img",
+            "build.prop",
+            "NOTICE.txt",
+        ] {
+            guard auditedImagePaths.contains(imageRoot + requiredName) else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit guest_image_files is missing \(requiredName)"
+                )
+            }
+        }
+
+        // Bind the proof to the exact source and guest export inventories
+        // referenced by the wrapper, so a standalone audit file cannot be
+        // copied beside an unrelated package.
+        for (auditKey, guestKey, label) in [
+            ("raw_build_provenance_sha256", "raw_build_provenance_sha256", "raw guest provenance"),
+            ("source_hashes_sha256", "source_hashes_sha256", "guest source inventory"),
+            ("artifact_hashes_sha256", "artifact_hashes_sha256", "guest artifact inventory"),
+        ] {
+            guard let auditHash = audit[auditKey] as? String,
+                  validSHA256(auditHash),
+                  let guestHash = guest[guestKey] as? String,
+                  auditHash.caseInsensitiveCompare(guestHash) == .orderedSame else {
+                throw ManagedAndroidSystemError.invalidProvenance(
+                    path: auditURL.path,
+                    reason: "AOSP-only distribution audit \(label) hash is not bound to guest provenance"
+                )
+            }
         }
     }
 

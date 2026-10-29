@@ -28,10 +28,107 @@ final class ManagedAndroidSystemTests: XCTestCase {
         )
         XCTAssertEqual(verified.engineSHA256, fixture.engineSHA256)
         XCTAssertEqual(verified.manifestSHA256, fixture.manifestSHA256)
+        XCTAssertEqual(verified.distributionMode, .googlePrebaked)
         XCTAssertFalse(
             verified.nativeIOSurfaceTransportVerified,
             "A managed fixture without the production marker must remain on the legacy display path."
         )
+    }
+
+    func testLoadsExplicitAOSPOnlyDistributionWithBoundAudit() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        try fixture.convertToAOSPOnlyDistribution()
+
+        let verified = try ManagedAndroidSystem.load(from: fixture.root)
+
+        XCTAssertEqual(verified.distributionMode, .aospOnly)
+        XCTAssertEqual(verified.image.apiLevel, 36)
+    }
+
+    func testAOSPOnlyDistributionRejectsMissingAuditFromInventory() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        try fixture.convertToAOSPOnlyDistribution()
+        try FileManager.default.removeItem(
+            at: fixture.root.appendingPathComponent(ManagedAndroidSystem.aospOnlyAuditRelativePath)
+        )
+        try fixture.rewriteManifest { _ in fixture.manifest() }
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.load(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(_, let reason) = error else {
+                return XCTFail("Expected a missing AOSP-only audit rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("distribution audit is missing from the package inventory"))
+        }
+    }
+
+    func testAOSPOnlyDistributionRejectsFailedAuditStatus() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        try fixture.convertToAOSPOnlyDistribution()
+        try fixture.rewriteAOSPOnlyAudit { audit in
+            var audit = audit
+            audit["status"] = "FAILED"
+            return audit
+        }
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.load(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(_, let reason) = error else {
+                return XCTFail("Expected a failed AOSP-only audit rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("status must equal PASSED"))
+        }
+    }
+
+    func testAOSPOnlyDistributionRejectsGooglePackageEvidence() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        try fixture.convertToAOSPOnlyDistribution()
+        try fixture.rewriteAOSPOnlyAudit { audit in
+            var audit = audit
+            audit["google_package_names"] = ["com.google.android.gms"]
+            return audit
+        }
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.load(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(_, let reason) = error else {
+                return XCTFail("Expected Google package evidence rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("google_package_names"))
+        }
+    }
+
+    func testAOSPOnlyDistributionRejectsImageChangedAfterAudit() throws {
+        let fixture = try ManagedSystemFixture()
+        defer { fixture.remove() }
+        try fixture.convertToAOSPOnlyDistribution()
+
+        let image = fixture.root.appendingPathComponent(
+            "system-images/android-36/meomeo/arm64-v8a/system.img"
+        )
+        try Data("changed after audit".utf8).write(to: image, options: [.atomic])
+        try fixture.rewriteManifest { _ in fixture.manifest() }
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.load(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(_, let reason) = error else {
+                return XCTFail("Expected an image payload binding rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("guest_image_files"))
+        }
+    }
+
+    func testUnknownGuestGoogleBundleStatusIsRejected() throws {
+        let fixture = try ManagedSystemFixture(googleBundleStatus: "UNKNOWN")
+        defer { fixture.remove() }
+
+        XCTAssertThrowsError(try ManagedAndroidSystem.load(from: fixture.root)) { error in
+            guard case ManagedAndroidSystemError.invalidProvenance(_, let reason) = error else {
+                return XCTFail("Expected unknown Google bundle status rejection, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("PREBAKED_IN_GUEST"))
+            XCTAssertTrue(reason.contains("EXCLUDED_FROM_BUILD"))
+        }
     }
 
     func testLoadInstalledWithoutPromotionReceiptPreservesLegacyCapability() throws {
@@ -586,6 +683,7 @@ private final class ManagedSystemFixture {
             "emulator",
             "platform-tools",
             "provenance",
+            "provenance/guest",
             "system-images/android-36/meomeo/arm64-v8a",
         ]
         for path in directories {
@@ -681,6 +779,96 @@ private final class ManagedSystemFixture {
         )
     }
 
+    /// Convert the fixture into the explicit Google-free release contract.
+    /// The values are deterministic test evidence; the production builder
+    /// must replace them with hashes obtained from its clean export.
+    func convertToAOSPOnlyDistribution() throws {
+        let guestURL = root.appendingPathComponent("provenance/guest-source.json")
+        guard var guest = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: guestURL)
+        ) as? [String: Any] else {
+            throw NSError(domain: "ManagedSystemFixture", code: 1)
+        }
+
+        let rawBuildProvenanceSHA256 = String(repeating: "d", count: 64)
+        let sourceHashesSHA256 = String(repeating: "e", count: 64)
+        let artifactHashesSHA256 = String(repeating: "f", count: 64)
+        guest["google_bundle_status"] = ManagedAndroidSystem.aospOnlyGoogleBundleStatus
+        guest["google_bundle_sha256"] = NSNull()
+        guest["distribution_mode"] = ManagedAndroidSystem.aospOnlyDistributionMode
+        guest["raw_build_provenance_sha256"] = rawBuildProvenanceSHA256
+        guest["source_hashes_sha256"] = sourceHashesSHA256
+        guest["artifact_hashes_sha256"] = artifactHashesSHA256
+        guest["distribution_audit_path"] = ManagedAndroidSystem.aospOnlyAuditRelativePath
+
+        let imageRoot = "system-images/android-36/meomeo/arm64-v8a/"
+        let imagePayloadNames = [
+            "kernel-ranchu",
+            "kernel_cmdline.txt",
+            "ramdisk.img",
+            "vendor.img",
+            "system.img",
+            "userdata.img",
+            "VerifiedBootParams.textproto",
+            "advancedFeatures.ini",
+            "encryptionkey.img",
+            "build.prop",
+            "NOTICE.txt",
+        ]
+        let guestImageFiles: [[String: Any]] = imagePayloadNames.map { name in
+            let path = imageRoot + name
+            return ["path": path, "sha256": entry(path: path).sha256]
+        }
+        let audit: [String: Any] = [
+            "schema": ManagedAndroidSystem.aospOnlyDistributionAuditSchema,
+            "status": "PASSED",
+            "distribution_mode": ManagedAndroidSystem.aospOnlyDistributionMode,
+            "google_bundle_status": ManagedAndroidSystem.aospOnlyGoogleBundleStatus,
+            "google_bundle_sha256": NSNull(),
+            "clean_source_checkout": true,
+            "no_google_apks": true,
+            "no_google_userdata": true,
+            "no_userdata_accounts": true,
+            "google_apk_count": 0,
+            "userdata_account_count": 0,
+            "google_package_names": [],
+            "source_revision": "fixture-aosp-revision",
+            "source_tree_sha256": String(repeating: "1", count: 64),
+            "raw_build_provenance_sha256": rawBuildProvenanceSHA256,
+            "source_hashes_sha256": sourceHashesSHA256,
+            "artifact_hashes_sha256": artifactHashesSHA256,
+            "guest_image_files": guestImageFiles,
+        ]
+        let auditURL = root.appendingPathComponent(ManagedAndroidSystem.aospOnlyAuditRelativePath)
+        try writeJSONObject(audit, at: ManagedAndroidSystem.aospOnlyAuditRelativePath)
+        guest["distribution_audit_sha256"] = try Self.sha256File(auditURL)
+        try writeJSONObject(guest, at: "provenance/guest-source.json")
+        try writeManifest(manifest())
+    }
+
+    func rewriteAOSPOnlyAudit(
+        _ transform: ([String: Any]) throws -> [String: Any]
+    ) throws {
+        let auditPath = ManagedAndroidSystem.aospOnlyAuditRelativePath
+        let auditURL = root.appendingPathComponent(auditPath)
+        guard let object = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: auditURL)
+        ) as? [String: Any] else {
+            throw NSError(domain: "ManagedSystemFixture", code: 2)
+        }
+        try writeJSONObject(try transform(object), at: auditPath)
+
+        let guestURL = root.appendingPathComponent("provenance/guest-source.json")
+        guard var guest = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: guestURL)
+        ) as? [String: Any] else {
+            throw NSError(domain: "ManagedSystemFixture", code: 3)
+        }
+        guest["distribution_audit_sha256"] = try Self.sha256File(auditURL)
+        try writeJSONObject(guest, at: "provenance/guest-source.json")
+        try writeManifest(manifest())
+    }
+
     func inventory() -> [ManagedAndroidSystemFile] {
         let paths = [
             "emulator/emulator",
@@ -700,7 +888,12 @@ private final class ManagedSystemFixture {
             "system-images/android-36/meomeo/arm64-v8a/NOTICE.txt",
             "system-images/android-36/meomeo/arm64-v8a/source.properties",
         ]
-        return paths.map { entry(path: $0) }
+        var result = paths.map { entry(path: $0) }
+        let auditPath = root.appendingPathComponent(ManagedAndroidSystem.aospOnlyAuditRelativePath)
+        if FileManager.default.fileExists(atPath: auditPath.path) {
+            result.append(entry(path: ManagedAndroidSystem.aospOnlyAuditRelativePath))
+        }
+        return result
     }
 
     func inventoryIncludingSymlinks() -> [ManagedAndroidSystemFile] {

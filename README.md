@@ -14,6 +14,14 @@ có thể được giữ trong repository private nhưng phải được loại 
 trước bất kỳ public staging nào. Hướng dẫn build portable nằm trong
 [`Documentation/Build.md`](Documentation/Build.md).
 
+**Đường phát hành AOSP riêng, ngày 30/10/2026:** source hỗ trợ bản build
+`--aosp-only`, không nhận bundle Google, và chỉ cho cài gói có audit
+`AOSP_ONLY`/`EXCLUDED_FROM_BUILD` ràng buộc với từng file image. Gói engineering
+`NOT_PROVIDED` vẫn bị từ chối trong luồng cài bình thường. Đây là mốc source và
+kiểm tra hợp đồng; trạng thái build/boot của artifact phát hành được ghi riêng,
+không suy ra từ unit test. Bản Google Play đang dùng trên Mac được giữ nguyên.
+Xem [ranh giới phát hành Android](Documentation/Releases/Android-Distribution.md).
+
 **Bản sửa Vinhomes Resident ngày 30/10/2026:** GPU0046 xử lý lỗi truy cập
 vector rỗng ở lớp dịch GLES làm pipeline đồ họa đứng lại. Bản sửa đã được cài
 với Host GPU / ANGLE Metal, giữ nguyên APK và dữ liệu Android. Lượt theo dõi
@@ -91,8 +99,9 @@ MeoMeoPlayer là ứng dụng SwiftUI native trên macOS Apple Silicon. Đườn
 sản phẩm hiện tại dùng **một** gói hệ thống MeoMeo Android đã được kiểm tra,
 `MeoMeoAndroid.meomeosystem`, thay vì cho người dùng chọn Android SDK, API,
 system image hoặc host engine. Gói này phải bind cùng một host engine ARM64,
-guest Linux AOSP `meomeo_arm64` userdebug, `platform-tools` và build input
-Google đã prebake. App chỉ cho start thiết bị sau khi `system.json`, inventory,
+guest Linux AOSP `meomeo_arm64` userdebug, `platform-tools` và provenance của
+biến thể đã chọn: Google prebake do operator cung cấp, hoặc AOSP-only có audit.
+App chỉ cho start thiết bị sau khi `system.json`, inventory,
 provenance và toàn bộ hash trong gói qua kiểm tra.
 
 Thiết kế managed-only đã có trong source. Lượt b83 trước đây đã build/export/package

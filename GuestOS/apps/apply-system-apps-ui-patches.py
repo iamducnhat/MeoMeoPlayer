@@ -83,15 +83,35 @@ def require_regular(path: Path, label: str) -> bytes:
 
 def run_git(project: Path, *args: str) -> str:
     try:
-        return subprocess.check_output(
+        output = subprocess.check_output(
             ["git", "-C", str(project), *args],
             text=True,
             stderr=subprocess.STDOUT,
-        ).strip()
+        )
+        # Keep git's two-column porcelain prefix intact.  In particular, a
+        # worktree-only change starts with a leading space (" M path"); using
+        # str.strip() here shifts the path one column to the left and turns
+        # "Android.bp" into "ndroid.bp" for the caller below.
+        return output.rstrip("\r\n")
     except subprocess.CalledProcessError as error:
         raise PatchError(
             f"git command failed in {project}: {' '.join(args)}\n{error.output}"
         ) from error
+
+
+def porcelain_status_paths(status_lines: list[str]) -> set[str]:
+    """Return paths from ``git status --short`` without losing XY columns."""
+    paths = set()
+    for line in status_lines:
+        if not line:
+            continue
+        # Porcelain v1 always emits two status columns followed by a space.
+        # Refuse malformed output rather than guessing and weakening the
+        # unrelated-change guard.
+        if len(line) < 3 or line[2] != " ":
+            raise PatchError(f"malformed git status --short line: {line!r}")
+        paths.add(line[3:])
+    return paths
 
 
 def shared_root_from(args: argparse.Namespace) -> Path:
@@ -213,8 +233,12 @@ def validate_project_state(aosp_root: Path, app: str, patch: Path, shared_root: 
     expected_bp_state = "patched" if app == "DeskClock" and bp_sha == DESKCLOCK_BP_PATCHED_SHA256 else "base"
     if app == "DeskClock" and source_state != ("applied" if expected_bp_state == "patched" else "base"):
         raise PatchError(f"DeskClock source/Android.bp patch state is mixed: source={source_state}, bp={expected_bp_state}")
-    status_lines = [line for line in run_git(project, "status", "--short", "--untracked-files=all").splitlines() if line]
-    status_paths = {line[3:] if len(line) >= 3 else line for line in status_lines}
+    status_lines = [
+        line
+        for line in run_git(project, "status", "--short", "--untracked-files=all").splitlines()
+        if line
+    ]
+    status_paths = porcelain_status_paths(status_lines)
     allowed_status = expected_status_paths(app)
     if source_state == "base" and expected_bp_state == "base" and status_lines:
         raise PatchError(f"{app} has unrelated dirty source before patch: {status_lines}")

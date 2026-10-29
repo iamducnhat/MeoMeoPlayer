@@ -1404,6 +1404,7 @@ public enum AndroidHostUpdateCompatibility {
             engineSHA256: current.engineSHA256,
             manifestSHA256: manifestSHA256,
             manifest: manifest,
+            distributionMode: current.distributionMode,
             nativeIOSurfaceTransportVerified: current.nativeIOSurfaceTransportVerified,
             inputDeviceContract: current.inputDeviceContract
         )

@@ -74,26 +74,10 @@ index fc4335b..0ada6af 100644
                          if (viewModel.isActive) {
                              if (Flags.volumeRedesign()) {
 diff --git a/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt b/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt
-index ed2529e..df06d31 100644
+index ed6cccb..0f63db6 100644
 --- a/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt
 +++ b/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt
-@@ -30,6 +30,7 @@ import androidx.compose.animation.togetherWith
- import androidx.compose.foundation.background
- import androidx.compose.foundation.basicMarquee
- import androidx.compose.foundation.layout.Arrangement
-+import androidx.compose.foundation.shape.RoundedCornerShape
- import androidx.compose.foundation.layout.Box
- import androidx.compose.foundation.layout.Column
- import androidx.compose.foundation.layout.Row
-@@ -41,7 +42,6 @@ import androidx.compose.foundation.layout.fillMaxSize
- import androidx.compose.foundation.layout.fillMaxWidth
- import androidx.compose.foundation.layout.height
- import androidx.compose.foundation.layout.padding
--import androidx.compose.foundation.shape.RoundedCornerShape
- import androidx.compose.material3.MaterialTheme
- import androidx.compose.material3.Text
- import androidx.compose.runtime.Composable
-@@ -61,6 +61,7 @@ import com.android.compose.animation.Expandable
+@@ -60,6 +60,7 @@ import com.android.compose.animation.Expandable
  import com.android.systemui.common.ui.compose.Icon
  import com.android.systemui.common.ui.compose.toColor
  import com.android.systemui.compose.modifiers.sysuiResTag
@@ -101,7 +85,7 @@ index ed2529e..df06d31 100644
  import com.android.systemui.res.R
  import com.android.systemui.volume.panel.component.mediaoutput.ui.viewmodel.ConnectedDeviceViewModel
  import com.android.systemui.volume.panel.component.mediaoutput.ui.viewmodel.DeviceIconViewModel
-@@ -102,7 +103,7 @@ class MediaOutputComponent @Inject constructor(private val viewModel: MediaOutpu
+@@ -101,7 +102,7 @@ class MediaOutputComponent @Inject constructor(private val viewModel: MediaOutpu
                  } else {
                      MaterialTheme.colorScheme.surfaceContainerHighest
                  },
@@ -110,7 +94,7 @@ index ed2529e..df06d31 100644
              useModifierBasedImplementation = true,
              onClick =
                  if (enabled) {
-@@ -185,7 +186,7 @@ class MediaOutputComponent @Inject constructor(private val viewModel: MediaOutpu
+@@ -184,7 +185,7 @@ class MediaOutputComponent @Inject constructor(private val viewModel: MediaOutpu
                          Modifier.fillMaxSize()
                              .background(
                                  color = targetViewModel.backgroundColor.toColor(),
@@ -362,19 +346,19 @@ index a198758..8b3f76a 100644
      }
  
 diff --git a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
-index 8ce2b5f..489f813 100644
+index bc87ad0..2d99b84 100644
 --- a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
 +++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
-@@ -123,6 +123,8 @@ import com.android.systemui.statusbar.notification.headsup.HeadsUpUtil;
+@@ -122,6 +122,8 @@ import com.android.systemui.statusbar.notification.headsup.HeadsUpTouchHelper;
+ import com.android.systemui.statusbar.notification.headsup.HeadsUpUtil;
  import com.android.systemui.statusbar.notification.promoted.PromotedNotificationUi;
  import com.android.systemui.statusbar.notification.row.ActivatableNotificationView;
- import com.android.systemui.statusbar.notification.row.ExpandableNotificationRow;
 +import dev.meomeoplayer.ui.MeoMeoCornerGeometry;
 +import dev.meomeoplayer.ui.MeoMeoCornerPath;
+ import com.android.systemui.statusbar.notification.row.ExpandableNotificationRow;
  import com.android.systemui.statusbar.notification.row.ExpandableView;
  import com.android.systemui.statusbar.notification.row.StackScrollerDecorView;
- import com.android.systemui.statusbar.notification.shared.NotificationBundleUi;
-@@ -6481,9 +6483,12 @@ public class NotificationStackScrollLayout
+@@ -6486,9 +6488,12 @@ public class NotificationStackScrollLayout
              mRoundedClipCornerRadii[5] = shape.getBottomRadius();
              mRoundedClipCornerRadii[6] = shape.getBottomRadius();
              mRoundedClipCornerRadii[7] = shape.getBottomRadius();
@@ -390,7 +374,7 @@ index 8ce2b5f..489f813 100644
          }
          invalidate();
      }
-@@ -6499,11 +6504,11 @@ public class NotificationStackScrollLayout
+@@ -6504,11 +6509,11 @@ public class NotificationStackScrollLayout
              ShadeScrimBounds bounds = shape.getBounds();
              float topRadius = shape.getTopRadius();
              float bottomRadius = shape.getBottomRadius();
@@ -407,7 +391,7 @@ index 8ce2b5f..489f813 100644
          }
          invalidate();
      }
-@@ -6568,12 +6573,16 @@ public class NotificationStackScrollLayout
+@@ -6573,12 +6578,16 @@ public class NotificationStackScrollLayout
      private void updateRoundedClipPath() {
          SceneContainerFlag.assertInLegacyMode();
          mRoundedClipPath.reset();

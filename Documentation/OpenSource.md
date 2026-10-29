@@ -60,7 +60,11 @@ packaging scripts, and it has three distinct layers:
    hash-bound provenance and resource-proof files. A normal Google bundle is
    supplied as an external hash-checked input; the script records that the
    Google components were prebaked by the Linux guest build and does not
-   sideload the Google APKs at package time.
+   sideload the Google APKs at package time. The separate `--aosp-only` route
+   requires a Google-excluded build and its explicit distribution audit;
+   `--development-without-google` remains an engineering export. Neither route
+   permits relabelling a Google-containing image. See the
+   [Android distribution boundary](Releases/Android-Distribution.md).
 3. Git remains the reviewable source boundary: source, patches, build recipes,
    manifest contracts, hash inventories and provenance schemas may be
    reviewed; generated `.app` resources, `.meomeosystem` payloads, AOSP

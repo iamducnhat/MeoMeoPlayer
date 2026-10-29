@@ -70,6 +70,10 @@ GUEST_MANIFEST_FILENAME = "meomeoplayer-manifest.lock.xml"
 GUEST_SOURCE_HASHES_FILENAME = "meomeoplayer-source.sha256"
 GUEST_ARTIFACT_HASHES_FILENAME = "meomeoplayer-artifacts.sha256"
 APP_RESOURCE_PROOF_FILENAME = "meomeoplayer-app-resources.json"
+AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME = "aosp-only-distribution-audit.json"
+AOSP_ONLY_DISTRIBUTION_AUDIT_SCHEMA = "meomeoplayer.aosp-only-distribution-audit.v1"
+AOSP_ONLY_DISTRIBUTION_MODE = "AOSP_ONLY"
+AOSP_ONLY_GOOGLE_BUNDLE_STATUS = "EXCLUDED_FROM_BUILD"
 CANONICAL_APP_MANIFESTS = {
     "home": Path("GuestTools/MeoMeoHome/AndroidManifest.xml"),
     "root": Path(
@@ -110,7 +114,7 @@ SYSTEM_APPS_UI_PATCH_PROVENANCE_RELATIVE = "GuestOS/apps/system-apps-ui-patches.
 SYSTEM_APPS_UI_PATCH_DESKCLOCK_RELATIVE = "GuestOS/apps/patches/deskclock-meomeoui.patch"
 SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_RELATIVE = "GuestOS/apps/patches/documentsui-meomeoui.patch"
 SYSTEM_APPS_UI_PATCH_REPORT_RELATIVE = ".meomeoplayer-system-apps-ui-patches.json"
-SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256 = "3ff049206f4f8ebd1af8f288665d7f289d6573a23165df58ca4596689c7d9d86"
+SYSTEM_APPS_UI_PATCH_SCRIPT_SHA256 = "c192ae56a31aa98cae91af22ce480d609caf89153f58f28dd0e7d8009b0ce9a9"
 SYSTEM_APPS_UI_PATCH_PROVENANCE_SHA256 = "199eafc711438ec555f3d81a05f00ca5497e45e77fa65b5c255369b73a71a4e2"
 SYSTEM_APPS_UI_PATCH_DESKCLOCK_SHA256 = "1f606ea814c7f9580134ffd7dab559d790584117abfe82039d7cd58b2dfa93ff"
 SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_SHA256 = "33cda744f79b1ac939c6ec5747bdb768ef0ab730b37340ffb68240177a2777c7"
@@ -174,7 +178,7 @@ QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_RELATIVE = "GuestOS/navigation/apply-quick
 QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_RELATIVE = ".meomeoplayer-quickstep-modern-recents-patch.json"
 QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_EXPORT_RELATIVE = QUICKSTEP_MODERN_RECENTS_PATCH_RECEIPT_FILENAME
 QUICKSTEP_MODERN_RECENTS_PATCH_SHA256 = "973d3421ab110de00fc8247a4ac08714a2424c9dd9c1c73956d9b872cd8ec89a"
-QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256 = "95c66232fdbd96dae42fc94811fd9fb76fbc85197e5f090d0516bbc0360b8533"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256 = "1262f5cb26e59e2ac9810d33d46aad0355a94cebc8dc0dc13993bb621cfe8e29"
 QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT = "packages/apps/Launcher3"
 QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_REVISION = "bbd0e27be08cf2f957b62f5af95669b3203b92a0"
 QUICKSTEP_MODERN_RECENTS_SOURCE_PROJECT_TAG_OBJECT = "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
@@ -227,7 +231,7 @@ QUICKSTEP_MODERN_RECENTS_SOURCE_FILES = (
     },
     {
         "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java",
-        "blob_sha1": "a39100eec2af1fe135a46fc1b15fba207e447eee",
+        "blob_sha1": "a39100ebc2af1fe135a46fc1b15fba207e447eee",
         "before_sha256": "2f9ed587bab426395830ad11882b96816608bbc379ccfadfb18ebe50e0ad40a7",
         "after_sha256": "0a4b2d35639ef7da27ba07d22cf9440992b9d6f459ea78c72e44e6273bfa96db",
     },
@@ -474,13 +478,13 @@ SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_EXPORT_RELATIVE = (
     SYSTEMUI_CONTINUOUS_CORNERS_PATCH_RECEIPT_FILENAME
 )
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SHA256 = (
-    "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+    "58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_SHA256 = (
-    "1d2ccfb55b3f0c7670e9ded2e7360cbd6d4d2ddc26818022bb78e05ffff974c8"
+    "09dc8e964bfc17b5326f0ae491d0987873e2bd866dbce8c5557d803962a2e512"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_SHA256 = (
-    "68d5ff1c6ba63e41dd9725271f03c284b5f04e45880ddb9eb820dee35b292796"
+    "8b9467f553189ed6c7ce21d6ed06c2abe2a45534710b9eeb4b6a83999fbc1a80"
 )
 SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT = "frameworks/base"
 SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_PROJECT_REVISION = (
@@ -501,7 +505,7 @@ SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_FILES = (
     },
     {
         "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
-        "sha256": "d72852fa7b606a63305c4d8691c32cb928d30a8154f777850a1d13f1d63491af",
+        "sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea",
     },
     {
         "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
@@ -521,7 +525,7 @@ SYSTEMUI_CONTINUOUS_CORNERS_SOURCE_FILES = (
     },
     {
         "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
-        "sha256": "11a13b7dd8b81cb489c438345d429a86176d8d2f780326907b97167627347e34",
+        "sha256": "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b",
     },
     {
         "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
@@ -4282,6 +4286,7 @@ def require_guest_provenance(
     product_out: Path,
     supplied: Path | None,
     google_input_sha256: str | None = None,
+    aosp_only: bool = False,
 ) -> tuple[Path, dict[str, str], str]:
     path = named_guest_input(
         supplied or (product_out / GUEST_PROVENANCE_FILENAME),
@@ -5272,7 +5277,22 @@ def require_guest_provenance(
     # meomeorootd" cannot satisfy the check merely by containing the token.
     if not root_record.startswith("meomeorootd plus app-facing su"):
         fail("guest provenance must identify meomeorootd plus the app-facing su root route")
-    if google_input_sha256 is not None:
+    if aosp_only and google_input_sha256 is not None:
+        fail("--aosp-only cannot be combined with --google-bundle")
+    if aosp_only:
+        if fields.get("google_bundle_status") != AOSP_ONLY_GOOGLE_BUNDLE_STATUS:
+            fail(
+                "--aosp-only requires guest provenance "
+                f"google_bundle_status={AOSP_ONLY_GOOGLE_BUNDLE_STATUS}"
+            )
+        if fields.get("distribution_mode") != AOSP_ONLY_DISTRIBUTION_MODE:
+            fail(
+                "--aosp-only requires guest provenance "
+                f"distribution_mode={AOSP_ONLY_DISTRIBUTION_MODE}"
+            )
+        if fields.get("google_bundle_sha256", "") not in {"", "null", "None"}:
+            fail("--aosp-only requires guest provenance google_bundle_sha256 to be null or omitted")
+    elif google_input_sha256 is not None:
         if fields.get("google_bundle_status") != "PREBAKED_IN_GUEST":
             fail("--google-bundle requires guest provenance google_bundle_status=PREBAKED_IN_GUEST; it cannot be sideloaded at package time")
         play_store = fields.get("play_store", "")
@@ -5287,6 +5307,108 @@ def require_guest_provenance(
         if fields.get("google_bundle_status") == "PREBAKED_IN_GUEST":
             fail("guest provenance says Google is prebaked, but --google-bundle was not supplied for hash verification")
     return path, fields, sha256_file(path)
+
+
+def require_aosp_only_distribution_audit(
+    product_out: Path,
+    supplied: Path | None,
+    guest_fields: dict[str, str],
+    raw_guest_provenance: Path,
+    source_hashes: Path,
+    artifact_hashes: Path,
+) -> tuple[Path, str]:
+    """Validate the clean-source, no-Google release proof.
+
+    The audit is an input from the Linux builder, never a report invented by
+    this packager.  It binds the raw guest provenance and the source/artifact
+    inventories to the exact export and asserts that no Google APKs or
+    userdata accounts were present.  These checks establish a package
+    contract; they do not grant a third-party license or authenticate the
+    builder's source server.
+    """
+    path = named_guest_input(
+        supplied or (product_out / AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME),
+        AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME,
+        "AOSP-only distribution audit",
+    )
+    audit = load_json(path, "AOSP-only distribution audit")
+    if audit.get("schema") != AOSP_ONLY_DISTRIBUTION_AUDIT_SCHEMA:
+        fail("AOSP-only distribution audit has an unsupported schema")
+    if audit.get("status") != "PASSED":
+        fail("AOSP-only distribution audit status must be PASSED")
+    if audit.get("distribution_mode") != AOSP_ONLY_DISTRIBUTION_MODE:
+        fail("AOSP-only distribution audit distribution_mode must be AOSP_ONLY")
+    if audit.get("google_bundle_status") != AOSP_ONLY_GOOGLE_BUNDLE_STATUS:
+        fail("AOSP-only distribution audit google_bundle_status must be EXCLUDED_FROM_BUILD")
+    if audit.get("google_bundle_sha256") is not None:
+        fail("AOSP-only distribution audit google_bundle_sha256 must be null")
+    for field in (
+        "clean_source_checkout",
+        "no_google_apks",
+        "no_google_userdata",
+        "no_userdata_accounts",
+    ):
+        if audit.get(field) is not True:
+            fail(f"AOSP-only distribution audit {field} must be true")
+    for field in ("google_apk_count", "userdata_account_count"):
+        value = audit.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value != 0:
+            fail(f"AOSP-only distribution audit {field} must be zero")
+    required_string(audit.get("source_revision"), "AOSP-only distribution audit source_revision")
+    required_hash(audit.get("source_tree_sha256"), "AOSP-only distribution audit source_tree_sha256")
+    expected_hashes = {
+        "raw_build_provenance_sha256": sha256_file(raw_guest_provenance),
+        "source_hashes_sha256": sha256_file(source_hashes),
+        "artifact_hashes_sha256": sha256_file(artifact_hashes),
+    }
+    for field, expected in expected_hashes.items():
+        if required_hash(audit.get(field), f"AOSP-only distribution audit {field}") != expected:
+            fail(f"AOSP-only distribution audit {field} is not bound to the supplied guest input")
+    # The source builder must enumerate the forbidden Google roles explicitly;
+    # an empty list is the only acceptable value for a distributable AOSP-only
+    # export.  This prevents a proof that merely asserts a boolean while
+    # silently omitting its inspected package set.
+    google_packages = audit.get("google_package_names")
+    if not isinstance(google_packages, list) or google_packages:
+        fail("AOSP-only distribution audit google_package_names must be an empty list")
+    image_root = "system-images/android-36/meomeo/arm64-v8a/"
+    source_properties = image_root + "source.properties"
+    image_records = audit.get("guest_image_files")
+    if not isinstance(image_records, list) or not image_records:
+        fail("AOSP-only distribution audit guest_image_files must be a non-empty list")
+    image_paths: set[str] = set()
+    for record in image_records:
+        if not isinstance(record, dict):
+            fail("AOSP-only distribution audit guest_image_files has an invalid record")
+        image_path = required_string(record.get("path"), "AOSP-only distribution audit guest_image_files.path")
+        if not image_path.startswith(image_root) or image_path == source_properties:
+            fail("AOSP-only distribution audit guest_image_files has an invalid image path")
+        required_hash(record.get("sha256"), f"AOSP-only distribution audit guest_image_files[{image_path}].sha256")
+        if image_path in image_paths:
+            fail(f"AOSP-only distribution audit guest_image_files contains a duplicate path: {image_path}")
+        image_paths.add(image_path)
+    required_image_names = {
+        "kernel-ranchu",
+        "kernel_cmdline.txt",
+        "ramdisk.img",
+        "vendor.img",
+        "system.img",
+        "userdata.img",
+        "VerifiedBootParams.textproto",
+        "advancedFeatures.ini",
+        "encryptionkey.img",
+        "build.prop",
+        "NOTICE.txt",
+    }
+    missing_image_names = sorted(
+        image_root + name for name in required_image_names if image_root + name not in image_paths
+    )
+    if missing_image_names:
+        fail(
+            "AOSP-only distribution audit guest_image_files is missing: "
+            + ", ".join(missing_image_names)
+        )
+    return path, sha256_file(path)
 
 
 def require_guest_supporting_provenance(
@@ -6052,6 +6174,8 @@ def write_guest_wrapper(
     input_bindings: dict[str, dict[str, str]],
     google: dict[str, Any] | None,
     development_without_google: bool,
+    distribution_audit_path: str | None = None,
+    distribution_audit_sha256: str | None = None,
     statusbar_battery_receipt_path: str | None = None,
     statusbar_battery_receipt_sha256: str | None = None,
     statusbar_battery_source_hashes: dict[str, str] | None = None,
@@ -6153,6 +6277,20 @@ def write_guest_wrapper(
         "play_store": False,
         "play_integrity": False,
     }
+    if distribution_audit_path is not None or distribution_audit_sha256 is not None:
+        if google is not None:
+            fail("AOSP-only distribution audit is only valid for a Google-free package")
+        if distribution_audit_path != f"provenance/guest/{AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME}":
+            fail("AOSP-only distribution audit path is not package-relative")
+        distribution_audit_sha256 = required_hash(
+            distribution_audit_sha256,
+            "AOSP-only distribution audit SHA-256",
+        )
+        wrapper["distribution_mode"] = AOSP_ONLY_DISTRIBUTION_MODE
+        wrapper["google_bundle_status"] = AOSP_ONLY_GOOGLE_BUNDLE_STATUS
+        wrapper["google_bundle_sha256"] = None
+        wrapper["distribution_audit_path"] = distribution_audit_path
+        wrapper["distribution_audit_sha256"] = distribution_audit_sha256
     if wallpaper_resources_path is not None:
         if wallpaper_resources_sha256 is None:
             fail("wallpaper resource proof path is present without its SHA-256")
@@ -6497,15 +6635,18 @@ def package(args: argparse.Namespace) -> Path:
         platform_tools = directory(absolute(args.platform_tools, "platform-tools"), "platform-tools")
         host_receipt = validate_host_receipt(engine_receipt_path)
         google_source = absolute(args.google_bundle, "Google bundle") if args.google_bundle else None
-        if google_source is None and not args.development_without_google:
-            fail("normal MeoMeo Android packages require --google-bundle from the same Linux guest build; use --development-without-google only for an explicit engineering export")
-        if google_source is not None and args.development_without_google:
-            fail("--google-bundle and --development-without-google are mutually exclusive")
+        if google_source is None and not args.development_without_google and not args.aosp_only:
+            fail("normal MeoMeo Android packages require --google-bundle from the same Linux guest build; use --aosp-only for an explicit Google-free release or --development-without-google only for engineering")
+        if google_source is not None and (args.development_without_google or args.aosp_only):
+            fail("--google-bundle cannot be combined with --aosp-only or --development-without-google")
+        if args.development_without_google and args.aosp_only:
+            fail("--development-without-google and --aosp-only are mutually exclusive")
         google = google_bundle_metadata(google_source)
         guest_path, guest_fields, guest_sha = require_guest_provenance(
             guest_product,
             args.guest_provenance,
             google["source_sha256"] if google is not None else None,
+            aosp_only=args.aosp_only,
         )
         wallpaper_proof_recorded = "wallpaper_resources" in guest_fields
         lock_path, source_hash_path, artifact_hash_path, artifact_hashes, app_resources_path, wallpaper_resources_path = require_guest_supporting_provenance(
@@ -6513,6 +6654,17 @@ def package(args: argparse.Namespace) -> Path:
             args,
             wallpaper_required=wallpaper_proof_recorded,
         )
+        aosp_only_audit_path: Path | None = None
+        aosp_only_audit_sha256: str | None = None
+        if args.aosp_only:
+            aosp_only_audit_path, aosp_only_audit_sha256 = require_aosp_only_distribution_audit(
+                guest_product,
+                args.guest_distribution_audit,
+                guest_fields,
+                guest_path,
+                source_hash_path,
+                artifact_hash_path,
+            )
         _app_resources_path, _app_resources_sha256, _app_resources = validate_app_resource_proof(
             app_resources_path,
             guest_fields.get("app_resources_sha256"),
@@ -7154,6 +7306,7 @@ def package(args: argparse.Namespace) -> Path:
         guest_renderengine_context_priority_dest = staging / "provenance" / "guest" / RENDERENGINE_CONTEXT_PRIORITY_PATCH_RECEIPT_FILENAME
         guest_system_apps_dest = staging / "provenance" / "guest" / SYSTEM_APPS_MODERNIZATION_REPORT_FILENAME
         guest_system_apps_ui_dest = staging / "provenance" / "guest" / SYSTEM_APPS_UI_PATCH_REPORT_FILENAME
+        guest_aosp_only_audit_dest = staging / "provenance" / "guest" / AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME
         guest_wrapper_dest = staging / "provenance" / "guest" / "managed-guest-provenance.json"
         host_source_dest = staging / "provenance" / "host" / "engine-source-provenance.json"
         host_pinned_dest = staging / "provenance" / "host" / "engine-pinned-manifest.xml"
@@ -7173,6 +7326,15 @@ def package(args: argparse.Namespace) -> Path:
             (Path(host_receipt["_build_path"]), host_build_dest, "host build provenance"),
             (engine_receipt_path, host_receipt_dest, "host engine receipt"),
         ]
+        if aosp_only_audit_path is not None:
+            provenance_copies.insert(
+                5,
+                (
+                    aosp_only_audit_path,
+                    guest_aosp_only_audit_dest,
+                    "AOSP-only distribution audit",
+                ),
+            )
         if wallpaper_resources_path is not None:
             provenance_copies.insert(
                 5,
@@ -7491,6 +7653,12 @@ def package(args: argparse.Namespace) -> Path:
             google,
             args.development_without_google,
             (
+                f"provenance/guest/{AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME}"
+                if aosp_only_audit_path is not None
+                else None
+            ),
+            copied_hashes.get(guest_aosp_only_audit_dest),
+            (
                 f"provenance/guest/{SYSTEMUI_STATUSBAR_BATTERY_PATCH_RECEIPT_FILENAME}"
                 if statusbar_battery_receipt_path is not None
                 else None
@@ -7639,6 +7807,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--guest-manifest", type=Path, help="locked repo manifest (default: product-out/meomeoplayer-manifest.lock.xml)")
     parser.add_argument("--guest-source-hashes", type=Path, help="guest source hash inventory")
     parser.add_argument("--guest-artifact-hashes", type=Path, help="guest image hash inventory")
+    parser.add_argument(
+        "--guest-distribution-audit",
+        type=Path,
+        help=(
+            "AOSP-only distribution audit generated by the clean Linux guest build "
+            f"(default: product-out/{AOSP_ONLY_DISTRIBUTION_AUDIT_FILENAME})"
+        ),
+    )
     parser.add_argument("--guest-emulator-inputs", type=Path, help="canonical emulator/arm64-v8a hash inventory (default: product-out/meomeoplayer-emulator-inputs.sha256)")
     parser.add_argument("--guest-app-resources", type=Path, help="compiled Home/Root APK resource proof (default: product-out/meomeoplayer-app-resources.json)")
     parser.add_argument("--guest-wallpaper-resources", type=Path, help="compiled framework default-wallpaper resource proof (default: product-out/meomeoplayer-wallpaper-resources.json when recorded by the guest build)")
@@ -7646,6 +7822,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--emulator-format-root", type=Path, help="optional prevalidated emulator-format image root")
     parser.add_argument("--google-bundle", type=Path, help="Google build input; required for a normal package, must be prebaked by the same Linux guest build and is recorded by hash only")
     parser.add_argument("--development-without-google", action="store_true", help="explicit engineering export only; produces NOT_PROVIDED Google provenance and is not an installable MeoMeo Android system")
+    parser.add_argument(
+        "--aosp-only",
+        action="store_true",
+        help=(
+            "explicit Google-free release export; requires EXCLUDED_FROM_BUILD "
+            "guest provenance and a hash-bound clean-source distribution audit"
+        ),
+    )
     parser.add_argument(
         "--copy-mode",
         choices=COPY_MODES,

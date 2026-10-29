@@ -5,7 +5,50 @@
   "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
   "patch": {
     "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch",
-    "sha256": "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+    "sha256": "58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
+  },
+  "composition": {
+    "required_order": [
+      "volume-panel-accessibility",
+      "compact-notification-width",
+      "continuous-corners"
+    ],
+    "source_evidence": {
+      "checkout": "/srv/meomeoplayer/aosp-android-16",
+      "access": "read-only source inspection",
+      "captured_utc": "2026-10-29"
+    },
+    "reviewed_preimages": [
+      {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+        "sha256": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51",
+        "provided_by": "GuestOS/systemui/patch-volume-panel.py",
+        "preserved_contract": [
+          "heightIn minimum of 80dp",
+          "48dp icon size and full-width row"
+        ],
+        "continuous_corner_postimage_sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"
+      },
+      {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+        "sha256": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda",
+        "provided_by": "GuestOS/systemui/apply-compact-notification-width-patch.py",
+        "preserved_contract": [
+          "skinny landscape early return keeps the compact notification width policy"
+        ],
+        "continuous_corner_postimage_sha256": "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b"
+      }
+    ],
+    "volume_panel_root": {
+      "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/ui/composable/VolumePanelRoot.kt",
+      "postimage_sha256": "f06c97d88af100cbe223ae7b52b0e4f27025d0e7734ace5c049efaad2b448100",
+      "preserved_contract": [
+        "fontScale greater than 1f selects the vertical scrollable layout",
+        "normal font scale keeps the existing two-column layout",
+        "font clamping remains disabled"
+      ]
+    },
+    "unknown_preimages_rejected": true
   },
   "geometry": {
     "source": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui",

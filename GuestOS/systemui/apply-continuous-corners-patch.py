@@ -25,7 +25,7 @@ SYSTEMUI_PROJECT_REVISION = "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
 PATCH_RELATIVE = Path(
     "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch"
 )
-PATCH_SHA256 = "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
+PATCH_SHA256 = "58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
 REPORT_SCHEMA = "meomeoplayer.android16-systemui-continuous-corners-patch.v1"
 PROVENANCE_RELATIVE = Path(
     "GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json"
@@ -45,8 +45,8 @@ SOURCE_FILES = {
         "after": "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517",
     },
     Path("packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"): {
-        "before": "326f33478d2935ea53381c0f388ede820b16cb88902ee90c22de4c1380fa467d",
-        "after": "d72852fa7b606a63305c4d8691c32cb928d30a8154f777850a1d13f1d63491af",
+        "before": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51",
+        "after": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea",
     },
     Path("packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt"): {
         "before": None,
@@ -65,8 +65,8 @@ SOURCE_FILES = {
         "after": "bdb312a2003d908081356f7bd25e821a93af9f2d668ec62832b4b3e312a0ec82",
     },
     Path("packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java"): {
-        "before": "a214a9c99ddcaf19d89933b145225cc57f843eeed4139455563eee6f25268970",
-        "after": "11a13b7dd8b81cb489c438345d429a86176d8d2f780326907b97167627347e34",
+        "before": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda",
+        "after": "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b",
     },
     Path("packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java"): {
         "before": None,

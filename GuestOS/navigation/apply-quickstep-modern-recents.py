@@ -70,7 +70,7 @@ SOURCE_FILES: dict[Path, dict[str, str | None]] = {
         "after": "198d6ed812aeebbcd77fc6b14ca3017e61a0bce98e3010980f023f2feaee536c",
     },
     Path("quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java"): {
-        "blob_sha1": "a39100eec2af1fe135a46fc1b15fba207e447eee",
+        "blob_sha1": "a39100ebc2af1fe135a46fc1b15fba207e447eee",
         "before": "2f9ed587bab426395830ad11882b96816608bbc379ccfadfb18ebe50e0ad40a7",
         "after": "0a4b2d35639ef7da27ba07d22cf9440992b9d6f459ea78c72e44e6273bfa96db",
     },

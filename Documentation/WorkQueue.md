@@ -2,6 +2,32 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
+## AOSP-only release and project cleanup — 30 October 2026
+
+The owner requested a no-GMS Android release while preserving the working
+Google Play installation on the Mac. The explicit AOSP-only build/package
+contract and loader audit are implemented; `NOT_PROVIDED` engineering exports
+remain excluded. The audit binds the final image inventory and inspects APK
+identities and factory userdata. See the
+[distribution boundary](Releases/Android-Distribution.md).
+
+The canonical GPU0046 Google package passed full file verification with the
+new loader (manifest `37487348…`, engine `3f8ec754…`). Cleanup retired 78 exact
+old QA/staging/app/cache targets, preserving compact evidence, the active
+instance, canonical package, input proofs and GPU0045 rollback. The measured
+free-space increases across the two bounded cleanup passes total about
+11.36 GB; apparent APFS clone sizes were not used as reclaimed space.
+
+The fresh Linux no-GMS build exposed pre-compiler integration errors: a
+Quickstep Git-blob typo, the corresponding helper hash pin, a Python list-type
+guard, and porcelain status parsing in the native stock-app patch helper.
+Those are corrected with focused regression tests. The continuous-corner patch
+now composes with both the volume accessibility and compact notification-width
+patches using exact reviewed preimages; its 17 focused checks passed. The next
+Linux AOSP-only run passed source guards and entered Soong. No new Android
+release image, boot acceptance or GitHub binary
+publication is claimed by this source checkpoint.
+
 ## GPU0046 Vinhomes Resident stall — 30 October 2026
 
 Fixed the reproduced GLES translator empty-vector hardening trap in

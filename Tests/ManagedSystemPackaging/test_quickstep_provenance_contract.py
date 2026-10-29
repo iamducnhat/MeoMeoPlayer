@@ -7,6 +7,8 @@ import hashlib
 import importlib.util
 import json
 import copy
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,6 +28,44 @@ def load_packager():
 
 
 class QuickstepProvenanceContractTests(unittest.TestCase):
+    def testModernRecentsHelperMatchesBuildAndPackagingPins(self) -> None:
+        module = load_packager()
+        helper = REPO / module.QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_RELATIVE
+        digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+        self.assertEqual(digest, module.QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_SHA256)
+        builder = (REPO / "Scripts/build-android-guest.sh").read_text()
+        self.assertIn(
+            f'QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_EXPECTED_SHA256="{digest}"',
+            builder,
+        )
+
+    def testLinuxBuilderAcceptsReviewedRecentsReceiptAndRejectsWrongListShape(self) -> None:
+        builder = (REPO / "Scripts/build-android-guest.sh").read_text()
+        marker = 'QUICKSTEP_MODERN_RECENTS_PATCH_INFO="$(python3 - "$QUICKSTEP_MODERN_RECENTS_PATCH_REPORT" <<\'PY\'\n'
+        program = builder.split(marker, 1)[1].split("\nPY\n", 1)[0]
+        payload = {
+            "schema": "meomeoplayer.quickstep-modern-recents-patch.v1",
+            "status": "applied", "aosp_tag": "android-16.0.0_r4",
+            "source_project": "packages/apps/Launcher3",
+            "source_project_revision": "bbd0e27be08cf2f957b62f5af95669b3203b92a0",
+            "source_project_tag_object": "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e",
+            "patch": {"path": "GuestOS/navigation/quickstep-modern-recents.patch", "sha256": self.module.QUICKSTEP_MODERN_RECENTS_PATCH_SHA256},
+            "shared_ui_sources": list(self.module.QUICKSTEP_MODERN_RECENTS_SHARED_UI_SOURCES),
+            "source_files": [{} for _ in range(9)],
+            "scope": {key: False for key in ["font_scale_mutated_or_clamped", "platform_touch_target_shrunk", "activity_root_clipped", "software_rendering_requested"]},
+            "runtime_verified": False,
+        }
+        receipt = self.root / "linux-recents-receipt.json"
+        receipt.write_text(json.dumps(payload))
+        accepted = subprocess.run([sys.executable, "-c", program, str(receipt)], capture_output=True, text=True)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for malformed in [{}, [{} for _ in range(8)], None]:
+            payload["source_files"] = malformed
+            receipt.write_text(json.dumps(payload))
+            rejected = subprocess.run([sys.executable, "-c", program, str(receipt)], capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("nine source files", rejected.stderr)
+
     def setUp(self) -> None:
         self.module = load_packager()
         self.temp = tempfile.TemporaryDirectory(prefix="meomeo-quickstep-contract-")

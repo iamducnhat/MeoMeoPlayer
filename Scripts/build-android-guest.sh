@@ -280,6 +280,7 @@ Options:
   --system-app-preimage-manifest PATH
                         exact pinned DeskClock/DocumentsUI resource preimage manifest
   --require-gms         compatibility spelling; external bundle is required by default
+  --aosp-only           build without Google inputs for a separately audited distribution
   --development-without-google
                         explicitly build a root-only engineering image
   --no-sync             require an existing checkout at the exact pinned tag
@@ -335,14 +336,20 @@ while (($# > 0)); do
             shift 2
             ;;
         --require-gms)
-            ((GMS_MODE_FLAG_SEEN == 0)) || die "--require-gms and --development-without-google are mutually exclusive"
+            ((GMS_MODE_FLAG_SEEN == 0)) || die "Google build modes are mutually exclusive"
             GMS_MODE="required"
             GMS_MODE_FLAG_SEEN=1
             shift
             ;;
         --development-without-google)
-            ((GMS_MODE_FLAG_SEEN == 0)) || die "--require-gms and --development-without-google are mutually exclusive"
+            ((GMS_MODE_FLAG_SEEN == 0)) || die "Google build modes are mutually exclusive"
             GMS_MODE="development"
+            GMS_MODE_FLAG_SEEN=1
+            shift
+            ;;
+        --aosp-only)
+            ((GMS_MODE_FLAG_SEEN == 0)) || die "Google build modes are mutually exclusive"
+            GMS_MODE="aosp-only"
             GMS_MODE_FLAG_SEEN=1
             shift
             ;;
@@ -366,12 +373,12 @@ is_uint "$MIN_FREE_GIB" || die "--min-free-gib must be a non-negative integer"
 is_uint "$MIN_RAM_GIB" || die "--min-ram-gib must be a non-negative integer"
 ((JOBS > 0)) || die "--jobs must be greater than zero"
 ((SYNC_JOBS > 0)) || die "--sync-jobs must be greater than zero"
-if [[ "$GMS_MODE" == "development" ]]; then
+if [[ "$GMS_MODE" == "development" || "$GMS_MODE" == "aosp-only" ]]; then
     REQUIRE_GMS=0
 fi
 
 if [[ -n "$GMS_BUNDLE" ]]; then
-    [[ "$GMS_MODE" != "development" ]] || die "--development-without-google cannot be combined with --gms-bundle"
+    [[ "$GMS_MODE" == "required" ]] || die "a Google-free build mode cannot be combined with --gms-bundle"
     [[ "$GMS_BUNDLE" = /* ]] || die "--gms-bundle must be an absolute path"
     [[ -d "$GMS_BUNDLE" ]] || die "operator-provided GMS bundle directory does not exist: $GMS_BUNDLE"
     [[ ! -L "$GMS_BUNDLE" ]] || die "refusing a symlink as the GMS bundle root: $GMS_BUNDLE"
@@ -452,7 +459,7 @@ SYSTEM_APPS_UI_PATCH_PROVENANCE="${REPO_ROOT}/GuestOS/apps/system-apps-ui-patche
 SYSTEM_APPS_UI_PATCH_DESKCLOCK="${REPO_ROOT}/GuestOS/apps/patches/deskclock-meomeoui.patch"
 SYSTEM_APPS_UI_PATCH_DOCUMENTSUI="${REPO_ROOT}/GuestOS/apps/patches/documentsui-meomeoui.patch"
 SYSTEM_APPS_UI_PATCH_REPORT_NAME="meomeoplayer-system-apps-ui-patches.json"
-SYSTEM_APPS_UI_PATCH_SCRIPT_EXPECTED_SHA256="3ff049206f4f8ebd1af8f288665d7f289d6573a23165df58ca4596689c7d9d86"
+SYSTEM_APPS_UI_PATCH_SCRIPT_EXPECTED_SHA256="c192ae56a31aa98cae91af22ce480d609caf89153f58f28dd0e7d8009b0ce9a9"
 SYSTEM_APPS_UI_PATCH_PROVENANCE_EXPECTED_SHA256="199eafc711438ec555f3d81a05f00ca5497e45e77fa65b5c255369b73a71a4e2"
 SYSTEM_APPS_UI_PATCH_DESKCLOCK_EXPECTED_SHA256="1f606ea814c7f9580134ffd7dab559d790584117abfe82039d7cd58b2dfa93ff"
 SYSTEM_APPS_UI_PATCH_DOCUMENTSUI_EXPECTED_SHA256="33cda744f79b1ac939c6ec5747bdb768ef0ab730b37340ffb68240177a2777c7"
@@ -477,7 +484,7 @@ QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/navigation/apply-qui
 QUICKSTEP_MODERN_RECENTS_PATCH="${REPO_ROOT}/GuestOS/navigation/quickstep-modern-recents.patch"
 QUICKSTEP_MODERN_RECENTS_PATCH_REPORT_NAME="meomeoplayer-quickstep-modern-recents-patch.json"
 QUICKSTEP_MODERN_RECENTS_PATCH_EXPECTED_SHA256="973d3421ab110de00fc8247a4ac08714a2424c9dd9c1c73956d9b872cd8ec89a"
-QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_EXPECTED_SHA256="95c66232fdbd96dae42fc94811fd9fb76fbc85197e5f090d0516bbc0360b8533"
+QUICKSTEP_MODERN_RECENTS_PATCH_SCRIPT_EXPECTED_SHA256="1262f5cb26e59e2ac9810d33d46aad0355a94cebc8dc0dc13993bb621cfe8e29"
 SYSTEMUI_COMPACT_QS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-compact-qs-patch.py"
 SYSTEMUI_COMPACT_QS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
 SYSTEMUI_COMPACT_QS_PATCH_EXPECTED_SHA256="a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
@@ -499,9 +506,9 @@ SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT="${REPO_ROOT}/GuestOS/systemui/apply-co
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH="${REPO_ROOT}/GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch"
 SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE="${REPO_ROOT}/GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json"
 SYSTEMUI_CONTINUOUS_CORNERS_PATCH_REPORT_NAME="meomeoplayer-systemui-continuous-corners-patch.json"
-SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPECTED_SHA256="69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"
-SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256="1d2ccfb55b3f0c7670e9ded2e7360cbd6d4d2ddc26818022bb78e05ffff974c8"
-SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256="68d5ff1c6ba63e41dd9725271f03c284b5f04e45880ddb9eb820dee35b292796"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_EXPECTED_SHA256="58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"
+SYSTEMUI_CONTINUOUS_CORNERS_PATCH_SCRIPT_EXPECTED_SHA256="09dc8e964bfc17b5326f0ae491d0987873e2bd866dbce8c5557d803962a2e512"
+SYSTEMUI_CONTINUOUS_CORNERS_PROVENANCE_EXPECTED_SHA256="8b9467f553189ed6c7ce21d6ed06c2abe2a45534710b9eeb4b6a83999fbc1a80"
 GFXSTREAM_BIND_SYNC_PATCH="${REPO_ROOT}/GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch"
 GFXSTREAM_BIND_SYNC_PATCH_EXPECTED_SHA256="95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150"
 GFXSTREAM_BIND_SYNC_EXPECTED_SOURCE_REVISION="7e9d595b097b23f5fa5c114088245c819e29a9af"
@@ -729,7 +736,7 @@ if value.get("shared_ui_sources") != [
     {"path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java", "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"},
 ]:
     raise SystemExit("Quickstep modern Recents shared UI source contract changed")
-if value.get("source_files") is not list or len(value["source_files"]) != 9:
+if not isinstance(value.get("source_files"), list) or len(value["source_files"]) != 9:
     raise SystemExit("Quickstep modern Recents receipt must contain the reviewed nine source files")
 if value.get("scope", {}).get("font_scale_mutated_or_clamped") is not False:
     raise SystemExit("Quickstep modern Recents receipt cannot mutate or clamp font scale")
@@ -1257,12 +1264,12 @@ expected_files = [
     ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt", "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7"),
     ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt", "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1"),
     ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt", "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517"),
-    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt", "d72852fa7b606a63305c4d8691c32cb928d30a8154f777850a1d13f1d63491af"),
+    ("frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt", "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"),
     ("frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt", "dacd9040b751e05fb4c71cda900a605189766e531165d703e56d7e72c6b04797"),
     ("frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt", "d98ba2d0bf7e0810dfbba60275757f7fb2e0449f421236c90e7d8780861fa1b8"),
     ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java", "9b3ae0da937113e904137aeabc79372ead3377d8f89c2cc6b4de39b90362b003"),
     ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java", "bdb312a2003d908081356f7bd25e821a93af9f2d668ec62832b4b3e312a0ec82"),
-    ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java", "11a13b7dd8b81cb489c438345d429a86176d8d2f780326907b97167627347e34"),
+    ("frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java", "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b"),
     ("frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java", "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"),
     ("frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java", "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"),
 ]
@@ -1276,7 +1283,7 @@ if value.get("source_project") != "frameworks/base":
     raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected source project")
 if value.get("source_project_revision") != "45034f0663f960d9ee5fb0a101a4732b71f6e2f4":
     raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected source revision")
-if value.get("patch") != {"path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch", "sha256": "69e69e8ff413f5cd43211b2f0866eb3df286a1d09dd44e9c4e8b1ae5a8c0bff7"}:
+if value.get("patch") != {"path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch", "sha256": "58fc63582823638270916f88d717b7afb725ab6cc6e93f3d931e40ee81d8ecdb"}:
     raise SystemExit("SystemUI continuous-corners patch record does not match the reviewed patch")
 if value.get("provenance_path") != "GuestOS/systemui/provenance/android-16.0.0_r4-continuous-corners.json":
     raise SystemExit("SystemUI continuous-corners patch receipt has an unexpected provenance path")
@@ -2097,6 +2104,10 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
         printf 'google_bundle_sha256=%s\n' "$GMS_BUNDLE_SHA256"
         printf 'play_store=operator-provided bundle staged and lineage-validated\n'
         printf 'gms_bundle_report=%s\n' "$GMS_REPORT"
+    elif [[ "$GMS_MODE" == "aosp-only" ]]; then
+        printf 'google_bundle_status=EXCLUDED_FROM_BUILD\n'
+        printf 'distribution_mode=AOSP_ONLY\n'
+        printf 'play_store=not included\n'
     else
         printf 'google_bundle_status=NOT_PROVIDED\n'
         printf 'play_store=not included\n'

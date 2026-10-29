@@ -3,7 +3,10 @@
 MeoMeoPlayer is a native macOS SwiftUI application whose product Android route
 is one verified `MeoMeoAndroid.meomeosystem` package. The package binds the
 ARM64 host engine, Linux AOSP `meomeo_arm64` userdebug guest, platform-tools,
-prebaked Google build input and their provenance/hashes. The app build creates
+the selected Google-prebaked or audited AOSP-only distribution and their
+provenance/hashes. Google-containing packages remain local operator inputs;
+release assets follow [Android-Distribution.md](Releases/Android-Distribution.md).
+The app build creates
 the macOS control plane; it does not create or silently replace that managed
 package. The package requires macOS 27 or newer and builds in Swift language
 mode 5. The build scripts select the Swift toolchain through `xcrun`, so a
@@ -21,8 +24,10 @@ the compiler used by the build.
   `~/Library/Application Support/MeoMeoPlayer/Systems/`.
 - For package production, a Linux AOSP `meomeo_arm64` Android 16 userdebug
   output, the project-owned ARM64 host engine and platform-tools, and the
-  prebaked Google build input described in
-  [ManagedAndroidSystem.md](ManagedAndroidSystem.md). The package contract is
+  appropriate distribution inputs described in
+  [ManagedAndroidSystem.md](ManagedAndroidSystem.md). The Google variant needs
+  its external prebaked bundle; an AOSP-only release needs the explicit
+  Google-excluded build and its distribution audit instead. The package contract is
   defined in source and requires same-guest root capability for acceptance.
   The [README](../README.md) records the named b83 managed-guest build, boot,
   and root smoke. That historical run does not establish acceptance of a
@@ -141,7 +146,8 @@ runtime claims as a reproducibility guarantee.
 
 The product runtime starts only after `ManagedAndroidSystem` has verified one
 immutable `.meomeosystem` package. The package contains the host engine,
-Linux AOSP guest, platform-tools/ADB and the prebaked Google build input. The
+Linux AOSP guest, platform-tools/ADB and the selected distribution's provenance.
+An AOSP-only package has no Google build input. The
 default install location is
 `~/Library/Application Support/MeoMeoPlayer/Systems/MeoMeoAndroid.meomeosystem`;
 `ORBIT_DATA_DIR` may redirect that store during development.
