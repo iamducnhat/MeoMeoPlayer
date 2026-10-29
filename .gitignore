@@ -37,6 +37,8 @@ build/
 *.dylib
 *.so
 *.o
+# Compiler dependency files generated beside native object outputs.
+*.o.d
 *.apk
 
 # Optional Linux AOSP checkout created by the custom guest build script.

@@ -75,8 +75,12 @@ the GPU0045 candidate checkout.  Both translation units completed with exit
 status 0 after the overlay header was selected.  No resulting object or
 library is checked in here.
 
-This directory is a source candidate and audit record.  It does not claim that
-GPU0045 has been installed or that a long-running runtime soak has passed.  The
-release owner must build the complete Host GPU backend, install it in an
-isolated QA instance, and run the existing rotation, pointer, wheel, Store,
-root, and sustained-frame checks before promotion.
+This directory is a source derivation and static audit record. Its generated
+provenance does not change retrospectively when a runtime test is completed.
+The later full backend build, installation and bounded runtime campaign are
+recorded separately in
+[GPU0045-20261026-QA.md](../../../../Documentation/GPU0045-20261026-QA.md).
+That campaign passed the documented rotation, pointer, wheel, Store, root and
+twenty-minute workload checks with known context-cleanup diagnostics. Its
+normal transport remained MMAP; native IOSurface promotion and universal
+stability are not established by that result.

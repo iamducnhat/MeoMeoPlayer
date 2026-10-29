@@ -14,7 +14,30 @@ có thể được giữ trong repository private nhưng phải được loại 
 trước bất kỳ public staging nào. Hướng dẫn build portable nằm trong
 [`Documentation/Build.md`](Documentation/Build.md).
 
-**Trạng thái ngày 21/10/2026:** Android 16 vẫn đang được hoàn thiện theo một
+**Đồng bộ source ngày 29/10/2026; mốc kiểm tra runtime ngày 26/10/2026:**
+checkout này đã có browser Android, Home và các app hệ thống thích ứng theo
+viewport/font scale, sửa lifecycle của app từng instance, input chuột/touch,
+và nút Rotate trên toolbar cùng phím tắt `⌘⌥R`.
+
+Host GPU0045 đã được build và kiểm tra trên ANGLE Metal / Apple M3 Pro. Mười
+lượt tải GPU, tổng cộng 1.200.133 ms, hoàn tất với 0 GL errors và 0 Metal
+errors; không tái hiện engine crash/signal 11 trong phạm vi lượt đo. Các kiểm
+tra cùng phiên bao gồm root ADB UID 0, Store mở và cuộn bằng host wheel, cùng
+tap/wheel sau bốn orientation. Một cặp cảnh báo context preemption/restore
+`EGL_BAD_MATCH` và các chẩn đoán cleanup vẫn còn. Đây là kết quả có giới hạn,
+không phải bảo đảm ổn định mọi app hay 240 FPS. Xem
+[GPU0045 runtime checkpoint](Documentation/GPU0045-20261026-QA.md).
+
+Đường chạy bình thường của package GPU0045 được kiểm tra vẫn là **Host GPU
+với MMAP display transport**; native IOSurface chưa được promote cho package
+này. Hai lần copy pixel ở phía CPU vẫn tồn tại. Phân tích MuMu Pro 1.9.2 đã
+xác nhận QEMU/HVF, renderer Metal và native input dispatcher; chi tiết và thứ
+tự cải tiến nằm trong
+[MuMu architecture review](Documentation/MuMu-Architecture-Review.md).
+Các quan sát trên giữ ngày và package gốc, không phải một lượt đo mới ngày
+29/10. Image chứa Google Play và dữ liệu Android vẫn được giữ ngoài Git.
+
+**Mốc lịch sử ngày 21/10/2026:** Android 16 vẫn đang được hoàn thiện theo một
 ngôn ngữ khách thống nhất, lấy Pixel Android 16 làm nền tảng và kết hợp nghiên
 cứu iOS 26/27 cùng giao diện Huawei/HarmonyOS hiện hành; các glyph hệ thống dùng
 Phosphor chính thức. Quyết định và giới hạn của hệ thống này được ghi trong
@@ -130,11 +153,11 @@ dynamic-partition group 3 GiB và super partition `3229614080` bytes.
 Bằng chứng recipe và image nằm trong
 `/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AzureBuilder/state/partition-capacity-evidence-352bb11d-dee7-48bc-b6a2-98b7196367a4.json`.
 Trạng thái hiện tại nằm trong
-[`output/native/persistent-rebuild.json`](output/native/persistent-rebuild.json),
-[`output/native/health-check-20261016.json`](output/native/health-check-20261016.json)
-và [`output/native/development-verification.json`](output/native/development-verification.json);
+`output/native/persistent-rebuild.json`,
+`output/native/health-check-20261016.json`
+và `output/native/development-verification.json`;
 lỗi capacity của lượt trước được giữ trong
-[`output/native/latest-guest-build-failure.json`](output/native/latest-guest-build-failure.json).
+`output/native/latest-guest-build-failure.json`.
 Watcher đã xác minh local export lúc `2026-10-16T17:05:40.495967Z`: 20 emulator
 inputs, `userdata.img` và 10 evidence hash entries đều đã được kiểm tra; pooled
 archive có kích thước `959667943` bytes và SHA256
@@ -174,7 +197,7 @@ vậy commercial/product acceptance vẫn false. Cleanup đã pass. Builder VM �
 resource (VM, OS disk, network, shutdown schedule và hai transfer account) đã được
 xoá và proof `deleted_verified` đã được ghi nhận. OS disk được giữ cho tới teardown;
 local guest export/package/app vẫn còn, SonataHost không bị chạm. Bản delivery
-reviewable nằm ở [`output/native/meomeo-delivery-result.json`](output/native/meomeo-delivery-result.json).
+reviewable nằm ở `output/native/meomeo-delivery-result.json`.
 
 Lượt b87 trước đã có AOSP/export/package/system verification và smoke thực tế xác
 nhận Android 16, SDK 36, boot fence, ADB UID 0, root broker, `su` UID 0, memory
@@ -207,7 +230,7 @@ Không có claim Play Integrity hoặc commercial product readiness từ phiên 
 Metal bundle UI mới nhất đã cài và deep strict code-sign pass với executable SHA256
 `0a64e5d7dab6aad87c82a86bffe8bb2af518088e5f3471ef8e091bbc7ac0777c`, RuntimeBridge
 SHA256 `f8e87775f8abdf449ca0823060920f858afea42489d40cf6dcd80758d7746df3`; install
-proof là [`output/design/2026-10-17/live/install-proof.json`](output/design/2026-10-17/live/install-proof.json).
+proof là `output/design/2026-10-17/live/install-proof.json`.
 Bộ UI dùng 79 vector Phosphor Core 2.1.1 assets, regular cho navigation/utility,
 filled cho transport/state, giữ app/Dock icon mặc định; toàn bộ asset khớp manifest,
 đúng vector và license source. Live verification có 9 test, 0 lỗi và basic live checks
@@ -217,15 +240,15 @@ Native b83 Player boot snapshot trước đó đã tới MeoHome bằng executab
 49–53 FPS và 52 FPS ở frame running cuối. Boot ID là
 `4b027f40-804b-4242-9388-d5b25ad160f9`, epoch là
 `94EC0834-3F44-442E-85DD-3642061DEE3B`; screenshot là
-[`output/design/2026-10-17/live/final-player-running.png`](output/design/2026-10-17/live/final-player-running.png).
+`output/design/2026-10-17/live/final-player-running.png`.
 Bản UI final hiện đã cài có executable SHA256
 `0a64e5d7dab6aad87c82a86bffe8bb2af518088e5f3471ef8e091bbc7ac0777c`; bản này bổ sung
 unexpected-exit banner, nút Open Log màu trắng và sửa selected All Devices Phosphor icon
 thành trắng trên nền xanh. Proof selected icon là
-[`output/design/2026-10-17/live/handoff-library.png`](output/design/2026-10-17/live/handoff-library.png).
+`output/design/2026-10-17/live/handoff-library.png`.
 Live verification có 9 test, 0 lỗi và 28 render offscreen, gồm failure state light/dark.
-Evidence nằm ở [`output/design/2026-10-17/live/verification.json`](output/design/2026-10-17/live/verification.json)
-và [`output/design/2026-10-17/live/native-boot.json`](output/design/2026-10-17/live/native-boot.json).
+Evidence nằm ở `output/design/2026-10-17/live/verification.json`
+và `output/design/2026-10-17/live/native-boot.json`.
 Executable final này chưa được boot lại cùng engine; boot snapshot đang được giữ riêng cho
 executable trước `1549e131238c0282fad77148fc78454fcbe89bf4f0fbc6472989dc4da76c4067`.
 Full VoiceOver, Increase Contrast/Reduce Transparency, Google sign-in/downloads,
@@ -236,7 +259,7 @@ nên không claim handoff đang chạy. Log là
 `output/design/2026-10-17/live/engine-metal-failure.log`, macOS crash report là
 `/Users/nguyenducnhat/Library/Logs/DiagnosticReports/qemu-system-aarch64-headless-2026-10-17-092436.ips`,
 và screenshot lỗi đã captured tại
-[`output/design/2026-10-17/live/engine-metal-failure.png`](output/design/2026-10-17/live/engine-metal-failure.png).
+`output/design/2026-10-17/live/engine-metal-failure.png`.
 D53 đã được chuẩn bị với guest b83 và package đã cài qua canonical installer. 30 CLI installer/focused
 tests và 13 Python RootAcceptance tests cũng đã pass; các kết quả đó không thay thế
 Play Integrity hoặc commercial product acceptance. Các lệnh build, ranh giới host
@@ -303,7 +326,7 @@ maps snapshot, PID/start-time, host session epoch, guest boot ID và vùng mappe
 đọc được. Không có memory write, process injection hay unbounded dump API.
 
 Artifact end-to-end của các bài runtime smoke là
-[`output/runtime-smoke/report.json`](output/runtime-smoke/report.json). Report
+`output/runtime-smoke/report.json`. Report
 ghi `status`, `stage`, image, UID thực, kích thước frame, kết quả input,
 memory và snapshot của lần chạy gần nhất. Chỉ coi một bước đã xác minh khi
 report có kết quả của bước đó; chỉ coi toàn bộ bài smoke thành công khi

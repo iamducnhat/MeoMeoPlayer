@@ -2,7 +2,39 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
-## Current checkpoint: Host075 cold image, Host074 package, and Host072 bounded runtime — 25 October 2026
+## Source synchronization — 29 October 2026
+
+The source checkpoint now includes the subsequent browser/adaptive guest UI,
+manager/instance lifecycle, mixed pointer/touch input, synchronized rotation and
+GPU0045 context-lock repair commits. See
+[GPU0045-20261026-QA.md](GPU0045-20261026-QA.md) for the exact package and bounded
+26 October runtime result. This synchronization is not a new runtime test or
+a replacement for the earlier negative observations below.
+
+The GPU0045 normal run used Host GPU / ANGLE Metal, root ADB UID 0, Store load
+and host-wheel scroll, and four-orientation input checks. Ten 120-second GPU
+workloads completed with zero guest GL and host Metal errors and no reproduced
+signal 11. A context preemption/restore warning and cleanup diagnostics remain.
+The normal transport remains MMAP, native IOSurface capability remains false,
+and neither 240 FPS nor universal stability is accepted.
+
+The [MuMu architecture review](MuMu-Architecture-Review.md) identifies the next
+transport and input work. Outstanding items remain:
+
+- Fresh GPU0045-bound IOSurface producer/bridge and promotion proof; remove
+  the normal screenshot/MMAP-to-Data-to-Metal pixel-copy boundary.
+- Continuous resize cadence and input-to-present measurements; keep guest
+  resolution/DPI stable during ordinary host-window resizing.
+- Complete trackpad momentum, focus-loss cancellation, gamepad and control-map
+  behavior through a unified input dispatcher, with runtime acceptance.
+- Matched workload performance/RAM measurements, remaining high-DPI/system-app
+  visual cases and release qualification.
+
+Raw MuMu inspection artifacts, Android/Google images, userdata, private signing
+material and local runtime receipts are not part of this source synchronization.
+The publication target remains the existing private GitHub repository.
+
+## Historical checkpoint: Host075 cold image, Host074 package, and Host072 bounded runtime — 25 October 2026
 
 The current cold-image QA is Host075 under
 `QA/host075-home0926-new0011-native-20261025/`. Its boot binding records
